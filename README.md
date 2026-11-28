@@ -72,7 +72,7 @@ Chats are connected to repositories and worktrees, so you can see which code bel
 
 Spaces bring the repositories and folders for a project or area of work together, even when they live in different locations. Browse and edit files, open terminals in a chat's worktree, and use Quick Search to find chats, documents, files and code.
 
-Routine work stays close at hand instead of sending you back and forth between an editor, file manager, Git client and terminal.
+With a full-featured file manager, editor and terminal, Clowdy replaces IDEs like VS Code and WebStorm for your development work.
 
 ### From individual agents to coordinated execution
 
