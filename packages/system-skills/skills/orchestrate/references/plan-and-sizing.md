@@ -6,6 +6,7 @@ Create a task when someone needs to track, coordinate or resume the work. Use th
 
 - Make each task a useful outcome that can be checked. Keep the title clear; briefly describe the result and how to verify it. Add constraints, ownership, context or exclusions when they help the next person. No fixed template is required.
 - Split work into tasks when the pieces need separate tracking, ordering or ownership. Use `--parent` to group stages of a larger outcome. A checklist (`- [ ]`) is enough for steps inside a task. A thread or reviewer can work on an existing task; neither automatically needs a new one.
+- Point a task at the files and folders it works from (research, plan, spec, the code to change) with `--references`, not by writing their paths into the description. The person opens each from the task panel, an agent reads them in `clowdy task get`, and a chat started from the task is told where they are. A path is from the main folder, or a full path for another folder or a worktree.
 - Use `--depends-on` only when one task truly needs another first. Run independent work together when contracts and file ownership allow it; otherwise sequence it. An open task is ready when its dependencies are Done or Canceled. A canceled dependency releases its dependents, so check that they can still proceed.
 - The parent task is the whole, not an automatic dependency on its children. Start ready stages and close the parent only after the whole is verified. The parent chooses direct work or delegation and integrates the result.
 

@@ -593,4 +593,12 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE runs ADD COLUMN strict_model INTEGER');
         },
     },
+    {
+        version: 34,
+        up(db) {
+            // The files and folders a task points at (see `Task.references`): a JSON list of `{ folderId, path }`, NULL while the task has none, which is every task of an
+            // older database. Not `references`: that is a keyword of SQL.
+            db.run('ALTER TABLE tasks ADD COLUMN refs TEXT');
+        },
+    },
 ];

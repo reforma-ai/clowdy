@@ -1,14 +1,17 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { getProject } from '../src/db/projects';
 import { upsertRun } from '../src/db/runs';
 import { getTask } from '../src/db/tasks';
+import { insertWorkspace } from '../src/db/workspaces';
 import { appendItem } from '../src/domain/items';
 import { taskCommentsPage } from '../src/domain/taskComments';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { AgentRegistry } from '../src/engine/acp/registry';
+import { newId } from '../src/ids';
 import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
@@ -17,11 +20,12 @@ import {
     ScriptEngine,
     scriptEngines,
     startHarness,
+    tempDir,
     untilAborted,
     waitFor,
 } from './helpers';
 
-import type { Run } from '@clowdy/protocol';
+import type { Project, Run } from '@clowdy/protocol';
 import type { Harness, Script } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -416,6 +420,109 @@ describe('the tool vocabulary', () => {
         await expect(
             exec(orchestrator, 'task_update', { taskId: target.key, dependsOn: [a.key], addDependsOn: [b.key] })
         ).rejects.toThrow(/do not combine it/);
+    });
+
+    test('references point a task at files and folders of the space, spelled the way task_get shows them', async () => {
+        const { exec, orchestrator, task, project } = await setup();
+        const made = await task('Sync the cache', {
+            references: ['.briefback/cache/plan.md', './docs\\spec.md', 'src/'],
+        });
+
+        expect(made.references).toEqual(['.briefback/cache/plan.md', 'docs/spec.md', 'src/']);
+        // A full path inside the folder is the same file as the relative one.
+        expect(
+            (
+                await exec(orchestrator, 'task_update', {
+                    taskId: made.key,
+                    addReferences: [`${project.path}/.briefback/cache/plan.md`, `${project.path}/notes.md`],
+                })
+            ).task.references
+        ).toEqual(['.briefback/cache/plan.md', 'docs/spec.md', 'src/', 'notes.md']);
+        expect(
+            (await exec(orchestrator, 'task_update', { taskId: made.key, removeReferences: ['docs/spec.md', 'src/'] }))
+                .task.references
+        ).toEqual(['.briefback/cache/plan.md', 'notes.md']);
+        expect(
+            (
+                await exec(orchestrator, 'task_update', {
+                    taskId: made.key,
+                    addReferences: ['b.md'],
+                    removeReferences: ['notes.md'],
+                })
+            ).task.references
+        ).toEqual(['.briefback/cache/plan.md', 'b.md']);
+        expect(
+            (await exec(orchestrator, 'task_update', { taskId: made.key, references: ['only.md'] })).task.references
+        ).toEqual(['only.md']);
+        expect((await exec(orchestrator, 'task_get', { taskId: made.key })).task.references).toEqual(['only.md']);
+        expect((await exec(orchestrator, 'task_update', { taskId: made.key, references: [] })).task).not.toHaveProperty(
+            'references'
+        );
+        expect((await task('Plain')).references).toBeUndefined();
+        await expect(
+            exec(orchestrator, 'task_update', { taskId: made.key, references: ['a.md'], addReferences: ['b.md'] })
+        ).rejects.toThrow(/do not combine it/);
+        await expect(exec(orchestrator, 'task_update', { taskId: made.key, references: ['../a.md'] })).rejects.toThrow(
+            /leaves its folder/
+        );
+        await expect(task('Outside', { references: ['/etc/hosts'] })).rejects.toThrow(
+            /is not in a folder of this space/
+        );
+        await expect(task('Empty', { references: ['  '] })).rejects.toThrow(/cannot be empty/);
+    });
+
+    test('a reference in another folder is written with its full path, and a path in a worktree names the folder it was made from', async () => {
+        const { h, exec, orchestrator } = await setup();
+        const parent = tempDir();
+
+        for (const name of ['web', 'api']) {
+            mkdirSync(join(parent, name));
+        }
+
+        const { project } = h.ok('project.add', {
+            name: 'Shop',
+            folders: [join(parent, 'web'), join(parent, 'api')],
+        }) as {
+            project: Project;
+        };
+        const [web, api] = project.folders;
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { store, runs } = h.daemon.services;
+        const run = runs.createRun({ project, role: 'orchestrator', chatId: chat.id, summary: 'Plan' });
+        const worktree = join(h.config.workspacesDir, 'shop', 'x', 'api');
+
+        insertWorkspace(store.db, {
+            id: newId('wks'),
+            projectId: project.id,
+            folderId: api!.id,
+            path: worktree,
+            base: 'main',
+            managed: true,
+            ready: true,
+            createdAt: Date.now(),
+        });
+
+        const { task } = await exec(run, 'task_create', {
+            title: 'Both folders',
+            references: ['web-plan.md', `${api!.path}/schema.md`, `${worktree}/docs/api.md`],
+        });
+
+        // The main folder's are bare, the other folder's are full paths of its own checkout, whatever place the written path was in.
+        expect(task.references).toEqual(['web-plan.md', `${api!.path}/schema.md`, `${api!.path}/docs/api.md`]);
+        expect(getTask(store.db, task.id)!.references).toEqual([
+            { folderId: web!.id, path: 'web-plan.md' },
+            { folderId: api!.id, path: 'schema.md' },
+            { folderId: api!.id, path: 'docs/api.md' },
+        ]);
+        // What task_get shows can be written back: removing by that spelling finds the reference.
+        expect(
+            (await exec(run, 'task_update', { taskId: task.key, removeReferences: [`${api!.path}/schema.md`] })).task
+                .references
+        ).toEqual(['web-plan.md', `${api!.path}/docs/api.md`]);
+        // An orchestrator of the other space cannot name this one's folders.
+        await expect(
+            exec(orchestrator, 'task_create', { title: 'Wrong space', references: [`${api!.path}/x.md`] })
+        ).rejects.toThrow(/is not in a folder of this space/);
     });
 
     test('blocks makes existing tasks wait for the new one, and a task that already feeds the new one is refused', async () => {

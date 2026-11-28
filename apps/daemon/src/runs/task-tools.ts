@@ -6,15 +6,17 @@ import { taskIdsOfChat } from '../db/chats';
 import { listStatuses } from '../db/projects';
 import { countTaskComments, latestTaskComments } from '../db/taskComments';
 import { childIdsOf, dependentsOf, getTask, listAllTasks } from '../db/tasks';
+import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
 import { addTaskComment, taskCommentsPage } from '../domain/taskComments';
 import { countByCategory, DEFAULT_LIMIT, isoTime, MAX_LIMIT, parseSince, queryTasks } from '../domain/taskQuery';
+import { referenceFromText, spellReference } from '../domain/taskReferences';
 import { categoryOf, createTask, linkRunTask, resolveTask, updateTask } from '../domain/tasks';
 import { sameArchiveSide, TaskTree } from '../domain/taskTree';
 import { invalid } from '../errors';
 import { clip, defineTool, taskRef } from './tool-kit';
 
-import type { Actor, Run, Task, TaskComment, TaskStatus } from '@clowdy/protocol';
+import type { Actor, Run, Task, TaskComment, TaskReference, TaskStatus } from '@clowdy/protocol';
 import type { ToolDefinition } from '../engine/types';
 import type { Store } from '../store';
 import type { ToolDeps } from './tool-kit';
@@ -63,6 +65,17 @@ function statusesNamed(store: Store, projectId: string, value: string): TaskStat
         : listStatuses(store.db, projectId).filter(candidate => candidate.category === found.category);
 }
 
+/** How a model spells a file or folder of the space in a reference. */
+const REFERENCE_SPELLING =
+    'a path from the main folder such as .briefback/feature/plan.md, or a full path, which may be in another folder of the space or in a worktree; a trailing / marks a folder';
+
+const referencesField = z
+    .array(z.string())
+    .optional()
+    .describe(
+        `Files and folders the task points at, which the person opens from the task and a run started on it is told about: the research, plan or spec it works from, not a path in the description (${REFERENCE_SPELLING})`
+    );
+
 const authorOf = (actor: Actor) => (actor.kind === 'user' ? 'user' : actor.kind === 'run' ? 'agent' : actor.provider);
 
 /** A comment as the models read it; `preview` cuts a long body short, for the few `task_get` shows beside the task. */
@@ -88,6 +101,13 @@ function commentsOf(store: Store, task: Task) {
                   describeComment(comment, true)
               ),
           };
+}
+
+/** The references of a task as a model writes them (`spellReference`), in order. */
+function spelledReferences(store: Store, task: Task, references: readonly TaskReference[]): string[] {
+    const { folders } = requireProject(store, task.projectId);
+
+    return references.map(reference => spellReference(folders, reference));
 }
 
 /**
@@ -146,6 +166,7 @@ export function describeTask({ store, runs }: ToolDeps, task: Task) {
         category: categoryOf(store, task),
         ...(task.archivedAt !== undefined && { archived: true as const, archivedAt: isoTime(task.archivedAt) }),
         ...(parent && { parent: { key: parent.key, title: parent.title } }),
+        ...(task.references && { references: spelledReferences(store, task, task.references) }),
         dependsOn: summaries(task.dependsOn),
         blocks: summaries(dependentsOf(store.db, task.id)),
         ...contents(store, task, statuses),
@@ -165,7 +186,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
     return [
         defineTool(
             'task_get',
-            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks waiting for it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
+            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the files and folders it points at (references), the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks waiting for it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
             z.strictObject({ taskId: taskRef }),
             input => {
                 const task = resolveTask(store, run.projectId, input.taskId);
@@ -329,6 +350,41 @@ function dependenciesAfter(
     return [...task.dependsOn.filter(id => !removed.has(id)), ...idsOf(store, run, input.addDependsOn)];
 }
 
+/** The references a model wrote, as the task keeps them (`referenceFromText`). */
+const referencesOf = (store: Store, run: Run, written: string[] | undefined): TaskReference[] => {
+    const project = requireProject(store, run.projectId);
+
+    return (written ?? []).map(text => referenceFromText(store, project, text));
+};
+
+/**
+ * The reference list a `task_update` asks for: the whole new one, or the old one with some taken off and some put on; `undefined` when the call leaves it alone. A
+ * reference to take off is found by what it names, not by how it was spelled.
+ */
+function referencesAfter(
+    store: Store,
+    run: Run,
+    task: Task,
+    input: { references?: string[]; addReferences?: string[]; removeReferences?: string[] }
+): TaskReference[] | undefined {
+    if (input.references !== undefined) {
+        return referencesOf(store, run, input.references);
+    }
+
+    if (input.addReferences === undefined && input.removeReferences === undefined) {
+        return undefined;
+    }
+
+    const removed = new Set(
+        referencesOf(store, run, input.removeReferences).map(reference => `${reference.folderId}\n${reference.path}`)
+    );
+
+    return [
+        ...(task.references ?? []).filter(reference => !removed.has(`${reference.folderId}\n${reference.path}`)),
+        ...referencesOf(store, run, input.addReferences),
+    ];
+}
+
 /** The tasks `references` name, each once, those nearest the root first: a task given with one inside it then takes it into its own archive batch, whatever the order of the words. */
 function shallowFirst(store: Store, run: Run, references: string[]): Task[] {
     const tasks = [
@@ -350,7 +406,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_create',
-            'Creates a task in the space, linked to this chat. Create the tasks it depends on first. It can also make existing tasks wait for the new one, and put the new task inside another one. Without a status the task starts in To do.',
+            'Creates a task in the space, linked to this chat. Create the tasks it depends on first. It can also make existing tasks wait for the new one, put the new task inside another one, and point it at the files and folders it works from. Without a status the task starts in To do.',
             z.strictObject({
                 title: z.string().min(1).describe('The outcome in a few words'),
                 description: z.string().optional().describe('Outcome, Owns, Needs, Check, Out of scope'),
@@ -369,6 +425,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     .describe(
                         `The task the new one is part of, such as the epic a stage belongs to; tasks nest up to ${MAX_TASK_DEPTH} levels`
                     ),
+                references: referencesField,
                 status: statusField,
             }),
             input =>
@@ -382,6 +439,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                                 ? undefined
                                 : resolveStatus(store, run.projectId, input.status).id,
                         dependsOn: idsOf(store, run, input.dependsOn),
+                        references: referencesOf(store, run, input.references),
                         parentId:
                             input.parent === undefined ? undefined : resolveTask(store, run.projectId, input.parent).id,
                         createdBy: { kind: 'run', runId: run.id },
@@ -403,7 +461,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_update',
-            'Changes a task: its title, its description (replaced whole), the tasks it depends on (replaced, or added to and taken from), its status, or the task it is inside. A note goes in a comment (task_comment), not in the description. Set Done only after the work is verified; a run waiting for this task starts by itself once it is Done or Canceled.',
+            'Changes a task: its title, its description (replaced whole), the tasks it depends on (replaced, or added to and taken from), the files and folders it points at (replaced, or added to and taken from), its status, or the task it is inside. A note goes in a comment (task_comment), not in the description. Set Done only after the work is verified; a run waiting for this task starts by itself once it is Done or Canceled.',
             z.strictObject({
                 taskId: taskRef,
                 title: z.string().min(1).optional(),
@@ -426,6 +484,17 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     .boolean()
                     .optional()
                     .describe('Make the task a top-level task again, inside no task (not together with parent)'),
+                references: referencesField.describe(
+                    `The complete list of files and folders the task points at (${REFERENCE_SPELLING}); [] takes them all off`
+                ),
+                addReferences: z
+                    .array(z.string())
+                    .optional()
+                    .describe(`Files or folders to add to the task's references (${REFERENCE_SPELLING})`),
+                removeReferences: z
+                    .array(z.string())
+                    .optional()
+                    .describe("Files or folders to take off the task's references, spelled as task_get shows them"),
                 status: statusField,
             }),
             input =>
@@ -436,6 +505,15 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     ) {
                         throw invalid(
                             'dependsOn is the whole list; do not combine it with addDependsOn or removeDependsOn'
+                        );
+                    }
+
+                    if (
+                        input.references !== undefined &&
+                        (input.addReferences !== undefined || input.removeReferences !== undefined)
+                    ) {
+                        throw invalid(
+                            'references is the whole list; do not combine it with addReferences or removeReferences'
                         );
                     }
 
@@ -454,6 +532,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                                 ? undefined
                                 : resolveStatus(store, run.projectId, input.status).id,
                         dependsOn: dependenciesAfter(store, run, task, input),
+                        references: referencesAfter(store, run, task, input),
                         parentId: input.clearParent
                             ? null
                             : input.parent === undefined

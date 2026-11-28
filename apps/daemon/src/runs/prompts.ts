@@ -2,9 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mainFolder } from '@clowdy/protocol';
 
+import { spellReference } from '../domain/taskReferences';
 import { clip } from './tool-kit';
 
-import type { BackgroundItem, ChatMode, Project, Task } from '@clowdy/protocol';
+import type { BackgroundItem, ChatMode, Project, ProjectFolder, Task } from '@clowdy/protocol';
 
 /**
  * The system skill every run the daemon drives starts from: each one is a chat's orchestrator. It is named in the first message and its text is in the
@@ -202,13 +203,18 @@ export function firstMessage(mode: ChatMode, content: string): string {
     return `${FIRST_MESSAGE_START}${ENTRY_SKILL}. Mode: ${modeLabel(mode)}\n\n${content}`;
 }
 
-/** What a task started from the task list says to its new chat's orchestrator. */
-export function taskMessage(task: Task): string {
+/**
+ * What a task started from the task list says to its new chat's orchestrator: the task, its description and the files and folders it points at, each spelled as
+ * `task_get` spells it (`folders` are the space's, to spell a path of a folder that is not the main one).
+ */
+export function taskMessage(task: Task, folders: readonly ProjectFolder[] = []): string {
     const description = task.description.trim();
+    const references = (task.references ?? []).map(reference => `- ${spellReference(folders, reference)}`);
 
     return [
         `Complete task ${task.key}: ${task.title}`,
         description && `Description:\n${description}`,
+        references.length > 0 && `References (read them before you start):\n${references.join('\n')}`,
         `This chat is bound to ${task.key}; read it with \`clowdy task get ${task.key}\`, do the work, and finish with a short report.`,
     ]
         .filter(Boolean)

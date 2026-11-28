@@ -48,19 +48,22 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy task list --cursor <nextCursor>              # the next page of a long answer',
     ],
     task_get: [
-        'clowdy task get CLW-3                                   # also names its parent, the tasks inside it, its checklist count and its latest comments',
+        'clowdy task get CLW-3                                   # also names its parent, the tasks inside it, the files it points at, its checklist count and its latest comments',
     ],
     task_create: [
         'clowdy task create "CSV export endpoint" --depends-on CLW-1,CLW-2 --description-file - <<\'EOF\'',
         '<Outcome, Owns, Needs, Check, Out of scope>',
         'EOF',
         'clowdy task create "Wire the button" --parent CLW-3                 # a task inside CLW-3, such as a stage of an epic',
+        'clowdy task create "Sync the cache" --references .briefback/cache/plan.md,.briefback/cache/research/   # the files and folders it works from, listed on the task',
     ],
     task_update: [
         'clowdy task update CLW-3 --status review',
         'clowdy task update CLW-3 --add-depends-on CLW-5 --remove-depends-on CLW-2',
         'clowdy task update CLW-7 --parent CLW-3     # moves CLW-7, with the tasks inside it, under CLW-3',
         'clowdy task update CLW-7 --clear-parent     # makes it a top-level task again',
+        'clowdy task update CLW-3 --add-references .briefback/cache/plan.md   # a file or folder the task points at; the person opens it from the task',
+        'clowdy task update CLW-3 --remove-references .briefback/cache/plan.md',
     ],
     task_comment: [
         'clowdy task comment CLW-3 "The cache key ignores the locale: fixed in the next commit"   # a note on the task, in Markdown',

@@ -67,7 +67,7 @@ export const taskHandlers: Pick<
 
         const title = titleFrom(task.title);
         const chat = createChat(store, { projectId: project.id, title, mode: projectChatMode(project.settings) });
-        const text = taskMessage(task);
+        const text = taskMessage(task, project.folders);
         const run = runs.createRun({
             project,
             role: 'orchestrator',
