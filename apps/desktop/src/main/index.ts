@@ -23,7 +23,7 @@ import { autoUpdater } from 'electron-updater';
 
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { DEV_BUILD_MARKER } from '../shared/dev';
-import { REMOTE_CHANNELS, type RemoteStatus } from '../shared/remote';
+import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { type BootWindow, showBootWindow } from './bootWindow';
 import { bundleRuntime, installBun, installedRipgrep, pruneBunCopies, updatesDir } from './bundle';
@@ -56,8 +56,9 @@ import { createOpenWith, systemOpenWithDeps } from './openWith';
 import { createOta, type Ota, type RunningBundle } from './ota';
 import { createProtocolHandler } from './protocol';
 import { type ReleaseConfig, releaseConfig } from './releaseConfig';
-import { createRemoteService, type RemoteService } from './remote';
+import { createRemoteService } from './remote';
 import { askAtLaunch } from './remote/dialog';
+import { settleAtLaunch } from './remote/launch';
 import {
     APP_ORIGIN,
     APP_SCHEME,
@@ -335,7 +336,12 @@ function start(): void {
         // Without a runtime the app still joins a daemon that is running; when it cannot, the runtime's failure is the reason shown.
         const { error: daemonError, ours } = await connectDaemon(context, keeper);
 
-        if (!(await settleRemote(remote, await remoteSettled))) {
+        if (
+            !(await settleAtLaunch(remote, await remoteSettled, {
+                timeoutMs: REMOTE_LAUNCH_TIMEOUT_MS,
+                ask: askAtLaunch,
+            }))
+        ) {
             app.quit();
 
             return;
@@ -368,33 +374,6 @@ function start(): void {
         // Once the window shows, so the first question (move to Applications) is a sheet on it.
         void firstWindow.promise.then(() => startUpdates(release, ota, bundle));
     });
-}
-
-/**
- * The remote environment the app was left on, at launch: connected, or the person decides, as no window exists yet to show
- * the trouble in: try again, work on this Mac (the environment is left), or quit. Resolves false for quit.
- */
-async function settleRemote(remote: RemoteService, first: RemoteStatus): Promise<boolean> {
-    let status = first;
-
-    for (;;) {
-        const { activeId, environments } = remote.state();
-        const environment = environments.find(candidate => candidate.id === activeId);
-
-        if (!environment || status.state === 'connected') return true;
-
-        const choice = await askAtLaunch(environment, status);
-
-        if (choice === 'quit') return false;
-
-        if (choice === 'local') {
-            await remote.disconnect();
-
-            return true;
-        }
-
-        status = await remote.retry(REMOTE_LAUNCH_TIMEOUT_MS);
-    }
 }
 
 /**
