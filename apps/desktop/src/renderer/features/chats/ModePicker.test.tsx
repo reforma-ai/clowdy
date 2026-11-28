@@ -63,8 +63,8 @@ describe('ModePicker', () => {
             expect.stringContaining('Hands-off'),
             expect.stringContaining('Hands-on'),
         ]);
-        expect(rows()[0].textContent).toContain('Decides on its own');
-        expect(rows()[1].textContent).toContain('Asks you at key decisions');
+        expect(rows()[0].textContent).toContain('Decides on its own and reports what it chose');
+        expect(rows()[1].textContent).toContain('Settles decisions with you, then builds as agreed');
         expect(rows().map(row => row.getAttribute('aria-checked'))).toEqual(['false', 'true']);
         expect(rows().map(row => row.querySelectorAll('svg').length)).toEqual([1, 2]);
     });

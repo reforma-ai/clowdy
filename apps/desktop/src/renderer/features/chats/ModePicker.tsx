@@ -9,8 +9,13 @@ import styles from './ModePicker.module.css';
 import type { ChatMode } from '@clowdy/protocol';
 
 const MODES = [
-    { id: 'autopilot', label: 'Hands-off', description: 'Decides on its own, asks only when stuck', icon: Autopilot },
-    { id: 'semi', label: 'Hands-on', description: 'Asks you at key decisions, then carries on', icon: Gamepad },
+    {
+        id: 'autopilot',
+        label: 'Hands-off',
+        description: 'Decides on its own and reports what it chose',
+        icon: Autopilot,
+    },
+    { id: 'semi', label: 'Hands-on', description: 'Settles decisions with you, then builds as agreed', icon: Gamepad },
 ] as const;
 
 export interface ModePickerProps {
