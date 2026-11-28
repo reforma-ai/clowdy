@@ -56,7 +56,7 @@ Install and sign in to a supported coding agent, then open Clowdy. Add a Space w
 
 ### An interface you'll enjoy working in
 
-Development tools are where you spend your day. Inspired by Linear, Clowdy puts care into responsiveness, keyboard shortcuts, fast navigation and consistent interactions. The aim is a clean workspace where complex work stays easy to follow.
+Inspired by Linear, Clowdy keeps navigation fast and interactions consistent. Use keyboard shortcuts to move between chats, tasks, files and changes without losing your place.
 
 ### Your favorite agents, together
 
@@ -72,11 +72,11 @@ Chats are connected to repositories and worktrees, so you can see which code bel
 
 Spaces bring the repositories and folders for a project or area of work together, even when they live in different locations. Browse and edit files, open terminals in a chat's worktree, and use Quick Search to find chats, documents, files and code.
 
-With a full-featured file manager, editor and terminal, Clowdy replaces IDEs like VS Code and WebStorm for your development work.
+For agent-first development, Clowdy replaces IDEs like VS Code and WebStorm: browse and edit files, run commands, and review changes without switching apps.
 
 ### From individual agents to coordinated execution
 
-Work directly with an agent, or give it a larger goal and let it delegate to child threads. Each thread is a chat you can open and talk to, with its own agent and context. Different agents can collaborate on implementation, review and verification while reporting back to the parent.
+Give an agent a goal and let it delegate independent pieces to child threads, each with its own agent, context and, when needed, worktree. One agent can implement a change while another reviews it. Open any thread to follow its work or talk to the agent directly; each reports back to the parent.
 
 Choose **Hands-on** when you want to weigh in on significant decisions, or **Hands-off** when you want the agent to proceed independently and involve you when needed. You can steer a running agent or queue a follow-up message.
 
@@ -98,7 +98,7 @@ Remote execution is coming next: the goal is to run the daemon on your own serve
 
 ## Supported agents
 
-Clowdy currently supports **Claude Code, Codex and Cursor**. More agents may follow. Want support for another agent? [Open an issue](https://github.com/reforma-ai/clowdy/issues/new).
+Clowdy currently supports **Claude Code, Codex and Cursor**. To request another agent, [open an issue](https://github.com/reforma-ai/clowdy/issues/new).
 
 Clowdy connects to locally installed agents through the Agent Client Protocol (ACP), using adapters where needed. Bring your existing agent installation and account or subscription; provider capabilities vary. You can also register a custom ACP agent through the daemon.
 
