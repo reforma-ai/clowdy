@@ -5,16 +5,27 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { ChevronDown } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
+import { createContext, use } from 'react';
 
 import styles from './ComposerBanner.module.css';
 
 import type { ButtonProps } from '@clowdy/components/Button';
 import type { DragEvent, HTMLAttributes, ReactNode } from 'react';
 
+/**
+ * Where the plates are drawn: above the message box, on a surface of their own tucked under the box's corners, or in the summary popover, where the popover is the
+ * surface and a plate has no frame, margin or fill of its own.
+ */
+export type ComposerBannerVariant = 'composer' | 'popover';
+
+export const ComposerBannerVariantContext = createContext<ComposerBannerVariant>('composer');
+
 /** The plate above the message box that status rows sit on (Reforma's `ComposerBanner`, dense form): one tight line per row, no rules between. */
 export function ComposerBanner({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
+    const variant = use(ComposerBannerVariantContext);
+
     return (
-        <div className={cn(styles.root, className)} {...props}>
+        <div className={cn(styles.root, className)} data-variant={variant} {...props}>
             {children}
         </div>
     );

@@ -6,25 +6,30 @@ import { useEffect, useRef, useState } from 'react';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openChat, openRun } from './archiveChat';
+import { ChatSummary } from './ChatSummary';
 import styles from './ConversationHeader.module.css';
 import { perform } from './commands';
 import { conversationHeaderPath, foldedPath, type HeaderTarget } from './conversationHeaderPath';
 
 import type { Chat, Run } from '@clowdy/protocol';
+import type { RunStream } from '../../stores';
 
 export interface ConversationHeaderProps {
     /** The chat the page belongs to. Absent only for a sub-agent whose chat is gone. */
     chat: Chat | undefined;
     /** The native sub-agent the page shows; absent on a chat's own page (a thread is one). */
     subagent?: Run;
+    /** The chat's orchestrator and its stream, as the chat's page reads them, for the summary button at the end of the line. */
+    run?: Run;
+    stream?: RunStream;
 }
 
 /**
  * The header over every conversation, made of the chats' own titles, in the column of the messages (not at the page's edge) and in the type of a heading of a card (`heading-5`), with no border. A chat shows its title; a thread the path down to it (`Chat › Thread`); a native sub-agent the path of
  * its chat and then its own name, with the sub-agents it runs inside between them. Every part but the last opens that page; the last is the page itself. A long path folds its
- * middle into `…`, which opens it out, and titles truncate. It has no status of the run: the stream, the box and the list's dots say it. A sub-agent's own part is what it was asked to do (`runLabel`), so there is no line for it under the path. Stop, the model and the mode are in the message box, not here.
+ * middle into `…`, which opens it out, and titles truncate. It has no status of the run: the stream, the box and the list's dots say it. A sub-agent's own part is what it was asked to do (`runLabel`), so there is no line for it under the path. Stop, the model and the mode are in the message box, not here. A chat's page (not a sub-agent's) has the summary button at the end of the line (`ChatSummary`), drawn only while a block put in the summary has something to show.
  */
-export function ConversationHeader({ chat, subagent }: ConversationHeaderProps) {
+export function ConversationHeader({ chat, subagent, run, stream }: ConversationHeaderProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -98,6 +103,7 @@ export function ConversationHeader({ chat, subagent }: ConversationHeaderProps) 
                             })}
                         </Breadcrumb>
                     </div>
+                    {chat && !subagent && <ChatSummary chat={chat} run={run} stream={stream} />}
                 </div>
             </ContentColumn>
         </header>

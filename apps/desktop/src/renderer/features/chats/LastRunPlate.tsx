@@ -141,6 +141,33 @@ function RunPlate({
     );
 }
 
+/** The plate's changes of the chat's last run, with the place and the scope they are of. */
+export interface LastRunPlateData {
+    changes: RepositoryChanges;
+    place: Place;
+    scope: GitScope;
+}
+
+/**
+ * What the last run plate would draw, or nothing: the run's list is read only while the plate could be drawn (the chat at rest after such a run and the person has not
+ * written since, `isLastRunCurrent`), so a run that works or a message the person has written reads nothing, and the answer of a scope never changes, so there is nothing to refresh.
+ * `items` are the stream's, which the caller reads only while the run rests; without them nothing is read. The summary button asks the same before it is drawn.
+ */
+export function useLastRunPlate(
+    chat: Chat,
+    run: Run | undefined,
+    items: readonly StreamItem[] | undefined
+): LastRunPlateData | undefined {
+    const project = useProjectState();
+    const { folders } = project.project;
+    const place = chatPlace(folders, chat, chatFolder(project.chats, folders, chat.id)?.folder);
+    const scope: GitScope | undefined = lastRunScope(chat);
+    const current = scope !== undefined && isPlaceReady(place) && isLastRunCurrent({ chat, run, items });
+    const changes = plateFilesOf(useLastRunChanges(project.id, place, current ? scope : undefined));
+
+    return current && changes ? { changes, place, scope } : undefined;
+}
+
 /**
  * The Changes summary over the message box after a run that changed files. The daemon took two trees of the chat's place around the run's turn
  * (`Chat.lastRun`), and the list is their difference, so it is what the run did whatever happens to the files afterwards. It is drawn while the chat is at rest after such a run and
@@ -159,14 +186,11 @@ export function LastRunPlate({
 }) {
     const root = useRootStore();
     const project = useProjectState();
-    const { folders } = project.project;
-    const place = chatPlace(folders, chat, chatFolder(project.chats, folders, chat.id)?.folder);
-    const scope: GitScope | undefined = lastRunScope(chat);
-    const current = scope !== undefined && isPlaceReady(place) && isLastRunCurrent({ chat, run, items });
-    // Read only while the plate could be drawn: a run that works or a message the person has written means no plate, and the answer of a scope never changes, so there is nothing to refresh.
-    const changes = plateFilesOf(useLastRunChanges(project.id, place, current ? scope : undefined));
+    const plate = useLastRunPlate(chat, run, items);
 
-    if (!current || !changes) return null;
+    if (!plate) return null;
+
+    const { changes, place, scope } = plate;
 
     return (
         <RunPlate

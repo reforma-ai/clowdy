@@ -1,0 +1,11 @@
+/* What the summary popover holds: the blocks in a column, kept apart by a gap, in a popover wider than the default one so a task or a file name reads. */
+.popover {
+    max-width: min(calc(100vw - var(--spacing-16)), 26rem);
+}
+
+.blocks {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}

@@ -1,3 +1,5 @@
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
@@ -6,7 +8,12 @@ import { LAST_USED, type QueuedMessageMode } from '@clowdy/protocol';
 import { hotkeys } from '../../hotkeys/registry';
 import { chatListPreferences } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
-import { composerBannerPreferences } from '../chats/composerBannerPreferences';
+import {
+    type BlockPlace,
+    composerBannerPreferences,
+    SUMMARY_BLOCKS,
+    type SummaryBlock,
+} from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { modeOf, NewChatChoices } from './NewChatChoices';
@@ -20,6 +27,18 @@ const CHOICES: ReadonlyArray<{ id: QueuedMessageMode; label: string; tip: string
     { id: 'steer', label: 'Steer', tip: 'Steer sends your message as soon as the agent can receive it' },
     { id: 'queue', label: 'Queue', tip: 'Waits until the agent finishes its current turn' },
 ];
+
+const PLACES: ReadonlyArray<{ id: BlockPlace; label: string }> = [
+    { id: 'composer', label: 'Above the message box' },
+    { id: 'summary', label: 'Summary' },
+    { id: 'hidden', label: 'Hidden' },
+];
+
+const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
+    agents: { title: 'Running agents', description: 'Agents, threads and background commands that work now' },
+    changes: { title: 'Last run changes', description: 'The files the agent changed in its last run' },
+    tasks: { title: 'Tasks', description: "The chat's tasks and their progress" },
+};
 
 /**
  * Settings > Chat: how the message box sends, whether a swipe over a message replies to it, what a new chat starts with where its project follows the app,
@@ -78,28 +97,32 @@ export function ChatPage() {
 
             <SleepSettings />
 
-            <SettingsLayout.Section title="Above the composer">
+            <SettingsLayout.Section
+                title="Chat summary"
+                description="Choose where each status block of a chat goes: above the message box, in the summary opened from the chat header, or nowhere"
+            >
                 <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="Show last run changes"
-                        description="Show changed files above the message box after the agent finishes"
-                    >
-                        <Switch
-                            size="sm"
-                            isSelected={composerBannerPreferences.showChanges}
-                            onChange={show => composerBannerPreferences.setShowChanges(show)}
-                        />
-                    </SettingsLayout.Row>
-                    <SettingsLayout.Row
-                        title="Show tasks"
-                        description="Show the chat's tasks and their progress above the message box"
-                    >
-                        <Switch
-                            size="sm"
-                            isSelected={composerBannerPreferences.showTasks}
-                            onChange={show => composerBannerPreferences.setShowTasks(show)}
-                        />
-                    </SettingsLayout.Row>
+                    {SUMMARY_BLOCKS.map(block => (
+                        <SettingsLayout.Row
+                            key={block}
+                            title={BLOCKS[block].title}
+                            description={BLOCKS[block].description}
+                            controlWidth="14rem"
+                        >
+                            <Select
+                                size="sm"
+                                items={PLACES}
+                                selectedKey={composerBannerPreferences.placeOf(block)}
+                                onSelectionChange={(key: unknown) => {
+                                    const place = PLACES.find(option => option.id === key);
+
+                                    if (place) composerBannerPreferences.setPlace(block, place.id);
+                                }}
+                            >
+                                {option => <ListBoxItem id={option.id} text={option.label} />}
+                            </Select>
+                        </SettingsLayout.Row>
+                    ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 

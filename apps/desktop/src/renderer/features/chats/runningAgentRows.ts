@@ -5,6 +5,7 @@ import { orchestratorOf } from '../agents/agentTree';
 import { isRunActive } from './chatRun';
 
 import type { BackgroundItem, Chat, ChatId, Run, RunId } from '@clowdy/protocol';
+import type { ProjectState } from '../../stores';
 
 /** The maximum number of rows visible before scrolling. */
 export const MAX_AGENT_ROWS = 5;
@@ -133,4 +134,28 @@ export function stripRows(agents: readonly Run[], threads: readonly ThreadAtWork
  */
 export function drawnRows(rows: readonly StripRow[], folded: boolean): StripRow[] {
     return folded ? rows.filter(needsPerson) : [...rows];
+}
+
+/** What a chat has at work now: the rows of the strip, the orchestrator and the background items that no row shows. */
+export interface WorkInProgress {
+    rows: StripRow[];
+    orchestrator: Run | undefined;
+    background: BackgroundItem[];
+}
+
+/** The work of a chat that goes on now, from the project's runs and threads. The one place the running agents block and the summary button ask. */
+export function workInProgress(
+    project: Pick<ProjectState, 'runs' | 'threadsOf'>,
+    chat: Pick<Chat, 'id' | 'orchestratorRunId'>
+): WorkInProgress {
+    const agents = runningAgents(project.runs.values(), chat.orchestratorRunId);
+    const threads = threadsAtWork(project.threadsOf(chat.id), project.runs);
+    const orchestrator = chat.orchestratorRunId === undefined ? undefined : project.runs.get(chat.orchestratorRunId);
+
+    return {
+        rows: stripRows(agents, threads),
+        orchestrator,
+        // A sub-agent with a child run is shown above and is not counted again here.
+        background: unlistedBackground(openBackground(orchestrator), agents),
+    };
 }
