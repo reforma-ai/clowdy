@@ -65,11 +65,13 @@ export function toolActivity(name: string, input: unknown): string {
     if (name === COMPACT_TOOL) return 'Compacting context';
 
     const view = describeTool(name, input);
-    const target = view.target && (view.icon === 'file' || view.icon === 'code') ? basename(view.target) : view.target;
+    const target = view.target && (view.icon === 'file' || view.icon === 'edit') ? basename(view.target) : view.target;
 
     if (view.icon === 'terminal') return target ? `Running ${target}` : 'Running a command';
 
-    if (view.icon === 'tool') return `Using ${view.verb}`;
+    if (view.verb === 'Using skill') return target ? `${view.verb} ${target}` : view.verb;
+
+    if (view.icon === 'tool' || view.icon === 'mcp') return `Using ${view.verb}`;
 
     const verb = ACTIVITY_VERBS[view.verb] ?? view.verb;
 

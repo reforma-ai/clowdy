@@ -8,11 +8,11 @@ import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/8';
-import { CodeBraces, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
+import { Edit, Folder, Globe, Mcp, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import styles from './ToolCard.module.css';
-import { describeTool, type ToolIcon } from './toolView';
+import { commandOf, describeTool, isRecord, type ToolIcon } from './toolView';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 import type { ComponentType, SVGProps } from 'react';
@@ -22,7 +22,10 @@ type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 const ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
     file: Page,
     search: Search,
-    code: CodeBraces,
+    edit: Edit,
+    web: Globe,
+    folder: Folder,
+    mcp: Mcp,
     terminal: Terminal,
     tool: Tool,
     workspace: Version,
@@ -81,15 +84,16 @@ function Header({ call }: { call: ToolBody }) {
     const view = describeTool(call.name, call.input, call.output, call);
     const Icon = ICONS[view.icon];
     const target = view.icon === 'terminal' && view.verb ? undefined : view.target;
+    const verb = view.verb || (view.icon === 'terminal' ? 'Running command' : '');
 
     return (
         <CollapsibleTrigger as="button" className={styles.header}>
             <span className={cn(styles.icon, call.state === 'error' && styles.failedIcon)} aria-hidden>
                 <Icon />
             </span>
-            {(view.verb || target) && (
+            {(verb || target) && (
                 <span className={styles.headerText}>
-                    <Title verb={view.verb} state={call.state} reason={call.error} />
+                    <Title verb={verb} state={call.state} reason={call.error} />
                     {target && <code className={styles.chip}>{target}</code>}
                 </span>
             )}
@@ -119,13 +123,20 @@ export interface ToolCardProps {
 export function ToolCard({ call }: ToolCardProps) {
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
-    const { log } = describeTool(call.name, call.input, call.output, call);
+    const { log, icon } = describeTool(call.name, call.input, call.output, call);
+    const input = isRecord(call.input) ? call.input : undefined;
+    const command = icon === 'terminal' ? commandOf(call.input) : undefined;
+    const oldText = icon === 'edit' && input && input.old_string;
+    const newText = icon === 'edit' && input && (input.new_string ?? input.content);
 
     return (
         <Collapsible className={styles.root} data-state={call.state}>
             <Header call={call} />
             <CollapsibleMotionContent className={styles.collapse}>
                 <div className={styles.content}>
+                    {typeof command === 'string' && <Section label="Command" text={payloadText(command)} />}
+                    {typeof oldText === 'string' && <Section label="Original text" text={payloadText(oldText)} />}
+                    {typeof newText === 'string' && <Section label="Requested text" text={payloadText(newText)} />}
                     {!log && <Section label="Input" text={payloadText(call.input)} />}
                     {hasOutput && <Section label={log ? 'Log' : 'Output'} text={payloadText(call.output)} />}
                     {call.error && <Section label="Error" text={call.error} danger />}
