@@ -1,5 +1,4 @@
 import type { Theme } from '@clowdy/constants';
-
 import type { RemoteBridge } from './remote';
 
 /** Passed to the preload when the window draws a system material behind transparent pixels. */
