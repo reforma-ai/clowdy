@@ -64,7 +64,7 @@ Choose the agent that suits each task without moving between applications. Work 
 
 ### Git and worktrees done right
 
-Clowdy is an alternative to GitHub Desktop, with Git built into the workspace. Review diffs and commits, create branches, merge changes and work with pull requests in the app.
+Clowdy replaces your Git client. Review diffs and commits, create branches, merge changes and work with pull requests in the app.
 
 Chats are connected to repositories and worktrees, so you can see which code belongs to which conversation. Run work in parallel while keeping changes separate and easy to review.
 
