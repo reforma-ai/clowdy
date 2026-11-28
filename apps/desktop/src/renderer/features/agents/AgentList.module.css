@@ -222,6 +222,7 @@
 .groupName {
     min-width: 0;
     max-width: 100%;
+    padding-inline-start: 0;
     font: inherit;
 }
 
