@@ -6,6 +6,7 @@ import {
     chatFolder,
     createChat,
     deleteChat,
+    promoteChat,
     renameChat,
     requireChat,
     setChatArchived,
@@ -28,6 +29,7 @@ import type { AsyncHandlers, CommandOf, Handlers, Services } from './context';
 
 type ChatCommand =
     | 'chat.create'
+    | 'chat.promote'
     | 'chat.rename'
     | 'chat.setMode'
     | 'chat.setModel'
@@ -80,6 +82,17 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
         return { chat: makeChat(services, command) };
     },
 
+    'chat.promote': ({ store, runs, threads }, command) => {
+        const before = requireChat(store, command.chatId);
+        const chat = promoteChat(store, command.chatId);
+        if (before.parentChatId) {
+            const run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
+            if (run?.sessionId) runs.setSessionId(run.id, `clowdy-promoted:${run.sessionId}`);
+            threads.forgetNotice(before.parentChatId, chat.id);
+        }
+        return { chat };
+    },
+
     'chat.rename': ({ store }, command) => ({ chat: renameChat(store, command.chatId, command.title) }),
 
     'chat.setMode': ({ store }, command) => ({ chat: setChatMode(store, command.chatId, command.mode) }),
@@ -111,6 +124,10 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
     'chat.compact': ({ store, runs, agents, queue }, command) => {
         const chat = requireChat(store, command.chatId);
         const run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
+
+        if (run?.sessionId?.startsWith('clowdy-promoted:')) {
+            throw invalid('Send a message before compacting this moved chat');
+        }
 
         if (!run?.sessionId) {
             throw invalid('This chat has no conversation to compact yet');

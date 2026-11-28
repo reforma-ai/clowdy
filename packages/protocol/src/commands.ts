@@ -215,6 +215,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         folderId: z.string().min(1).optional(),
         workspace: chatWorkspaceChoice.optional(),
     }),
+    /** Move a stopped thread and its descendants to the root list. Repeating the command changes nothing. */
+    z.object({ ...base, type: z.literal('chat.promote'), chatId: z.string() }),
     z.object({ ...base, type: z.literal('chat.rename'), chatId: z.string(), title: z.string().min(1) }),
     z.object({ ...base, type: z.literal('chat.setMode'), chatId: z.string(), mode: chatMode }),
     /**

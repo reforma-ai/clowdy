@@ -198,6 +198,7 @@ const OUTCOME_SUMMARY: Record<ThreadNotice['outcome'], string> = {
     finished: 'finished',
     failed: 'failed',
     interrupted: 'was interrupted',
+    moved: 'moved to root chats',
 };
 
 /** The one line a queued notice shows: `Thread "Fix login" finished`, or how many threads stopped. */
@@ -2286,6 +2287,32 @@ export class FixtureTransport implements Transport {
                 // Like the daemon: `{ chat }`.
                 return ok({ chat: structuredClone(chat) });
             }
+            case 'chat.promote': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+                if (!chat) return fail('not_found', 'No such chat');
+                if (!chat.parentChatId) return ok({ chat: structuredClone(chat) });
+                if (chat.queue?.some(item => item.command === 'compact'))
+                    return fail('conflict', 'Remove the queued compact request before moving this chat');
+                if (this.#isChatBusy(chat) || this.#threadsBelow(chat).some(thread => this.#isChatBusy(thread)))
+                    return fail('conflict', 'Stop the chat and its threads first');
+                const parent = data.chats.find(candidate => candidate.id === chat.parentChatId);
+                const parentRun = parent && data.runs.find(candidate => candidate.id === parent.orchestratorRunId);
+                delete chat.parentChatId;
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+                if (parent && parentRun) {
+                    const old = parent.queue
+                        ?.flatMap(item => (item.from?.kind === 'threadNotice' ? item.from.threads : []))
+                        .find(item => item.chatId === chat.id);
+                    if (parent.archivedAt !== undefined && !parent.queuePaused) parent.queuePaused = 'stopped';
+                    this.#deliverNotice(parent, parentRun, {
+                        chatId: chat.id,
+                        title: chat.title,
+                        outcome: 'moved',
+                        ...(old?.text && { text: old.text }),
+                    });
+                }
+                return ok({ chat: structuredClone(chat) });
+            }
             case 'chat.rename':
             case 'chat.setMode': {
                 const chat = data.chats.find(candidate => candidate.id === command.chatId);
@@ -2663,7 +2690,14 @@ export class FixtureTransport implements Transport {
             ...(open.length > 0 && { background: open }),
         };
 
-        if (!isBusyRunStatus(parentRun.status) && !parent.queuePaused) {
+        this.#deliverNotice(parent, parentRun, notice);
+    }
+
+    #deliverNotice(parent: Chat, parentRun: Run, notice: ThreadNotice): void {
+        if (!parent.queuePaused && (parentRun.status === 'failed' || parentRun.status === 'interrupted'))
+            parent.queuePaused = 'failed';
+        if (!parent.queuePaused && parentRun.status === 'cancelled') parent.queuePaused = 'stopped';
+        if (!isBusyRunStatus(parentRun.status) && !parent.queuePaused && !parent.queue?.length) {
             this.#startTurn(
                 parent,
                 parentRun,
@@ -2674,16 +2708,20 @@ export class FixtureTransport implements Transport {
             return;
         }
 
-        const waiting = parent.queue?.find(item => item.from?.kind === 'threadNotice');
-        const earlier =
-            waiting?.from?.kind === 'threadNotice'
-                ? waiting.from.threads.filter(entry => entry.chatId !== thread.id)
-                : [];
-        const threads = [...earlier, notice];
+        const waiting =
+            parent.queue?.find(
+                item =>
+                    item.from?.kind === 'threadNotice' &&
+                    item.from.threads.some(entry => entry.chatId === notice.chatId)
+            ) ?? parent.queue?.find(item => item.from?.kind === 'threadNotice');
+        const earlier = waiting?.from?.kind === 'threadNotice' ? waiting.from.threads : [];
+        const threads = earlier.some(entry => entry.chatId === notice.chatId)
+            ? earlier.map(entry => (entry.chatId === notice.chatId ? notice : entry))
+            : [...earlier, notice];
         const summary = noticeSummary(threads);
         const item: QueuedMessage = {
             id: waiting?.id ?? this.#id('q'),
-            mode: 'queue',
+            mode: waiting?.mode ?? 'queue',
             text: summary,
             content: `${summary}.`,
             from: { kind: 'threadNotice', threads },
@@ -2694,6 +2732,7 @@ export class FixtureTransport implements Transport {
             ? (parent.queue ?? []).map(entry => (entry.id === item.id ? item : entry))
             : placeQueued(parent.queue ?? [], item);
         this.#emit(parent.projectId, { type: 'chat.upserted', chat: parent });
+        if (!parent.queuePaused && !isBusyRunStatus(parentRun.status)) this.#later(0, () => this.#settleQueue(parent));
     }
 
     #addProject(name: string, paths: readonly string[]): Outcome {

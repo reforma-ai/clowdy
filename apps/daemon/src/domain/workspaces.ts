@@ -132,6 +132,13 @@ export function beginChatChange(store: Store, chatId: string): () => void {
     return () => pending.delete(change);
 }
 
+/** A structural chat change must not race a session copy. */
+export function assertNoPendingChatChange(store: Store, chatId: string): void {
+    if ([...(pendingChatChanges.get(store) ?? [])].some(change => change.chatId === chatId)) {
+        throw conflict('The chat is being edited or forked');
+    }
+}
+
 export function assertProjectChatsAvailable(store: Store, projectId: string): void {
     const reservations = removalReservations.get(store);
     if (!reservations?.size) return;

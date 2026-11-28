@@ -71,7 +71,7 @@ export function listChats(db: Database, projectId: string): Chat[] {
 }
 
 /**
- * A chat's parent, folder, worktree and the fork it comes from are set when the chat is made and never change, so an update leaves them alone: a stale copy
+ * A chat's folder, worktree and fork are set when made; its parent changes only through `detachChat`, so an update leaves them alone: a stale copy
  * of a chat cannot bring back a folder `clearChatFolders` took away (`setForkPoint` moves where a fork's history ends).
  */
 export function upsertChat(db: Database, chat: Chat): void {
@@ -104,10 +104,12 @@ export function upsertChat(db: Database, chat: Chat): void {
     );
 }
 
-/**
- * What the chat's latest turn changed (`Chat.lastRun`), or `undefined` for a chat that has none or does not exist. `upsertChat` never writes it, so a copy of a chat that
- * was read before the turn ended cannot bring back an older turn; `setChatLastRun` is its one writer.
- */
+/** Clears the parent without allowing stale chat saves to restore it. */
+export function detachChat(db: Database, chatId: string): void {
+    db.query('UPDATE chats SET parent_chat_id = NULL WHERE id = ?').run(chatId);
+}
+
+/** What the chat's latest turn changed, kept separately from ordinary chat saves. */
 export function getChatLastRun(db: Database, chatId: string): ChatLastRun | undefined {
     const row = db.query('SELECT last_run FROM chats WHERE id = ?').get(chatId) as { last_run: string | null } | null;
 

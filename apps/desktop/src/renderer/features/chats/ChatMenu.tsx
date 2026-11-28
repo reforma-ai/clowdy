@@ -8,12 +8,13 @@ export interface ChatMenuProps {
     /** Closes the popover the menu is in. Called before the action runs. */
     onClose: () => void;
     onRename: () => void;
+    onPromote?: () => void;
     onArchive: () => void;
     onDelete: () => void;
 }
 
 /** What can be done to a chat in the list: the content of its `⋯` popover and of its right-click menu. */
-export function ChatMenu({ busy, onClose, onRename, onArchive, onDelete }: ChatMenuProps) {
+export function ChatMenu({ busy, onClose, onRename, onPromote, onArchive, onDelete }: ChatMenuProps) {
     return (
         <PopoverScroll>
             <Menu
@@ -23,6 +24,7 @@ export function ChatMenu({ busy, onClose, onRename, onArchive, onDelete }: ChatM
                     onClose();
 
                     if (key === 'rename') onRename();
+                    else if (key === 'promote') onPromote?.();
                     else if (key === 'archive') onArchive();
                     else if (key === 'delete') onDelete();
                 }}
@@ -30,6 +32,16 @@ export function ChatMenu({ busy, onClose, onRename, onArchive, onDelete }: ChatM
                 <MenuItem id="rename" icon={<EditPen />} textValue="Rename">
                     Rename
                 </MenuItem>
+                {onPromote && (
+                    <MenuItem
+                        id="promote"
+                        textValue="Move to root chats"
+                        isDisabled={busy !== undefined}
+                        description={busy}
+                    >
+                        Move to root chats
+                    </MenuItem>
+                )}
                 <MenuItem
                     id="archive"
                     icon={<Archive />}

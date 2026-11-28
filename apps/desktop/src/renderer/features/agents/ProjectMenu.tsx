@@ -10,7 +10,6 @@ import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { addFolders } from '../settings/projects/projectActions';
 import { openManageWorktrees } from '../worktrees';
 import { ArchiveList } from './ArchiveButton';
-import { archivedChats } from './agentTree';
 import { chatListPreferences } from './chatListPreferences';
 import styles from './ProjectMenu.module.css';
 
@@ -220,7 +219,10 @@ export function ProjectMenu() {
                     }}
                 >
                     <ArchiveList
-                        chats={archivedChats(projectState.chatList)}
+                        chats={projectState.chatList.filter(
+                            (chat): chat is typeof chat & { archivedAt: number } => chat.archivedAt !== undefined
+                        )}
+                        showContext
                         onClose={() => setArchiveOpen(false)}
                         autoFocus
                     />

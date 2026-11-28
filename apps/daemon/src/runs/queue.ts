@@ -153,8 +153,26 @@ export class ChatQueue {
 
         // An orchestrator at rest whose queue flows (a compact item waits for its background work to end, say) takes it with its next settle, which is now.
         if (!paused && isAtRest(run)) {
-            store.afterCommit(() => this.settle(run));
+            // Publish the transaction's events before draining the queue, which emits more events.
+            store.afterCommit(() => queueMicrotask(() => this.settle(run)));
         }
+    }
+
+    /** Update an undelivered notice in place, retaining its queue position and hold. */
+    replaceNotice(chat: Chat, run: Run, notice: ThreadNotice): boolean {
+        const item = queueOf(chat).find(
+            entry => !this.steering.has(entry.id) && noticesOf(entry).some(old => old.chatId === notice.chatId)
+        );
+        if (!item) return false;
+        const updated = noticesOf(item).map(old => (old.chatId === notice.chatId ? notice : old));
+        const next = queueOf(chat).map(entry =>
+            entry.id === item.id ? { ...entry, ...noticeFields(updated) } : entry
+        );
+        saveChat(this.deps.store, withQueue(chat, next, chat.queuePaused));
+        if (!chat.queuePaused && chat.archivedAt === undefined && isAtRest(run)) {
+            this.deps.store.afterCommit(() => queueMicrotask(() => this.settle(run)));
+        }
+        return true;
     }
 
     /** Takes one thread's entry out of the notice that waits in the queue, and the notice with it when it was the last; the parent read that thread itself. */

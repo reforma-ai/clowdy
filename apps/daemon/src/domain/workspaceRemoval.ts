@@ -120,7 +120,7 @@ function busyChat(store: Store, target: Pick<Target, 'record' | 'allowed'>): str
         chatsOfWorkspace(store.db, target.record.id)
             .filter(id => !target.allowed.has(id))
             .map(id => getChat(store.db, id))
-            .find(chat => chat && chat.archivedAt === undefined);
+            .find(chat => chat && (chat.archivedAt === undefined || target.allowed.size > 0));
 
     return other === undefined
         ? undefined

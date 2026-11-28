@@ -99,6 +99,8 @@ export interface EngineStartOptions {
      * the story. It is a function because reading a long stream costs, and most turns resume fine.
      */
     history?: () => string | undefined;
+    /** Reconstruct the conversation without attempting to resume its previous session. */
+    reconstruct?: boolean;
     model?: string;
     /** Refuse an unavailable model instead of using the agent default. */
     strictModel?: boolean;

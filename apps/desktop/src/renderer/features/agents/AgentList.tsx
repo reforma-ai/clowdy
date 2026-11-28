@@ -126,6 +126,7 @@ const entryKey = (entry: ListEntry) =>
 interface ChatActions {
     rename: (chat: Chat) => void;
     archive: (chat: Chat) => void;
+    promote: (chat: Chat) => void;
     remove: (chat: Chat) => void;
     /** Why the chat can be neither archived nor deleted now; absent when it can. */
     busy: (chat: Chat) => string | undefined;
@@ -189,6 +190,7 @@ export function AgentList({
     const actions: ChatActions = {
         // The popover hands focus back to its trigger as it closes: starting at once would have that blur end the rename.
         rename: chat => void setTimeout(() => setRenamingId(chat.id), 150),
+        promote: chat => void perform(root, { type: 'chat.promote', chatId: chat.id }),
         archive: chat => void archiveChat(root, ui, chat, selection.chat?.id === chat.id),
         remove: chat => deleteChat(root, chat, runOf(chat) !== undefined, project.threadsBelow(chat.id).length),
         // The daemon refuses both while an agent of the chat works, or an agent of a thread that would go with it.
@@ -978,6 +980,7 @@ export function AgentList({
                             busy={actions.busy(chat)}
                             onClose={contextMenu.close}
                             onRename={() => actions.rename(chat)}
+                            onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
                             onArchive={() => actions.archive(chat)}
                             onDelete={() => actions.remove(chat)}
                         />
@@ -1086,6 +1089,7 @@ function RowEnd({
                         busy={busy}
                         onClose={close}
                         onRename={() => actions.rename(chat)}
+                        onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
                         onArchive={() => actions.archive(chat)}
                         onDelete={() => actions.remove(chat)}
                     />

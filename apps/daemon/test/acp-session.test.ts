@@ -844,6 +844,17 @@ eachProtocol('a session that cannot be continued', () => {
         expect(history).not.toHaveBeenCalled();
     });
 
+    test('a reconstructed session receives the record without attempting resume', async () => {
+        const { session } = use({ agentEnv: { FAKE_ACP_SYSTEM_PROMPT: '0' } }).start('prompt', {
+            reconstruct: true,
+            history: () => record,
+            systemPrompt: 'ROOT',
+        });
+        const events = await collect(session);
+        await session.close();
+        expect(promptIn(events)).toBe(`ROOT\n\n---\n\n${record}\n\n---\n\nprompt`);
+    });
+
     test('a first session, which has nothing to continue, is not told either', async () => {
         const history = mock(() => record);
         const { session } = use().start('prompt', { history });

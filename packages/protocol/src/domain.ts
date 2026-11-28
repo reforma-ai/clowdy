@@ -364,7 +364,7 @@ export function branchNameProblem(text: string): string | undefined {
 }
 
 /** How a thread ended its turn, as its parent is told. */
-export type ThreadOutcome = 'finished' | 'failed' | 'interrupted';
+export type ThreadOutcome = 'finished' | 'failed' | 'interrupted' | 'moved';
 
 /** What a parent is told of one thread that stopped. Notices of the same thread that the parent has not read yet are merged: the latest wins. */
 export interface ThreadNotice {

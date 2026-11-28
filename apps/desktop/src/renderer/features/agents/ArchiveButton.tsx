@@ -21,6 +21,7 @@ import { useRef, useState } from 'react';
 import { formatElapsed } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { bringBack, openChat, unarchiveChat } from '../chats/archiveChat';
+import { perform } from '../chats/commands';
 import { deleteChat } from '../chats/deleteChat';
 import styles from './ArchiveButton.module.css';
 import { archiveGroups, orchestratorOf } from './agentTree';
@@ -157,6 +158,15 @@ export function ArchiveList({
                                                             ? bringBack(root, project, chat)
                                                             : unarchiveChat(root, chat))
                                                     }
+                                                    onPromote={
+                                                        chat.parentChatId
+                                                            ? () =>
+                                                                  void perform(root, {
+                                                                      type: 'chat.promote',
+                                                                      chatId: chat.id,
+                                                                  })
+                                                            : undefined
+                                                    }
                                                     onDelete={() => {
                                                         onClose();
                                                         deleteChat(
@@ -190,6 +200,7 @@ interface ArchivedEndProps {
     onOpenChange: (isOpen: boolean) => void;
     ago: string;
     onUnarchive: () => void;
+    onPromote?: () => void;
     onDelete: () => void;
 }
 
@@ -197,7 +208,7 @@ interface ArchivedEndProps {
  * The end of an archived chat's row: how long ago it was put away, and the `⋯` menu with what can be done to it. They share one room, the time at rest and
  * the button in its place when the row is hovered, focused or has its menu open, so the row has no gap where the button waits.
  */
-function ArchivedEnd({ chat, isOpen, onOpenChange, ago, onUnarchive, onDelete }: ArchivedEndProps) {
+function ArchivedEnd({ chat, isOpen, onOpenChange, ago, onUnarchive, onPromote, onDelete }: ArchivedEndProps) {
     return (
         <RowControls className={styles.end}>
             <Text variant="xs" color="secondary" className={styles.time} data-show={listBoxItemDataShow.itemRest}>
@@ -220,12 +231,18 @@ function ArchivedEnd({ chat, isOpen, onOpenChange, ago, onUnarchive, onDelete }:
                                 onOpenChange(false);
 
                                 if (key === 'unarchive') onUnarchive();
+                                else if (key === 'promote') onPromote?.();
                                 else if (key === 'delete') onDelete();
                             }}
                         >
                             <MenuItem id="unarchive" icon={<Archive />} textValue="Unarchive">
                                 Unarchive
                             </MenuItem>
+                            {onPromote && (
+                                <MenuItem id="promote" textValue="Move to root chats">
+                                    Move to root chats
+                                </MenuItem>
+                            )}
                             <MenuSeparator />
                             <MenuItem id="delete" icon={<Trash />} textValue="Delete" isDanger>
                                 Delete

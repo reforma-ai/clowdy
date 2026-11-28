@@ -209,6 +209,11 @@ export interface ThreadSummary {
 export class ThreadService {
     constructor(private deps: ThreadDeps) {}
 
+    /** Remove undelivered reports when a thread leaves its parent. */
+    forgetNotice(parentId: string, threadId: string): void {
+        this.deps.notices.detach(parentId, threadId);
+    }
+
     /**
      * Starts a thread below the caller's chat: a chat with the caller's chat as its parent, whose first message is `prompt`. It runs on the caller's
      * explicit agent, model and effort take precedence over the role's selection, then Default. With no selection or inherit selected it uses the caller's

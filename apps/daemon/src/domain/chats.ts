@@ -1,12 +1,26 @@
 import { isTerminalRunStatus, mainFolder } from '@clowdy/protocol';
 
-import { deleteChatAndRuns, getChat, getChatLastRun, listChatDescendants, runsOfChat, upsertChat } from '../db/chats';
+import {
+    deleteChatAndRuns,
+    detachChat,
+    getChat,
+    getChatLastRun,
+    listChatDescendants,
+    runsOfChat,
+    upsertChat,
+} from '../db/chats';
 import { getRun } from '../db/runs';
 import { chatsOfWorkspace, deleteWorkspace, getWorkspace, toChatWorkspace } from '../db/workspaces';
 import { conflict, invalid, notFound } from '../errors';
 import { newId } from '../ids';
 import { requireProject } from './projects';
-import { assertChatAvailable, createWorkspace, inheritWorkspace, isStandaloneWorktree } from './workspaces';
+import {
+    assertChatAvailable,
+    assertNoPendingChatChange,
+    createWorkspace,
+    inheritWorkspace,
+    isStandaloneWorktree,
+} from './workspaces';
 
 import type {
     Chat,
@@ -79,9 +93,10 @@ export function saveChat(store: Store, chat: Chat): Chat {
     };
 
     upsertChat(store.db, saved);
-    store.emit(saved.projectId, { type: 'chat.upserted', chat: saved });
+    const current = getChat(store.db, saved.id)!;
+    store.emit(current.projectId, { type: 'chat.upserted', chat: current });
 
-    return saved;
+    return current;
 }
 
 export interface ChatChoice {
@@ -329,6 +344,24 @@ export function setChatArchived(store: Store, chatId: string, archived: boolean)
         archiveStoppedChats(store, stoppedSubtree(store, chat));
 
         return requireChat(store, chat.id);
+    });
+}
+
+/** Move a stopped thread and its descendants into a separate tree, retaining its workspace and history. */
+export function promoteChat(store: Store, chatId: string): Chat {
+    return store.tx(() => {
+        const chat = requireChat(store, chatId);
+        if (!chat.parentChatId) return chat;
+        if (chat.queue?.some(item => item.command === 'compact'))
+            throw conflict('Remove the queued compact request before moving this chat');
+        for (const each of stoppedSubtree(store, chat)) {
+            assertChatAvailable(store, each.id);
+            assertNoPendingChatChange(store, each.id);
+        }
+        detachChat(store.db, chat.id);
+        const promoted = requireChat(store, chat.id);
+        store.emit(promoted.projectId, { type: 'chat.upserted', chat: promoted });
+        return promoted;
     });
 }
 

@@ -1012,6 +1012,25 @@ describe('workspace.remove', () => {
     });
 });
 
+test('an archived promoted thread protects its shared worktree from parent deletion', async () => {
+    const { h, store, project, start, chatOf } = await setup();
+    const parent = await start();
+    const child = createChat(store, {
+        projectId: project.id,
+        parentChatId: parent.id,
+        workspaceId: parent.workspace!.id,
+    });
+    h.ok('chat.setArchived', { chatId: child.id, archived: true });
+    h.ok('chat.promote', { chatId: child.id });
+    const result = await h.sendAsync('chat.delete', { chatId: parent.id, removeWorkspace: true });
+    expect(result).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect([existsSync(parent.workspace!.path), chatOf(child.id).workspace?.id, chatOf(child.id).archivedAt]).toEqual([
+        true,
+        parent.workspace!.id,
+        expect.any(Number),
+    ]);
+});
+
 describe('explicit worktree disposition', () => {
     test.each(['archive', 'delete'] as const)(
         '%s affects linked chats and their descendants once, preserving unrelated chats and branches',

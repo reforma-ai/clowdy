@@ -1956,7 +1956,7 @@ describe('threads', () => {
         expect(menuItem('Archive').textContent).toContain('Stop its threads first');
     });
 
-    it('lists a thread put away alone in the archive by its title, and the threads put away with their chat nowhere on their own', async () => {
+    it('lists archived threads even when their parent is archived', async () => {
         const archiveTitles = () =>
             [...document.body.querySelectorAll<HTMLElement>('[role="row"][data-key]')]
                 .filter(row => !container.contains(row))
@@ -1980,8 +1980,27 @@ describe('threads', () => {
         await draw();
         await openGlobalArchive();
 
-        expect(archiveTitles()).toEqual([expect.stringMatching(/^Ship the checkout/)]);
+        expect(archiveTitles()).toEqual(
+            expect.arrayContaining([
+                expect.stringMatching(/^Ship the checkout/),
+                expect.stringMatching(/^Write the refund tests/),
+            ])
+        );
         expect(rowKeys().some(key => key?.startsWith('c-6'))).toBe(false);
+    });
+
+    it('moves an archived thread to the root without restoring its parent', async () => {
+        await stopThreads();
+        await store.command({ type: 'chat.setArchived', chatId: 'c-6', archived: true });
+        await vi.waitFor(() => expect(project().chats.get('c-6b')?.archivedAt).toBeDefined());
+        await draw();
+        await openGlobalArchive();
+        const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        await press(list.querySelector<HTMLElement>('[data-key="c-6b"] button[aria-label^="Actions of"]')!);
+        await press(menuItem('Move to root chats'));
+        await vi.waitFor(() => expect(project().chats.get('c-6b')?.parentChatId).toBeUndefined());
+        expect(project().chats.get('c-6b')?.archivedAt).toBeDefined();
+        expect(project().chats.get('c-6')?.archivedAt).toBeDefined();
     });
 
     it('asks before deleting a chat with threads, saying how many go with it', async () => {
