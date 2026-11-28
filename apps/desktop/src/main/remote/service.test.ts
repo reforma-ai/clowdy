@@ -500,6 +500,17 @@ describe('launching with an environment that was active', () => {
         expect(connections).toEqual([]);
     });
 
+    test('a failure to start it is a status for the launch dialog, not a rejection that ends the launch', async () => {
+        const { service, store } = await setup();
+        const { id } = await addEnvironment(service, 'build');
+
+        await store.setActive(id);
+        vi.spyOn(store, 'setActive').mockRejectedValue(new Error('No space left on device'));
+
+        expect(await service.launch(1000)).toMatchObject({ state: 'failed', failure: 'unknown' });
+        expect(await service.retry(1000)).toMatchObject({ state: 'failed', failure: 'unknown' });
+    });
+
     test('stops waiting after the time given, with the connection still being made', async () => {
         const { service, store } = await setup({ build: { outcome: 'hang' } });
         const { id } = await addEnvironment(service, 'build');

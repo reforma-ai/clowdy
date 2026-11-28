@@ -90,7 +90,14 @@ export class RemoteService implements RemoteActions {
 
             if (id === null) return IDLE;
 
-            return this.#activate(id, { reload: false, timeoutMs });
+            // The app has no window yet to show a failure in: it is a status the launch dialog reads, never a rejection that ends the launch.
+            return this.#activate(id, { reload: false, timeoutMs }).catch(
+                (): RemoteStatus => ({
+                    state: 'failed',
+                    failure: 'unknown',
+                    message: 'The environment could not be started',
+                })
+            );
         });
     }
 
