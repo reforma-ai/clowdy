@@ -442,6 +442,21 @@ export function isClosedCategory(category: TaskStatusCategory): boolean {
  */
 export const MAX_TASK_DEPTH = 8;
 
+/** How many references one task holds. */
+export const MAX_TASK_REFERENCES = 50;
+
+/**
+ * A file or folder of the space that a task points at: the plan or research the work starts from, a spec, the code it changes. The task panel lists them and a press
+ * opens each, and an agent started on the task is told where they are. It names the folder, not a machine path, so it keeps working when the space is opened on another
+ * machine.
+ */
+export interface TaskReference {
+    /** The folder of the space that holds it. */
+    folderId: FolderId;
+    /** Where it is inside the folder: `/`-separated, with no leading slash and no `.` or `..` part; a trailing `/` marks a folder. */
+    path: string;
+}
+
 /** Where a task came from or is mirrored to. The internal list is the source of truth; providers are optional. */
 export interface TaskExternalRef {
     provider: string;
@@ -462,6 +477,8 @@ export interface Task {
     dependsOn: TaskId[];
     /** The task this one is part of; absent for a root. A task may hold tasks down to `MAX_TASK_DEPTH` levels. */
     parentId?: TaskId;
+    /** The files and folders the task points at, in the order they were added; absent when it has none. */
+    references?: TaskReference[];
     createdBy: Actor;
     external?: TaskExternalRef;
     createdAt: number;

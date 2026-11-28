@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { COMMIT_MESSAGE_PROVIDERS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
-import { LAST_USED, NO_PROJECT_ICON } from './domain';
+import { LAST_USED, MAX_TASK_REFERENCES, NO_PROJECT_ICON } from './domain';
 
 /**
  * Everything a client may ask the daemon to do. Each command carries a `requestId`; sending the same id again
@@ -28,6 +28,9 @@ const chatWorkspaceChoice = z.union([
     z.object({ mode: z.literal('main'), branch: z.string().max(1000) }).strict(),
 ]);
 const effort = z.string().min(1).max(64);
+/** A file or folder a task points at; the daemon settles the path (separators, `./`, `..`) and refuses a folder the space does not have. */
+const taskReference = z.object({ folderId: z.string().min(1), path: z.string().min(1).max(1000) }).strict();
+const taskReferences = z.array(taskReference).max(MAX_TASK_REFERENCES);
 export const delegationChoiceSchema = z.union([
     z.object({ kind: z.literal('inherit') }).strict(),
     z.object({ kind: z.literal('model'), engine, model, effort: effort.optional() }).strict(),
@@ -312,6 +315,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         description: z.string().optional(),
         statusId: z.string().optional(),
         dependsOn: z.array(z.string()).optional(),
+        /** The files and folders the new task points at (`TaskReference`). */
+        references: taskReferences.optional(),
         /** The task the new one is part of (same project, at most `MAX_TASK_DEPTH` levels deep, not an archived task: restore it first). */
         parentId: z.string().optional(),
         /** Link the new task to this chat, as if the orchestrator had created it there. */
@@ -326,6 +331,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         /** Refused (`invalid`) for an open status on an archived task, which stays closed until it is restored. */
         statusId: z.string().optional(),
         dependsOn: z.array(z.string()).optional(),
+        /** The whole new list of the task's references (`TaskReference`), in order: `[]` takes them all off, absent leaves them. Refused (`invalid`) for a folder the space does not have and a path that climbs out of its folder. */
+        references: taskReferences.optional(),
         /**
          * Moves the task, with everything inside it, under this task; `null` makes it a root. Refused (`invalid`) for a task of another project, the task
          * itself, one of its own descendants, a result deeper than `MAX_TASK_DEPTH` levels, counting the task's own subtree, and an archived parent for a task

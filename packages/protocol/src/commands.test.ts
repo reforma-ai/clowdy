@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_BASE_BRANCH_LENGTH, MAX_SETUP_COMMAND_LENGTH, MAX_SETUP_FILES } from './api';
 import { commandSchema } from './commands';
+import { MAX_TASK_REFERENCES } from './domain';
 
 const base = { requestId: 'req-00000001' };
 
@@ -74,6 +75,65 @@ describe('task.create and task.update', () => {
 
         expect('parentId' in moved && moved.parentId).toBeNull();
         expect('parentId' in left).toBe(false);
+    });
+});
+
+describe('task references', () => {
+    const reference = { folderId: 'f1', path: '.briefback/remote/research.md' };
+
+    test('task.create and task.update take a list of folder and path pairs', () => {
+        expect(
+            commandSchema.safeParse({
+                ...base,
+                type: 'task.create',
+                projectId: 'p1',
+                title: 'Stage 1',
+                references: [reference],
+            }).success
+        ).toBe(true);
+        expect(
+            commandSchema.safeParse({ ...base, type: 'task.update', taskId: 't1', references: [reference] }).success
+        ).toBe(true);
+        expect(commandSchema.safeParse({ ...base, type: 'task.update', taskId: 't1', references: [] }).success).toBe(
+            true
+        );
+    });
+
+    test('a reference needs a folder and a path, and nothing else', () => {
+        for (const bad of [
+            { path: 'a.md' },
+            { folderId: 'f1' },
+            { folderId: '', path: 'a.md' },
+            { folderId: 'f1', path: '' },
+            { folderId: 'f1', path: 'a.md', note: 'x' },
+            'a.md',
+        ]) {
+            expect(
+                commandSchema.safeParse({ ...base, type: 'task.update', taskId: 't1', references: [bad] }).success
+            ).toBe(false);
+        }
+    });
+
+    test('a task holds at most MAX_TASK_REFERENCES of them', () => {
+        const many = (count: number) =>
+            Array.from({ length: count }, (_, index) => ({ folderId: 'f1', path: `doc-${index}.md` }));
+
+        expect(
+            commandSchema.safeParse({
+                ...base,
+                type: 'task.update',
+                taskId: 't1',
+                references: many(MAX_TASK_REFERENCES),
+            }).success
+        ).toBe(true);
+        expect(
+            commandSchema.safeParse({
+                ...base,
+                type: 'task.update',
+                taskId: 't1',
+                references: many(MAX_TASK_REFERENCES + 1),
+            }).success
+        ).toBe(false);
     });
 });
 
