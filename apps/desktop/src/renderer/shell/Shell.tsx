@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 
 import { Screen as AgentsScreen } from '../features/agents';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
+import { RemoteBanner } from '../features/remote';
 import { SettingsDialog } from '../features/settings';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
@@ -43,6 +44,7 @@ export function Shell() {
         <div className={styles.shell}>
             <div className={styles.window}>
                 <TitleBand />
+                <RemoteBanner />
                 <div className={styles.body}>
                     <SidePanelLayout>
                         <main
