@@ -187,7 +187,6 @@
     display: flex;
     align-items: center;
     min-width: 0;
-    padding-block: var(--spacing-2);
     padding-inline-start: var(--spacing-2);
     font-weight: 500;
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
@@ -200,6 +199,8 @@
 }
 
 .groupToggle {
+    --clowdy-button-size: var(--spacing-20);
+
     flex: none;
     font: inherit;
 }
