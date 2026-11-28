@@ -792,11 +792,41 @@
                     "name": "page",
                     "sourceHash": "4d8ea358a77a852bced5104acacf8a3745e02d1609edc5ba0133944c86d4d19f"
                 },
+                "12368:119417": {
+                    "file": "metadata.svg",
+                    "fingerprint": "f411c5c9e232897be870b6bb41c7cba879699522c1725bb8e531c4911cab86b9",
+                    "name": "metadata",
+                    "sourceHash": "5f9a1be53b1002be8373fb22161edb63cc0e8f9f18f9a7e0e15ae283718e3283"
+                },
+                "12960:181395": {
+                    "file": "file-arrow.svg",
+                    "fingerprint": "aa2bc51a1f502ccd80c0c4818e0d471208f09b9aec20e9c8ce9454ac3d0cff03",
+                    "name": "file-arrow",
+                    "sourceHash": "da8a8db2a3680c4e2c2eb1cfee05cbc36fcf32bc5bb75465031e4c5c52df5cb9"
+                },
                 "1413:6364": {
                     "file": "folder.svg",
                     "fingerprint": "c8e938053bf80ca1be51a6fab648c9fbf41616d4b1155a60d8e871a9d89cbc42",
                     "name": "folder",
                     "sourceHash": "6d0672145a4516aabf42de4dccb6704af68b5308345a71ac907886a790df979f"
+                },
+                "16506:129122": {
+                    "file": "add-folder.svg",
+                    "fingerprint": "986de09bbb460f69dcfd9b39e43754f90396e08139b432e97593a14c77c47619",
+                    "name": "add-folder",
+                    "sourceHash": "359be41615cf058d034169492cbd0c78f91a50079c2d00735897ec378f90f8ce"
+                },
+                "16766:134407": {
+                    "file": "worktree-folder.svg",
+                    "fingerprint": "2b3aafce19e3c51bac40f9132eef99740c3835d5e99e1fb0d17fe2fde4dbdcd0",
+                    "name": "worktree-folder",
+                    "sourceHash": "ed9c376bef8e16ff6c3c947073880d76e51c93fda6776c58892425762c275b64"
+                },
+                "16767:134433": {
+                    "file": "git-folder.svg",
+                    "fingerprint": "1b5a704840d519ac8b600d9751e8da859bf746110767f9c1583eb694c3545855",
+                    "name": "git-folder",
+                    "sourceHash": "14e525c69bed061f860e0c176498269242d79187325c67ba03f58d70b209504d"
                 },
                 "1461:15444": {
                     "file": "link-chain.svg",
@@ -2520,18 +2550,6 @@
                     "name": "edit",
                     "sourceHash": "c94c1e73c0ec1ba69f36c9c78275ec4c3da795d824e987d728e1256689d6be8f"
                 },
-                "12368:119417": {
-                    "file": "metadata.svg",
-                    "fingerprint": "f411c5c9e232897be870b6bb41c7cba879699522c1725bb8e531c4911cab86b9",
-                    "name": "metadata",
-                    "sourceHash": "5f9a1be53b1002be8373fb22161edb63cc0e8f9f18f9a7e0e15ae283718e3283"
-                },
-                "12960:181395": {
-                    "file": "file-arrow.svg",
-                    "fingerprint": "aa2bc51a1f502ccd80c0c4818e0d471208f09b9aec20e9c8ce9454ac3d0cff03",
-                    "name": "file-arrow",
-                    "sourceHash": "da8a8db2a3680c4e2c2eb1cfee05cbc36fcf32bc5bb75465031e4c5c52df5cb9"
-                },
                 "12449:6": {
                     "file": "move.svg",
                     "fingerprint": "b51bc72403d569805e9e7a5c89337282d3456fd973bfc3409db72671a208278f",
@@ -2790,23 +2808,17 @@
                     "name": "reply",
                     "sourceHash": "10a84c0c1efba4b10796da23a0ecfe9c6608910bf218a8b96639ffa561cf1fdf"
                 },
-                "16506:129122": {
-                    "file": "add-folder.svg",
-                    "fingerprint": "986de09bbb460f69dcfd9b39e43754f90396e08139b432e97593a14c77c47619",
-                    "name": "add-folder",
-                    "sourceHash": "359be41615cf058d034169492cbd0c78f91a50079c2d00735897ec378f90f8ce"
+                "16800:136064": {
+                    "file": "gamepad.svg",
+                    "fingerprint": "cc033e5968cf646e027a37cedd572cd22453d9575534e30f0de26903b54849c9",
+                    "name": "gamepad",
+                    "sourceHash": "3fe1af05fe1322acd2c775d98fe801eced12de956c9161527e3ee4b8dcc72f98"
                 },
-                "16766:134407": {
-                    "file": "worktree-folder.svg",
-                    "fingerprint": "2b3aafce19e3c51bac40f9132eef99740c3835d5e99e1fb0d17fe2fde4dbdcd0",
-                    "name": "worktree-folder",
-                    "sourceHash": "ed9c376bef8e16ff6c3c947073880d76e51c93fda6776c58892425762c275b64"
-                },
-                "16767:134433": {
-                    "file": "git-folder.svg",
-                    "fingerprint": "1b5a704840d519ac8b600d9751e8da859bf746110767f9c1583eb694c3545855",
-                    "name": "git-folder",
-                    "sourceHash": "14e525c69bed061f860e0c176498269242d79187325c67ba03f58d70b209504d"
+                "16802:136142": {
+                    "file": "autopilot.svg",
+                    "fingerprint": "67d9318286637f0c546ef0b61248212a194808164d306207811337cef662e70e",
+                    "name": "autopilot",
+                    "sourceHash": "716920de8a099fa0ef3eaa50af663a17179749f3b0daa464716d268b4c7d78c7"
                 }
             },
             "nodeId": "12522:118247"

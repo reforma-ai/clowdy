@@ -1,17 +1,17 @@
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
-import { Check } from '@clowdy/icons/14';
+import { Autopilot, Check, Gamepad } from '@clowdy/icons/14';
 
 import { ComposerPill } from './ComposerPill';
 import styles from './ModePicker.module.css';
 
 import type { ChatMode } from '@clowdy/protocol';
 
-const MODES: ReadonlyArray<{ id: ChatMode; label: string; description: string }> = [
-    { id: 'autopilot', label: 'Hands-off', description: 'Decides on its own, asks only when stuck' },
-    { id: 'semi', label: 'Hands-on', description: 'Asks you at key decisions, then carries on' },
-];
+const MODES = [
+    { id: 'autopilot', label: 'Hands-off', description: 'Decides on its own, asks only when stuck', icon: Autopilot },
+    { id: 'semi', label: 'Hands-on', description: 'Asks you at key decisions, then carries on', icon: Gamepad },
+] as const;
 
 export interface ModePickerProps {
     mode: ChatMode;
@@ -22,11 +22,14 @@ export interface ModePickerProps {
 
 /** The pill at the end of the line under the message box that says how the orchestrator works, and opens the two modes with what each does. */
 export function ModePicker({ mode, isDisabled, onPick }: ModePickerProps) {
-    const label = MODES.find(option => option.id === mode)?.label ?? mode;
+    const selected = MODES.find(option => option.id === mode);
+    const label = selected?.label ?? mode;
+    const Icon = selected?.icon;
 
     return (
         <MenuTrigger>
             <ComposerPill isDisabled={isDisabled} aria-label={`Mode: ${label}`}>
+                {Icon && <Icon className={styles.icon} />}
                 <Text truncate>{label}</Text>
             </ComposerPill>
             <Popover className={styles.menu} placement="top" spacing="xs">
@@ -50,6 +53,7 @@ export function ModePicker({ mode, isDisabled, onPick }: ModePickerProps) {
                             className={styles.item}
                             text={option.label}
                             description={option.description}
+                            icon={<option.icon className={styles.icon} />}
                             stacked
                             endAffix={mode === option.id ? <Check aria-hidden="true" /> : undefined}
                         />

@@ -15,10 +15,15 @@
 }
 
 .item > :first-child,
-.item > :first-child > :first-child {
+.item > :first-child > :last-child {
     flex: none;
     width: max-content;
     min-width: max-content;
+}
+
+.icon [stroke] {
+    fill: none;
+    stroke: currentColor;
 }
 
 .item > :last-child {

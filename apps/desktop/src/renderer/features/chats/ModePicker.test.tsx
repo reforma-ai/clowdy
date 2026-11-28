@@ -66,8 +66,7 @@ describe('ModePicker', () => {
         expect(rows()[0].textContent).toContain('Decides on its own');
         expect(rows()[1].textContent).toContain('Asks you at key decisions');
         expect(rows().map(row => row.getAttribute('aria-checked'))).toEqual(['false', 'true']);
-        expect(rows()[1].querySelector('svg')).not.toBeNull();
-        expect(rows()[0].querySelector('svg')).toBeNull();
+        expect(rows().map(row => row.querySelectorAll('svg').length)).toEqual([1, 2]);
     });
 
     it('picks the other mode, and says nothing when the chosen one is picked again', async () => {
