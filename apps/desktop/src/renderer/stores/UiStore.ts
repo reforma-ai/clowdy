@@ -26,6 +26,7 @@ export const SETTINGS_PAGES = [
     'source-control',
     'shortcuts',
     'projects',
+    'environments',
     'providers',
     'delegation',
     'skills',

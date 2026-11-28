@@ -1,0 +1,117 @@
+import { Button } from '@clowdy/components/Button';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Text } from '@clowdy/components/Text';
+import { Plus } from '@clowdy/icons/14';
+
+import { CopyField } from './CopyField';
+import { EnvironmentCard, LocalCard } from './EnvironmentCard';
+import { openEnvironmentDialog } from './EnvironmentDialog';
+import styles from './EnvironmentsPage.module.css';
+import { remoteEnvironments } from './remoteStore';
+
+const DESCRIPTION = 'Run Clowdy on a Linux server you control, and pick up your chats and work from any computer';
+
+/** Add environment, the main action of the Environments page: the window puts it at the end of the title's line. Nothing where the app cannot connect to a server. */
+export function AddEnvironmentButton() {
+    const { bridge } = remoteEnvironments;
+
+    if (!bridge) return null;
+
+    return (
+        <Button variant="filled" color="contrast" size="sm" onPress={() => openEnvironmentDialog({ bridge })}>
+            <Plus />
+            Add environment
+        </Button>
+    );
+}
+
+/** How a server is set up, in the order it is done: the commands to copy. */
+function ServerSetup() {
+    return (
+        <SettingsLayout.Section
+            title="How to set up a server"
+            description="The server runs on your Linux host and keeps working when this app is closed"
+        >
+            <SettingsLayout.Card divided>
+                <SettingsLayout.Block className={styles.step}>
+                    <Text variant="sm" weight="medium">
+                        1. Install it from a Clowdy checkout
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        Run this on a computer that has the checkout, with the login you use for SSH
+                    </Text>
+                    <CopyField label="Install command" value="./clowdy server install user@host" />
+                </SettingsLayout.Block>
+                <SettingsLayout.Block className={styles.step}>
+                    <Text variant="sm" weight="medium">
+                        2. Check that it runs
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        Run this on the server
+                    </Text>
+                    <CopyField label="Status command" value="clowdy-server status" />
+                </SettingsLayout.Block>
+                <SettingsLayout.Block className={styles.step}>
+                    <Text variant="sm" weight="medium">
+                        3. Add it here and connect
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        Clowdy uses your SSH keys and never asks for a password. It needs Linux with systemd, such as
+                        Ubuntu 22.04 or Debian 12 and newer.
+                    </Text>
+                </SettingsLayout.Block>
+            </SettingsLayout.Card>
+        </SettingsLayout.Section>
+    );
+}
+
+/**
+ * Settings > Environments: where Clowdy runs. This computer is always the first, and the remote servers the person added follow, each with its connection's state and the next step
+ * when it is not up. The window works on one at a time; connecting or disconnecting reloads it on the other daemon. In a build without the remote bridge the page says so.
+ */
+export function EnvironmentsPage() {
+    const { bridge, state, readFailed, environments } = remoteEnvironments;
+
+    if (!bridge) {
+        return (
+            <SettingsLayout.Page description={DESCRIPTION}>
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Remote environments are unavailable"
+                        description="This version of Clowdy can't connect to a server"
+                    />
+                </SettingsLayout.Card>
+            </SettingsLayout.Page>
+        );
+    }
+
+    if (!state) {
+        return (
+            <SettingsLayout.Page description={DESCRIPTION}>
+                <Text variant="sm" color="secondary" role="status">
+                    {readFailed ? "Couldn't read the environments" : 'Loading…'}
+                </Text>
+            </SettingsLayout.Page>
+        );
+    }
+
+    return (
+        <SettingsLayout.Page description={DESCRIPTION}>
+            <SettingsLayout.Section title="Environments" description="The window works on one environment at a time">
+                <div className={styles.list}>
+                    <LocalCard bridge={bridge} isActive={state.activeId === null} />
+                    {environments.map(environment => (
+                        <EnvironmentCard
+                            key={environment.id}
+                            bridge={bridge}
+                            environment={environment}
+                            status={remoteEnvironments.statusOf(environment.id)}
+                            isActive={state.activeId === environment.id}
+                        />
+                    ))}
+                </div>
+            </SettingsLayout.Section>
+            <ServerSetup />
+        </SettingsLayout.Page>
+    );
+}

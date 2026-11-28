@@ -72,6 +72,7 @@ describe('Settings', () => {
             'Source Control',
             'Shortcuts',
             'Spaces',
+            'Environments',
             'Providers',
             'Delegation',
             'Skills',
