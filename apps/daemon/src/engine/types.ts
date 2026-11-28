@@ -1,4 +1,11 @@
-import type { ApprovalDecision, ApprovalSubject, BackgroundItem, EngineId, ToolState } from '@clowdy/protocol';
+import type {
+    ApprovalDecision,
+    ApprovalSubject,
+    BackgroundItem,
+    EngineId,
+    ToolImageData,
+    ToolState,
+} from '@clowdy/protocol';
 import type { z } from 'zod';
 
 /**
@@ -204,6 +211,8 @@ export type EngineEvent =
           state: ToolState;
           output?: unknown;
           error?: string;
+          images?: ToolImageData[];
+          imageError?: string;
           agentId?: string;
       }
     /**

@@ -733,6 +733,19 @@ export interface Attachment {
     size: number;
 }
 
+/** Image bytes on an engine event; never included in stream items or events. */
+export type ToolImageMime = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export interface ToolImageData {
+    mimeType: ToolImageMime;
+    data: string;
+}
+export interface ToolImageRef {
+    id: string;
+    mimeType: ToolImageMime;
+}
+export const MAX_TOOL_IMAGES = 4;
+export const MAX_TOOL_IMAGE_BYTES = 4 * 1024 * 1024;
+
 export type StreamItemBody =
     /** `text` is what the person wrote, and may be empty when files are attached; the line that tells the agent where the files are is not part of it. */
     | { kind: 'user'; text: string; attachments?: Attachment[]; from?: MessageSource }
@@ -750,6 +763,8 @@ export type StreamItemBody =
           state: ToolState;
           output?: unknown;
           error?: string;
+          images?: ToolImageRef[];
+          imageError?: string;
       }
     /** A system line such as "Background command finished: bun test". */
     | { kind: 'note'; text: string }

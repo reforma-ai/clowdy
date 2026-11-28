@@ -66,6 +66,7 @@ import type {
     ProjectInfo,
     ProjectSnapshot,
     RootSnapshot,
+    RunId,
     RunPromptSuggestion,
     SkillCatalog,
     SleepMode,
@@ -508,6 +509,15 @@ export class HttpTransport implements Transport {
 
     async getAttachment(projectId: ProjectId, attachmentId: string): Promise<Blob> {
         const route = ROUTES.projectAttachment(projectId, attachmentId);
+        const response = await this.#fetch(this.#base + route, { headers: this.#headers });
+
+        if (!response.ok) throw await refusal(response, route);
+
+        return await response.blob();
+    }
+
+    async getToolImage(runId: RunId, itemId: string, imageId: string): Promise<Blob> {
+        const route = ROUTES.toolImage(runId, itemId, imageId);
         const response = await this.#fetch(this.#base + route, { headers: this.#headers });
 
         if (!response.ok) throw await refusal(response, route);

@@ -12,7 +12,7 @@ import { ReasoningLine } from './ReasoningLine';
 import { SubagentCard } from './SubagentCard';
 import { isSubagentTool } from './subagents';
 import { ThreadMessageCard, ThreadNoticeCards } from './ThreadCards';
-import { ToolCard } from './ToolCard';
+import { ToolCard, ToolImages } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
 import { UserBubble } from './UserBubble';
@@ -102,9 +102,20 @@ export function StreamRow({
             return <ReasoningLine body={body} />;
         case 'tool':
             // A call that started a sub-agent is that agent's card, a compaction is a quiet line of its own; every other call is a tool line.
-            if (body.name === COMPACT_TOOL) return <CompactionLine call={body} active={active} />;
+            if (body.name === COMPACT_TOOL || isSubagentTool(body.name)) {
+                return (
+                    <>
+                        {body.name === COMPACT_TOOL ? (
+                            <CompactionLine call={body} active={active} />
+                        ) : (
+                            <SubagentCard call={body} active={active} />
+                        )}
+                        <ToolImages call={body} item={item} />
+                    </>
+                );
+            }
 
-            return isSubagentTool(body.name) ? <SubagentCard call={body} active={active} /> : <ToolCard call={body} />;
+            return <ToolCard call={body} item={item} />;
         case 'note':
             return <NoteLine text={body.text} at={item.at} />;
         case 'question':

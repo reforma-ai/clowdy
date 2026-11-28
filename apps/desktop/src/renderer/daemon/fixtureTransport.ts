@@ -1564,6 +1564,10 @@ export class FixtureTransport implements Transport {
         return structuredClone(attachment);
     }
 
+    async getToolImage(_runId: RunId, _itemId: string, _imageId: string): Promise<Blob> {
+        throw new Error('Image not found');
+    }
+
     async getAttachment(projectId: ProjectId, attachmentId: string): Promise<Blob> {
         const stored = this.#files.get(attachmentId);
 

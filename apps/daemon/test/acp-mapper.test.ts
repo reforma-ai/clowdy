@@ -186,6 +186,24 @@ describe('tool calls', () => {
         expect(long.type === 'tool' && long.output).toMatch(/^x{20000}\n\[cut: 10000 more characters\]$/);
     });
 
+    test('image data nested in raw output is not rendered as text', () => {
+        const data = 'A'.repeat(100_000);
+        const { events } = run([
+            { sessionUpdate: 'tool_call', toolCallId: '1', title: 'Image' },
+            {
+                sessionUpdate: 'tool_call_update',
+                toolCallId: '1',
+                status: 'completed',
+                rawOutput: { result: [{ type: 'image', mimeType: 'image/png', data }] },
+            },
+        ]);
+
+        expect(tools(events).at(-1)).toMatchObject({
+            state: 'done',
+            output: '{"result":[{"type":"image","mimeType":"image/png","data":"[image data omitted]"}]}',
+        });
+    });
+
     test('a diff shows as the file it changed', () => {
         const { events } = run([
             { sessionUpdate: 'tool_call', toolCallId: '1', title: 'Edit', kind: 'edit' },
@@ -866,6 +884,22 @@ describe('updates of ACP v2', () => {
 
         return { mapper, events };
     }
+
+    test('image data in raw output stays out of text after a status-omitted patch', () => {
+        const { events } = run2([
+            call({
+                toolCallId: 'image',
+                status: 'completed',
+                rawOutput: { result: [{ type: 'image', mimeType: 'image/png', data: 'A'.repeat(100_000) }] },
+            }),
+            call({ toolCallId: 'image', title: 'Image result' }),
+        ]);
+
+        expect(tools(events).at(-1)).toMatchObject({
+            state: 'done',
+            output: '{"result":[{"type":"image","mimeType":"image/png","data":"[image data omitted]"}]}',
+        });
+    });
 
     describe('thoughts', () => {
         const think2 = (text: string, messageId = 't1'): SessionUpdateV2 => ({
@@ -2573,4 +2607,167 @@ describe('sub-agents of ACP v2', () => {
             expect(texts).toEqual([{ type: 'text', delta: 'Found it', done: false, agentId: 'child-1' }]);
         });
     });
+});
+
+describe('ACP image tool results', () => {
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=';
+    const image = { type: 'content' as const, content: { type: 'image' as const, mimeType: 'image/png', data } };
+
+    test('v1 keeps image content through a later completion without using its URI', () => {
+        const { events } = run([
+            { sessionUpdate: 'tool_call', toolCallId: 'image', title: 'Image', content: [image] },
+            { sessionUpdate: 'tool_call_update', toolCallId: 'image', status: 'completed' },
+        ]);
+        expect(tools(events).at(-1)).toMatchObject({ state: 'done', images: [{ mimeType: 'image/png', data }] });
+    });
+
+    test('v2 appends image content, then clears it when content is replaced', () => {
+        const mapper = new UpdateMapperV2({ toolNames: [], costBefore: 0 });
+        mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'image', status: 'in_progress' });
+        const added = mapper.update({ sessionUpdate: 'tool_call_content_chunk', toolCallId: 'image', content: image });
+        const cleared = mapper.update({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'image',
+            status: 'completed',
+            content: [],
+        });
+        expect(tools(added).at(-1)).toMatchObject({ images: [{ mimeType: 'image/png', data }] });
+        expect(tools(cleared).at(-1)).toMatchObject({ state: 'done', images: [] });
+    });
+
+    test('rejects malformed, unsupported and oversized image blocks visibly', () => {
+        const { events } = run([
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'image',
+                title: 'Image',
+                status: 'completed',
+                content: [
+                    { type: 'content', content: { type: 'image', mimeType: 'image/svg+xml', data } },
+                    { type: 'content', content: { type: 'image', mimeType: 'image/png', data: 'invalid' } },
+                    { type: 'content', content: { type: 'image', mimeType: 'image/png', data: 'A'.repeat(6_000_000) } },
+                ],
+            },
+        ]);
+        expect(tools(events).at(-1)).toMatchObject({ images: [], imageError: expect.any(String) });
+    });
+});
+
+describe('bounded provider raw output', () => {
+    test('ordinary JSON text keeps its original formatting', () => {
+        const text = '{  "status" : "ok" }';
+        const { events } = run([
+            { sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Result', status: 'completed', rawOutput: text },
+        ]);
+        const event = tools(events).at(-1);
+        expect(event?.type === 'tool' && event.output).toBe(text);
+    });
+
+    test('image JSON nested inside JSON text is redacted', () => {
+        const text = JSON.stringify({ result: JSON.stringify({ type: 'image', data: 'secret' }) });
+        const { events } = run([
+            { sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Result', status: 'completed', rawOutput: text },
+        ]);
+        const event = tools(events).at(-1);
+        expect(event?.type === 'tool' && event.output).not.toContain('secret');
+    });
+
+    test('v1 omits encoded image data inside a JSON string', () => {
+        const encoded = JSON.stringify({ type: 'image', mimeType: 'image/png', data: 'A'.repeat(100_000) });
+        const { events } = run([
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'x',
+                title: 'Image',
+                status: 'completed',
+                rawOutput: { result: encoded },
+            },
+        ]);
+        const event = tools(events).at(-1);
+        expect(event).toMatchObject({ state: 'done', output: '[large structured result omitted]' });
+    });
+
+    test('v2 preserves a bounded result through a later status-only patch', () => {
+        const mapper = new UpdateMapperV2({ toolNames: [], costBefore: 0 });
+        mapper.update({
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'x',
+            status: 'in_progress',
+            rawOutput: { entries: Array.from({ length: 100_000 }, () => 'abc') },
+        });
+        const events = mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'x', status: 'completed' });
+        const output = tools(events).at(-1);
+        expect(output?.type === 'tool' && typeof output.output === 'string' && output.output.length < 20_100).toBe(
+            true
+        );
+        expect(output?.type === 'tool' && output.output).toContain('[result cut]');
+    });
+
+    test('a small image block encoded in a JSON string is redacted', () => {
+        const value = JSON.stringify({ type: 'image', data: 'sensitive', mimeType: 'image/png' });
+        const { events } = run([
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'x',
+                title: 'Image',
+                status: 'completed',
+                rawOutput: { result: value },
+            },
+        ]);
+        const event = tools(events).at(-1);
+        expect(event?.type === 'tool' && event.output).toBe(
+            '{"type":"image","data":"[image data omitted]","mimeType":"image/png"}'
+        );
+    });
+});
+
+test('v2 evicts old image bytes without clearing stored results, and reports late image chunks', () => {
+    const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aNsAAAAASUVORK5CYII=',
+        'base64'
+    );
+    const data = Buffer.concat([png, Buffer.alloc(3_200_000)]).toString('base64');
+    const image = { type: 'content' as const, content: { type: 'image' as const, mimeType: 'image/png', data } };
+    const mapper = new UpdateMapperV2({ toolNames: [], costBefore: 0 });
+    for (const id of ['a', 'b', 'c', 'd']) {
+        mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', content: [image] });
+    }
+    const status = tools(mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', title: 'Renamed' })).at(
+        -1
+    );
+    expect(status?.type === 'tool' && status.images).toBeUndefined();
+    const late = tools(mapper.update({ sessionUpdate: 'tool_call_content_chunk', toolCallId: 'a', content: image })).at(
+        -1
+    );
+    expect(late).toMatchObject({ imageError: expect.any(String) });
+    expect(late?.type === 'tool' && late.images).toBeUndefined();
+    const replaced = tools(mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', content: [] })).at(-1);
+    expect(replaced).toMatchObject({ images: [] });
+});
+
+test('v1 evicts old image bytes and preserves them on status-only patches', () => {
+    const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aNsAAAAASUVORK5CYII=',
+        'base64'
+    );
+    const data = Buffer.concat([png, Buffer.alloc(3_200_000)]).toString('base64');
+    const image = { type: 'content' as const, content: { type: 'image' as const, mimeType: 'image/png', data } };
+    const mapper = new UpdateMapper({ toolNames: [], costBefore: 0 });
+    for (const id of ['a', 'b', 'c', 'd']) {
+        mapper.update({
+            sessionUpdate: 'tool_call',
+            toolCallId: id,
+            title: 'Image',
+            status: 'pending',
+            content: [image],
+        });
+    }
+    const status = tools(mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' })).at(
+        -1
+    );
+    expect(status?.type === 'tool' && status.images).toBeUndefined();
+    const replaced = tools(
+        mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed', content: [] })
+    ).at(-1);
+    expect(replaced).toMatchObject({ images: [] });
 });

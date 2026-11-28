@@ -1,3 +1,4 @@
+import { boundImageContent } from './images';
 import { Gauges, isRecord, Message, Thought, ToolLedger, usageEvent } from './mapper-core';
 
 import type {
@@ -255,7 +256,19 @@ export class UpdateMapper {
 
     /** A tool call of the session, or of the sub-agent `agentId`. */
     private tool(update: ToolCall | ToolCallUpdate, agentId?: string): EngineEvent[] {
-        const event = this.tools.apply({ ...update, shown: shownOf(update.content) }, agentId);
+        const images = update.content == null ? undefined : boundImageContent(update.content);
+        const event = this.tools.apply(
+            {
+                ...update,
+                shown: shownOf(update.content),
+                ...(images &&
+                    (images.images.length > 0 || images.imageError || this.tools.get(update.toolCallId)?.hadImages) && {
+                        images: images.images,
+                        imageError: images.imageError ?? null,
+                    }),
+            },
+            agentId
+        );
 
         return event ? [event, ...this.settle(update.toolCallId)] : [];
     }

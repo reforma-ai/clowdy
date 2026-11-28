@@ -124,6 +124,15 @@ async function draw(calls: StreamItemBody[], active = true, given: StreamLinks =
 }
 
 describe("the card of an agent's own sub-agent", () => {
+    it('keeps the sub-agent card and its link when an image result cannot be displayed', async () => {
+        await draw([{ ...fixtureCall('tc-agent-1'), imageError: 'Image unavailable' }]);
+
+        expect(card().getAttribute('data-outcome')).toBe('finished');
+        expect(container.querySelector('[role="status"]')?.textContent).toBe('Image unavailable');
+        await act(async () => opener()!.click());
+        expect(ui().runId).toBe('r-na-01');
+    });
+
     it('reads what the sub-agent was asked to do and that it finished, with its report, and opens the native child the call started', async () => {
         await draw([fixtureCall('tc-agent-1')]);
 

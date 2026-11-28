@@ -601,4 +601,16 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE tasks ADD COLUMN refs TEXT');
         },
     },
+    {
+        version: 35,
+        up(db) {
+            db.run(`CREATE TABLE tool_images (
+                item_id TEXT NOT NULL REFERENCES stream_items(id) ON DELETE CASCADE,
+                image_id TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                data BLOB NOT NULL,
+                PRIMARY KEY (item_id, image_id)
+            )`);
+        },
+    },
 ];

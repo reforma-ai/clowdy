@@ -84,6 +84,7 @@ const unconfigured: Transport = {
     fileSystem: noFiles,
     uploadAttachment: noDaemon,
     getAttachment: noDaemon,
+    getToolImage: noDaemon,
     deleteAttachment: noDaemon,
     getProjectIcon: noDaemon,
     getSkills: noDaemon,

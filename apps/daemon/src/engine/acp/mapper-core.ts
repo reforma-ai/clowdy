@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 
+import type { ToolImageData } from '@clowdy/protocol';
 import type { EngineEvent } from '../types';
 
 /*
@@ -22,9 +24,99 @@ export const isRecord = (value: unknown): value is Json =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function clip(text: string): string {
+    if (text.length <= MAX_OUTPUT_CHARS + 64 && /\n\[cut: \d+ more characters\]$/.test(text)) return text;
     return text.length > MAX_OUTPUT_CHARS
         ? `${text.slice(0, MAX_OUTPUT_CHARS)}\n[cut: ${text.length - MAX_OUTPUT_CHARS} more characters]`
         : text;
+}
+
+/** Bound provider-defined raw output before retaining or serializing it. Large JSON-looking strings are
+ * omitted rather than leaking a partial encoded image; small JSON strings are parsed and image blocks redacted.
+ * Ordinary text keeps the existing clipped-output behavior. The node, depth and character budgets also
+ * bound structured results with many small values, while leaving small timing objects intact. */
+export function boundedRawOutput(input: unknown): unknown {
+    let nodes = 0;
+    let remaining = MAX_OUTPUT_CHARS;
+    const seen = new WeakSet<object>();
+    const visit = (value: unknown, depth: number, parseString: boolean): unknown => {
+        if (++nodes > 512 || depth > 10 || remaining <= 0) return '[result cut]';
+        if (typeof value === 'string') {
+            const trimmed = value.trimStart();
+            if (/^(?:data:image\/|iVBORw0KGgo|\/9j\/|R0lGOD|UklGR)/.test(trimmed) && trimmed.length > 128) {
+                return '[image data omitted]';
+            }
+            if (value.length <= MAX_OUTPUT_CHARS + 64 && /\n\[cut: \d+ more characters\]$/.test(value)) {
+                remaining -= Math.min(value.length, remaining);
+                return value;
+            }
+            if (parseString && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
+                if (value.length > MAX_OUTPUT_CHARS) return '[large structured result omitted]';
+                try {
+                    const parsed: unknown = JSON.parse(value);
+                    const queue: unknown[] = [parsed];
+                    let visited = 0;
+                    let needsRedaction = false;
+                    while (queue.length > 0 && visited++ < 512) {
+                        const item = queue.pop();
+                        if (
+                            typeof item === 'string' &&
+                            (item.trimStart().startsWith('{') || item.trimStart().startsWith('['))
+                        ) {
+                            try {
+                                queue.push(JSON.parse(item));
+                            } catch {
+                                /* Ordinary text */
+                            }
+                            continue;
+                        }
+                        if (!item || typeof item !== 'object') continue;
+                        if (isRecord(item) && item.type === 'image') {
+                            needsRedaction = true;
+                            break;
+                        }
+                        for (const child of Object.values(item)) queue.push(child);
+                    }
+                    if (needsRedaction || queue.length > 0) return JSON.stringify(visit(parsed, depth + 1, false));
+                } catch {
+                    // Not JSON: it is ordinary tool text.
+                }
+            }
+            const available = Math.max(0, remaining);
+            remaining -= Math.min(value.length, available);
+            if (value.length > available)
+                return `${value.slice(0, available)}\n[cut: ${value.length - available} more characters]`;
+            return value;
+        }
+        if (!value || typeof value !== 'object') return value;
+        if (seen.has(value)) return '[circular result]';
+        seen.add(value);
+        if (Array.isArray(value)) {
+            const result: unknown[] = [];
+            for (const item of value) {
+                if (nodes >= 512 || remaining <= 0) {
+                    result.push('[result cut]');
+                    break;
+                }
+                result.push(visit(item, depth + 1, true));
+            }
+            return result;
+        }
+        const obj = value as Record<string, unknown>;
+        const result: Record<string, unknown> = Object.create(null);
+        for (const key in obj) {
+            if (!Object.hasOwn(obj, key)) continue;
+            if (nodes >= 512 || remaining <= 0) {
+                result['[result cut]'] = true;
+                break;
+            }
+            const safeKey = key.slice(0, Math.min(256, remaining));
+            remaining -= safeKey.length;
+            result[safeKey] =
+                obj.type === 'image' && key === 'data' ? '[image data omitted]' : visit(obj[key], depth + 1, true);
+        }
+        return result;
+    };
+    return visit(input, 0, true);
 }
 
 /** What a tool kind is called when the agent gives the call no name of its own. These are the names the stream view recognizes. */
@@ -81,6 +173,8 @@ export interface ToolFacts {
     rawOutput?: unknown;
     /** The text of the content the call showed (a diff as the file it changed). */
     shown?: string;
+    images?: ToolImageData[];
+    imageError?: string | null;
     _meta?: Json | null;
 }
 
@@ -90,6 +184,9 @@ export interface Tool {
     state: ToolEvent['state'];
     output?: string;
     error?: string;
+    images?: ToolImageData[];
+    hadImages?: boolean;
+    imageError?: string;
     /** The sub-agent that made the call, when it was not the session's own. */
     agentId?: string;
     /** What was last sent, to skip updates that change nothing. */
@@ -99,6 +196,8 @@ export interface Tool {
 /** The tool calls of one prompt, by id. */
 export class ToolLedger {
     private tools = new Map<string, Tool>();
+    private imageCache = new Map<string, number>();
+    private imageCacheSize = 0;
 
     /** `toolNames`: the tools the runtime handed this agent, to recognize calls to them under whatever name the agent shows. */
     constructor(private toolNames: readonly string[]) {}
@@ -109,6 +208,14 @@ export class ToolLedger {
 
     has(id: string): boolean {
         return this.tools.has(id);
+    }
+
+    /** Forget cached bytes once the stream writer has persisted them. */
+    evictImages(id: string): void {
+        const tool = this.tools.get(id);
+        if (tool) tool.images = undefined;
+        this.imageCacheSize -= this.imageCache.get(id) ?? 0;
+        this.imageCache.delete(id);
     }
 
     set(id: string, tool: Tool): void {
@@ -171,8 +278,16 @@ export class ToolLedger {
             tool.input = { title: update.title };
         }
 
+        if (update.images !== undefined) {
+            tool.images = update.images;
+            tool.hadImages = update.images.length > 0;
+            tool.imageError = update.imageError ?? undefined;
+        } else if (update.imageError !== undefined) {
+            tool.imageError = update.imageError ?? undefined;
+        }
+
         if (update.status === 'completed' || update.status === 'failed') {
-            const text = outputOf(update.rawOutput, update.shown);
+            const text = outputOf(boundedRawOutput(update.rawOutput), update.shown);
 
             tool.state = update.status === 'failed' ? 'error' : 'done';
 
@@ -199,15 +314,29 @@ export class ToolLedger {
             state: tool.state,
             ...(tool.output !== undefined && { output: tool.output }),
             ...(tool.error !== undefined && { error: tool.error }),
+            ...(tool.images !== undefined && { images: tool.images }),
+            ...(tool.imageError !== undefined && { imageError: tool.imageError }),
             ...(tool.agentId !== undefined && { agentId: tool.agentId }),
         };
-        const signature = JSON.stringify(event);
+        const signature = createHash('sha256').update(JSON.stringify(event)).digest('hex');
 
         if (signature === tool.sent) {
             return undefined;
         }
 
         tool.sent = signature;
+        this.imageCacheSize -= this.imageCache.get(id) ?? 0;
+        this.imageCache.delete(id);
+        const size = tool.images?.reduce((sum, image) => sum + image.data.length, 0) ?? 0;
+        if (size) {
+            this.imageCache.set(id, size);
+            this.imageCacheSize += size;
+        }
+        while (this.imageCacheSize > 16 * 1024 * 1024) {
+            const oldest = this.imageCache.keys().next().value;
+            if (oldest === undefined) break;
+            this.evictImages(oldest);
+        }
 
         return event;
     }
