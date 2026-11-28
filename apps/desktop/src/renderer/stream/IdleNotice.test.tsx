@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { IDLE_NOTICE_AFTER, IdleNotice } from './IdleNotice';
+import { IdleNotice } from './IdleNotice';
 import { StreamView } from './StreamView';
 
 import type { StreamItem } from '@clowdy/protocol';
@@ -11,6 +11,7 @@ import type { StreamItem } from '@clowdy/protocol';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const MINUTE = 60_000;
+const HALF_HOUR = 30 * MINUTE;
 const NOW = new Date(2026, 10, 28, 12, 0).getTime();
 
 let container: HTMLDivElement;
@@ -31,17 +32,23 @@ afterEach(() => {
 });
 
 const notice = () => container.querySelector<HTMLElement>('[data-slot="idle-notice"]');
-const draw = (since: number) => act(async () => root.render(<IdleNotice since={since} />));
+const draw = (since: number, after = HALF_HOUR) =>
+    act(async () => root.render(<IdleNotice since={since} after={after} />));
 
 describe('IdleNotice', () => {
-    it('is not drawn until the chat has rested for half an hour', async () => {
-        await draw(NOW - (IDLE_NOTICE_AFTER - 1));
-
+    it('is not drawn until the chat has rested as long as the cache lives', async () => {
+        await draw(NOW - (HALF_HOUR - 1));
         expect(notice()).toBeNull();
+
+        await draw(NOW - 45 * MINUTE, 60 * MINUTE);
+        expect(notice()).toBeNull();
+
+        await draw(NOW - 61 * MINUTE, 60 * MINUTE);
+        expect(notice()?.textContent).toBe('Prompt cache likely expired (idle 1h 1m)');
     });
 
     it('says that the prompt cache has likely expired and how long the chat has rested', async () => {
-        await draw(NOW - IDLE_NOTICE_AFTER);
+        await draw(NOW - HALF_HOUR);
         expect(notice()?.textContent).toBe('Prompt cache likely expired (idle 30m)');
 
         await draw(NOW - (4 * 60 + 48) * MINUTE);
@@ -74,11 +81,11 @@ describe('IdleNotice in a stream', () => {
             body: { kind: 'assistant', text: 'The form is fixed.', done: true },
         },
     ];
-    const drawStream = (props: { idleNotice?: boolean; active?: boolean; items?: StreamItem[] }) =>
+    const drawStream = (props: { idleNoticeAfter?: number; active?: boolean; items?: StreamItem[] }) =>
         act(async () => root.render(<StreamView items={props.items ?? items} {...props} />));
 
     it('ends a chat at rest, counting from its last item', async () => {
-        await drawStream({ idleNotice: true, active: false });
+        await drawStream({ idleNoticeAfter: HALF_HOUR, active: false });
 
         expect(notice()?.textContent).toBe('Prompt cache likely expired (idle 1h 29m)');
         expect(container.querySelector('[data-slot="idle-notice"]')?.previousElementSibling?.textContent).toContain(
@@ -93,19 +100,19 @@ describe('IdleNotice in a stream', () => {
     });
 
     it('stays out while the run goes, and of a chat with nothing in it', async () => {
-        await drawStream({ idleNotice: true, active: true });
+        await drawStream({ idleNoticeAfter: HALF_HOUR, active: true });
         expect(notice()).toBeNull();
 
-        await drawStream({ idleNotice: true, active: false, items: [] });
+        await drawStream({ idleNoticeAfter: HALF_HOUR, active: false, items: [] });
         expect(notice()).toBeNull();
     });
 
     it('goes when the person writes again', async () => {
-        await drawStream({ idleNotice: true, active: false });
+        await drawStream({ idleNoticeAfter: HALF_HOUR, active: false });
         expect(notice()).not.toBeNull();
 
         await drawStream({
-            idleNotice: true,
+            idleNoticeAfter: HALF_HOUR,
             active: true,
             items: [
                 ...items,

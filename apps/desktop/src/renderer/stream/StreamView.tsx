@@ -112,10 +112,10 @@ export interface StreamViewProps {
     /** The chat is a fork: draws the divider where the history it inherited ends, which stays for the life of the chat. Off for a page that only reads a run. */
     forkedFrom?: ForkOrigin;
     /**
-     * Ends the stream of a chat at rest with a line that says how long it has been idle and that the agent's prompt cache has probably expired (`IdleNotice`), once that is
-     * so. Off for a page that only reads a run, and for a sub-agent, which takes no message of its own.
+     * Ends the stream of a chat at rest with a line that says how long it has been idle and that the agent's prompt cache has likely expired (`IdleNotice`), once its last item is older than this
+     * many milliseconds: how long the agent's provider keeps the cache. Left out, the line is not drawn: a page that only reads a run, a sub-agent, an agent whose provider says nothing.
      */
-    idleNotice?: boolean;
+    idleNoticeAfter?: number;
 }
 
 /**
@@ -143,7 +143,7 @@ export function StreamView({
     messageActions,
     editing,
     forkedFrom,
-    idleNotice = false,
+    idleNoticeAfter,
     ref,
 }: StreamViewProps) {
     const scroller = useRef<HTMLDivElement>(null);
@@ -287,7 +287,9 @@ export function StreamView({
                             }
                         })}
                         {showWorking && <WorkingLine text={typeof working === 'string' ? working : undefined} />}
-                        {idleNotice && !active && lastItem && <IdleNotice since={lastItem.at} />}
+                        {idleNoticeAfter !== undefined && !active && lastItem && (
+                            <IdleNotice since={lastItem.at} after={idleNoticeAfter} />
+                        )}
                         {waitingNotice && <WaitingNotice message={waitingNotice} until={waitingUntil} />}
                         {inset > 0 && <div className={styles.clearance} aria-hidden="true" />}
                     </ContentColumn>

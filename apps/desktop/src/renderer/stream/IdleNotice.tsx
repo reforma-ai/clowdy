@@ -4,22 +4,21 @@ import { formatRemaining } from '../shared/time';
 import { useNow } from '../shared/useNow';
 import styles from './IdleNotice.module.css';
 
-/** How long a chat rests before its agent's cached prompt is likely gone: the providers keep it for minutes, not hours. */
-export const IDLE_NOTICE_AFTER = 30 * 60_000;
-
 export interface IdleNoticeProps {
     /** When the chat last did anything (the `at` of its last item). */
     since: number;
+    /** How long a chat may rest before its agent's provider drops the cached prompt, in milliseconds (`promptCacheLifetime`). */
+    after: number;
 }
 
 /**
- * The line at the end of a chat that has rested for longer than `IDLE_NOTICE_AFTER`: `Prompt cache likely expired (idle 2h 5m)`. It is a plain
+ * The line at the end of a chat that has rested for longer than the agent's cache lives (`after`): `Prompt cache likely expired (idle 2h 5m)`. It is a plain
  * line of the stream, not a warning, and says on hover what it costs (a `title`, as a note's time is). The time is written as `formatRemaining` writes a duration (`28m`, `4h 48m`, `6d`). It counts on its own clock, so only this line draws again while the page stays open.
  */
-export function IdleNotice({ since }: IdleNoticeProps) {
+export function IdleNotice({ since, after }: IdleNoticeProps) {
     const idle = useNow(60_000) - since;
 
-    if (idle < IDLE_NOTICE_AFTER) return null;
+    if (idle < after) return null;
 
     return (
         <Marker

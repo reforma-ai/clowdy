@@ -54,8 +54,6 @@ export function RunDetail({ run }: { run: Run }) {
             messageActions={{}}
             // A sub-agent has no row of its work above a box to say it rests for its background work, so its stream does.
             backgroundLine="Waiting for background work…"
-            // Its prompt cache is the parent chat's, which says when it has rested.
-            idleNotice={false}
             emptyState={<Text color="secondary">This sub-agent has not written anything yet</Text>}
             bottom={<SubagentBox run={run} />}
         />

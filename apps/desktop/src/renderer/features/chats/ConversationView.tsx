@@ -11,6 +11,7 @@ import { StreamView, type StreamViewHandle, type StreamViewProps } from '../../s
 import styles from './ConversationView.module.css';
 import { isRunActive, liveLine } from './chatRun';
 import { perform } from './commands';
+import { promptCacheLifetime } from './promptCache';
 
 import type { ApprovalDecision, Run, StreamItem } from '@clowdy/protocol';
 import type { ReactNode, Ref } from 'react';
@@ -30,14 +31,7 @@ function usageLimitMessage(reason: string): string {
 export interface ConversationViewProps
     extends Pick<
         StreamViewProps,
-        | 'scrollMemory'
-        | 'messageActions'
-        | 'editing'
-        | 'forkedFrom'
-        | 'emptyState'
-        | 'errorAction'
-        | 'dockedQuestionId'
-        | 'idleNotice'
+        'scrollMemory' | 'messageActions' | 'editing' | 'forkedFrom' | 'emptyState' | 'errorAction' | 'dockedQuestionId'
     > {
     /** The run the page shows: a chat's orchestrator (none before the first message), or a native sub-agent. */
     run: Run | undefined;
@@ -126,6 +120,8 @@ export function ConversationView({
         (shown === 'queued' || shown === 'blocked') && run?.statusReason?.includes(' is at its usage limit until ')
             ? usageLimitMessage(run.statusReason)
             : undefined;
+    // A chat that rests says so at its end, once its agent's provider has dropped the prompt. A native sub-agent lives in its parent's session and takes no message of its own.
+    const cacheLifetime = run && run.origin !== 'native' ? promptCacheLifetime(run.engine) : undefined;
     const runId = run?.id;
     const answerable = run?.status === 'waiting_user';
     // Stable while the run stays, so the cards of the stream do not draw again on every chunk.
@@ -184,9 +180,8 @@ export function ConversationView({
                 !holding &&
                 (!stream || stream.status === 'ready' || (stream.status === 'loading' && hasItems)) && (
                     <StreamView
-                        // A chat that rests says so at its end; a page that cannot take a message (a sub-agent's) turns it off.
-                        idleNotice
                         {...streamProps}
+                        idleNoticeAfter={cacheLifetime}
                         ref={ref}
                         composerInset={composerInset}
                         composerSurfaceInset={composerSurfaceInset}
