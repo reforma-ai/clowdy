@@ -577,6 +577,16 @@ describe.skipIf(process.platform === 'win32')('the runner', () => {
         expect(result).toMatchObject({ code: 3, stdout: 'got hello\n', stderr: 'oops\n' });
     });
 
+    test('stops a program that prints more than the limit, and says that what it kept is the start', async () => {
+        const runner = nodeSshRunner(fakeBin('head -c 300000 /dev/zero | tr "\\0" a; exec sleep 30'));
+        const started = Date.now();
+        const result = await runner.run('ssh', [], { timeoutMs: 20_000 });
+
+        expect(result.truncated).toBe(true);
+        expect(result.stdout).toHaveLength(64 * 1024);
+        expect(Date.now() - started).toBeLessThan(5000);
+    });
+
     test('stops a program that runs out of time', async () => {
         const result = await nodeSshRunner(fakeBin('exec sleep 30')).run('ssh', [], { timeoutMs: 100 });
 

@@ -52,6 +52,8 @@ export interface SshExit {
     error?: NodeJS.ErrnoException;
     /** The program was stopped because it ran out of time. */
     timedOut?: boolean;
+    /** The program printed more than the output limit allows and was stopped: `stdout` is only its beginning. */
+    truncated?: boolean;
 }
 
 /** A tunnel process: it runs until it is killed or the connection ends. */
@@ -129,7 +131,13 @@ export function nodeSshRunner(env: NodeJS.ProcessEnv = process.env): SshRunner {
                     settled = true;
                     clearTimeout(timer);
                     signal?.removeEventListener('abort', cancel);
-                    resolve({ ...exit, stdout: out.text(), stderr: err.text(), ...(timedOut && { timedOut }) });
+                    resolve({
+                        ...exit,
+                        stdout: out.text(),
+                        stderr: err.text(),
+                        ...(timedOut && { timedOut }),
+                        ...(out.truncated() && { truncated: true }),
+                    });
                 };
                 let child: ReturnType<typeof spawn>;
 

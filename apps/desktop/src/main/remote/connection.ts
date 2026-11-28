@@ -311,13 +311,21 @@ export class RemoteConnection {
 
         this.#running();
 
+        // A daemon's file is a few lines: the runner stopped this one at its output limit.
+        if (exit.truncated) {
+            throw new RemoteError(
+                'no-daemon',
+                `The daemon.json on ${target.host} is much larger than a daemon's file, so it is not one. Check the data folder of this environment.`
+            );
+        }
+
         const info = exit.code === 0 ? readDaemonInfo(exit.stdout) : undefined;
 
         if (!info) {
             if (exit.code === 0) {
                 throw new RemoteError(
                     'no-daemon',
-                    `The daemon.json on ${target.host} cannot be read. Restart the daemon there and try again.`
+                    `The daemon.json on ${target.host} is not a Clowdy daemon record. Check the data folder of this environment, and restart the daemon there.`
                 );
             }
 

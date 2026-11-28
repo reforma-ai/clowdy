@@ -494,6 +494,34 @@ describe('connecting', () => {
         expect(host.liveTunnels).toEqual([]);
     });
 
+    test('says what is wrong with a daemon.json that is not a daemon record, or is far larger than one, as no-daemon', async () => {
+        const host = new FakeHost();
+        const original = host.runner.run;
+        let answer: Partial<SshExit> = {};
+
+        host.runner = {
+            ...host.runner,
+            run: async (program, args, options) =>
+                args.at(-1) === DISCOVERY_COMMAND
+                    ? { code: 0, signal: null, stdout: 'not json', stderr: '', ...answer }
+                    : original(program, args, options),
+        };
+
+        const garbage = await (await harness({ host })).connection.start();
+
+        expect(garbage).toMatchObject({ state: 'failed', failure: 'no-daemon' });
+        expect((garbage as { message: string }).message).toContain('is not a Clowdy daemon record');
+
+        // The runner stopped the program at its output limit: what it kept is the start of a larger file.
+        answer = { code: null, signal: 'SIGKILL', stdout: JSON.stringify(host.daemon), truncated: true };
+
+        const large = await (await harness({ host })).connection.start();
+
+        expect(large).toMatchObject({ state: 'failed', failure: 'no-daemon' });
+        expect((large as { message: string }).message).toContain('much larger than a daemon');
+        expect(host.tunnels).toEqual([]);
+    });
+
     test('says no-daemon when ssh works and nothing listens behind the tunnel, and closes the tunnel', async () => {
         const host = new FakeHost();
 
