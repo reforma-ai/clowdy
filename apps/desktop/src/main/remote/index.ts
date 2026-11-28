@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { freeLoopbackPort, getLoopback } from './probe';
+import { freeLoopbackPort, getLoopback, holdLoopbackPort } from './probe';
 import { RemoteService, type RemoteServiceDeps } from './service';
 import { nodeSshRunner, sshPaths } from './ssh';
 import { EnvironmentStore } from './store';
@@ -51,6 +51,7 @@ export async function createRemoteService({
         paths: sshPaths(path.join(dir, 'known_hosts'), platform),
         get: getLoopback,
         freePort: freeLoopbackPort,
+        hold: holdLoopbackPort,
         now: () => Date.now(),
         log,
         reloadWindows,

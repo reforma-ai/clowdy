@@ -73,3 +73,29 @@ export function freeLoopbackPort(preferred?: number): Promise<number> {
 
     return preferred === undefined ? bind(0) : bind(preferred).catch(() => bind(0));
 }
+
+/** A loopback port kept by this process until it is released. */
+export interface PortHolder {
+    /** Gives the port up. Resolves when it can be bound again. */
+    release: () => Promise<void>;
+}
+
+/**
+ * Holds `port` on 127.0.0.1 while no tunnel does, so another process cannot take the address the window keeps retrying (its
+ * retries carry the daemon's token). It reads nothing and writes nothing: every connection is accepted and destroyed at once.
+ * Resolves `undefined` when the port cannot be taken (something else has it already).
+ */
+export function holdLoopbackPort(port: number): Promise<PortHolder | undefined> {
+    return new Promise(resolve => {
+        const server = createServer({ pauseOnConnect: true }, socket => {
+            socket.on('error', () => undefined);
+            socket.destroy();
+        });
+
+        server.once('error', () => resolve(undefined));
+        server.listen(port, '127.0.0.1', () => {
+            server.unref();
+            resolve({ release: () => new Promise(done => server.close(() => done())) });
+        });
+    });
+}

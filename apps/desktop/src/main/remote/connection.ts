@@ -2,7 +2,7 @@ import { type DaemonInfo, type Health, PROTOCOL_HEADER, PROTOCOL_VERSION, ROUTES
 
 import { isValidRemoteHost, type RemoteEnvironment, type RemoteFailure, type RemoteStatus } from '../../shared/remote';
 import { parseDaemonInfo, parseHealth } from '../daemonProbe';
-import { type ProbeAnswer } from './probe';
+import { type PortHolder, type ProbeAnswer } from './probe';
 import {
     classifySsh,
     configArguments,
@@ -66,6 +66,11 @@ export interface ConnectionDeps {
     ) => Promise<ProbeAnswer>;
     /** A free loopback port, `preferred` when it is free. */
     freePort: (preferred?: number) => Promise<number>;
+    /**
+     * Holds a loopback port while no tunnel does, for the window's retries (`holdLoopbackPort`); `undefined` when it cannot be
+     * taken. Without it nothing is held.
+     */
+    hold?: (port: number) => Promise<PortHolder | undefined>;
     now: () => number;
     /** Progress for the log. It never gets the token, a command line or the host's output. */
     log: (message: string) => void;
@@ -178,6 +183,10 @@ export class RemoteConnection {
     #status: RemoteStatus = { state: 'idle' };
     #published?: DaemonAddress;
     #adopted?: Adopted;
+    /** The window's address while the tunnel is down: kept here so no other process answers its retries. */
+    #holder?: PortHolder;
+    /** Settles when every port this connection held has been given back. */
+    #released: Promise<unknown> = Promise.resolve();
     #adoptedAt = 0;
     /** Set when the daemon on the host was restarted since the window last saw it connected. */
     #daemonRestarted = false;
@@ -237,7 +246,7 @@ export class RemoteConnection {
         this.dispose();
 
         await Promise.race([
-            Promise.all(processes.map(process => process.exited)),
+            Promise.all([...processes.map(process => process.exited), this.#released]),
             new Promise(resolve => setTimeout(resolve, 4000).unref()),
         ]);
 
@@ -255,6 +264,29 @@ export class RemoteConnection {
         for (const wake of [...this.#sleepers]) wake();
 
         for (const process of this.#processes) process.kill();
+
+        this.#released = Promise.all([this.#released, this.#unhold()]);
+    }
+
+    /** Holds `port` for the window's retries; nothing happens when it is held already, when the connection ended, or when the port is taken. */
+    async #hold(port: number | undefined): Promise<void> {
+        if (port === undefined || this.#holder || this.#stopped || !this.deps.hold) return;
+
+        const holder = await this.deps.hold(port);
+
+        if (!holder) return;
+
+        if (this.#stopped || this.#holder) await holder.release();
+        else this.#holder = holder;
+    }
+
+    /** Gives the held port up, for ssh to bind it or for the end of the connection. */
+    async #unhold(): Promise<void> {
+        const holder = this.#holder;
+
+        this.#holder = undefined;
+
+        await holder?.release();
     }
 
     #set(status: RemoteStatus): void {
@@ -333,6 +365,9 @@ export class RemoteConnection {
         }
 
         if (info.protocol !== PROTOCOL_VERSION) throw this.#protocolMismatch(info.protocol);
+
+        // Everything that could fail without a tunnel is behind us: the port is given back for ssh to bind it.
+        await this.#unhold();
 
         for (let attempt = 0; attempt < 4; attempt++) {
             const localPort = await this.deps.freePort(attempt === 0 ? preferredPort : undefined);
@@ -625,9 +660,11 @@ export class RemoteConnection {
             await lost.tunnel.exited;
         }
 
-        // The port the window knows stays the address to come back to.
+        // The port the window knows stays the address to come back to, and no one else answers there meanwhile.
         const preferred = lost?.localPort;
         let reason = firstReason;
+
+        await this.#hold(preferred);
 
         while (!this.#stopped) {
             await this.#sleep(Math.min(backoffMaxMs, backoffMinMs * 2 ** this.#attempts));
@@ -649,6 +686,9 @@ export class RemoteConnection {
                 return;
             } catch (error) {
                 if (this.#stopped) return;
+
+                // The attempt may have given the port up for its tunnel.
+                await this.#hold(preferred);
 
                 if (
                     error instanceof NeedsTrust ||

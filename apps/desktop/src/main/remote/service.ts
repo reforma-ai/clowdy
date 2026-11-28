@@ -218,7 +218,8 @@ export class RemoteService implements RemoteActions {
     }
 
     #create(environment: RemoteEnvironment): RemoteConnection {
-        const { runner, paths, known, get, freePort, now, log, timings, daemonChanged, createConnection } = this.#deps;
+        const { runner, paths, known, get, freePort, hold, now, log, timings, daemonChanged, createConnection } =
+            this.#deps;
         let connection: RemoteConnection | undefined;
         const listener = {
             status: (status: RemoteStatus) => {
@@ -231,7 +232,7 @@ export class RemoteService implements RemoteActions {
                 if (this.#connection === connection) daemonChanged(address);
             },
         };
-        const deps: ConnectionDeps = { runner, paths, known, get, freePort, now, log, timings };
+        const deps: ConnectionDeps = { runner, paths, known, get, freePort, hold, now, log, timings };
 
         connection = createConnection
             ? createConnection(environment, deps, listener)

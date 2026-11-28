@@ -88,6 +88,12 @@ class FakeHost {
     /** How many of the next tunnels find their local port taken. */
     bindFailures = 0;
     takenPorts = new Set<number>();
+    /** Ports a connection holds for its window while the tunnel is down, and every port it ever held. */
+    held = new Set<number>();
+    holds: number[] = [];
+    holdDelay = 0;
+    /** What was held each time the host's `daemon.json` was asked for. */
+    heldAtDiscovery: number[][] = [];
     networkCut = false;
     daemonListening = true;
     runs: { program: string; args: string[]; input?: string; kind: 'config' | 'keyscan' | 'discovery' }[] = [];
@@ -109,6 +115,7 @@ class FakeHost {
 
             this.discoveries++;
             this.discoveryTimes.push(Date.now());
+            this.heldAtDiscovery.push([...this.held]);
 
             if (this.discoveryDelay > 0) {
                 await new Promise(resolve => {
@@ -141,6 +148,13 @@ class FakeHost {
             const process = new FakeProcess([...args], Number(local), Number(remote));
 
             this.tunnels.push(process);
+
+            // A port that is held is in use: ssh cannot bind it.
+            if (this.held.has(process.localPort)) {
+                process.end(
+                    `bind [127.0.0.1]:${local}: Address already in use\nchannel_setup_fwd_listener_tcpip: cannot listen to port: ${local}`
+                );
+            }
 
             if (this.bindFailures > 0) {
                 this.bindFailures--;
@@ -188,6 +202,18 @@ class FakeHost {
         };
     };
 
+    /** `holdLoopbackPort` of the fake loopback: a taken or held port cannot be held. */
+    hold = async (port: number): Promise<{ release: () => Promise<void> } | undefined> => {
+        if (this.holdDelay > 0) await new Promise(resolve => setTimeout(resolve, this.holdDelay));
+
+        if (this.takenPorts.has(port) || this.held.has(port)) return undefined;
+
+        this.held.add(port);
+        this.holds.push(port);
+
+        return { release: async () => void this.held.delete(port) };
+    };
+
     get liveTunnels(): FakeProcess[] {
         return this.tunnels.filter(tunnel => tunnel.alive);
     }
@@ -230,8 +256,10 @@ async function harness(options: { trusted?: boolean; environment?: RemoteEnviron
         paths: sshPaths(path.join(dir, 'known_hosts'), 'linux'),
         known,
         get: host.get,
+        hold: host.hold,
         freePort: async preferred => {
-            if (preferred !== undefined && !host.takenPorts.has(preferred)) return preferred;
+            if (preferred !== undefined && !host.takenPorts.has(preferred) && !host.held.has(preferred))
+                return preferred;
 
             while (host.takenPorts.has(nextPort)) nextPort++;
 
@@ -688,6 +716,104 @@ describe('keeping the connection', () => {
         expect(addresses).toEqual([]);
         expect(statuses.at(-1)).toEqual({ state: 'connected', serverVersion: '1.2.3', protocol: PROTOCOL_VERSION });
         expect(connection.daemonRestarted).toBe(false);
+    });
+
+    test('while the tunnel is down its port is held for the window, and given to ssh only for the next tunnel', async () => {
+        const { connection, host, addresses } = await harness();
+
+        await connection.start();
+
+        const port = host.tunnels[0].localPort;
+        const first = host.heldAtDiscovery.length;
+
+        // Nothing is held while the tunnel is up, nor before the window knew an address.
+        expect(host.holds).toEqual([]);
+
+        host.discoveryFailure = {
+            code: 255,
+            signal: null,
+            stdout: '',
+            stderr: 'ssh: connect to host 10.0.0.5 port 22: Connection refused',
+        };
+        host.tunnels[0].end('Connection to 10.0.0.5 closed by remote host.');
+        await until(() => host.held.has(port), 'the port held');
+        await until(() => host.discoveries >= 3, 'three attempts');
+
+        // The host stays unreachable: the port stays held through every attempt, and nobody else can bind it.
+        expect(host.held.has(port)).toBe(true);
+        expect(host.heldAtDiscovery.slice(first).every(held => held.includes(port))).toBe(true);
+        expect(connection.address?.url).toBe(`http://127.0.0.1:${port}`);
+
+        host.discoveryFailure = undefined;
+        await until(() => connection.status.state === 'connected', 'connected again');
+
+        expect(host.tunnels.at(-1)?.localPort).toBe(port);
+        expect(host.tunnels.at(-1)?.alive).toBe(true);
+        expect([...host.held]).toEqual([]);
+        expect(addresses).toEqual([]);
+    });
+
+    test('a port that cannot be held is given up for a new address that the window is told', async () => {
+        const { connection, host, addresses } = await harness();
+
+        await connection.start();
+
+        const port = host.tunnels[0].localPort;
+
+        host.takenPorts.add(port);
+        host.tunnels[0].end('Connection to 10.0.0.5 closed by remote host.');
+        await until(() => connection.status.state === 'reconnecting', 'reconnecting');
+        await until(() => connection.status.state === 'connected', 'connected again');
+
+        expect(host.holds).toEqual([]);
+        expect(host.tunnels.at(-1)?.localPort).not.toBe(port);
+        expect(addresses).toHaveLength(1);
+        expect(addresses[0].url).toBe(`http://127.0.0.1:${host.tunnels.at(-1)?.localPort}`);
+    });
+
+    test('the port stays held while the person has to act, and is given back when the connection ends', async () => {
+        const { connection, host } = await harness();
+
+        await connection.start();
+
+        const port = host.tunnels[0].localPort;
+
+        host.discoveryFailure = {
+            code: 255,
+            signal: null,
+            stdout: '',
+            stderr: 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.',
+        };
+        host.tunnels[0].end('Connection to 10.0.0.5 closed by remote host.');
+        await until(() => connection.status.state === 'failed', 'failed');
+
+        expect(host.held.has(port)).toBe(true);
+
+        await connection.stop();
+
+        expect([...host.held]).toEqual([]);
+    });
+
+    test.each(['dispose', 'a hold that finishes late'])('%s leaves no port held', async how => {
+        const { connection, host } = await harness();
+
+        await connection.start();
+
+        const port = host.tunnels[0].localPort;
+
+        if (how === 'dispose') {
+            host.tunnels[0].end('Connection to 10.0.0.5 closed by remote host.');
+            await until(() => host.held.has(port), 'the port held');
+            connection.dispose();
+        } else {
+            host.holdDelay = 60;
+            host.tunnels[0].end('Connection to 10.0.0.5 closed by remote host.');
+            await until(() => connection.status.state === 'reconnecting', 'reconnecting');
+            connection.dispose();
+            await new Promise(resolve => setTimeout(resolve, 150));
+        }
+
+        await until(() => host.held.size === 0, 'nothing held');
     });
 
     test('a daemon that restarted with another port and token is found again, the window is told, and the notice says runs were interrupted', async () => {
