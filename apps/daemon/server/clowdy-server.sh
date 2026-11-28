@@ -198,13 +198,13 @@ host_arch() {
     case $(uname -m) in
     x86_64 | amd64) echo x64 ;;
     aarch64 | arm64) echo arm64 ;;
-    *) echo "$(uname -m)" ;;
+    *) uname -m ;;
     esac
 }
 
 # A release folder that this machine can run: the files are there, it was built for this architecture, and its Bun starts.
 check_release_dir() {
-    local dir=$1 arch version
+    local dir="$1" arch version
     [ -f "$dir/VERSION" ] && [ -x "$dir/bun/bun" ] && [ -f "$dir/daemon/main.js" ] && [ -f "$dir/lib/ctl.js" ] || die "$dir is not a Clowdy server package (VERSION, bun/bun, daemon/main.js or lib/ctl.js is missing)"
     version=$(cat "$dir/VERSION")
     valid_version "$version" || die "$dir/VERSION is not a version: $version"
@@ -215,7 +215,7 @@ check_release_dir() {
 
 # Puts the package at `dir` in releases/<its version>. A version that is installed stays as it is: a release is not edited after it is placed.
 place_release() {
-    local src=$1 version=$2 dest staging
+    local src="$1" version="$2" dest staging
     dest=$SERVER_DIR/releases/$version
     mkdir -p "$SERVER_DIR/releases"
     if [ -d "$dest" ]; then
@@ -287,7 +287,7 @@ health_value() {
 
 # Waits for a daemon that answers, as `version` and not as process `not_pid` when they are given; prints nothing, sets HEALTH.
 wait_healthy() {
-    local seconds=$1 version=${2:-} not_pid=${3:-}
+    local seconds="$1" version="${2:-}" not_pid="${3:-}"
     set -- "$(data_dir)" "$seconds"
     [ -z "$version" ] || set -- "$@" --version "$version"
     [ -z "$not_pid" ] || set -- "$@" --not-pid "$not_pid"
@@ -295,6 +295,8 @@ wait_healthy() {
 }
 
 describe_wait_failure() {
+    # The reason is on stderr: the success lines of stdout are dropped.
+    # shellcheck disable=SC2069
     ctl wait "$(data_dir)" 0 2>&1 >/dev/null || true
 }
 
@@ -302,7 +304,7 @@ describe_wait_failure() {
 
 # Writes the unit that the release at `dir` describes; true when the file changed.
 write_unit() {
-    local dir=$1 text current_text=
+    local dir="$1" text current_text=
     text=$("$dir/bun/bun" "$dir/lib/ctl.js" unit "$HOME" "$SERVER_DIR" "$ENV_FILE")
     [ ! -f "$UNIT_DIR/$UNIT" ] || current_text=$(cat "$UNIT_DIR/$UNIT")
     [ "$text" != "$current_text" ] || return 1
@@ -524,7 +526,7 @@ cmd_stop() {
 }
 
 cmd_restart() {
-    local old_pid=
+    local old_pid=''
     need_systemd
     warn_active_runs
     old_pid=$(health_value pid)
@@ -588,7 +590,7 @@ cmd_backup() {
 
 # Unpacks `tarball` beside the installed releases and upgrades to it.
 cmd_upgrade() {
-    local tarball= force=0 sha=
+    local tarball='' force=0 sha=''
     while [ $# -gt 0 ]; do
         case $1 in
         --force) force=1 ;;
@@ -626,7 +628,7 @@ cmd_upgrade() {
 
 # Checks the tarball against `<tarball>.sha256` (sha256sum format) or an explicit hash, when there is one.
 verify_checksum() {
-    local tarball=$1 given=$2 expected actual
+    local tarball="$1" given="$2" expected actual
     if [ -n "$given" ]; then
         expected=$given
     elif [ -f "$tarball.sha256" ]; then
@@ -644,7 +646,7 @@ verify_checksum() {
 # Exit 3 when the daemon reports active runs, unless `force`: stopping it interrupts them. Asked once per command.
 ACTIVE_RUNS_CHECKED=0
 refuse_active_runs() {
-    local force=$1 what=$2 runs
+    local force="$1" what="$2" runs
     [ "$ACTIVE_RUNS_CHECKED" = 0 ] || return 0
     ACTIVE_RUNS_CHECKED=1
     read_health || return 0
@@ -664,7 +666,7 @@ BACKUP_BEFORE=
 
 # The upgrade proper, from an unpacked package: backup, switch, restart, and back again when the new daemon does not come up.
 upgrade_from_dir() {
-    local src=$1 force=$2 new_ver old_ver old_pid=0 was_active=0 backup_file= stamp unit_changed=0 data
+    local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' stamp unit_changed=0 data
     check_release_dir "$src"
     new_ver=$(cat "$src/VERSION")
     old_ver=$(current_version)
@@ -729,7 +731,7 @@ upgrade_from_dir() {
 
 # The new daemon did not start: the old release is back in place, and the database too when the old one cannot read it. Never returns 0.
 roll_back_failed_upgrade() {
-    local old_ver=$1 new_ver=$2 backup_file=$3 unit_changed=$4 data
+    local old_ver="$1" new_ver="$2" backup_file="$3" unit_changed="$4" data
     data=$(data_dir)
     warn "going back to $old_ver"
     switch_current "$old_ver"
@@ -764,7 +766,7 @@ roll_back_failed_upgrade() {
 
 # Puts a backup in place of the database of a daemon that is stopped. The write-ahead files belong to the database being replaced.
 restore_database() {
-    local backup_file=$1 data=$2
+    local backup_file="$1" data="$2"
     [ -f "$backup_file" ] || die "no backup file $backup_file"
     cp "$backup_file" "$data/clowdy.db.restoring"
     chmod 600 "$data/clowdy.db.restoring"
@@ -901,6 +903,8 @@ cmd_uninstall() {
         say "kept:      $data (the database, the token and the chats), and $ENV_FILE"
         say "           reinstall to pick them up again, or run \`uninstall --purge\` to delete them"
     fi
+    # What this script made and nothing else: a folder that still holds something of the account's stays.
+    rmdir "$(dirname "$ENV_FILE")" "$HOME/.local/share/clowdy" 2>/dev/null || true
     say "Your projects (~/Clowdy) are untouched. Lingering, if it was switched on, stays on: loginctl disable-linger $(id -un)"
 }
 
@@ -911,7 +915,7 @@ main() {
         cmd_help
         return 0
     }
-    local command=$1
+    local command="$1"
     shift
     case $command in
     install) cmd_install "$@" ;;
