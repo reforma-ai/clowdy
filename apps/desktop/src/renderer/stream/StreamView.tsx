@@ -8,6 +8,7 @@ import { Fragment, useCallback, useEffect, useImperativeHandle, useMemo, useRef,
 
 import { COMPACT_TOOL } from './compaction';
 import { ForkDivider, type ForkOrigin } from './ForkDivider';
+import { IdleNotice } from './IdleNotice';
 import { SelectionReply } from './SelectionReply';
 import { NO_LINKS, type StreamLinks, StreamLinksContext } from './StreamLinks';
 import { StreamRow, type StreamRowContext, WorkedRow } from './StreamRow';
@@ -110,6 +111,11 @@ export interface StreamViewProps {
     editing?: StreamEditing;
     /** The chat is a fork: draws the divider where the history it inherited ends, which stays for the life of the chat. Off for a page that only reads a run. */
     forkedFrom?: ForkOrigin;
+    /**
+     * Ends the stream of a chat at rest with a line that says how long it has been idle and that the agent's prompt cache has probably expired (`IdleNotice`), once that is
+     * so. Off for a page that only reads a run, and for a sub-agent, which takes no message of its own.
+     */
+    idleNotice?: boolean;
 }
 
 /**
@@ -137,6 +143,7 @@ export function StreamView({
     messageActions,
     editing,
     forkedFrom,
+    idleNotice = false,
     ref,
 }: StreamViewProps) {
     const scroller = useRef<HTMLDivElement>(null);
@@ -176,7 +183,8 @@ export function StreamView({
     const blocks = useMemo(() => streamBlocks(items, active), [items, active]);
     const lastWithActions = messageActions ? blocks.findLast(hasMessageActions)?.item.id : undefined;
     const forkPoint = forkedFrom && forkPointId(items, forkedFrom.atSeq);
-    const last = items.at(-1)?.body;
+    const lastItem = items.at(-1);
+    const last = lastItem?.body;
     const lastBlock = blocks.at(-1);
     const liveToolGroup = working === true && lastBlock?.kind === 'tools' ? lastBlock : undefined;
     // A message or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
@@ -279,6 +287,7 @@ export function StreamView({
                             }
                         })}
                         {showWorking && <WorkingLine text={typeof working === 'string' ? working : undefined} />}
+                        {idleNotice && !active && lastItem && <IdleNotice since={lastItem.at} />}
                         {waitingNotice && <WaitingNotice message={waitingNotice} until={waitingUntil} />}
                         {inset > 0 && <div className={styles.clearance} aria-hidden="true" />}
                     </ContentColumn>

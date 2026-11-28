@@ -1400,8 +1400,9 @@ describe('Fork in a chat', () => {
 
             expect(divider()?.textContent).toBe('Forked from First version');
             expect(divider()?.previousElementSibling?.textContent).toContain(ANSWER);
-            // Nothing of its own yet: the divider is the end of the list.
-            expect(divider()?.nextElementSibling).toBeNull();
+            // Nothing of its own yet: the divider ends the history, and only the line about the old history's prompt cache follows it.
+            expect(divider()?.nextElementSibling?.getAttribute('data-slot')).toBe('idle-notice');
+            expect(divider()?.nextElementSibling?.nextElementSibling).toBeNull();
         });
     });
 });

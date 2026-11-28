@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    describeElapsed,
     describeRemaining,
     formatDuration,
     formatElapsed,
@@ -119,5 +120,19 @@ describe('formatElapsed', () => {
         expect(formatElapsed(30 * 24 * 60 * MINUTE)).toBe('1mo');
         expect(formatElapsed(364 * 24 * 60 * MINUTE)).toBe('12mo');
         expect(formatElapsed(365 * 24 * 60 * MINUTE)).toBe('1y');
+    });
+});
+
+describe('describeElapsed', () => {
+    const MINUTE = 60_000;
+
+    it('names the largest unit alone, rounded down', () => {
+        expect(describeElapsed(59_000)).toBe('less than a minute');
+        expect(describeElapsed(MINUTE)).toBe('1 minute');
+        expect(describeElapsed(45 * MINUTE + 59_000)).toBe('45 minutes');
+        expect(describeElapsed(60 * MINUTE)).toBe('1 hour');
+        expect(describeElapsed((3 * 60 + 59) * MINUTE)).toBe('3 hours');
+        expect(describeElapsed(24 * 60 * MINUTE)).toBe('1 day');
+        expect(describeElapsed(2 * 24 * 60 * MINUTE + 5 * 60 * MINUTE)).toBe('2 days');
     });
 });

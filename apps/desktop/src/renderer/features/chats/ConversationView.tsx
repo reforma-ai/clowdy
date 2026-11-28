@@ -30,7 +30,14 @@ function usageLimitMessage(reason: string): string {
 export interface ConversationViewProps
     extends Pick<
         StreamViewProps,
-        'scrollMemory' | 'messageActions' | 'editing' | 'forkedFrom' | 'emptyState' | 'errorAction' | 'dockedQuestionId'
+        | 'scrollMemory'
+        | 'messageActions'
+        | 'editing'
+        | 'forkedFrom'
+        | 'emptyState'
+        | 'errorAction'
+        | 'dockedQuestionId'
+        | 'idleNotice'
     > {
     /** The run the page shows: a chat's orchestrator (none before the first message), or a native sub-agent. */
     run: Run | undefined;
@@ -177,6 +184,8 @@ export function ConversationView({
                 !holding &&
                 (!stream || stream.status === 'ready' || (stream.status === 'loading' && hasItems)) && (
                     <StreamView
+                        // A chat that rests says so at its end; a page that cannot take a message (a sub-agent's) turns it off.
+                        idleNotice
                         {...streamProps}
                         ref={ref}
                         composerInset={composerInset}
