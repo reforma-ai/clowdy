@@ -689,7 +689,7 @@ cmd_upgrade() {
     STAGING=$(mktemp -d "$SERVER_DIR/releases/.staging-unpack-XXXXXX")
     trap cleanup EXIT
     # From standard input: a file name with a colon in it would be a remote host to tar.
-    tar -xzf - -C "$STAGING" <"$tarball" || die "could not unpack $tarball (is the disk full?)"
+    tar -xzf - -C "$STAGING" <"$tarball" || die "could not unpack $tarball: it is not a package of this server, or the disk is full (tar's message is above)"
     set -- "$STAGING"/*/
     [ $# -eq 1 ] && [ -d "$1" ] || die "$tarball does not hold one package folder"
     upgrade_from_dir "${1%/}" "$force"

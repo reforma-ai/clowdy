@@ -61,7 +61,9 @@ If a `.sha256` file sits beside the tarball, it is checked first. Then:
 5. The daemon has 30 seconds to answer as the new version. If it does not, `current` goes back, the old release restarts, and the command exits 4. If the old release cannot start either, the copy from step 3 is put back and it is tried once more (exit 5 if that fails too).
 6. The previous release and the two newest pre-upgrade backups are kept. Backups you made with `backup` are never deleted.
 
-`clowdy-server rollback` switches to the previous release and restarts. A newer release may have migrated the database in a way the older one cannot read; `rollback --restore-backup` puts back the copy taken before the last upgrade (what is in the database now is saved first as `before-rollback-*.db`), and loses the changes made since the upgrade.
+`clowdy-server rollback` switches to the previous release and restarts. A newer release may have migrated the database in a way the older one cannot read; `rollback --restore-backup` puts back the copy taken before the last upgrade (what is in the database now is saved first as `before-rollback-*.db`), and loses the changes made since the upgrade. A plain `rollback` keeps the record of that copy, so when the release it went back to cannot open the database, running `rollback --restore-backup` next puts the copy back under that release without switching again.
+
+`install`, `upgrade`, `rollback` and `uninstall` take a lock on the installation (`flock` on `server/.lock`, held for as long as the command runs), so a second one at the same time is refused instead of racing the first. A command that was killed leaves its half-unpacked folders behind; the next one clears them.
 
 ## Settings
 
@@ -73,20 +75,21 @@ The unit is rewritten at every install and upgrade, so keep your own settings in
 | --- | --- |
 | `~/.local/share/clowdy/server/releases/<version>/` | One unpacked package each |
 | `~/.local/share/clowdy/server/current` | The release the service runs |
-| `~/.local/share/clowdy/server/state` | The previous release and its backup, for `rollback` |
+| `~/.local/share/clowdy/server/state` | The previous release, and the last upgrade's database copy with the release it was taken under, for `rollback` |
+| `~/.local/share/clowdy/server/.lock` | The lock of the commands above |
 | `~/.local/share/clowdy/daemon/` | The daemon's data: `clowdy.db`, `daemon.json` (port and token, 0600), `backups/` |
 | `~/.config/systemd/user/clowdy-daemon.service` | The unit |
 | `~/.config/clowdy/server.env` | Your settings |
 
 ## What it exposes
 
-The daemon binds `127.0.0.1` on a random port at every start; nothing else listens. The access token is generated at every start and lives in `daemon.json`, readable by the account only; the installer also closes the data folder to everyone else (mode 0700). The desktop reads the port and token over the same SSH login that carries the tunnel. The control script talks to `/v1/health`, which needs no token, and does not read the token at all.
+The daemon binds `127.0.0.1` on a random port at every start; nothing else listens. The access token is generated at every start and lives in `daemon.json`, readable by the account only. The unit also runs `clowdy-server prepare-data` before every start, which closes the data folder to everyone else (mode 0700), wherever `CLOWDY_DATA_DIR` in the settings file puts it (never the home folder or `/`). The desktop reads the port and token over the same SSH login that carries the tunnel. The control script talks to `/v1/health`, which needs no token, and does not read the token at all.
 
 The service runs in the account's cgroup: stopping or restarting it ends its agents and terminals too. That matches what a daemon restart means anyway, since runs are interrupted and terminals closed.
 
 ## Uninstall
 
-`clowdy-server uninstall` stops and disables the service and deletes the unit, the link and the releases. The data folder, the settings file and your projects stay, so installing again picks them up. `uninstall --purge` also deletes the data folder and the settings file; it asks you to type `purge`, or takes `--yes` when there is no terminal. Lingering is left as it is: `loginctl disable-linger <user>` switches it off.
+`clowdy-server uninstall` stops and disables the service (and warns when that interrupts runs) and deletes the unit, the link and the releases. It removes the server folder only when it holds a `releases` folder or a `current` link, and refuses one that holds your home folder or, without `--purge`, the data folder. The data folder, the settings file and your projects stay, so installing again picks them up. `uninstall --purge` also deletes the data folder and the settings file; it asks you to type `purge`, or takes `--yes` when there is no terminal. Lingering is left as it is: `loginctl disable-linger <user>` switches it off.
 
 ## Build and release
 
