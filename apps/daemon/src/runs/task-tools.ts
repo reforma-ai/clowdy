@@ -10,7 +10,7 @@ import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
 import { addTaskComment, taskCommentsPage } from '../domain/taskComments';
 import { countByCategory, DEFAULT_LIMIT, isoTime, MAX_LIMIT, parseSince, queryTasks } from '../domain/taskQuery';
-import { referenceFromText, spellReference } from '../domain/taskReferences';
+import { referenceFromText, referencesNamed, spellReference } from '../domain/taskReferences';
 import { categoryOf, createTask, linkRunTask, resolveTask, updateTask } from '../domain/tasks';
 import { sameArchiveSide, TaskTree } from '../domain/taskTree';
 import { invalid } from '../errors';
@@ -375,14 +375,14 @@ function referencesAfter(
         return undefined;
     }
 
+    const held = task.references ?? [];
     const removed = new Set(
-        referencesOf(store, run, input.removeReferences).map(reference => `${reference.folderId}\n${reference.path}`)
+        input.removeReferences === undefined
+            ? []
+            : referencesNamed(store, requireProject(store, run.projectId), held, input.removeReferences)
     );
 
-    return [
-        ...(task.references ?? []).filter(reference => !removed.has(`${reference.folderId}\n${reference.path}`)),
-        ...referencesOf(store, run, input.addReferences),
-    ];
+    return [...held.filter(reference => !removed.has(reference)), ...referencesOf(store, run, input.addReferences)];
 }
 
 /** The tasks `references` name, each once, those nearest the root first: a task given with one inside it then takes it into its own archive batch, whatever the order of the words. */

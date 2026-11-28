@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { getProject } from '../src/db/projects';
 import { upsertRun } from '../src/db/runs';
-import { getTask } from '../src/db/tasks';
+import { getTask, upsertTask } from '../src/db/tasks';
 import { insertWorkspace } from '../src/db/workspaces';
 import { appendItem } from '../src/domain/items';
 import { taskCommentsPage } from '../src/domain/taskComments';
@@ -523,6 +523,53 @@ describe('the tool vocabulary', () => {
         await expect(
             exec(orchestrator, 'task_create', { title: 'Wrong space', references: [`${api!.path}/x.md`] })
         ).rejects.toThrow(/is not in a folder of this space/);
+    });
+
+    test('a reference to a folder that left the space is spelled by its bare path, and that spelling takes it off', async () => {
+        const { h, exec, orchestrator, task } = await setup();
+        const made = await task('Old plan', { references: ['a.md'] });
+        const { store } = h.daemon.services;
+        const stored = getTask(store.db, made.id)!;
+
+        // The folder was removed from the space after the reference was made.
+        upsertTask(store.db, {
+            ...stored,
+            references: [{ folderId: 'fld_gone', path: 'old/plan.md' }, ...stored.references!],
+        });
+
+        expect((await exec(orchestrator, 'task_get', { taskId: made.key })).task.references).toEqual([
+            'old/plan.md',
+            'a.md',
+        ]);
+        // Adding keeps what the task holds; taking off finds the reference by the spelling task_get gave it.
+        expect(
+            (await exec(orchestrator, 'task_update', { taskId: made.key, addReferences: ['b.md'] })).task.references
+        ).toEqual(['old/plan.md', 'a.md', 'b.md']);
+        expect(
+            (await exec(orchestrator, 'task_update', { taskId: made.key, removeReferences: ['old/plan.md'] })).task
+                .references
+        ).toEqual(['a.md', 'b.md']);
+        expect(getTask(store.db, made.id)!.references).toEqual([
+            { folderId: expect.any(String), path: 'a.md' },
+            { folderId: expect.any(String), path: 'b.md' },
+        ]);
+    });
+
+    test('a reference path longer than a command may carry is refused, and taking off a reference the task lacks changes nothing', async () => {
+        const { h, exec, orchestrator, task } = await setup();
+        const made = await task('Plan', { references: ['a.md'] });
+
+        await expect(task('Long', { references: [`${'x'.repeat(1001)}.md`] })).rejects.toThrow(
+            /at most 1000 characters/
+        );
+
+        const before = getTask(h.daemon.services.store.db, made.id)!;
+        const cursor = h.daemon.services.store.headCursor();
+
+        await exec(orchestrator, 'task_update', { taskId: made.key, removeReferences: ['elsewhere.md'] });
+
+        expect(getTask(h.daemon.services.store.db, made.id)!.updatedAt).toBe(before.updatedAt);
+        expect(h.events(cursor)).toEqual([]);
     });
 
     test('blocks makes existing tasks wait for the new one, and a task that already feeds the new one is refused', async () => {

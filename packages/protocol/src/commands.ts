@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { COMMIT_MESSAGE_PROVIDERS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
-import { LAST_USED, MAX_TASK_REFERENCES, NO_PROJECT_ICON } from './domain';
+import { LAST_USED, MAX_TASK_REFERENCE_PATH, MAX_TASK_REFERENCES, NO_PROJECT_ICON } from './domain';
 
 /**
  * Everything a client may ask the daemon to do. Each command carries a `requestId`; sending the same id again
@@ -29,7 +29,9 @@ const chatWorkspaceChoice = z.union([
 ]);
 const effort = z.string().min(1).max(64);
 /** A file or folder a task points at; the daemon settles the path (separators, `./`, `..`) and refuses a folder the space does not have. */
-const taskReference = z.object({ folderId: z.string().min(1), path: z.string().min(1).max(1000) }).strict();
+const taskReference = z
+    .object({ folderId: z.string().min(1), path: z.string().min(1).max(MAX_TASK_REFERENCE_PATH) })
+    .strict();
 const taskReferences = z.array(taskReference).max(MAX_TASK_REFERENCES);
 export const delegationChoiceSchema = z.union([
     z.object({ kind: z.literal('inherit') }).strict(),

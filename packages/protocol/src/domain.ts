@@ -445,6 +445,9 @@ export const MAX_TASK_DEPTH = 8;
 /** How many references one task holds. */
 export const MAX_TASK_REFERENCES = 50;
 
+/** How long the path of one reference is, at most. */
+export const MAX_TASK_REFERENCE_PATH = 1000;
+
 /**
  * A file or folder of the space that a task points at: the plan or research the work starts from, a spec, the code it changes. The task panel lists them and a press
  * opens each, and an agent started on the task is told where they are. It names the folder, not a machine path, so it keeps working when the space is opened on another
