@@ -120,7 +120,8 @@ export async function resolveHost(
 
     if (!config) throw problemFrom(exit, target);
 
-    if (!HOSTNAME.test(config.hostname)) {
+    // The name a key is filed under (known_hosts) is the host name, or the alias the config gives it: both must be one that file can hold.
+    if (!HOSTNAME.test(config.hostname) || (config.hostKeyAlias !== undefined && !HOSTNAME.test(config.hostKeyAlias))) {
         throw new RemoteError('unknown', `The SSH settings for ${target.host} name a host that cannot be used`);
     }
 

@@ -113,12 +113,13 @@ describe('the arguments of every ssh run', () => {
         expect(baseArguments({ host: 'h', identityFile: '/k' }, PATHS)).toContain('IdentitiesOnly=yes');
     });
 
-    test('have exactly one forward, bound to loopback on both ends, and never `ClearAllForwardings` (which would clear it)', () => {
+    test('have exactly one forward, bound to loopback on both ends, and never `ClearAllForwardings=yes` (which would clear it)', () => {
         const args = tunnelArguments(TARGET, PATHS, 51000, 4310);
 
         expect(args.filter(arg => arg === '-L')).toHaveLength(1);
         expect(args[args.indexOf('-L') + 1]).toBe('127.0.0.1:51000:127.0.0.1:4310');
-        expect(args.join(' ')).not.toMatch(/ClearAllForwardings|-R|-D|ForwardAgent=yes|-A\b/);
+        expect(args).toContain('ClearAllForwardings=no');
+        expect(args.join(' ')).not.toMatch(/ClearAllForwardings=yes|-R|-D|ForwardAgent=yes|-A\b/);
         expect(args).toEqual(expect.arrayContaining(['-N', '-T']));
         expect(() => tunnelArguments(TARGET, PATHS, 51000, Number.NaN)).toThrow();
     });
@@ -264,6 +265,9 @@ describe.skipIf(!hasSsh)('against the real ssh', () => {
                 '  LocalCommand touch /tmp/clowdy-pwned',
                 '  UserKnownHostsFile /etc/hosts',
                 '  ExitOnForwardFailure no',
+                // Clears every forward, ours too, unless the command line says `no` first.
+                '  ClearAllForwardings yes',
+                '  GatewayPorts yes',
                 '',
             ].join('\n')
         );
@@ -287,6 +291,7 @@ describe.skipIf(!hasSsh)('against the real ssh', () => {
         expect(value('controlpath')).toEqual([]);
         expect(value('permitlocalcommand')).toEqual(['permitlocalcommand no']);
         expect(value('exitonforwardfailure')).toEqual(['exitonforwardfailure yes']);
+        expect(value('clearallforwardings')).toEqual(['clearallforwardings no']);
         expect(value('port')).toEqual(['port 2222']);
         expect(value('user')).toEqual(['user clowdy']);
         expect(value('userknownhostsfile')).toEqual([`userknownhostsfile ${PATHS.knownHosts}`]);
@@ -303,9 +308,10 @@ describe.skipIf(!hasSsh)('against the real ssh', () => {
         const dir = temp();
         const config = path.join(dir, 'config');
 
+        // `ClearAllForwardings yes` would hide them from `ssh -G` and, at the tunnel, clear ours instead of refusing theirs.
         writeFileSync(
             config,
-            'Host tunnels\n  LocalForward 5432 db:5432\n  RemoteForward 9000 localhost:9000\n  DynamicForward 1080\n'
+            'Host tunnels\n  LocalForward 5432 db:5432\n  RemoteForward 9000 localhost:9000\n  DynamicForward 1080\n  ClearAllForwardings yes\n'
         );
 
         const args = configArguments({ host: 'tunnels' }, PATHS);

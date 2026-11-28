@@ -319,6 +319,21 @@ describe('first contact with a host', () => {
         expect(host.runs.some(run => run.kind === 'keyscan')).toBe(false);
     });
 
+    test.each(['hostkeyalias bad;alias', 'hostkeyalias a b', 'hostkeyalias -oProxyCommand=x'])(
+        'refuses a config whose host key alias cannot be written to the trusted hosts (%s), before any scan',
+        async line => {
+            const host = new FakeHost();
+
+            host.config = `hostname 10.0.0.5\nport 2200\n${line}\n`;
+
+            const { connection } = await harness({ host, trusted: false });
+            const status = await connection.start();
+
+            expect(status).toMatchObject({ state: 'failed', failure: 'unknown' });
+            expect(host.runs.some(run => run.kind === 'keyscan')).toBe(false);
+        }
+    );
+
     test('refuses a config that adds port forwards, before anything connects', async () => {
         const host = new FakeHost();
 

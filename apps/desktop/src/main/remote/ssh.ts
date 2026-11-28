@@ -263,6 +263,8 @@ export function commonOptions({ knownHosts, nullDevice }: SshPaths): string[] {
         'ForwardAgent=no',
         'ForwardX11=no',
         'ForwardX11Trusted=no',
+        // Not `yes`: that would clear the one `-L` as well. `no` keeps it when the config says `ClearAllForwardings yes`.
+        'ClearAllForwardings=no',
         'ControlMaster=no',
         'ControlPath=none',
         'LogLevel=ERROR',
@@ -311,8 +313,9 @@ export function configArguments(target: SshTarget, paths: SshPaths): string[] {
 
 /**
  * The tunnel: one forward from a loopback port here to the daemon's loopback port there, no session, no terminal.
- * `ClearAllForwardings` is not used: it clears this `-L` as well (the command line is not exempt), so a config's own
- * forwards are refused instead (`effectiveConfig`).
+ * `ClearAllForwardings=yes` is not an option: it clears this `-L` as well (the command line is not exempt), so a config's own
+ * forwards are refused instead (`resolveHost`), and `ClearAllForwardings=no` (in the common options) keeps this one when
+ * the config asks to clear all.
  */
 export function tunnelArguments(target: SshTarget, paths: SshPaths, localPort: number, remotePort: number): string[] {
     if (!Number.isInteger(localPort) || !Number.isInteger(remotePort)) throw new Error('A forward needs two ports');
