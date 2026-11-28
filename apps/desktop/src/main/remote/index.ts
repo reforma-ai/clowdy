@@ -1,0 +1,54 @@
+import { homedir } from 'node:os';
+import path from 'node:path';
+
+import { freeLoopbackPort, getLoopback } from './probe';
+import { RemoteService, type RemoteServiceDeps } from './service';
+import { nodeSshRunner, sshPaths } from './ssh';
+import { EnvironmentStore } from './store';
+import { KnownHosts } from './trust';
+
+import type { DaemonAddress } from './connection';
+
+export { RemoteService } from './service';
+
+export type { DaemonAddress } from './connection';
+export type { RemoteActions } from './service';
+
+export interface RemoteOptions {
+    /** `<userData>/remote`: the environments, and the known hosts that decide which host keys are trusted. */
+    dir: string;
+    reloadWindows: () => void;
+    daemonChanged: (address: DaemonAddress) => void;
+    log?: (message: string) => void;
+    platform?: NodeJS.Platform;
+    /** For tests and the manual check: replaces what the service builds from the system. */
+    overrides?: Partial<RemoteServiceDeps>;
+}
+
+/** The remote environments of this app: the store, the trust, the `ssh` runner and the service over them. */
+export async function createRemoteService({
+    dir,
+    reloadWindows,
+    daemonChanged,
+    log = () => undefined,
+    platform = process.platform,
+    overrides,
+}: RemoteOptions): Promise<RemoteService> {
+    const store = new EnvironmentStore(dir, { platform, home: homedir(), log });
+
+    await store.load();
+
+    return new RemoteService({
+        store,
+        known: new KnownHosts(path.join(dir, 'known_hosts')),
+        runner: nodeSshRunner(),
+        paths: sshPaths(path.join(dir, 'known_hosts'), platform),
+        get: getLoopback,
+        freePort: freeLoopbackPort,
+        now: () => Date.now(),
+        log,
+        reloadWindows,
+        daemonChanged,
+        ...overrides,
+    });
+}
