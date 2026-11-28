@@ -10,6 +10,7 @@ import {
     updateItemBody,
 } from '../db/items';
 import { deleteRuns, getStreamOwner, runsStartedAfter } from '../db/runs';
+import { copyToolImages } from '../db/toolImages';
 import { notFound } from '../errors';
 import { newId } from '../ids';
 
@@ -50,7 +51,9 @@ export function copyItems(
     rewrite: (body: StreamItemBody) => StreamItemBody
 ): void {
     for (const { item, ref } of items) {
-        insertItem(store.db, { ...item, id: newId('itm'), runId: toRunId, body: rewrite(item.body) }, ref);
+        const copy = { ...item, id: newId('itm'), runId: toRunId, body: rewrite(item.body) };
+        insertItem(store.db, copy, ref);
+        copyToolImages(store.db, item.id, copy.id);
     }
 }
 

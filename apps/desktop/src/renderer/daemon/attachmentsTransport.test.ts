@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
@@ -8,6 +8,15 @@ import { TransportError } from './transport';
 const URL_BASE = 'http://127.0.0.1:4310';
 
 describe('HttpTransport attachments', () => {
+    it('reads a tool image through the authenticated, encoded item route', async () => {
+        const fetchImage = vi.fn(async () => new Response('image', { headers: { 'content-type': 'image/png' } }));
+        const transport = new HttpTransport({ url: URL_BASE, token: 'secret', fetch: fetchImage as typeof fetch });
+
+        expect((await transport.getToolImage('run/1', 'item/1', 'image/1')).type).toBe('image/png');
+        expect(fetchImage).toHaveBeenCalledWith(`${URL_BASE}/v1/runs/run%2F1/items/item%2F1/images/image%2F1`, {
+            headers: expect.objectContaining({ authorization: 'Bearer secret' }),
+        });
+    });
     it('uploads the file as the raw body, named in the query, with its media type', async () => {
         const calls: { url: string; init: RequestInit | undefined }[] = [];
         const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {

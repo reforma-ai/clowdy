@@ -34,6 +34,7 @@ export interface RunPromptSuggestion {
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)
+ * GET  /v1/runs/:id/items/:itemId/images/:imageId -> image bytes (bearer authentication required)
  * GET  /v1/chats/:id/items?after=SEQ      -> StreamItem[] (the chat's orchestrator stream)
  * GET  /v1/chats/:id/workspace            -> ChatWorkspaceRemoval (whether the chat's worktree can be removed together with the chat, which is what `chat.delete`'s
  *                                            `removeWorkspace` asks for; `removable` is false for a chat with no worktree; `not_found` for no such chat)
@@ -140,6 +141,8 @@ export const ROUTES = {
     commands: '/v1/commands',
     runPromptSuggestion: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/prompt-suggestion`,
     runItems: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/items`,
+    toolImage: (runId: string, itemId: string, imageId: string) =>
+        `/v1/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/images/${encodeURIComponent(imageId)}`,
     chatItems: (chatId: string) => `/v1/chats/${encodeURIComponent(chatId)}/items`,
     chatWorkspace: (chatId: string) => `/v1/chats/${encodeURIComponent(chatId)}/workspace`,
     taskDetail: (taskId: string) => `/v1/tasks/${encodeURIComponent(taskId)}/detail`,

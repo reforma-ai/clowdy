@@ -10,11 +10,13 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Edit, Folder, Globe, Mcp, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
+import { useEffect, useState } from 'react';
 
+import { useRootStore } from '../stores';
 import styles from './ToolCard.module.css';
 import { commandOf, describeTool, isRecord, type ToolIcon } from './toolView';
 
-import type { StreamItemBody } from '@clowdy/protocol';
+import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { ComponentType, SVGProps } from 'react';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
@@ -114,13 +116,95 @@ function Header({ call }: { call: ToolBody }) {
 
 export interface ToolCardProps {
     call: ToolBody;
+    item?: StreamItem;
+}
+
+type ImageResult = { id: string; mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' };
+
+/** Only bytes returned by the authenticated daemon route become an image source. */
+function ToolImage({ image, item, index }: { image: ImageResult; item: StreamItem; index: number }) {
+    const { transport } = useRootStore();
+    const [src, setSrc] = useState<string>();
+    const [failed, setFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+
+    useEffect(() => {
+        let cancelled = false;
+        let url: string | undefined;
+
+        setSrc(undefined);
+        setFailed(false);
+        if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(image.mimeType)) {
+            setFailed(true);
+            return () => {
+                cancelled = true;
+            };
+        }
+
+        void transport.getToolImage(item.runId, item.id, image.id).then(
+            blob => {
+                if (cancelled) return;
+                if (blob.type !== image.mimeType || blob.size === 0 || blob.size > 4 * 1024 * 1024) {
+                    setFailed(true);
+                    return;
+                }
+                url = URL.createObjectURL(blob);
+                setSrc(url);
+            },
+            () => {
+                if (!cancelled) setFailed(true);
+            }
+        );
+
+        return () => {
+            cancelled = true;
+            if (url) URL.revokeObjectURL(url);
+        };
+    }, [transport, item.runId, item.id, image.id, image.mimeType, attempt]);
+
+    if (failed)
+        return (
+            <span role="status">
+                Couldn't display image {index + 1}{' '}
+                <button type="button" className={styles.retry} onClick={() => setAttempt(value => value + 1)}>
+                    Retry
+                </button>
+            </span>
+        );
+    if (!src) return <span role="status">Loading image {index + 1}</span>;
+
+    return <img className={styles.image} src={src} alt={`Tool result ${index + 1}`} onError={() => setFailed(true)} />;
+}
+
+/** Image results stay visible even when a call's details are closed. */
+export function ToolImages({ call, item }: { call: ToolBody; item: StreamItem }) {
+    return (
+        <>
+            {call.images && call.images.length > 0 && (
+                <div className={styles.images}>
+                    {call.images.map((image, index) => (
+                        <ToolImage key={`${image.id}-${index}`} image={image} item={item} index={index} />
+                    ))}
+                </div>
+            )}
+            {call.imageError ? (
+                <span className={styles.imageError} role="status">
+                    {call.imageError}
+                </span>
+            ) : call.images?.length === 0 ? (
+                <span className={styles.imageStatus} role="status">
+                    {call.state === 'running' ? 'Waiting for images' : 'No images returned'}
+                </span>
+            ) : null}
+        </>
+    );
 }
 
 /**
  * One tool call as a line of the turn: its icon and what it does, joined to the next call by a thin rule. Opening it
  * shows the input and output. Every tool looks the same for now; a tool that deserves its own view gets one later.
  */
-export function ToolCard({ call }: ToolCardProps) {
+export function ToolCard({ call, item }: ToolCardProps) {
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
     const { log, icon } = describeTool(call.name, call.input, call.output, call);
@@ -132,6 +216,7 @@ export function ToolCard({ call }: ToolCardProps) {
     return (
         <Collapsible className={styles.root} data-state={call.state}>
             <Header call={call} />
+            {item && <ToolImages call={call} item={item} />}
             <CollapsibleMotionContent className={styles.collapse}>
                 <div className={styles.content}>
                     {typeof command === 'string' && <Section label="Command" text={payloadText(command)} />}
