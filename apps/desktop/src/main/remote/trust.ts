@@ -48,8 +48,17 @@ export class KnownHosts {
 
     constructor(readonly file: string) {}
 
-    async #read(): Promise<Entry[]> {
-        const text = await readFile(this.file, 'utf8').catch(() => '');
+    /**
+     * The file's entries. A file that is not there is empty. One that cannot be read (permissions, a full table of open files) is
+     * empty for a lookup, which is then the safe answer (nothing is trusted), but an error for a change: rewriting from nothing
+     * would drop every key the person trusted.
+     */
+    async #read(forChange = false): Promise<Entry[]> {
+        const text = await readFile(this.file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+            if (forChange && error.code !== 'ENOENT') throw error;
+
+            return '';
+        });
 
         return text.split(/\r?\n/).flatMap(line => parseLine(line) ?? []);
     }
@@ -88,7 +97,7 @@ export class KnownHosts {
         }
 
         await this.#change(async () => {
-            const entries = await this.#read();
+            const entries = await this.#read(true);
             const same = entries.find(entry => entry.name === name && entry.key.key === key.key);
 
             if (same) {
@@ -104,7 +113,7 @@ export class KnownHosts {
     /** Forgets what an environment trusted: its lines go, unless another environment trusts the same key. */
     removeEnvironment(environmentId: string): Promise<void> {
         return this.#change(async () => {
-            const entries = await this.#read();
+            const entries = await this.#read(true);
             const kept = entries.flatMap(entry => {
                 if (!entry.environments.includes(environmentId)) return [entry];
 

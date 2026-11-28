@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -128,6 +128,31 @@ describe('the known hosts file', () => {
         expect(await known.has('two')).toBe(true);
         expect(await known.has('hand')).toBe(true);
     });
+
+    test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+        'a file that cannot be read trusts nothing, and a change refuses to rewrite it from nothing',
+        async () => {
+            const knownFile = file();
+            const known = new KnownHosts(knownFile);
+
+            await known.add('[h]:2222', ED, 'env_aaaaaaaaaaaaaaaa');
+
+            const before = readFileSync(knownFile, 'utf8');
+
+            chmodSync(knownFile, 0o000);
+
+            try {
+                expect(await known.has('[h]:2222')).toBe(false);
+                await expect(known.add('[other]:2222', ED2, 'env_bbbbbbbbbbbbbbbb')).rejects.toThrow();
+                await expect(known.removeEnvironment('env_aaaaaaaaaaaaaaaa')).rejects.toThrow();
+            } finally {
+                chmodSync(knownFile, 0o600);
+            }
+
+            expect(readFileSync(knownFile, 'utf8')).toBe(before);
+            expect(await known.has('[h]:2222')).toBe(true);
+        }
+    );
 
     test('changes made at once are all kept', async () => {
         const known = new KnownHosts(file());
