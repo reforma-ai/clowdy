@@ -92,6 +92,15 @@ describe('the arguments of every ssh run', () => {
         );
     });
 
+    test('write a Windows known_hosts path with forward slashes, which ssh reads the same and which need no escape', () => {
+        const paths = sshPaths('C:\\Users\\a b\\AppData\\remote\\known_hosts', 'win32');
+
+        expect(paths.knownHosts).toBe('C:/Users/a b/AppData/remote/known_hosts');
+        expect(baseArguments({ host: 'h' }, paths)).toContain(
+            'UserKnownHostsFile="C:/Users/a b/AppData/remote/known_hosts"'
+        );
+    });
+
     test('use the null device of the platform for the global known_hosts', () => {
         expect(baseArguments({ host: 'h' }, sshPaths('C:\\a\\known_hosts', 'win32')).join('\n')).toContain(
             'GlobalKnownHostsFile=NUL'
@@ -416,6 +425,7 @@ describe('what ssh says when it fails', () => {
 
         expect(problem.failure).toBe('auth');
         expect(problem.message).toContain('clowdy@build.example.com');
+        expect(problem.message).toContain('passphrase');
     });
 
     test.each([

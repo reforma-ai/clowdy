@@ -24,7 +24,10 @@ export interface SshPaths {
 }
 
 export function sshPaths(knownHosts: string, platform: NodeJS.Platform = process.platform): SshPaths {
-    return { knownHosts, nullDevice: platform === 'win32' ? 'NUL' : '/dev/null' };
+    // On Windows the path goes inside `-o`, which ssh parses as a configuration line: forward slashes need no escape there.
+    return platform === 'win32'
+        ? { knownHosts: knownHosts.replaceAll('\\', '/'), nullDevice: 'NUL' }
+        : { knownHosts, nullDevice: '/dev/null' };
 }
 
 /** The part of an environment that decides how `ssh` is started. */
@@ -512,7 +515,7 @@ export function classifySsh(exit: SshExit, host: string, user?: string): SshProb
     if (/Permission denied|Too many authentication failures|No more authentication methods/i.test(text)) {
         return {
             failure: 'auth',
-            message: `SSH refused the key for ${who}. Check the user name, and that your key is authorized on the host.`,
+            message: `SSH refused the key for ${who}. Check the user name and that your key is authorized on the host, and load a key that has a passphrase into your SSH agent.`,
         };
     }
 
