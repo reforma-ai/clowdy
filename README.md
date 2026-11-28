@@ -1,3 +1,8 @@
+<picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icon-light.svg">
+    <img src="assets/icon-dark.svg" alt="Clowdy" width="96" height="96">
+</picture>
+
 # Clowdy
 
 **The desktop workspace for agentic software development.**
