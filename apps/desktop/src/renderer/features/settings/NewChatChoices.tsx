@@ -12,7 +12,7 @@ export const FOLLOW_APP = '~default';
 
 const MODES: ReadonlyArray<{ id: ChatMode; label: string }> = [
     { id: 'autopilot', label: 'Hands-off' },
-    { id: 'semi', label: 'Hands-on' },
+    { id: 'default', label: 'Hands-on' },
 ];
 
 export interface NewChatChoicesProps {

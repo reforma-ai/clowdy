@@ -51,12 +51,12 @@ describe('ModePicker', () => {
 
         expect(pill().textContent).toBe('Hands-off');
 
-        await draw('semi');
+        await draw('default');
         expect(pill().textContent).toBe('Hands-on');
     });
 
     it('opens both modes, each with what it does, the chosen one ticked', async () => {
-        await draw('semi');
+        await draw('default');
         await open(pill());
 
         expect(rows().map(row => row.textContent)).toEqual([
@@ -79,7 +79,7 @@ describe('ModePicker', () => {
 
         await open(pill());
         await act(async () => rows()[1].click());
-        expect(onPick).toHaveBeenCalledWith('semi');
+        expect(onPick).toHaveBeenCalledWith('default');
     });
 
     it('stays shut when the mode cannot change', async () => {

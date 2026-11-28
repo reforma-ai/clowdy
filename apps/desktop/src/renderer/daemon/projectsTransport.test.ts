@@ -1389,9 +1389,9 @@ describe('FixtureTransport projects', () => {
             await transport.command({
                 type: 'project.update',
                 projectId: FIXTURE_PERSONAL_PROJECT_ID,
-                settings: { chatMode: 'semi' },
+                settings: { chatMode: 'default' },
             })
-        ).toMatchObject({ ok: true, data: { project: { settings: { chatMode: 'semi' } } } });
+        ).toMatchObject({ ok: true, data: { project: { settings: { chatMode: 'default' } } } });
     });
 
     it('clears a setting set to null and keeps the others', async () => {

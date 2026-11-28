@@ -15,7 +15,12 @@ const MODES = [
         description: 'Decides on its own and reports what it chose',
         icon: Autopilot,
     },
-    { id: 'semi', label: 'Hands-on', description: 'Settles decisions with you, then builds as agreed', icon: Gamepad },
+    {
+        id: 'default',
+        label: 'Hands-on',
+        description: 'Settles decisions with you, then builds as agreed',
+        icon: Gamepad,
+    },
 ] as const;
 
 export interface ModePickerProps {

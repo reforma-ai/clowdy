@@ -2163,7 +2163,7 @@ export function createFixtureData(now = Date.now()): FixtureData {
             id: 'c-3',
             projectId,
             title: 'Architecture questions',
-            mode: 'semi',
+            mode: 'default',
             orchestratorRunId: 'r-orch-3',
             createdAt: ago(40),
             updatedAt: ago(9),

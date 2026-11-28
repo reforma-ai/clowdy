@@ -224,7 +224,7 @@ describe('ChatPage', () => {
         act(() => radio('Agent', 'Codex').click());
         act(() => radio('Mode', 'Hands-on').click());
 
-        expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual(['codex', 'semi']);
+        expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual(['codex', 'default']);
         expect([checked('Agent'), checked('Mode')]).toEqual(['Codex', 'Hands-on']);
 
         act(() => radio('Agent', 'Last used').click());

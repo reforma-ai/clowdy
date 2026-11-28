@@ -74,7 +74,7 @@ describe('a subscription rejection', () => {
         });
 
         resets = Date.now() + 300;
-        h.ok('project.update', { projectId: project.id, settings: { chatMode: 'semi' } });
+        h.ok('project.update', { projectId: project.id, settings: { chatMode: 'default' } });
 
         const asking = start('Ask');
 

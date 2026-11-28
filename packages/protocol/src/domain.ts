@@ -12,7 +12,7 @@ export type RunId = string;
 export type ArtifactId = string;
 
 /** How a chat's orchestrator works: decides alone, or asks the user about significant forks. */
-export type ChatMode = 'autopilot' | 'semi';
+export type ChatMode = 'autopilot' | 'default';
 
 export interface Project {
     id: ProjectId;
@@ -771,7 +771,7 @@ export type StreamItemBody =
       }
     /** A system line such as "Background command finished: bun test". */
     | { kind: 'note'; text: string }
-    /** A question the run is waiting on (semi-manual mode); `answer` is set once the user replied. */
+    /** A question the run is waiting on (default mode); `answer` is set once the user replied. */
     | {
           kind: 'question';
           questionId: string;

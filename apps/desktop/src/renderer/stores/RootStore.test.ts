@@ -365,7 +365,7 @@ describe('RootStore projects', () => {
         await root.command({
             type: 'project.update',
             projectId: FIXTURE_PERSONAL_PROJECT_ID,
-            settings: { chatMode: 'semi' },
+            settings: { chatMode: 'default' },
         });
         await root.command({ type: 'project.update', projectId: FIXTURE_PROJECT_ID, name: 'Car Rental 2' });
         await settle();

@@ -21,7 +21,7 @@ const spawn: CliTool = {
         properties: {
             prompt: { type: 'string', description: 'The assignment' },
             title: { type: 'string' },
-            mode: { type: 'string', enum: ['autopilot', 'semi'] },
+            mode: { type: 'string', enum: ['autopilot', 'default'] },
             tasks: { type: 'array', items: { type: 'string' } },
             timeoutSeconds: { type: 'integer' },
             fresh: { type: 'boolean' },
@@ -81,11 +81,11 @@ describe('parseCommand', () => {
             '--timeout-seconds',
             '30',
             '--mode',
-            'semi',
+            'default',
         ]);
 
         expect(parsed).toEqual({
-            arguments: { prompt: 'Do it', title: 'A title', timeoutSeconds: 30, mode: 'semi' },
+            arguments: { prompt: 'Do it', title: 'A title', timeoutSeconds: 30, mode: 'default' },
             files: {},
             json: false,
             help: false,
@@ -179,7 +179,7 @@ describe('parseCommand', () => {
         [spawn, ['--nope', 'x'], 'Unknown option --nope'],
         [spawn, ['--prompt'], '--prompt needs a value'],
         [spawn, ['--prompt', 'x', '--timeout-seconds', 'soon'], 'whole number'],
-        [spawn, ['--prompt', 'x', '--mode', 'wild'], 'one of autopilot, semi'],
+        [spawn, ['--prompt', 'x', '--mode', 'wild'], 'one of autopilot, default'],
         [spawn, [], 'Missing --prompt'],
         [spawn, ['--prompt', 'x', 'stray'], 'Unexpected "stray"'],
         [spawn, ['--prompt', 'x', '--prompt', 'y'], '--prompt is given twice'],

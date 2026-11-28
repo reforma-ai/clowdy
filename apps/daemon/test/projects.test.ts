@@ -555,7 +555,7 @@ describe('project.update', () => {
             projectId: id,
             name: 'Personal',
             folders: [{ id: folders[0].id }],
-            settings: { engine: 'claude', chatMode: 'semi' },
+            settings: { engine: 'claude', chatMode: 'default' },
         }).project as Project;
 
         expect(updated).toMatchObject({
@@ -563,7 +563,7 @@ describe('project.update', () => {
             folders,
             personal: true,
             position: 0,
-            settings: { engine: 'claude', chatMode: 'semi' },
+            settings: { engine: 'claude', chatMode: 'default' },
         });
     });
 
@@ -586,7 +586,13 @@ describe('project.update', () => {
 
         h.ok('project.update', {
             projectId: id,
-            settings: { maxParallelRuns: 3, engine: 'fake', chatMode: 'semi', targetBranch: 'develop', model: 'big' },
+            settings: {
+                maxParallelRuns: 3,
+                engine: 'fake',
+                chatMode: 'default',
+                targetBranch: 'develop',
+                model: 'big',
+            },
         });
 
         const cleared = h.ok('project.update', {
@@ -610,7 +616,7 @@ describe('project.update', () => {
 
         h.ok('project.update', {
             projectId: id,
-            settings: { maxParallelRuns: 2, engine: 'fake', chatMode: 'semi', targetBranch: 'x', model: 'y' },
+            settings: { maxParallelRuns: 2, engine: 'fake', chatMode: 'default', targetBranch: 'x', model: 'y' },
         });
 
         const body = command('project.update', {

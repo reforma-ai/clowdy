@@ -51,7 +51,7 @@ function holding(hold = latch()): { script: Script; hold: ReturnType<typeof latc
 async function setup(
     script: Script = holding().script,
     overrides: Parameters<typeof startHarness>[0] = {},
-    mode?: 'semi'
+    mode?: 'default'
 ) {
     const engine = new ScriptEngine(script);
     const h = await startHarness(overrides, { engines: scriptEngines(engine) });
@@ -80,7 +80,7 @@ async function setup(
 }
 
 describe('the tool vocabulary', () => {
-    test('an orchestrator has the task, thread and chat tools, and ask_user only in semi-manual', async () => {
+    test('an orchestrator has the task, thread and chat tools, and ask_user only in the default mode', async () => {
         const { orchestrator, toolsOf } = await setup();
         const names = (run: Run) => toolsOf(run).map(tool => tool.name);
         const threads = [
@@ -106,9 +106,9 @@ describe('the tool vocabulary', () => {
             'chat_read',
         ]);
 
-        const semi = await setup(undefined, {}, 'semi');
+        const asking = await setup(undefined, {}, 'default');
 
-        expect(semi.toolsOf(semi.orchestrator).map(tool => tool.name)).toEqual([
+        expect(asking.toolsOf(asking.orchestrator).map(tool => tool.name)).toEqual([
             'task_get',
             'task_list',
             'task_comments',
@@ -133,7 +133,7 @@ describe('the tool vocabulary', () => {
     test('the task tools are shell commands unless the agent uses MCP; the thread and chat tools are always shell commands', async () => {
         const { h, orchestrator } = await setup();
         const { store, runs, threads } = h.daemon.services;
-        const tools = (channel?: 'cli' | 'mcp') => toolsFor({ store, runs, threads }, orchestrator, 'semi', channel);
+        const tools = (channel?: 'cli' | 'mcp') => toolsFor({ store, runs, threads }, orchestrator, 'default', channel);
         const shell = (channel?: 'cli' | 'mcp') =>
             tools(channel)
                 .filter(tool => tool.cli)
@@ -1421,7 +1421,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the live question');
         await Bun.sleep(50);
@@ -1452,7 +1452,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         const readQuestion = () =>
             h.store.db
@@ -1492,7 +1492,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         const readQuestion = () =>
             h.store.db
@@ -1525,7 +1525,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the durable question');
         expect(engine.closed).toBe(1);
@@ -1565,7 +1565,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines, agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const question = h.store.db
@@ -1594,7 +1594,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines, agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'running', 'the agent');
         appendItem(h.store, runId, { kind: 'assistant', text: 'Partial answer', done: false });
@@ -1638,7 +1638,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines, agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'running', 'the agent');
         appendItem(h.store, runId, {
@@ -1687,7 +1687,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const readQuestion = () =>
@@ -1726,7 +1726,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const readQuestion = () =>
@@ -1758,7 +1758,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'running', 'the first turn');
         appendItem(h.store, runId, {
@@ -1801,7 +1801,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'failed', 'the failed stop');
         const question = h.store.db
@@ -1825,7 +1825,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         h.ok('run.cancel', { runId });
@@ -1862,7 +1862,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         const readQuestion = () =>
             h.store.db
@@ -1906,8 +1906,8 @@ describe('ask_user', () => {
         const h = await startHarness({ engineCaps: { fake: 1 } }, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const first = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
-        const second = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
+        const first = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
+        const second = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
         const firstRun = h.ok('chat.send', { chatId: first.id, text: 'ask' }).runId;
         await waitFor(() => h.run(firstRun).status === 'waiting_user', 'first question');
         const question = h.store.db
@@ -1941,8 +1941,8 @@ describe('ask_user', () => {
         const h = await startHarness({ engineCaps: { fake: 1 } }, { engines, agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const first = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
-        const second = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
+        const first = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
+        const second = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
         const firstRun = h.ok('chat.send', { chatId: first.id, text: 'ask' }).runId;
         await waitFor(() => h.run(firstRun).status === 'waiting_user', 'first question');
         const question = h.store.db
@@ -1977,7 +1977,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const items = h.store.db
@@ -2018,7 +2018,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const question = h.store.db
@@ -2054,8 +2054,8 @@ describe('ask_user', () => {
         const h = await startHarness({ engineCaps: { fake: 1 } }, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const first = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
-        const second = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
+        const first = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
+        const second = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
         const firstRun = h.ok('chat.send', { chatId: first.id, text: 'ask' }).runId;
         await waitFor(() => h.run(firstRun).status === 'waiting_user', 'first question');
         const secondRun = h.ok('chat.send', { chatId: second.id, text: 'hold the slot' }).runId;
@@ -2090,7 +2090,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         gate.resolve();
@@ -2120,7 +2120,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         withdrawal.abort();
@@ -2156,7 +2156,7 @@ describe('ask_user', () => {
         harnesses.push(h);
 
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
 
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the first question');

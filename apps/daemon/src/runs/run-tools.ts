@@ -8,7 +8,7 @@ import type { ToolDeps } from './tool-kit';
 
 export const ASK_USER = 'ask_user';
 
-/** Semi-manual orchestrators ask the user through a question card and wait for the answer. */
+/** Orchestrators in the default mode ask the user through a question card and wait for the answer. */
 export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDefinition {
     return defineTool(
         ASK_USER,

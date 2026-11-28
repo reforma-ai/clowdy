@@ -250,6 +250,37 @@ describe('migrations', () => {
         db.close();
     });
 
+    test('version 36 renames the semi mode to default in the chats and the project settings of an older database', () => {
+        const path = join(tempDir(), 'clowdy.db');
+        const before = openDatabase(
+            path,
+            MIGRATIONS.filter(migration => migration.version < 36)
+        );
+        const project = before.query(
+            'INSERT INTO projects (id, name, task_prefix, settings, created_at) VALUES (?, ?, ?, ?, ?)'
+        );
+
+        project.run('prj_1', 'Asks', 'ASK', '{"chatMode":"semi","model":"opus"}', 1);
+        project.run('prj_2', 'Decides', 'DEC', '{"chatMode":"autopilot"}', 2);
+        project.run('prj_3', 'Follows', 'FOL', '{}', 3);
+        before
+            .query('INSERT INTO chats (id, project_id, title, mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run('cht_1', 'prj_1', 'Old chat', 'semi', 1, 1);
+        before
+            .query('INSERT INTO chats (id, project_id, title, mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run('cht_2', 'prj_1', 'Other chat', 'autopilot', 1, 1);
+        before.close();
+
+        const db = openDatabase(path);
+
+        expect(version(db)).toBe(MIGRATIONS.length);
+        expect([getChat(db, 'cht_1')?.mode, getChat(db, 'cht_2')?.mode]).toEqual(['default', 'autopilot']);
+        expect(getProject(db, 'prj_1')?.settings).toEqual({ chatMode: 'default', model: 'opus' });
+        expect(getProject(db, 'prj_2')?.settings).toEqual({ chatMode: 'autopilot' });
+        expect(getProject(db, 'prj_3')?.settings).toEqual({});
+        db.close();
+    });
+
     test('version 30 gives the runs of an older database an archive column that reads as none, and a run saved again keeps what was set', () => {
         const path = join(tempDir(), 'clowdy.db');
         const before = openDatabase(

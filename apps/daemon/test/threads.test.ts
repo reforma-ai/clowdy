@@ -399,7 +399,7 @@ describe('thread_spawn', () => {
 
     test("makes a chat below the caller's whose first message comes from the caller, and starts it on the caller's agent, model and level, in autopilot whatever the caller's mode", async () => {
         const { h, chatOf, runOf, bodies, exec, turnOf, root, spawn } = await setup();
-        const parent = await root('Plan the release', latch(), { model: 'big', effort: 'high', mode: 'semi' });
+        const parent = await root('Plan the release', latch(), { model: 'big', effort: 'high', mode: 'default' });
         const thread = await spawn(parent.run, 'Look into the cache\nand report what you find');
 
         expect(thread).toEqual({
@@ -462,23 +462,23 @@ describe('thread_spawn', () => {
 
     test('a thread is told no mode and has no tool to ask the person, whatever its chat is stored as', async () => {
         const { h, root, spawn, on, turnOf } = await setup();
-        const parent = await root('Settle the plan', latch(), { mode: 'semi' });
+        const parent = await root('Settle the plan', latch(), { mode: 'default' });
         const thread = await spawn(parent.run, 'Check the cache', says('Checked'));
         const toolsOf = (ending: string) => turnOf(ending)?.tools?.map(tool => tool.name);
 
         await waitFor(() => thread.run().status === 'succeeded', 'the thread to finish');
-        // A thread made before threads were always autopilot may be stored as semi-manual.
-        h.ok('chat.setMode', { chatId: thread.threadId, mode: 'semi' });
+        // A thread made before threads were always autopilot may be stored as default.
+        h.ok('chat.setMode', { chatId: thread.threadId, mode: 'default' });
         on('Go on', says('Going on'));
         h.ok('chat.send', { chatId: thread.threadId, text: 'Go on' });
         await waitFor(() => turnOf('Go on'), 'the thread to take the message');
 
         expect(toolsOf('Settle the plan')).toContain('ask_user');
-        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Mode: semi-manual. Ask the user');
+        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Mode: default. Ask the user');
 
         for (const ending of ['Check the cache', 'Go on']) {
             expect(toolsOf(ending)).not.toContain('ask_user');
-            expect(turnOf(ending)?.systemPrompt).not.toMatch(/Mode: (semi-manual\. Ask|autopilot\. Decide)/);
+            expect(turnOf(ending)?.systemPrompt).not.toMatch(/Mode: (default\. Ask|autopilot\. Decide)/);
         }
     });
 

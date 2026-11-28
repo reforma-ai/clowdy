@@ -10,7 +10,7 @@ import { LAST_USED, MAX_TASK_REFERENCE_PATH, MAX_TASK_REFERENCES, NO_PROJECT_ICO
  */
 const base = { requestId: z.string().min(8).max(100) };
 
-const chatMode = z.enum(['autopilot', 'semi']);
+const chatMode = z.enum(['autopilot', 'default']);
 const engine = z.string().min(1).max(64);
 const model = z.string().min(1).max(200);
 const chatWorkspaceChoice = z.union([

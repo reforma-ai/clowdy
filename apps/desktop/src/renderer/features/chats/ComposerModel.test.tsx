@@ -270,20 +270,20 @@ describe('where a new chat starts', () => {
     });
 
     it('starts in the mode its project asks for', async () => {
-        await mount({ defaults: { mode: 'semi' } });
+        await mount({ defaults: { mode: 'default' } });
 
         expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-on');
 
         await send('Build the thing');
 
-        expect(create()).toMatchObject({ mode: 'semi' });
+        expect(create()).toMatchObject({ mode: 'default' });
     });
 
     it('remembers the mode that was picked, and the next new chat starts in it', async () => {
         await mount();
 
         await pickMode('Hands-on');
-        expect(readRememberedMode()).toBe('semi');
+        expect(readRememberedMode()).toBe('default');
         expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-on');
 
         act(() => root.unmount());
@@ -294,11 +294,11 @@ describe('where a new chat starts', () => {
 
         await send('Build the thing');
 
-        expect(create()).toMatchObject({ mode: 'semi' });
+        expect(create()).toMatchObject({ mode: 'default' });
     });
 
     it('lets the mode its project asks for win over the one picked last', async () => {
-        writeRememberedMode('semi');
+        writeRememberedMode('default');
         await mount({ defaults: { mode: 'autopilot' } });
 
         expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-off');
