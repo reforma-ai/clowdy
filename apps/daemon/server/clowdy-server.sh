@@ -49,6 +49,11 @@ if [ -z "${CLOWDY_SERVER_SOURCE_ONLY:-}" ] && [ "$(uname -s)" != Linux ]; then
 fi
 
 SERVER_DIR=${CLOWDY_SERVER_DIR:-$HOME/.local/share/clowdy/server}
+SERVER_DIR=${SERVER_DIR%/}
+case $SERVER_DIR in
+/*) ;;
+*) die "CLOWDY_SERVER_DIR must be an absolute path: $SERVER_DIR" ;;
+esac
 BIN_DIR=${CLOWDY_SERVER_BIN_DIR:-$HOME/.local/bin}
 UNIT_DIR=$HOME/.config/systemd/user
 ENV_FILE=${CLOWDY_SERVER_ENV_FILE:-$HOME/.config/clowdy/server.env}
@@ -91,16 +96,17 @@ env_file_get() {
     printf '%s' "$found"
 }
 
-# Where the daemon keeps its data: what it would pick itself (CLOWDY_DATA_DIR of its environment, else the default).
+# Where the daemon keeps its data: what it would pick itself. The service gets its environment from the settings file only, and `run` lets the
+# file override the shell, so the file comes first; a CLOWDY_DATA_DIR of the shell only fills in what the file leaves out.
 data_dir() {
     local from_file
-    if [ -n "${CLOWDY_DATA_DIR:-}" ]; then
-        printf '%s' "$CLOWDY_DATA_DIR"
-        return
-    fi
     from_file=$(env_file_get CLOWDY_DATA_DIR)
     if [ -n "$from_file" ]; then
         printf '%s' "$from_file"
+        return
+    fi
+    if [ -n "${CLOWDY_DATA_DIR:-}" ]; then
+        printf '%s' "$CLOWDY_DATA_DIR"
         return
     fi
     printf '%s' "$HOME/.local/share/clowdy/daemon"
@@ -364,10 +370,16 @@ write_unit() {
 }
 
 # The daemon makes its data folder with the account's umask, which on most hosts lets the group in. Its database holds the person's chats, so
-# the folder is closed to everyone else before the first start (the files inside keep the modes the daemon gives them, `daemon.json` 0600).
+# the folder is closed to everyone else before every start (the unit's ExecStartPre; the files inside keep the modes the daemon gives them,
+# `daemon.json` 0600). Only a folder that is plainly the daemon's own: never the root or the home folder, whatever CLOWDY_DATA_DIR says.
 secure_data_dir() {
     local data
     data=$(data_dir)
+    case $data in
+    '' | / | "$HOME" | "$HOME"/) return 0 ;;
+    /*) ;;
+    *) return 0 ;;
+    esac
     mkdir -p "$data"
     chmod 700 "$data" 2>/dev/null || warn "could not make $data private"
 }
@@ -376,8 +388,9 @@ secure_data_dir() {
 write_env_template() {
     [ ! -e "$ENV_FILE" ] || return 0
     mkdir -p "$(dirname "$ENV_FILE")"
-    umask 077
-    cat >"$ENV_FILE" <<'EOF'
+    (
+        umask 077
+        cat >"$ENV_FILE" <<'EOF'
 # Settings of the Clowdy daemon service, one KEY=value per line, read by systemd (and by `clowdy-server run`) at every start.
 # Restart after a change: clowdy-server restart
 #
@@ -391,6 +404,7 @@ write_env_template() {
 # Folders of the account's tools that agents need on their PATH, ahead of the service's own:
 # PATH=/home/me/.nvm/versions/node/v22.0.0/bin:/usr/local/bin:/usr/bin:/bin
 EOF
+    )
 }
 
 # Lingering keeps the user's systemd manager, and so the daemon, alive after the last session logs out. Switching it on is an ordinary
@@ -446,6 +460,11 @@ Files: releases under $SERVER_DIR
        data in $(data_dir)
        settings in $ENV_FILE (read at every start)
 EOF
+}
+
+# Run by the unit before every start.
+cmd_prepare_data() {
+    secure_data_dir
 }
 
 cmd_print_unit() {
@@ -953,6 +972,21 @@ cmd_uninstall() {
         shift
     done
     data=$(data_dir)
+    # Only what this script made is removed: CLOWDY_SERVER_DIR may name any folder.
+    case $SERVER_DIR in
+    '' | / | "$HOME") die "refusing to remove $SERVER_DIR" ;;
+    esac
+    case $HOME/ in
+    "$SERVER_DIR"/*) die "refusing to remove $SERVER_DIR: your home folder is inside it" ;;
+    esac
+    if [ -d "$SERVER_DIR" ] && [ ! -d "$SERVER_DIR/releases" ] && [ ! -L "$SERVER_DIR/current" ]; then
+        die "$SERVER_DIR is not a Clowdy server folder (no releases folder and no current link): not removing it"
+    fi
+    if [ "$purge" = 0 ]; then
+        case $data/ in
+        "$SERVER_DIR"/*) die "the data folder $data is inside $SERVER_DIR, which would go with it: move CLOWDY_DATA_DIR out of it, or run \`uninstall --purge\` to delete both" ;;
+        esac
+    fi
     if [ "$purge" = 1 ]; then
         case $data in
         '' | / | "$HOME" | "$HOME"/) die "refusing to purge $data" ;;
@@ -968,7 +1002,9 @@ cmd_uninstall() {
         fi
     fi
 
+    [ ! -d "$SERVER_DIR" ] || acquire_lock
     if have_systemd; then
+        warn_active_runs
         sc disable --now "$UNIT" >/dev/null 2>&1 || true
         sc reset-failed "$UNIT" >/dev/null 2>&1 || true
     fi
@@ -985,9 +1021,6 @@ cmd_uninstall() {
             ;;
         esac
     fi
-    case $SERVER_DIR in
-    '' | / | "$HOME" | "$HOME"/) die "refusing to remove $SERVER_DIR" ;;
-    esac
     if [ -d "$SERVER_DIR" ]; then
         rm -rf "$SERVER_DIR"
         say "removed:   $SERVER_DIR"
@@ -1028,6 +1061,7 @@ main() {
     rollback) cmd_rollback "$@" ;;
     uninstall) cmd_uninstall "$@" ;;
     print-unit) cmd_print_unit "$@" ;;
+    prepare-data) cmd_prepare_data "$@" ;;
     --version | version | -V) cmd_version ;;
     help | --help | -h) cmd_help ;;
     *) usage_error "unknown command: $command" ;;

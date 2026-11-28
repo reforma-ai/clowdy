@@ -21,6 +21,17 @@ describe('the unit file', () => {
         expect(unit).toContain('Environment=CLOWDY_RG=/home/me/.local/share/clowdy/server/current/rg\n');
     });
 
+    test('closes the data folder before every start, and starts the daemon anyway when that fails', () => {
+        const lines = unit.split('\n');
+
+        expect(lines).toContain(
+            'ExecStartPre=-/home/me/.local/share/clowdy/server/current/bin/clowdy-server prepare-data'
+        );
+        expect(lines.findIndex(line => line.startsWith('ExecStartPre='))).toBeLessThan(
+            lines.findIndex(line => line.startsWith('ExecStart='))
+        );
+    });
+
     test('restarts a daemon that died, and gives it time to stop its runs and agents', () => {
         expect(unit).toContain('Restart=on-failure\n');
         expect(unit).toContain('RestartSec=2\n');
@@ -82,6 +93,7 @@ describe('systemd words', () => {
         expect(unit).toContain(
             'ExecStart="/home/my name/server/current/bun/bun" "/home/my name/server/current/daemon/main.js"\n'
         );
+        expect(unit).toContain('ExecStartPre=-"/home/my name/server/current/bin/clowdy-server" prepare-data\n');
         expect(unit).toContain('Environment="CLOWDY_RG=/home/my name/server/current/rg"\n');
         expect(unit).toContain('EnvironmentFile=-/home/my name/server.env\n');
     });

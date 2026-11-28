@@ -76,6 +76,9 @@ export function renderUnit({ home, serverDir, envFile }: UnitOptions): string {
         '',
         '[Service]',
         'Type=simple',
+        // Closes the data folder to everyone else before every start, also after the account moved it with CLOWDY_DATA_DIR in its settings file; a
+        // failure here (a folder that is not the account's) does not keep the daemon from starting.
+        `ExecStartPre=-${systemdWord(join(current, 'bin/clowdy-server'))} prepare-data`,
         `ExecStart=${systemdWord(join(current, 'bun/bun'))} ${systemdWord(join(current, 'daemon/main.js'))}`,
         environment('CLOWDY_SYSTEM_SKILLS_DIR', join(current, 'system-skills')),
         environment('CLOWDY_RG', join(current, 'rg')),

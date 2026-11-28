@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -47,6 +57,10 @@ describe('the settings file and the data folder', () => {
         write('# a comment\nCLOWDY_DATA_DIR=/srv/data\n');
         expect(sh('data_dir').out).toBe('/srv/data');
 
+        // The service never sees the shell's environment, only the file, so the file wins and the shell fills in what the file leaves out.
+        expect(sh('data_dir', { CLOWDY_DATA_DIR: '/from/env' }).out).toBe('/srv/data');
+
+        write('# nothing here\n');
         expect(sh('data_dir', { CLOWDY_DATA_DIR: '/from/env' }).out).toBe('/from/env');
     });
 
@@ -185,6 +199,87 @@ describe('rollback and the database copy of the last upgrade', () => {
         expect(result.code).not.toBe(0);
         expect(result.err).toContain('was taken under 1.0.0');
         expect(readFileSync(join(data(), 'clowdy.db'), 'utf8')).toBe('database now');
+    });
+});
+
+describe('uninstall', () => {
+    const serverDir = () => join(home, 'server');
+    const data = () => join(home, 'data');
+    const noSystemd = 'have_systemd() { return 1; }; acquire_lock() { :; }';
+
+    const installed = () => {
+        mkdirSync(join(serverDir(), 'releases/1.0.0'), { recursive: true });
+        mkdirSync(data(), { recursive: true });
+        writeFileSync(join(data(), 'clowdy.db'), 'chats');
+    };
+
+    test('removes the releases and keeps the data', () => {
+        installed();
+
+        const result = sh(`${noSystemd}; cmd_uninstall`, { CLOWDY_SERVER_DIR: serverDir(), CLOWDY_DATA_DIR: data() });
+
+        expect(result.code).toBe(0);
+        expect(existsSync(serverDir())).toBe(false);
+        expect(readFileSync(join(data(), 'clowdy.db'), 'utf8')).toBe('chats');
+    });
+
+    test('does not remove a folder that is not a server install, whatever CLOWDY_SERVER_DIR says', () => {
+        mkdirSync(join(home, 'precious'), { recursive: true });
+        writeFileSync(join(home, 'precious/file.txt'), 'mine');
+
+        const result = sh(`${noSystemd}; cmd_uninstall`, { CLOWDY_SERVER_DIR: join(home, 'precious') });
+
+        expect(result.code).not.toBe(0);
+        expect(result.err).toContain('not a Clowdy server folder');
+        expect(readFileSync(join(home, 'precious/file.txt'), 'utf8')).toBe('mine');
+    });
+
+    test('does not remove a folder that holds the home folder or the data, unless the data is purged with it', () => {
+        installed();
+
+        // A server folder that is above the home folder (a path that was mistyped, say): the one place a wrong rm -rf would cost the person everything.
+        mkdirSync(join(home, 'outer/releases'), { recursive: true });
+        mkdirSync(join(home, 'outer/inner'), { recursive: true });
+
+        const parent = sh(`${noSystemd}; cmd_uninstall`, {
+            HOME: join(home, 'outer/inner'),
+            CLOWDY_SERVER_DIR: join(home, 'outer'),
+        });
+
+        expect(parent.code).not.toBe(0);
+        expect(parent.err).toContain('home folder is inside it');
+        expect(existsSync(join(home, 'outer/inner'))).toBe(true);
+
+        mkdirSync(join(serverDir(), 'data'), { recursive: true });
+        writeFileSync(join(serverDir(), 'data/clowdy.db'), 'chats');
+
+        const inside = sh(`${noSystemd}; cmd_uninstall`, {
+            CLOWDY_SERVER_DIR: serverDir(),
+            CLOWDY_DATA_DIR: join(serverDir(), 'data'),
+        });
+
+        expect(inside.code).not.toBe(0);
+        expect(inside.err).toContain('is inside');
+        expect(readFileSync(join(serverDir(), 'data/clowdy.db'), 'utf8')).toBe('chats');
+    });
+});
+
+describe('closing the data folder', () => {
+    test('makes it private, wherever the settings file moved it, and leaves the home folder and the root alone', () => {
+        const data = join(home, 'moved');
+
+        mkdirSync(data, { mode: 0o755 });
+        chmodSync(data, 0o755);
+        mkdirSync(join(home, '.config/clowdy'), { recursive: true });
+        writeFileSync(join(home, '.config/clowdy/server.env'), `CLOWDY_DATA_DIR=${data}\n`);
+
+        expect(sh('cmd_prepare_data').code).toBe(0);
+        expect(statSync(data).mode & 0o777).toBe(0o700);
+
+        chmodSync(home, 0o755);
+        writeFileSync(join(home, '.config/clowdy/server.env'), `CLOWDY_DATA_DIR=${home}\n`);
+        sh('cmd_prepare_data');
+        expect(statSync(home).mode & 0o777).toBe(0o755);
     });
 });
 
