@@ -166,6 +166,27 @@ service_active() {
     have_systemd && [ "$(sc is-active "$UNIT" 2>/dev/null || true)" = active ]
 }
 
+# ---- one command at a time -------------------------------------------------------------------------------------------------------------------
+
+STAGING=
+
+# What a command that stops leaves behind: its unpacking folder.
+cleanup() {
+    [ -z "$STAGING" ] || rm -rf "$STAGING"
+}
+
+# install, upgrade, rollback and uninstall change the same folders and the same service, so a second one at the same time is refused rather
+# than interleaved (two upgrades would both place the release and write the backup under one name). The lock is flock's, held on a descriptor
+# for as long as this process lives: it goes with the process however it ends. Hosts without flock (util-linux and BusyBox have it) go without.
+acquire_lock() {
+    command -v flock >/dev/null 2>&1 || return 0
+    mkdir -p "$SERVER_DIR"
+    exec 9>"$SERVER_DIR/.lock"
+    flock -n 9 || die "another $PROG command is changing this installation: wait for it to finish"
+    # What a killed command left half done is ours to clear now.
+    rm -rf "$SERVER_DIR"/releases/.staging-*
+}
+
 # ---- releases and state -----------------------------------------------------------------------------------------------------------------------
 
 current_version() {
@@ -213,15 +234,20 @@ check_release_dir() {
     "$dir/bun/bun" --version >/dev/null 2>&1 || die "the Bun of this package does not start on this machine (a musl distribution, or a kernel or glibc that is too old; see the documentation)"
 }
 
+# Whether the last place_release made the release folder, as opposed to finding it there: a failed upgrade removes only what it made.
+PLACED=0
+
 # Puts the package at `dir` in releases/<its version>. A version that is installed stays as it is: a release is not edited after it is placed.
 place_release() {
     local src="$1" version="$2" dest staging
     dest=$SERVER_DIR/releases/$version
+    PLACED=0
     mkdir -p "$SERVER_DIR/releases"
     if [ -d "$dest" ]; then
         [ "$(cd "$src" && pwd -P)" = "$(cd "$dest" && pwd -P)" ] || say "release $version is installed already, keeping it"
         return 0
     fi
+    PLACED=1
     case $src in
     # Unpacked by `upgrade` into this very folder: moved, not copied again.
     "$SERVER_DIR"/releases/.staging-unpack-*)
@@ -231,7 +257,10 @@ place_release() {
     esac
     staging=$SERVER_DIR/releases/.staging-$version-$$
     rm -rf "$staging"
-    cp -a "$src" "$staging"
+    if ! cp -a "$src" "$staging"; then
+        rm -rf "$staging"
+        die "could not copy the package into $SERVER_DIR/releases (is the disk full?)"
+    fi
     mv "$staging" "$dest"
 }
 
@@ -417,6 +446,7 @@ cmd_install() {
         shift
     done
     check_release_dir "$RELEASE_DIR"
+    acquire_lock
     version=$(cat "$RELEASE_DIR/VERSION")
     current=$(current_version || true)
     command -v git >/dev/null 2>&1 || warn 'git is not installed: the daemon needs it for projects, worktrees and commits (apt install git)'
@@ -612,17 +642,17 @@ cmd_upgrade() {
     [ -f "$tarball" ] || die "no such file: $tarball"
     [ -n "$(current_version || true)" ] || die "nothing is installed: unpack the package and run its install.sh"
 
+    acquire_lock
     verify_checksum "$tarball" "$sha"
     # Before anything is unpacked or changed: a refused upgrade leaves no trace.
     refuse_active_runs "$force" upgrade
 
-    local staging
     mkdir -p "$SERVER_DIR/releases"
-    staging=$(mktemp -d "$SERVER_DIR/releases/.staging-unpack-XXXXXX")
-    # shellcheck disable=SC2064
-    trap "rm -rf '$staging'" EXIT
-    tar -xzf "$tarball" -C "$staging" || die "could not unpack $tarball"
-    set -- "$staging"/*/
+    STAGING=$(mktemp -d "$SERVER_DIR/releases/.staging-unpack-XXXXXX")
+    trap cleanup EXIT
+    # From standard input: a file name with a colon in it would be a remote host to tar.
+    tar -xzf - -C "$STAGING" <"$tarball" || die "could not unpack $tarball (is the disk full?)"
+    set -- "$STAGING"/*/
     [ $# -eq 1 ] && [ -d "$1" ] || die "$tarball does not hold one package folder"
     upgrade_from_dir "${1%/}" "$force"
 }
@@ -639,7 +669,7 @@ verify_checksum() {
         return 0
     fi
     command -v sha256sum >/dev/null 2>&1 || die 'sha256sum is missing, so the checksum cannot be verified'
-    actual=$(sha256sum "$tarball" | awk '{print $1}')
+    actual=$(sha256sum <"$tarball" | awk '{print $1}')
     [ "$actual" = "$expected" ] || die "checksum mismatch for $tarball: expected $expected, got $actual"
     say "checksum:  verified"
 }
@@ -656,10 +686,14 @@ refuse_active_runs() {
         if [ "$force" = 1 ]; then
             warn "$runs run(s) are active and will be interrupted (--force)"
         else
-            printf '%s: %s refused: %s run(s) are active, and restarting the daemon would interrupt them.\nWait for them to finish, or run again with --force.\n' "$PROG" "$what" "$runs" >&2
-            exit "$EXIT_ACTIVE_RUNS"
+            refuse_runs "$runs" "$what"
         fi
     fi
+}
+
+refuse_runs() {
+    printf '%s: %s refused: %s run(s) are active, and restarting the daemon would interrupt them.\nWait for them to finish, or run again with --force.\n' "$PROG" "$2" "$1" >&2
+    exit "$EXIT_ACTIVE_RUNS"
 }
 
 PREVIOUS_BEFORE=
@@ -667,7 +701,7 @@ BACKUP_BEFORE=
 
 # The upgrade proper, from an unpacked package: backup, switch, restart, and back again when the new daemon does not come up.
 upgrade_from_dir() {
-    local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' stamp unit_changed=0 data
+    local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' stamp unit_changed=0 data placed
     check_release_dir "$src"
     new_ver=$(cat "$src/VERSION")
     old_ver=$(current_version)
@@ -679,6 +713,7 @@ upgrade_from_dir() {
     data=$(data_dir)
 
     place_release "$src" "$new_ver"
+    placed=$PLACED
     if read_health; then
         old_pid=$(health_value pid)
     fi
@@ -688,8 +723,17 @@ upgrade_from_dir() {
     if [ -f "$data/clowdy.db" ]; then
         stamp=$(date -u +%Y%m%dT%H%M%SZ)
         backup_file=$data/backups/pre-upgrade-$stamp-from-$old_ver.db
-        ctl backup "$data" "$backup_file" || die "the database could not be backed up, so nothing was changed"
+        if ! ctl backup "$data" "$backup_file"; then
+            [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
+            die "the database could not be backed up, so nothing was changed"
+        fi
         say "backup:    $backup_file"
+        # Runs may have started while the package was unpacked and the database copied: look again just before the switch.
+        if [ "$force" != 1 ] && read_health && [ "$(health_value activeRuns)" -gt 0 ] 2>/dev/null; then
+            rm -f "$backup_file"
+            [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
+            refuse_runs "$(health_value activeRuns)" upgrade
+        fi
     else
         say "backup:    none (no database yet)"
     fi
@@ -716,7 +760,7 @@ upgrade_from_dir() {
                 say "daemon:    healthy as $new_ver (pid $(health_value pid), protocol $(health_value protocol))"
             else
                 warn "the new daemon did not become healthy within ${HEALTH_WAIT}s ($(describe_wait_failure))"
-                roll_back_failed_upgrade "$old_ver" "$new_ver" "$backup_file" "$unit_changed"
+                roll_back_failed_upgrade "$old_ver" "$new_ver" "$backup_file" "$unit_changed" "$placed"
                 exit $?
             fi
         else
@@ -732,7 +776,7 @@ upgrade_from_dir() {
 
 # The new daemon did not start: the old release is back in place, and the database too when the old one cannot read it. Never returns 0.
 roll_back_failed_upgrade() {
-    local old_ver="$1" new_ver="$2" backup_file="$3" unit_changed="$4" data
+    local old_ver="$1" new_ver="$2" backup_file="$3" unit_changed="$4" placed="$5" data
     data=$(data_dir)
     warn "going back to $old_ver"
     switch_current "$old_ver"
@@ -745,7 +789,8 @@ roll_back_failed_upgrade() {
     fi
     sc_start restart || true
     if wait_healthy "$HEALTH_WAIT" "$old_ver"; then
-        rm -rf "$SERVER_DIR/releases/$new_ver"
+        [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
+        prune_backups "$data"
         say "daemon:    healthy again as $old_ver"
         say "The upgrade to $new_ver failed and $old_ver is running as before: see \`$PROG logs\`"
         return "$EXIT_ROLLED_BACK"
@@ -756,7 +801,7 @@ roll_back_failed_upgrade() {
         restore_database "$backup_file" "$data"
         sc_start start || true
         if wait_healthy "$HEALTH_WAIT" "$old_ver"; then
-            rm -rf "$SERVER_DIR/releases/$new_ver"
+            [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
             say "daemon:    healthy again as $old_ver, on the database copy taken before the upgrade"
             return "$EXIT_ROLLED_BACK"
         fi
@@ -785,6 +830,8 @@ cmd_rollback() {
         esac
         shift
     done
+    [ -d "$SERVER_DIR" ] || die 'nothing is installed'
+    acquire_lock
     current=$(current_version || true)
     previous=$(state_get previous)
     [ -n "$current" ] || die 'nothing is installed'

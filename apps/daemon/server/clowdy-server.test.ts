@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -123,6 +123,103 @@ describe('state, releases and backups', () => {
         expect(sh(`ls "${data}/backups" | tr "\\n" " "`).out).toBe(
             'manual-1.0-20261001T000000Z.db pre-upgrade-20261102T000000Z-from-2.db pre-upgrade-20261103T000000Z-from-3.db pre-upgrade-20261104T000000Z-from-4.db '
         );
+    });
+});
+
+describe('placing a release', () => {
+    const serverDir = () => join(home, 'server');
+    const env = () => ({ CLOWDY_SERVER_DIR: serverDir() });
+
+    const makePackage = (name: string) => {
+        const dir = join(home, name);
+
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'VERSION'), '1.0.0\n');
+
+        return dir;
+    };
+
+    test('copies the package once, and says whether it made the release or found it', () => {
+        const pkg = makePackage('pkg');
+
+        expect(sh(`place_release '${pkg}' 1.0.0; echo $PLACED`, env()).out).toBe('1\n');
+        expect(readFileSync(join(serverDir(), 'releases/1.0.0/VERSION'), 'utf8')).toBe('1.0.0\n');
+
+        const again = sh(`place_release '${pkg}' 1.0.0; echo $PLACED`, env());
+
+        expect(again.out).toBe('release 1.0.0 is installed already, keeping it\n0\n');
+    });
+
+    test('leaves no half-copied folder when the copy fails, and says why', () => {
+        const pkg = makePackage('pkg');
+        const result = sh(`cp() { mkdir -p "$2"; return 1; }; place_release '${pkg}' 1.0.0`, env());
+
+        expect(result.code).not.toBe(0);
+        expect(result.err).toContain('disk full');
+        expect(readdirSync(join(serverDir(), 'releases'))).toEqual([]);
+    });
+
+    test('removes the folder an upgrade unpacked, when the command stops', () => {
+        mkdirSync(join(serverDir(), 'releases/.staging-unpack-x/pkg'), { recursive: true });
+
+        sh('STAGING="$SERVER_DIR/releases/.staging-unpack-x"; cleanup', env());
+
+        expect(readdirSync(join(serverDir(), 'releases'))).toEqual([]);
+    });
+});
+
+describe.skipIf(Bun.which('flock') === null)('one command at a time', () => {
+    test('refuses a second command while the first runs, and clears what a killed one left half done', async () => {
+        const serverDir = join(home, 'server');
+
+        mkdirSync(join(serverDir, 'releases/.staging-1.0.0-99'), { recursive: true });
+
+        const first = Bun.spawn(['sh', '-c', `. "${script}"; acquire_lock; echo locked; exec sleep 5`], {
+            env: {
+                PATH: process.env.PATH ?? '',
+                HOME: home,
+                CLOWDY_SERVER_SOURCE_ONLY: '1',
+                CLOWDY_SERVER_DIR: serverDir,
+            },
+            stdout: 'pipe',
+        });
+        const reader = first.stdout.getReader();
+
+        expect(new TextDecoder().decode((await reader.read()).value)).toBe('locked\n');
+        // The first command clears the leftovers once it holds the lock.
+        expect(readdirSync(join(serverDir, 'releases'))).toEqual([]);
+
+        mkdirSync(join(serverDir, 'releases/.staging-1.0.0-77'));
+
+        const second = sh('acquire_lock; echo got it', { CLOWDY_SERVER_DIR: serverDir });
+
+        expect(second.code).not.toBe(0);
+        expect(second.err).toContain('another clowdy-server command');
+        expect(readdirSync(join(serverDir, 'releases'))).toEqual(['.staging-1.0.0-77']);
+
+        first.kill();
+        await first.exited;
+
+        expect(sh('acquire_lock; echo got it', { CLOWDY_SERVER_DIR: serverDir }).out).toBe('got it\n');
+    });
+});
+
+describe.skipIf(Bun.which('sha256sum') === null)('the checksum of a package', () => {
+    test('is read from standard input, so a name with a colon or a dash is just a name', () => {
+        const dir = join(home, 'dl:odd');
+
+        mkdirSync(dir);
+        writeFileSync(join(dir, '-odd:name.tar.gz'), 'package');
+
+        const sum = Bun.spawnSync(['sha256sum'], { stdin: Buffer.from('package') })
+            .stdout.toString()
+            .split(' ')[0];
+        const ok = sh(`verify_checksum '${join(dir, '-odd:name.tar.gz')}' ${sum}`);
+        const bad = sh(`verify_checksum '${join(dir, '-odd:name.tar.gz')}' ${'0'.repeat(64)}`);
+
+        expect(ok.out).toBe('checksum:  verified\n');
+        expect(bad.code).not.toBe(0);
+        expect(bad.err).toContain('checksum mismatch');
     });
 });
 
