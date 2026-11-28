@@ -18,14 +18,17 @@ import {
 vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 vi.mock('../../stream/Markdown', () => ({ Markdown: ({ text }: { text: string }) => <div>{text}</div> }));
 
-const lastRun = vi.hoisted(() => ({ changed: true }));
+const lastRun = vi.hoisted(() => ({ changed: true, items: [] as unknown[] }));
 
 // The changes plate reads the daemon's git list, which the fixture has none of: it stands in as a marker, and `lastRun.changed` says whether the run changed files. As the real
-// one, it answers only for the items of a stream at rest.
+// one, it answers only for the items of a stream at rest. `lastRun.items` keeps what each ask of the summary button was given.
 vi.mock('./LastRunPlate', () => ({
     LastRunPlate: () => <div data-testid="changes-banner" />,
-    useLastRunPlate: (_chat: unknown, _run: unknown, items: unknown) =>
-        items !== undefined && lastRun.changed ? { changes: {}, place: {}, scope: 'scope' } : undefined,
+    useLastRunPlate: (_chat: unknown, _run: unknown, items: unknown) => {
+        lastRun.items.push(items);
+
+        return items !== undefined && lastRun.changed ? { changes: {}, place: {}, scope: 'scope' } : undefined;
+    },
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -80,6 +83,7 @@ const press = (target: Element) =>
 
 beforeEach(async () => {
     lastRun.changed = true;
+    lastRun.items = [];
 
     const data = createFixtureData();
 
@@ -219,6 +223,43 @@ describe('the summary popover', () => {
         expect(popover()).toBeNull();
     });
 
+    it('is shut when its button comes back after it went', async () => {
+        await open();
+
+        place('tasks', 'hidden');
+        expect(button()).toBeNull();
+        expect(popover()).toBeNull();
+
+        place('tasks', 'summary');
+
+        expect(button()!.getAttribute('aria-expanded')).toBe('false');
+        expect(popover()).toBeNull();
+    });
+
+    it('takes the focus when it opens and gives it back to its button when Escape shuts it', async () => {
+        await draw('c-1');
+        place('tasks', 'summary');
+        act(() => button()!.focus());
+        await press(button()!);
+
+        expect(popover()!.contains(document.activeElement)).toBe(true);
+
+        await act(async () => {
+            document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+
+        expect(button()!.getAttribute('aria-expanded')).toBe('false');
+        expect(document.activeElement).toBe(button());
+    });
+
+    it('is named for a screen reader, as its button is', async () => {
+        await open();
+
+        expect(popover()!.getAttribute('role')).toBe('dialog');
+        expect(popover()!.getAttribute('aria-label')).toBe('Chat summary');
+        expect(button()!.hasAttribute('aria-pressed')).toBe(false);
+    });
+
     it('goes with the button when its last block has nothing left to show', async () => {
         await open();
         expect(inPopover('tasks')).toBe(true);
@@ -230,6 +271,32 @@ describe('the summary popover', () => {
 
         expect(button()).toBeNull();
         expect(popover()).toBeNull();
+    });
+});
+
+describe('the summary button and the stream', () => {
+    const itemsRead = () => lastRun.items.splice(0).some(items => items !== undefined);
+
+    it('reads the stream for the changes only while they are in the summary and the run rests', async () => {
+        await draw('c-1');
+        expect(itemsRead()).toBe(false);
+
+        place('changes', 'hidden');
+        expect(itemsRead()).toBe(false);
+
+        place('changes', 'summary');
+        expect(itemsRead()).toBe(true);
+        expect(button()).not.toBeNull();
+
+        // The run works: nothing of the stream is asked for, so a streamed chunk draws nothing here, and with it the button goes.
+        act(() => {
+            const { runs } = store.selectedProject!;
+
+            runs.set('r-orch-1', { ...runs.get('r-orch-1')!, status: 'running' });
+        });
+        itemsRead();
+        expect(button()).toBeNull();
+        expect(itemsRead()).toBe(false);
     });
 });
 

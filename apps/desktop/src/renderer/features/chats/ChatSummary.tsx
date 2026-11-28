@@ -1,7 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Summary } from '@clowdy/icons/14';
-import { useState } from 'react';
 
 import { useProjectState } from '../../stores';
 import styles from './ChatSummary.module.css';
@@ -60,29 +59,16 @@ export function ChatSummary({
     stream: RunStream | undefined;
 }) {
     const { blocks, progress } = useBlocksInSummary(chat, run, stream);
-    const [isOpen, setOpen] = useState(false);
 
     if (blocks.length === 0) return null;
 
+    // The trigger keeps its own open state, so a popover that went with the button comes back shut.
     return (
-        <PopoverTrigger isOpen={isOpen} onOpenChange={setOpen}>
-            <Button
-                variant="filling"
-                size="sm"
-                iconOnly
-                aria-label="Chat summary"
-                tooltip="Chat summary"
-                isPressed={isOpen}
-            >
+        <PopoverTrigger>
+            <Button variant="filling" size="sm" iconOnly aria-label="Chat summary" tooltip="Chat summary">
                 <Summary />
             </Button>
-            <Popover
-                placement="bottom end"
-                spacing="xs"
-                width={320}
-                className={styles.popover}
-                aria-label="Chat summary"
-            >
+            <Popover placement="bottom end" spacing="xs" width={320} aria-label="Chat summary">
                 <PopoverScroll maxHeight="min(70vh, 34rem)">
                     <ComposerBannerVariantContext value="popover">
                         <div className={styles.blocks}>

@@ -42,7 +42,8 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
 
 /**
  * Settings > Chat: how the message box sends, whether a swipe over a message replies to it, what a new chat starts with where its project follows the app,
- * how sleep behaves during agent work, and how the Agents list looks, on this computer.
+ * how sleep behaves during agent work, where each status block of a chat goes (above the message box, in the header's summary or nowhere), and how the Agents list looks, on this
+ * computer.
  */
 export function ChatPage() {
     return (
