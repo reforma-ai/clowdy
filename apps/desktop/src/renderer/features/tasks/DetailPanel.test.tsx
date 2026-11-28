@@ -881,14 +881,15 @@ describe('the Chats section', () => {
         await mountScreen({ prepare: window => window.openTask('t-25'), transport: daemon });
 
         expect(sectionOf('CAR-25', 'Chats').textContent).toContain('Working');
-        expect(sectionOf('CAR-25', 'Chats').textContent).not.toContain('Created this task');
+        expect(sectionOf('CAR-25', 'Chats').textContent).not.toContain('Created');
     });
 
     it('says of a chat that only made the task that it made it', async () => {
         await mountScreen({ prepare: window => window.openTask('t-26'), transport: daemon });
 
         expect(sectionOf('CAR-26', 'Chats').textContent).toContain('Simplify booking');
-        expect(sectionOf('CAR-26', 'Chats').textContent).toContain('Created this task');
+        expect(sectionOf('CAR-26', 'Chats').textContent).toContain('Created');
+        expect(sectionOf('CAR-26', 'Chats').querySelector('[title="Created this task"]')).not.toBeNull();
     });
 
     it('says so when no chat made the task or works on it', async () => {
