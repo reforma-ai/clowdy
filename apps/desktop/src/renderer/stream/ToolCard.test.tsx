@@ -74,6 +74,17 @@ describe('ToolCard', () => {
         }
     });
 
+    it('shows running and failure states for a command without a description', async () => {
+        await draw({ name: 'exec_command', input: { cmd: 'pwd' }, state: 'running', output: undefined });
+        expect(header().innerHTML).toMatch(/shimmer/i);
+        expect(header().querySelector('code')?.textContent).toBe('pwd');
+
+        await draw({ name: 'exec_command', input: { cmd: 'pwd' }, state: 'error', output: undefined, error: 'failed' });
+        expect(header().innerHTML).toContain('line-through');
+        await act(async () => header().click());
+        expect(container.textContent).toContain('failed');
+    });
+
     it('keeps input and output away until the line is opened', async () => {
         await draw();
 

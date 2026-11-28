@@ -199,6 +199,8 @@ describe("a working agent's activity", () => {
         expect(toolActivity('Bash', { command: 'bun run typecheck' })).toBe('Running bun run typecheck');
         expect(toolActivity('Bash', {})).toBe('Running a command');
         expect(toolActivity('task_get', { taskId: 'CAR-1' })).toBe('Using Task get');
+        expect(toolActivity('Skill', { skill: 'review' })).toBe('Using skill review');
+        expect(toolActivity('mcp__docs__read', {})).toBe('Using MCP docs read');
         expect(toolActivity('compact', { title: 'Compact conversation' })).toBe('Compacting context');
     });
 
