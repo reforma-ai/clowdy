@@ -7,7 +7,7 @@ import { chatFolder } from '../agents/agentTree';
 import { CHANGE_KIND_VIEW, filesWords, splitPath } from '../changes/gitSummary';
 import { openRunInChanges } from '../changes/openRunInChanges';
 import { chatPlace, isPlaceReady } from '../sidePanel/currentPlace';
-import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
+import { ComposerBanner, ComposerBannerHeader, ComposerBannerList, useCloseSummary } from './ComposerBanner';
 import { FILE_REFERENCE_DRAG_TYPE, fileReferences } from './fileReferences';
 import styles from './LastRunPlate.module.css';
 import { isLastRunCurrent, lastRunScope, plateFilesOf, plateTotals, rowCounts, rowLabel } from './lastRunRows';
@@ -186,6 +186,7 @@ export function LastRunPlate({
 }) {
     const root = useRootStore();
     const project = useProjectState();
+    const closeSummary = useCloseSummary();
     const plate = useLastRunPlate(chat, run, items);
 
     if (!plate) return null;
@@ -197,7 +198,10 @@ export function LastRunPlate({
             key={scope}
             changes={changes}
             place={place}
-            onOpen={path => openRunInChanges(root, project.id, place, chat.id, scope, path)}
+            onOpen={path => {
+                openRunInChanges(root, project.id, place, chat.id, scope, path);
+                closeSummary();
+            }}
         />
     );
 }

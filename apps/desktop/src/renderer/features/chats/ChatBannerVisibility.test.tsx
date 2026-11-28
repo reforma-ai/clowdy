@@ -223,6 +223,22 @@ describe('the summary popover', () => {
         expect(popover()).toBeNull();
     });
 
+    it('shuts when a row in it opens a task, and stays open for the press that only unfolds a block', async () => {
+        await open();
+
+        await press(popover()!.querySelector(`${BLOCKS.tasks} button`)!);
+
+        const row = popover()!.querySelector('[data-reference-task]');
+
+        expect(row).not.toBeNull();
+        expect(popover()).not.toBeNull();
+
+        await press(row!);
+
+        expect(popover()).toBeNull();
+        expect(button()!.getAttribute('aria-expanded')).toBe('false');
+    });
+
     it('is shut when its button comes back after it went', async () => {
         await open();
 

@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { CollapsibleContent } from '@clowdy/components/Collapsible';
 import { GridList } from '@clowdy/components/List';
+import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { ChevronDown } from '@clowdy/icons/14';
@@ -19,6 +20,13 @@ import type { DragEvent, HTMLAttributes, ReactNode } from 'react';
 export type ComposerBannerVariant = 'composer' | 'popover';
 
 export const ComposerBannerVariantContext = createContext<ComposerBannerVariant>('composer');
+
+/** Shuts the summary popover a plate stands in, for a press that opens something else beside it; above the message box there is nothing to shut. */
+export function useCloseSummary(): () => void {
+    const overlay = use(OverlayTriggerStateContext);
+
+    return () => overlay?.close();
+}
 
 /** The plate above the message box that status rows sit on (Reforma's `ComposerBanner`, dense form): one tight line per row, no rules between. */
 export function ComposerBanner({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {

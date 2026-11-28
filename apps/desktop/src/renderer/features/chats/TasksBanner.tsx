@@ -4,7 +4,7 @@ import { Text } from '@clowdy/components/Text';
 
 import { useProjectState, useProjectUi } from '../../stores';
 import { StatusPill } from '../tasks/status';
-import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
+import { ComposerBanner, ComposerBannerHeader, ComposerBannerList, useCloseSummary } from './ComposerBanner';
 import styles from './TasksBanner.module.css';
 import { TASK_REFERENCE_DRAG_TYPE } from './taskReferences';
 
@@ -15,6 +15,7 @@ import type { ChatProgress } from './progress';
 export function TasksBanner({ progress }: { progress: ChatProgress }) {
     const project = useProjectState();
     const ui = useProjectUi();
+    const closeSummary = useCloseSummary();
     const { summary, rows } = progress;
     const continuingBranches = new Set<number>();
     const path: number[] = [];
@@ -49,7 +50,10 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
                         {state.isExpanded && (
                             <ComposerBannerList
                                 label="Tasks in this chat"
-                                onAction={id => ui.openTask(id)}
+                                onAction={id => {
+                                    ui.openTask(id);
+                                    closeSummary();
+                                }}
                                 onDragStart={event => {
                                     const id = (event.target as HTMLElement).closest<HTMLElement>(
                                         '[data-reference-task]'
