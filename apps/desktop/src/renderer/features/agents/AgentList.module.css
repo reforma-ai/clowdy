@@ -223,9 +223,11 @@
 }
 
 .groupName {
+    flex: 1 1 0;
+    justify-content: flex-start;
     min-width: 0;
     max-width: 100%;
-    padding-inline-start: 0;
+    padding-inline-start: calc(var(--spacing-2) - var(--clowdy-button-border-width));
     font: inherit;
 }
 
