@@ -484,6 +484,15 @@ export function classifySsh(exit: SshExit, host: string, user?: string): SshProb
     if (exit.error)
         return { failure: 'unknown', message: `SSH could not be started: ${firstLine(exit.error.message)}` };
 
+    // `ssh` itself ends with 255. Any other code is the remote command's, and what it printed says nothing about ssh: a `cat` that the
+    // file's permissions refuse must not read as a refused key.
+    if (exit.code !== null && exit.code !== 0 && exit.code !== 255 && !exit.timedOut) {
+        return {
+            failure: 'no-daemon',
+            message: `SSH works, but no Clowdy daemon is running on ${host}. Start it there and try again.`,
+        };
+    }
+
     if (
         /REMOTE HOST IDENTIFICATION HAS CHANGED|POSSIBLE DNS SPOOFING|Offending .* key in|key (?:for \S+ )?has changed/i.test(
             text
@@ -549,15 +558,15 @@ export function classifySsh(exit: SshExit, host: string, user?: string): SshProb
         return { failure: 'unknown', message: `SSH did not accept its settings: ${firstLine(text)}` };
     }
 
-    // The remote command ran and failed (`ssh` itself exits with 255): no `daemon.json` to read.
-    if (exit.code !== null && exit.code !== 0 && exit.code !== 255) {
+    const line = firstLine(text);
+
+    // ssh gave up without a word: a host whose sshd is down behind a port that still accepts a connection, or a connection cut at once.
+    if (exit.code === 255 && line === '') {
         return {
-            failure: 'no-daemon',
-            message: `SSH works, but no Clowdy daemon is running on ${host}. Start it there and try again.`,
+            failure: 'unreachable',
+            message: `${host} closed the connection before SSH could start. Check that SSH runs there and that this network can reach it.`,
         };
     }
-
-    const line = firstLine(text);
 
     return { failure: 'unknown', message: line ? `SSH failed: ${line}` : 'SSH ended without saying why' };
 }

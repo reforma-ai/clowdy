@@ -440,8 +440,21 @@ describe('what ssh says when it fails', () => {
         expect(classify('', null, { error }).failure).toBe('ssh-missing');
     });
 
-    test('a remote command that failed (not ssh itself, which exits 255) is no-daemon', () => {
+    test('a remote command that failed (not ssh itself, which exits 255) is no-daemon, whatever it printed', () => {
         expect(classify('cat: /x/daemon.json: No such file or directory', 1).failure).toBe('no-daemon');
+        // Words that mean something when ssh says them mean nothing when the host's command does.
+        expect(classify('cat: /x/daemon.json: Permission denied', 1).failure).toBe('no-daemon');
+        expect(classify('curl: Connection refused', 7).failure).toBe('no-daemon');
+        expect(classify('WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!', 2).failure).toBe('no-daemon');
+    });
+
+    test('ssh that gives up without a word is unreachable: a sshd that is down behind a port that still accepts', () => {
+        const problem = classify('', 255);
+
+        expect(problem.failure).toBe('unreachable');
+        expect(problem.message).toContain('closed the connection');
+        // Without a code it is not known to be ssh's own silence.
+        expect(classify('', null).failure).toBe('unknown');
     });
 
     test('a taken local port is `bind`: retried with another, never shown', () => {
@@ -457,7 +470,7 @@ describe('what ssh says when it fails', () => {
 
         expect(problem.failure).toBe('unknown');
         expect(problem.message).toBe('SSH failed: weird failure [31m here');
-        expect(classify('').message).toBe('SSH ended without saying why');
+        expect(classify('', null).message).toBe('SSH ended without saying why');
     });
 
     test('messages carry neither the command line nor the token', () => {
