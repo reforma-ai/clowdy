@@ -1,6 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 import { useEffect, useState } from 'react';
 
+import { remoteEnvironments } from '../remote/remoteStore';
 import { openWithPreferences } from './openWithPreferences';
 
 import type { OpenApp, OpenApps, OpenPathApp } from '../../../shared/bridge';
@@ -27,13 +28,15 @@ export const canOpenPaths = () => window.desktop?.openPath !== undefined;
 
 /**
  * The editors, terminals and file managers this computer has, read from the desktop app each time the component that asks is drawn first (a program may
- * have been installed since). Nothing until the answer comes, and nothing at all in a page that is not the desktop app.
+ * have been installed since). Nothing until the answer comes, and nothing at all in a page that is not the desktop app, nor while the window works on a remote
+ * environment: its folders are on the server, and a program of this computer cannot open them.
  */
 export function useOpenApps(): OpenApps {
     const [apps, setApps] = useState<OpenApps>(NONE);
+    const { remote } = remoteEnvironments;
 
     useEffect(() => {
-        if (!window.desktop?.getOpenApps) return;
+        if (remote || !window.desktop?.getOpenApps) return;
 
         let isCurrent = true;
 
@@ -47,9 +50,9 @@ export function useOpenApps(): OpenApps {
         return () => {
             isCurrent = false;
         };
-    }, []);
+    }, [remote]);
 
-    return apps;
+    return remote ? NONE : apps;
 }
 
 /** Opens a folder or a file in a program of the computer. What goes wrong (the path is gone, the program will not start) is a toast. */

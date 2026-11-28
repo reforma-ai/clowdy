@@ -7,6 +7,7 @@ import { Text } from '@clowdy/components/Text';
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from 'react';
 
 import { TransportError } from '../daemon/transport';
+import { nativeFolderDialog } from '../features/remote/useRemoteMode';
 import { tildePath } from '../shared/displayPath';
 import { homeFolder } from '../shared/homeFolder';
 import styles from './CloneRepositoryForm.module.css';
@@ -112,7 +113,7 @@ export function CloneRepositoryForm({ transport, onAdd }: CloneRepositoryProps) 
     const form = useRef<HTMLFormElement>(null);
     const cancelButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
     const chooseButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
-    const choose = window.desktop?.chooseDirectories;
+    const choose = nativeFolderDialog();
     const address = url.trim();
     const chosen = folder.trim();
     const inputs = `${address}\n${chosen}`;

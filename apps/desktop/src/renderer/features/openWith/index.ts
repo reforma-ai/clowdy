@@ -1,5 +1,12 @@
 export { AppIcon } from './AppIcon';
-export { actionIcon, actionItem, OpenInSubmenu, type OpenMenuExtra, OpenWithMenu } from './OpenWithMenu';
+export {
+    actionIcon,
+    actionItem,
+    LocalProgramsItem,
+    OpenInSubmenu,
+    type OpenMenuExtra,
+    OpenWithMenu,
+} from './OpenWithMenu';
 export { canOpenPaths, chosenApp, chosenPrograms, openEffects, useOpenApps } from './openApps';
 export {
     absolutePath,

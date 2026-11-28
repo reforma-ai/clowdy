@@ -8,6 +8,8 @@ import { Github } from '@clowdy/icons/logo';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
+import { localOnlyHint } from '../remote/remoteView';
+import { useRemoteMode } from '../remote/useRemoteMode';
 import { currentPlace, isPlaceReady, isSamePlace, panelPlace, placeOf } from '../sidePanel/currentPlace';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { AppIcon } from './AppIcon';
@@ -76,6 +78,22 @@ export const actionItem = (action: OpenAction): ReactNode => (
     </MenuItem>
 );
 
+/** What stands in for the editor, the file manager and the terminal program while the window works on a remote environment: they open folders of this computer, so the item is off and says why. */
+export function LocalProgramsItem() {
+    return (
+        <MenuItem
+            id="local-programs"
+            icon={<Follow aria-hidden="true" />}
+            textValue="Open in editor or file manager"
+            isDisabled
+            stacked
+            description={localOnlyHint()}
+        >
+            Open in editor or file manager
+        </MenuItem>
+    );
+}
+
 /** `Open in…`, after a separator: the submenu of what leaves the app (the actions of the `outside` group). Nothing when there are none. */
 export function OpenInSubmenu({
     actions,
@@ -84,28 +102,33 @@ export function OpenInSubmenu({
     actions: readonly OpenAction[];
     onAction: (key: string) => void;
 }) {
-    if (actions.length === 0) return null;
+    const { remote } = useRemoteMode();
+
+    if (actions.length === 0 && !remote) return null;
 
     return (
         <>
             <MenuSeparator />
             <MenuSection aria-label="Other programs">
-                <SubmenuTrigger>
-                    <MenuItem
-                        id="outside"
-                        icon={<Follow aria-hidden="true" />}
-                        textValue="Open in…"
-                        isDisabled={actions.every(action => action.isDisabled)}
-                        endAffix={<ChevronRight />}
-                    >
-                        Open in…
-                    </MenuItem>
-                    <Popover spacing="xs">
-                        <Menu aria-label="Open in" size="sm" onAction={key => onAction(String(key))}>
-                            <For each={actions}>{actionItem}</For>
-                        </Menu>
-                    </Popover>
-                </SubmenuTrigger>
+                {remote && <LocalProgramsItem />}
+                {actions.length > 0 && (
+                    <SubmenuTrigger>
+                        <MenuItem
+                            id="outside"
+                            icon={<Follow aria-hidden="true" />}
+                            textValue="Open in…"
+                            isDisabled={actions.every(action => action.isDisabled)}
+                            endAffix={<ChevronRight />}
+                        >
+                            Open in…
+                        </MenuItem>
+                        <Popover spacing="xs">
+                            <Menu aria-label="Open in" size="sm" onAction={key => onAction(String(key))}>
+                                <For each={actions}>{actionItem}</For>
+                            </Menu>
+                        </Popover>
+                    </SubmenuTrigger>
+                )}
             </MenuSection>
         </>
     );
@@ -187,7 +210,7 @@ export function OpenWithMenu({
 
         if (key === 'manage') onManageWorktrees?.();
         else if (key === 'new-chat') onNewChat?.();
-        else if (key === 'locate') repair?.locate();
+        else if (key === 'locate') repair?.locate?.();
         else if (key === 'remove') repair?.remove?.();
         else (extra.find(own => own.id === key) ?? actions.find(action => action.id === key))?.run();
     };
@@ -205,7 +228,7 @@ export function OpenWithMenu({
                                   : 'This folder no longer exists'}
                         </MenuHeader>
                     )}
-                    {repair && (
+                    {repair?.locate && (
                         <MenuItem id="locate" icon={<Search aria-hidden="true" />} textValue="Locate…">
                             Locate…
                         </MenuItem>

@@ -5,6 +5,8 @@ import { Switch } from '@clowdy/components/Switch';
 
 import { treeLayout } from '../files';
 import { AppIcon, chosenApp, openWithPreferences, useOpenApps } from '../openWith';
+import { thisComputerInSentence } from '../remote/remoteView';
+import { useRemoteMode } from '../remote/useRemoteMode';
 
 import type { OpenApp, OpenPathApp } from '../../../shared/bridge';
 
@@ -21,11 +23,12 @@ function AppSelect({
     onSelect: (id: string) => void;
 }) {
     const selected = chosenApp(apps, selectedId);
+    const { remote } = useRemoteMode();
 
     return (
         <Select
             size="sm"
-            placeholder="None found"
+            placeholder={remote ? 'Not available' : 'None found'}
             icon={selected && <AppIcon app={selected} kind={kind} />}
             isDisabled={apps.length === 0}
             items={apps}
@@ -43,6 +46,7 @@ function AppSelect({
  */
 export function FilesPage() {
     const apps = useOpenApps();
+    const { remote, environmentName } = useRemoteMode();
 
     return (
         <SettingsLayout.Page description="Choose how files are shown, and the programs that open your folders">
@@ -60,7 +64,14 @@ export function FilesPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Open with">
+            <SettingsLayout.Section
+                title="Open with"
+                description={
+                    remote
+                        ? `Off while you work on ${environmentName}, since these programs open folders on ${thisComputerInSentence()}`
+                        : undefined
+                }
+            >
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
                         title="Default IDE"

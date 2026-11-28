@@ -5,7 +5,16 @@ import { ChevronRight } from '@clowdy/icons/8';
 import { Follow, NewChat, Trash } from '@clowdy/icons/14';
 
 import { worktreeLabel } from '../agents/workspaceChoice';
-import { actionIcon, chosenPrograms, openActions, openEffects, useFolderGit, useOpenApps } from '../openWith';
+import {
+    actionIcon,
+    chosenPrograms,
+    LocalProgramsItem,
+    openActions,
+    openEffects,
+    useFolderGit,
+    useOpenApps,
+} from '../openWith';
+import { useRemoteMode } from '../remote/useRemoteMode';
 import { removeHint } from './worktreeView';
 
 import type { FolderWorktrees, ProjectFolder, ProjectId, WorktreeInfo } from '@clowdy/protocol';
@@ -34,6 +43,7 @@ export interface WorktreeMenuProps {
  */
 export function WorktreeMenu({ projectId, group, folder, worktree, onNewChat, onRemove, onClose }: WorktreeMenuProps) {
     const apps = useOpenApps();
+    const { remote } = useRemoteMode();
     const folderGit = useFolderGit(projectId, folder.id);
     const git = folderGit && {
         remoteUrl: folderGit.remoteUrl,
@@ -86,6 +96,7 @@ export function WorktreeMenu({ projectId, group, folder, worktree, onNewChat, on
                         {copy.label}
                     </MenuItem>
                 )}
+                {remote && <LocalProgramsItem />}
                 {outside.length > 0 && (
                     <SubmenuTrigger>
                         <MenuItem

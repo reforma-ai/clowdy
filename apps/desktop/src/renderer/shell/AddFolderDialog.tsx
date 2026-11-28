@@ -4,6 +4,7 @@ import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Text } from '@clowdy/components/Text';
 import { useRef, useState } from 'react';
 
+import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
 import styles from './AddFolderDialog.module.css';
 import { openCloneRepository } from './CloneRepositoryForm';
 
@@ -40,10 +41,12 @@ function AddFolderDialog({
 }) {
     const { modal } = useModalContext();
     const [path, setPath] = useState('');
-    const [enterPath, setEnterPath] = useState(false);
+    // On a remote environment the folder is on the server, which the system's dialog cannot show: the path is typed from the start.
+    const { remote, environmentName } = useRemoteMode();
+    const [enterPath, setEnterPath] = useState(remote);
     const [pending, setPending] = useState(false);
     const busy = useRef(false);
-    const choose = window.desktop?.chooseDirectories;
+    const choose = nativeFolderDialog();
     const addPath = () => {
         const trimmed = path.trim();
         if (!trimmed) return;
@@ -55,15 +58,20 @@ function AddFolderDialog({
     return (
         <div className={styles.dialog}>
             <Text variant="heading-3">Add to space</Text>
+            {remote && (
+                <Text variant="sm" color="secondary">
+                    {`The folder is on ${environmentName}, so type its path there`}
+                </Text>
+            )}
             {enterPath ? (
                 <div className={styles.path}>
                     <Input
                         type="text"
                         autoFocus
-                        aria-label="Folder path"
+                        aria-label={remote ? `Folder path on ${environmentName}` : 'Folder path'}
                         value={path}
                         onChange={setPath}
-                        placeholder="/Users/you/code/my-app"
+                        placeholder={remote ? '/home/you/code/my-app' : '/Users/you/code/my-app'}
                         onKeyDown={event => {
                             if (event.key === 'Enter') {
                                 event.preventDefault();

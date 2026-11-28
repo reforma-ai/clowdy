@@ -8,6 +8,8 @@ import { useMemo, useState } from 'react';
 
 import { FolderList } from '../../../shell/FolderList';
 import { useRootStore } from '../../../stores';
+import { remoteEnvironments } from '../../remote/remoteStore';
+import { localOnlyHint } from '../../remote/remoteView';
 import { openFolderWorkspace } from './FolderWorkspaceDialog';
 import styles from './ProjectDetail.module.css';
 import { addFolders, locateFolderByDialog, removeFolder, reorderFolders } from './projectActions';
@@ -153,7 +155,17 @@ function FolderState({ project, view }: { project: Project; view: FolderView }) 
 function LocateButton({ project, view, isDisabled }: { project: Project; view: FolderView; isDisabled: boolean }) {
     const root = useRootStore();
 
-    if (!view.missing || !window.desktop?.chooseDirectories) return null;
+    if (!view.missing) return null;
+
+    // The dialog picks a folder of this computer, not of the server the project's folders are on.
+    if (remoteEnvironments.remote)
+        return (
+            <Button variant="filling" color="secondary" size="sm" isDisabled disabledReason={localOnlyHint()}>
+                Locate…
+            </Button>
+        );
+
+    if (!window.desktop?.chooseDirectories) return null;
 
     return (
         <Tooltip content="Pick where the folder is now">
