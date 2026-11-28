@@ -140,6 +140,19 @@ describe('the database backup', () => {
         expect(existsSync(`${dest}.partial`)).toBe(false);
     });
 
+    test('leaves the umask of the process as it found it', async () => {
+        makeDatabase().close();
+
+        const before = process.umask(0o022);
+
+        try {
+            await backupDatabase(dir, join(dir, 'copy.db'));
+            expect(process.umask(0o022)).toBe(0o022);
+        } finally {
+            process.umask(before);
+        }
+    });
+
     test('refuses a missing database and a file that is there already, and leaves nothing half written', async () => {
         await expect(backupDatabase(dir, join(dir, 'copy.db'))).rejects.toThrow('no database');
 

@@ -126,6 +126,25 @@ describe('state, releases and backups', () => {
     });
 });
 
+describe('pruning in a folder with a space in its path', () => {
+    test('keeps the two newest pre-upgrade backups and the one a restore needs, wherever the data folder is', () => {
+        const data = join(home, 'my data');
+
+        mkdirSync(join(data, 'backups'), { recursive: true });
+
+        for (const day of ['01', '02', '03', '04'])
+            writeFileSync(join(data, 'backups', `pre-upgrade-202611${day}T000000Z-from-${day}.db`), 'db');
+
+        const kept = `${data}/backups/pre-upgrade-20261101T000000Z-from-01.db`;
+
+        sh(`state_set backup '${kept}'; prune_backups '${data}'`, { CLOWDY_SERVER_DIR: join(home, 'server') });
+
+        expect(sh(`ls "${data}/backups" | tr "\\n" " "`).out).toBe(
+            'pre-upgrade-20261101T000000Z-from-01.db pre-upgrade-20261103T000000Z-from-03.db pre-upgrade-20261104T000000Z-from-04.db '
+        );
+    });
+});
+
 describe('the machine', () => {
     test('names the architecture as the packages do', () => {
         expect(['x64', 'arm64']).toContain(sh('host_arch').out.trim());

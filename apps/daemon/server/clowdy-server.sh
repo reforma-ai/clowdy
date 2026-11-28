@@ -263,13 +263,14 @@ prune_releases() {
 # The pre-upgrade backups older than the two newest go, except the one `rollback --restore-backup` would put back. Backups the person made
 # (`backup`) are never deleted here.
 prune_backups() {
-    local dir="$1/backups" count=0 file keep
+    local dir="$1/backups" count=0 name keep
     [ -d "$dir" ] || return 0
     keep=$(state_get backup)
-    # Names carry a UTC time stamp, so the newest sort first in reverse order.
-    for file in $(ls -1r "$dir"/pre-upgrade-*.db 2>/dev/null || true); do
+    # The names are ours (a UTC time stamp and a version, no white space), so the newest sort first in reverse order; the folder is the one place
+    # a path can hold spaces, which is why the loop is over names inside it.
+    for name in $(cd "$dir" && ls -1r pre-upgrade-*.db 2>/dev/null || true); do
         count=$((count + 1))
-        [ "$count" -le 2 ] || [ "$file" = "$keep" ] || rm -f "$file"
+        [ "$count" -le 2 ] || [ "$dir/$name" = "$keep" ] || rm -f "$dir/$name"
     done
 }
 

@@ -160,29 +160,38 @@ export async function backupDatabase(dataDir: string, dest: string): Promise<voi
 
     rmSync(partial, { force: true });
 
-    // Not read-only: a database in WAL mode needs its -shm file even to read.
-    const db = new Database(source, { create: false });
+    // The file is made private from its first byte: SQLite creates it with the process's umask, and a copy for a folder outside the data folder
+    // (`backup /tmp/x.db`) would be readable by others while it is written.
+    const umask = process.umask(0o077);
 
     try {
-        db.run('PRAGMA busy_timeout = 10000');
-        db.query('VACUUM INTO ?').run(partial);
-    } finally {
-        db.close();
-    }
+        // Not read-only: a database in WAL mode needs its -shm file even to read.
+        const db = new Database(source, { create: false });
 
-    chmodSync(partial, 0o600);
+        try {
+            db.run('PRAGMA busy_timeout = 10000');
+            db.query('VACUUM INTO ?').run(partial);
+        } finally {
+            db.close();
+        }
 
-    const copy = new Database(partial, { readonly: true });
+        chmodSync(partial, 0o600);
 
-    try {
-        const result = copy.query('PRAGMA quick_check').get() as { quick_check: string } | null;
+        const copy = new Database(partial, { readonly: true });
 
-        if (result?.quick_check !== 'ok') throw new Error(`the copy fails its check: ${result?.quick_check}`);
+        try {
+            const result = copy.query('PRAGMA quick_check').get() as { quick_check: string } | null;
+
+            if (result?.quick_check !== 'ok') throw new Error(`the copy fails its check: ${result?.quick_check}`);
+        } finally {
+            copy.close();
+        }
     } catch (error) {
+        // A disk that filled up, a damaged copy: no half-written file stays behind.
         rmSync(partial, { force: true });
         throw error;
     } finally {
-        copy.close();
+        process.umask(umask);
     }
 
     renameSync(partial, dest);
