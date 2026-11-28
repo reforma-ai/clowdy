@@ -8,6 +8,7 @@ import {
     discoveryArguments,
     discoveryInput,
     type EffectiveConfig,
+    hostKeyChanged,
     knownHostsName,
     parseEffectiveConfig,
     RemoteError,
@@ -96,6 +97,15 @@ export interface HostTarget {
 }
 
 const HOSTNAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,252}$/;
+/** What a bearer token may be to travel in a header: printable ASCII without a space, of a sane length. */
+const TOKEN = /^[\x21-\x7e]{1,512}$/;
+
+/** A host's `daemon.json`, or `undefined` when it is not one this app can use: what it holds goes into a header and a port. */
+function readDaemonInfo(text: string): DaemonInfo | undefined {
+    const info = parseDaemonInfo(text);
+
+    return info && TOKEN.test(info.token) ? info : undefined;
+}
 
 /** What `ssh` makes of the environment's host (an alias of the person's config, a `HostName`, a `Port`). Throws `RemoteError`. */
 export async function resolveHost(
@@ -299,7 +309,7 @@ export class RemoteConnection {
 
         this.#running();
 
-        const info = exit.code === 0 ? parseDaemonInfo(exit.stdout) : undefined;
+        const info = exit.code === 0 ? readDaemonInfo(exit.stdout) : undefined;
 
         if (!info) {
             if (exit.code === 0) {
@@ -324,7 +334,13 @@ export class RemoteConnection {
             this.#processes.add(tunnel);
             void tunnel.exited.then(() => this.#processes.delete(tunnel));
 
-            const outcome = await this.#serving(tunnel, localPort, info, host);
+            // Whatever goes wrong while waiting for the daemon, this tunnel ends with it: nothing else holds it.
+            const outcome = await this.#serving(tunnel, localPort, info, host).catch(
+                (error: unknown): { kind: 'failed'; error: Error } => ({
+                    kind: 'failed',
+                    error: error instanceof Error ? error : new Error('The connection failed'),
+                })
+            );
 
             if (outcome.kind === 'ready') return { info, health: outcome.health, localPort, tunnel };
 
@@ -368,11 +384,21 @@ export class RemoteConnection {
         return new NeedsTrust(best.keyType, best.fingerprint);
     }
 
-    /** Turns how `ssh` ended into what the person sees; a host whose key is not trusted yet is a question, not a failure. */
+    /**
+     * Turns how `ssh` ended into what the person sees; a host whose key is not trusted yet is a question, not a failure. A host
+     * that already has a trusted key but shows one of another type ("No ECDSA host key is known") has changed its key, and is
+     * not a first contact: whoever answers instead of the host would otherwise be offered to the person as a new server.
+     */
     async #fromExit(exit: SshExit, host: HostTarget): Promise<Error> {
         const problem = classifySsh(exit, this.environment.host, this.environment.user);
 
-        if (problem.failure === 'host-key-unknown') return this.#askToTrust(host);
+        if (problem.failure === 'host-key-unknown') {
+            if (await this.deps.known.has(host.name)) {
+                return new RemoteError('host-key-changed', hostKeyChanged(this.environment.host).message);
+            }
+
+            return this.#askToTrust(host);
+        }
 
         return new RemoteError(problem.failure === 'bind' ? 'unknown' : problem.failure, problem.message);
     }

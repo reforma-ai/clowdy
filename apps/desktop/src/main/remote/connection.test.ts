@@ -448,6 +448,37 @@ describe('connecting', () => {
         expect(stale.liveTunnels).toEqual([]);
     });
 
+    test.each([
+        ['a line break', 'abc\ndef'],
+        ['a space', 'abc def'],
+        ['a control character', 'abc\u0000def'],
+        ['a character a header cannot hold', 'abc\u20ac'],
+        ['more than 512 characters', 'a'.repeat(513)],
+    ])('refuses a daemon.json whose token has %s, before any tunnel is started', async (_label, token) => {
+        const host = new FakeHost();
+
+        host.daemon = { ...host.daemon!, token };
+
+        const run = await harness({ host });
+
+        expect(await run.connection.start()).toMatchObject({ state: 'failed', failure: 'no-daemon' });
+        expect(host.tunnels).toEqual([]);
+    });
+
+    test('a tunnel does not outlive an error raised while waiting for the daemon', async () => {
+        const host = new FakeHost();
+
+        host.get = async () => {
+            throw new TypeError('Invalid character in header content');
+        };
+
+        const run = await harness({ host });
+
+        expect(await run.connection.start()).toMatchObject({ state: 'failed', failure: 'unknown' });
+        expect(host.tunnels).toHaveLength(1);
+        expect(host.liveTunnels).toEqual([]);
+    });
+
     test('says no-daemon when ssh works and nothing listens behind the tunnel, and closes the tunnel', async () => {
         const host = new FakeHost();
 
@@ -529,10 +560,49 @@ describe('connecting', () => {
             stderr: 'No ED25519 host key is known for 10.0.0.5 and you have requested strict checking.\nHost key verification failed.',
         };
 
-        const { connection } = await harness({ host });
+        const { connection, known } = await harness({ host });
+        const run = host.runner.run;
+
+        host.runner.run = async (program, args, options) => {
+            if (!args.includes('-G') && program === 'ssh') await known.removeEnvironment('env_aaaaaaaaaaaaaaaa');
+
+            return run(program, args, options);
+        };
 
         expect(await connection.start()).toMatchObject({ state: 'needs-trust', fingerprint: HOST_KEY.fingerprint });
     });
+
+    test.each(['discovery', 'tunnel'])(
+        'a trusted host that shows a key of another type at the %s is a changed key, never offered as a first contact',
+        async stage => {
+            const host = new FakeHost();
+            const unknown = {
+                code: 255,
+                signal: null,
+                stdout: '',
+                stderr: 'No ECDSA host key is known for 10.0.0.5 and you have requested strict checking.\nHost key verification failed.',
+            };
+
+            if (stage === 'discovery') host.discoveryFailure = unknown;
+            else {
+                host.runner.start = args => {
+                    const process = new FakeProcess([...args], 51000, 4310);
+
+                    host.tunnels.push(process);
+                    process.end(unknown.stderr);
+
+                    return process;
+                };
+            }
+
+            const { connection, known } = await harness({ host });
+
+            expect(await connection.start()).toMatchObject({ state: 'failed', failure: 'host-key-changed' });
+            // Another key is not trusted by looking at it: the one trusted stays the only one.
+            expect(await known.keysFor('10.0.0.5')).toEqual([HOST_KEY]);
+            expect(host.runs.filter(run => run.kind === 'keyscan')).toEqual([]);
+        }
+    );
 
     test('tries another local port when the one picked was taken before ssh bound it', async () => {
         const host = new FakeHost();

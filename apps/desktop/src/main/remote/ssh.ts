@@ -574,7 +574,7 @@ export function classifySsh(exit: SshExit, host: string, user?: string): SshProb
     return { failure: 'unknown', message: line ? `SSH failed: ${line}` : 'SSH ended without saying why' };
 }
 
-function hostKeyChanged(host: string): SshProblem {
+export function hostKeyChanged(host: string): SshProblem {
     return {
         failure: 'host-key-changed',
         message: `The host key of ${host} is not the one you trusted. Clowdy will not connect: the server may have been reinstalled, or someone may be intercepting the connection. Remove the environment and add it again only if you expected the change.`,
