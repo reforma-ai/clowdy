@@ -40,7 +40,8 @@ export type RemoteStatus =
     /** First contact: the host's key is not trusted yet. The connection waits for `trust` with this exact fingerprint. */
     | { state: 'needs-trust'; keyType: string; fingerprint: string }
     | { state: 'connecting' }
-    | { state: 'connected'; serverVersion: string; protocol: number }
+    /** `notice` is set when the daemon on the host was restarted while this app was away: the runs that were in progress were interrupted. */
+    | { state: 'connected'; serverVersion: string; protocol: number; notice?: string }
     /** The tunnel or the daemon went away; the main process is trying again. */
     | { state: 'reconnecting'; since: number; reason: string }
     | { state: 'failed'; failure: RemoteFailure; message: string };
