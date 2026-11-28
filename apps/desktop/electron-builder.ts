@@ -57,7 +57,9 @@ export default {
     // the .p8), APPLE_API_KEY_ID, and APPLE_API_ISSUER; without them the workflow signs ad hoc.
     mac: {
         category: 'public.app-category.developer-tools',
-        icon: 'build/icon.png',
+        // An Icon Composer asset: electron-builder compiles it with actool (Xcode 26 or newer) and also writes the
+        // icns that macOS before 26 reads. Windows keeps build/icon.png, which a .icon cannot feed.
+        icon: 'build/Clowdy.icon',
         hardenedRuntime: true,
         entitlements: 'build/entitlements.mac.plist',
         // Every other Mach-O in the bundle, Bun and ripgrep included, is signed with these.

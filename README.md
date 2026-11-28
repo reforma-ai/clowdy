@@ -1,5 +1,8 @@
 <div align="center">
-  <img src="./apps/desktop/build/icon.png" alt="Clowdy logo" width="128">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icon-light.svg">
+    <img src="assets/icon-dark.svg" alt="Clowdy logo" width="96" height="96">
+  </picture>
   <h1>Clowdy</h1>
   <p><strong>The open-source workspace for agent-first software development.</strong></p>
   <p>Bring your favorite coding agents, Git repositories, worktrees, tasks and specifications together in one thoughtfully designed desktop app.</p>

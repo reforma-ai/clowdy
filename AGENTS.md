@@ -20,6 +20,7 @@ Use natural phrases and separate independent metadata with layout or ordinary pu
 | `packages/icons` | Icon packs, generated into `dist/` by `bun run build`. |
 | `packages/lib`, `packages/constants` | Shared helpers and constants, consumed as source. |
 | `packages/config-typescript` | Shared tsconfig presets and ambient type shims. |
+| `assets` | The app icon as SVG, light and dark (`icon-light.svg`, `icon-dark.svg`), for the README and other docs. `apps/desktop/build/icon.png` (Windows) is the render of `icon-light.svg`; the macOS icon is `apps/desktop/build/Clowdy.icon`. |
 
 `apps/daemon`, `packages/protocol`, and the rest of the spec's structure appear when their stage starts.
 
