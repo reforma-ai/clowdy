@@ -28,6 +28,8 @@ import type { ExplorerScope } from './explorer/explorerContext';
 
 export interface FileManagerViewProps {
     manager: FileManager;
+    /** Converts a provider-relative path to the path shown on a file tab. */
+    displayPath?: (path: string) => string;
     /** Items the host adds to the explorer's row menus, for the files and folders they act on. */
     menuItems?: (targets: readonly FileEntry[]) => FileMenuItem[];
     /** Adds host-specific data to a drag from the file tree. The tree's own drag to move still works. */
@@ -62,6 +64,7 @@ const SIDEBAR_DEFAULT_WIDTH = 240;
  */
 export const FileManagerView = observer(function FileManagerView({
     manager,
+    displayPath,
     menuItems,
     onEntryDragStart,
     editorExtensions,
@@ -159,6 +162,7 @@ export const FileManagerView = observer(function FileManagerView({
                     <ResizablePanel id={`${id}-editor`} className={styles.editor} minSize={EDITOR_MIN_WIDTH}>
                         <EditorArea
                             manager={manager}
+                            displayPath={displayPath}
                             editorExtensions={editorExtensions}
                             toolbar={!shown && toggle && <SidebarToggle open={false} onPress={toggle} />}
                         />

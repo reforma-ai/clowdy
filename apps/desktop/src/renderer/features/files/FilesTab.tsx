@@ -61,6 +61,7 @@ function PlaceFiles({ place, variant }: { place: Place; variant: 'files' | 'docs
             className={styles.view}
             key={`${project.project.id}/${placeKey(place)}/${variant}`}
             manager={manager}
+            displayPath={path => absolutePath(placePath(place), path)}
             scope={variant === 'docs' ? docsScopeOf(manager) : undefined}
             filterPlaceholder={variant === 'docs' ? 'Filter documents' : undefined}
             emptyText={variant === 'docs' ? 'No documents found' : 'No files found'}

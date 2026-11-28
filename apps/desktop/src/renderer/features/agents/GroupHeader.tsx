@@ -24,7 +24,7 @@ export function GroupHeader({ name, icon, collapsed, onToggle, text, className, 
         >
             <RowControls className={styles.groupTitle} onContextMenu={onContextMenu}>
                 <Button
-                    variant="transparent"
+                    variant="filling"
                     color="inherit"
                     size="xs"
                     iconOnly

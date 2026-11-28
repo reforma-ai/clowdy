@@ -103,6 +103,32 @@ describe('TabStrip', () => {
         expect(onClose).toHaveBeenCalledTimes(2);
     });
 
+    it('shows the path after two seconds over a file tab', async () => {
+        act(() =>
+            root.render(
+                <TabStrip>
+                    <Tab
+                        label="file.ts"
+                        tooltip="/project/src/file.ts"
+                        closeLabel="Close file.ts"
+                        onSelect={() => undefined}
+                        onClose={() => undefined}
+                    />
+                </TabStrip>
+            )
+        );
+
+        const pointer = { bubbles: true, pointerType: 'mouse', isPrimary: true };
+        act(() => {
+            document.dispatchEvent(new PointerEvent('pointermove', pointer));
+            tabs()[0].dispatchEvent(new PointerEvent('pointerover', pointer));
+        });
+        await act(async () => void (await new Promise(resolve => setTimeout(resolve, 1800))));
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+        await act(async () => void (await new Promise(resolve => setTimeout(resolve, 350))));
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('/project/src/file.ts');
+    });
+
     it('marks a tab that is chosen, unsaved or gone, and scrolls the chosen one into view', () => {
         const scroll = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
         const noop = () => undefined;
