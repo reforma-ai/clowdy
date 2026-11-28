@@ -1,6 +1,6 @@
 import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { PopoverScroll } from '@clowdy/components/Popover';
-import { Archive, EditPen, Trash } from '@clowdy/icons/14';
+import { Archive, ArrowUp, EditPen, Trash } from '@clowdy/icons/14';
 
 export interface ChatMenuProps {
     /** Why the chat can be neither archived nor deleted now (its agents, or the agents of its threads, are working); absent when it can. */
@@ -35,6 +35,7 @@ export function ChatMenu({ busy, onClose, onRename, onPromote, onArchive, onDele
                 {onPromote && (
                     <MenuItem
                         id="promote"
+                        icon={<ArrowUp />}
                         textValue="Move to root chats"
                         isDisabled={busy !== undefined}
                         description={busy}
