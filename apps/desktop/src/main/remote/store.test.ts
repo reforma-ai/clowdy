@@ -67,6 +67,22 @@ describe('what an environment may hold', () => {
         expect(() => parseEnvironmentInput({ host: 'h', user })).toThrow(RemoteInputError);
     });
 
+    test.each([
+        '::1',
+        '::ffff:10.0.0.1',
+        'fe80::1',
+        '2001:db8::7',
+        '10.0.0.5',
+        'build-1.example.com',
+        '_dmarc.example',
+    ])('accepts the host %s', host => {
+        expect(parseEnvironmentInput({ host }).host).toBe(host);
+    });
+
+    test.each([':1', ':', '-1', '::;id', '::1 -oProxyCommand=x', '::1\n::2'])('refuses the host %j', host => {
+        expect(() => parseEnvironmentInput({ host })).toThrow(RemoteInputError);
+    });
+
     test.each([0, 65536, -1, 1.5, Number.NaN, '22', '22; id', true, {}])('refuses the port %j', port => {
         expect(() => parseEnvironmentInput({ host: 'h', port })).toThrow(RemoteInputError);
     });

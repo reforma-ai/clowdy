@@ -83,9 +83,12 @@ export const REMOTE_CHANNELS = {
     changed: 'desktop:remote-changed',
 } as const;
 
-/** A host name, an IPv4 or IPv6 address, or an ssh alias: no spaces, no option-looking leading dash, nothing a shell or `ssh` would read as a flag. */
+/**
+ * A host name, an IPv4 or IPv6 address, or an ssh alias: no spaces, no option-looking leading dash, nothing a shell or `ssh`
+ * would read as a flag. An IPv6 address that starts with `::` (`::1`) is the one thing that may start with a colon.
+ */
 export function isValidRemoteHost(host: string): boolean {
-    return /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,252}$/.test(host);
+    return /^(?:[A-Za-z0-9_][A-Za-z0-9_.:-]{0,252}|::[0-9A-Fa-f:.]{0,45})$/.test(host);
 }
 
 /** A login name as Linux allows it, and as `ssh user@host` takes it. */

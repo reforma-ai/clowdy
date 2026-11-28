@@ -1,5 +1,6 @@
 import { type DaemonInfo, type Health, PROTOCOL_HEADER, PROTOCOL_VERSION, ROUTES } from '@clowdy/protocol';
 
+import { isValidRemoteHost, type RemoteEnvironment, type RemoteFailure, type RemoteStatus } from '../../shared/remote';
 import { parseDaemonInfo, parseHealth } from '../daemonProbe';
 import { type ProbeAnswer } from './probe';
 import {
@@ -20,8 +21,6 @@ import {
     tunnelArguments,
 } from './ssh';
 import { type KnownHosts, scanHostKeys } from './trust';
-
-import type { RemoteEnvironment, RemoteFailure, RemoteStatus } from '../../shared/remote';
 
 /** Where the window reaches the daemon: the tunnel's local end, and the token of the daemon on the host. */
 export interface DaemonAddress {
@@ -96,7 +95,6 @@ export interface HostTarget {
     name: string;
 }
 
-const HOSTNAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,252}$/;
 /** What a bearer token may be to travel in a header: printable ASCII without a space, of a sane length. */
 const TOKEN = /^[\x21-\x7e]{1,512}$/;
 
@@ -121,7 +119,10 @@ export async function resolveHost(
     if (!config) throw problemFrom(exit, target);
 
     // The name a key is filed under (known_hosts) is the host name, or the alias the config gives it: both must be one that file can hold.
-    if (!HOSTNAME.test(config.hostname) || (config.hostKeyAlias !== undefined && !HOSTNAME.test(config.hostKeyAlias))) {
+    if (
+        !isValidRemoteHost(config.hostname) ||
+        (config.hostKeyAlias !== undefined && !isValidRemoteHost(config.hostKeyAlias))
+    ) {
         throw new RemoteError('unknown', `The SSH settings for ${target.host} name a host that cannot be used`);
     }
 
