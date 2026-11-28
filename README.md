@@ -9,7 +9,7 @@
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
 </div>
 
-<!-- Add a large screenshot of the Clowdy workspace here. -->
+![Clowdy workspace showing tasks, agents and task details](./assets/readme-workspace.png)
 
 ## Installation
 
