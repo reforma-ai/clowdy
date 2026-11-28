@@ -36,7 +36,7 @@ Install and sign in to a supported coding agent, then open Clowdy. Add a Space w
 
 | Feature | Description | Status |
 | --- | --- | --- |
-| Unified Agent Experience | Work with Claude Code, Codex, Cursor and other coding agents through a consistent interface. | Available |
+| Unified Agent Experience | Work with Claude Code, Codex and Cursor through a consistent interface. | Available |
 | Git Management | Manage commits, diffs, branches, merges and pull requests without leaving the app. | Available |
 | Worktree Management | Organize parallel development with connected chats, worktrees and repositories. | Available |
 | Spaces | Group repositories, projects and working contexts into separate Spaces. | Available |
@@ -57,7 +57,7 @@ Development tools are where you spend your day. Inspired by Linear, Clowdy puts 
 
 ### Your favorite agents, together
 
-Choose the agent that suits each task without moving between applications. Work with Claude Code, Codex, Cursor and others in the same workspace, and hand a conversation to another agent when you need a different perspective.
+Choose the agent that suits each task without moving between applications. Work with Claude Code, Codex and Cursor in the same workspace, and hand a conversation to another agent when you need a different perspective.
 
 ### Git and worktrees done right
 
@@ -95,7 +95,7 @@ Remote execution is coming next: the goal is to run the daemon on your own serve
 
 ## Supported agents
 
-Clowdy's built-in catalog includes Claude Code, Codex, Cursor, OpenCode, Gemini CLI, GitHub Copilot CLI, Grok Build, `omp` and Hermes Agent.
+Clowdy currently supports **Claude Code, Codex and Cursor**. More agents may follow. Want support for another agent? [Open an issue](https://github.com/reforma-ai/clowdy/issues/new).
 
 Clowdy connects to locally installed agents through the Agent Client Protocol (ACP), using adapters where needed. Bring your existing agent installation and account or subscription; provider capabilities vary. You can also register a custom ACP agent through the daemon.
 
