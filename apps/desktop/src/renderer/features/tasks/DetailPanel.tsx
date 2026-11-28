@@ -19,12 +19,13 @@ import { sendCommand, startTask } from './commands';
 import { DependencyList } from './DependencyList';
 import { DescriptionField } from './DescriptionField';
 import styles from './DetailPanel.module.css';
-import { Executors, LatestActivity, RelatedChats, Results, Section } from './DetailSections';
+import { LatestActivity, Results, Section, TaskChats } from './DetailSections';
 import { EditableText } from './EditableText';
 import { ParentRow } from './ParentRow';
 import { SubtasksSection } from './SubtasksSection';
 import { StatusIcon } from './status';
 import { ChecklistChip } from './TaskChips';
+import { taskChatRows } from './taskChats';
 import { taskNav } from './taskNav';
 import { checklistOf, parentCandidates, type TaskTree } from './taskTree';
 import { sendWithUndo } from './taskUndo';
@@ -179,7 +180,10 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     onCreate={onCreateSubtask}
                 />
 
-                <Executors taskRuns={taskRuns} onOpen={openRun} />
+                <TaskChats
+                    rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
+                    onOpen={chatId => void openChat(root, project, ui, chatId)}
+                />
 
                 <Section title="Dependencies" count={task.dependsOn.length}>
                     <DependencyList
@@ -195,11 +199,6 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                         onOpen={id => nav.openTask(id)}
                     />
                 </Section>
-
-                <RelatedChats
-                    chats={project.chatsOfTask(task.id)}
-                    onOpen={chatId => void openChat(root, project, ui, chatId)}
-                />
 
                 <Results
                     taskId={task.id}

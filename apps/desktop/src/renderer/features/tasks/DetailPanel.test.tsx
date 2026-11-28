@@ -876,13 +876,35 @@ describe('the Comments section', () => {
     });
 });
 
-describe('the names of the agents on a task', () => {
-    it('reads the orchestrator of a chat by the chat title in Executors, beside Start and in the activity, never as the daemon number', async () => {
+describe('the Chats section', () => {
+    it('gives a chat whose agent works on the task its status', async () => {
         await mountScreen({ prepare: window => window.openTask('t-25'), transport: daemon });
 
-        const executors = sectionOf('CAR-25', 'Executors');
+        expect(sectionOf('CAR-25', 'Chats').textContent).toContain('Working');
+        expect(sectionOf('CAR-25', 'Chats').textContent).not.toContain('Created this task');
+    });
 
-        expect(executors.textContent).toContain('Simplify booking');
+    it('says of a chat that only made the task that it made it', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-26'), transport: daemon });
+
+        expect(sectionOf('CAR-26', 'Chats').textContent).toContain('Simplify booking');
+        expect(sectionOf('CAR-26', 'Chats').textContent).toContain('Created this task');
+    });
+
+    it('says so when no chat made the task or works on it', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-30'), transport: daemon });
+
+        expect(sectionOf('CAR-30', 'Chats').textContent).toContain('No chat has made or worked on this task yet');
+    });
+});
+
+describe('the names of the agents on a task', () => {
+    it('reads the orchestrator of a chat by the chat title in Chats, beside Start and in the activity, never as the daemon number', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-25'), transport: daemon });
+
+        const chats = sectionOf('CAR-25', 'Chats');
+
+        expect(chats.textContent).toContain('Simplify booking');
         expect(panel('CAR-25').textContent).toContain('Simplify booking is already working on this task');
         expect(sectionOf('CAR-25', 'Latest activity').textContent).toContain('Simplify booking');
         expect(panel('CAR-25').textContent).not.toMatch(/Orchestrator \d/);
