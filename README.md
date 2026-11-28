@@ -94,7 +94,12 @@ Clowdy is not tied to one framework. Briefback is particularly well integrated, 
 
 ### Development that doesn't stop — coming soon
 
-Remote execution is coming next: the goal is to run the daemon on your own server so agents can continue while your computer is offline. Automations and reusable workflows are planned, with software factories that pick up ready backlog work as a longer-term direction. These capabilities are not yet available.
+These features are not available yet:
+
+- **Remote execution — coming next:** Run the daemon on your own server so agents can continue working while your computer is offline.
+- **Automations and workflows — planned:** Automate repetitive development work and define reusable workflows for your agents.
+- **Software factories — planned:** Let agents pick up ready tasks from the backlog and turn them into working software automatically.
+- **Mobile app — future:** Follow progress and manage ongoing development from your phone.
 
 ## Supported agents
 
