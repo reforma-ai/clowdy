@@ -2,9 +2,12 @@ import { toast } from '@clowdy/components/Toast';
 
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
+import { remoteEnvironments } from './features/remote/remoteStore';
 import { type Notice, RootStore } from './stores/RootStore';
 import { initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
+
+import type { RemoteBridge } from '../shared/remote';
 
 const TOAST_KIND = { info: 'info', warn: 'warning', error: 'error' } as const;
 
@@ -13,6 +16,23 @@ function showNotice({ level, text }: Notice): void {
 }
 
 const config = resolveDaemonConfig(location.search, window.desktop?.daemon);
+
+// The remote environments are read before anything draws, so what depends on where the daemon is (the folder dialog, the programs that open a folder) is right from the first frame.
+// A development page with `?fixtures&remote=<scenario>` has a bridge in memory (`features/remote/fixtureRemote.ts`); one outside the desktop app has none.
+let fixtureBridge: RemoteBridge | undefined;
+
+if (import.meta.env.DEV && config.kind === 'fixtures') {
+    const { fixtureRemote } = await import('./features/remote/fixtureRemote');
+    const fixture = fixtureRemote(location.search);
+
+    fixtureBridge = fixture?.bridge;
+
+    if (fixture) (window as Window & { __clowdyRemote?: unknown }).__clowdyRemote = fixture;
+}
+
+const remote = remoteEnvironments.start(window.desktop?.remote ?? fixtureBridge);
+
+await remote.loaded;
 
 const transport = await createTransport(config);
 
@@ -43,5 +63,6 @@ if (import.meta.env.DEV) {
 import.meta.hot?.dispose(() => {
     stopFollowing?.();
     stopUpdates?.();
+    remote.stop();
     root.dispose();
 });

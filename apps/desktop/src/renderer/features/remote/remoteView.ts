@@ -1,0 +1,132 @@
+import type { RemoteEnvironment, RemoteFailure, RemoteStatus } from '../../../shared/remote';
+import type { StatusTone } from '../../shared';
+
+/** What this computer is called next to a remote environment: the Mac the app runs on, or the computer on other systems. */
+export function thisComputerName(platform: string | undefined = globalThis.window?.desktop?.platform): string {
+    return platform === 'win32' || platform === 'linux' ? 'This computer' : 'This Mac';
+}
+
+/** The name in the middle of a sentence: `this Mac`, `this computer`. */
+export function thisComputerInSentence(platform?: string): string {
+    return thisComputerName(platform).replace(/^This/, 'this');
+}
+
+/** Why an action that acts on this computer's disk or programs is off while the window works on a remote environment. */
+export function localOnlyHint(): string {
+    return `Available on ${thisComputerInSentence()} only`;
+}
+
+/** `user@host:port` as the person would type it to `ssh`, with the port always said and an IPv6 address in brackets. */
+export function addressOf({ host, user, port }: Pick<RemoteEnvironment, 'host' | 'user' | 'port'>): string {
+    const name = host.includes(':') ? `[${host}]` : host;
+
+    return `${user ? `${user}@` : ''}${name}:${port ?? 22}`;
+}
+
+/** The `user@host` an `ssh` or `./clowdy server install` command takes, with the port left out. */
+export function loginOf({ host, user }: Pick<RemoteEnvironment, 'host' | 'user'>): string {
+    return `${user ? `${user}@` : ''}${host}`;
+}
+
+export interface StatusView {
+    /** The badge: what state the connection is in, in a word or two. */
+    label: string;
+    tone: StatusTone;
+}
+
+const FAILURE_LABELS: Record<RemoteFailure, string> = {
+    'ssh-missing': 'SSH missing',
+    unreachable: 'Unreachable',
+    'host-key-changed': 'Host key changed',
+    auth: 'Key refused',
+    'no-daemon': 'No server running',
+    'protocol-mismatch': 'Version mismatch',
+    unknown: 'Failed',
+};
+
+/** The badge of a status. */
+export function statusView(status: RemoteStatus): StatusView {
+    switch (status.state) {
+        case 'idle':
+            return { label: 'Not connected', tone: 'neutral' };
+        case 'needs-trust':
+            return { label: 'Needs trust', tone: 'warning' };
+        case 'connecting':
+            return { label: 'Connecting', tone: 'accent' };
+        case 'connected':
+            return { label: 'Connected', tone: 'success' };
+        case 'reconnecting':
+            return { label: 'Reconnecting', tone: 'warning' };
+        case 'failed':
+            return { label: FAILURE_LABELS[status.failure], tone: 'danger' };
+    }
+}
+
+export interface Advice {
+    title: string;
+    /** What happened and the next step, in plain words. */
+    body: string;
+    /** A command to run, which the page shows in a field that copies. */
+    command?: string;
+}
+
+/** What a failed connection means for the person and what to do next. The main process's own message is shown beside it. */
+export function failureAdvice(failure: RemoteFailure, environment: RemoteEnvironment): Advice {
+    switch (failure) {
+        case 'ssh-missing':
+            return {
+                title: "SSH isn't installed on this computer",
+                body: 'Clowdy reaches your server through the ssh program. Install an OpenSSH client, then connect again.',
+            };
+        case 'unreachable':
+            return {
+                title: `Can't reach ${environment.host}`,
+                body: 'Check the host name and the port, that the server is on, and that your network lets the connection through. Then connect again.',
+            };
+        case 'host-key-changed':
+            return {
+                title: "The server's identity changed",
+                body: `${environment.host} presented a different key than the one you trusted, so Clowdy refuses to connect. The server may have been reinstalled, or someone may be intercepting the connection. Check the new key with whoever runs the server. To trust it, remove this environment and add it again.`,
+            };
+        case 'auth':
+            return {
+                title: 'The server refused your key',
+                body: "Check that the key in ~/.ssh is listed in the server's authorized_keys, or choose the key file in this environment's settings. Clowdy doesn't ask for passwords.",
+            };
+        case 'no-daemon':
+            return {
+                title: 'No Clowdy server is running there',
+                body: "SSH works, but the server didn't answer. Run this on the server to see why. If it isn't installed yet, see How to set up a server below.",
+                command: 'clowdy-server status',
+            };
+        case 'protocol-mismatch':
+            return {
+                title: 'The server and the app are different versions',
+                body: 'Update whichever is older, so both run the same version. To update the server, install it again from a Clowdy checkout. To update this app, see Settings > About.',
+                command: `./clowdy server install ${loginOf(environment)}`,
+            };
+        case 'unknown':
+            return {
+                title: 'Something went wrong',
+                body: 'Connect again. If it keeps failing, check the details below.',
+            };
+    }
+}
+
+/** The file of the server's public host key for a key type SSH reports, which the person compares the fingerprint with (`ssh-keygen -lf <file>` on the server). */
+export function hostKeyFile(keyType: string): string {
+    const kind = /^ssh-ed25519\b/.test(keyType)
+        ? 'ed25519'
+        : /^ssh-rsa\b/.test(keyType)
+          ? 'rsa'
+          : /^ecdsa-/.test(keyType)
+            ? 'ecdsa'
+            : 'ed25519';
+
+    return `/etc/ssh/ssh_host_${kind}_key.pub`;
+}
+
+/** The command the server's owner runs to see the fingerprint of the host key the app was shown. */
+export function fingerprintCommand(keyType: string): string {
+    return `ssh-keygen -lf ${hostKeyFile(keyType)}`;
+}
