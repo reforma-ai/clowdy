@@ -166,6 +166,14 @@ service_active() {
     have_systemd && [ "$(sc is-active "$UNIT" 2>/dev/null || true)" = active ]
 }
 
+# The service is meant to run: running, or on its way (restarting after a crash, failed too often): everything but stopped.
+service_wanted() {
+    have_systemd || return 1
+    case $(sc is-active "$UNIT" 2>/dev/null || true) in
+    inactive | unknown | '') return 1 ;;
+    esac
+}
+
 # ---- one command at a time -------------------------------------------------------------------------------------------------------------------
 
 STAGING=
@@ -212,6 +220,17 @@ state_clear() {
     local tmp="$SERVER_DIR/state.$$"
     { grep -v "^$1=" "$SERVER_DIR/state" || true; } >"$tmp"
     mv -f "$tmp" "$SERVER_DIR/state"
+}
+
+# The database copy of the last upgrade, and the release it was taken under: the one that can read it, which `rollback --restore-backup` needs to know.
+backup_state_set() {
+    state_set backup "$1"
+    state_set backup_from "$2"
+}
+
+backup_state_clear() {
+    state_clear backup
+    state_clear backup_from
 }
 
 # What this machine is called in a package name.
@@ -698,6 +717,7 @@ refuse_runs() {
 
 PREVIOUS_BEFORE=
 BACKUP_BEFORE=
+BACKUP_FROM_BEFORE=
 
 # The upgrade proper, from an unpacked package: backup, switch, restart, and back again when the new daemon does not come up.
 upgrade_from_dir() {
@@ -740,11 +760,12 @@ upgrade_from_dir() {
 
     PREVIOUS_BEFORE=$(state_get previous)
     BACKUP_BEFORE=$(state_get backup)
+    BACKUP_FROM_BEFORE=$(state_get backup_from)
     state_set previous "$old_ver"
     if [ -n "$backup_file" ]; then
-        state_set backup "$backup_file"
+        backup_state_set "$backup_file" "$old_ver"
     else
-        state_clear backup
+        backup_state_clear
     fi
     switch_current "$new_ver"
     say "release:   $old_ver -> $new_ver"
@@ -782,7 +803,7 @@ roll_back_failed_upgrade() {
     switch_current "$old_ver"
     # What `rollback` knew before this attempt stays true.
     if [ -n "$PREVIOUS_BEFORE" ]; then state_set previous "$PREVIOUS_BEFORE"; else state_clear previous; fi
-    if [ -n "$BACKUP_BEFORE" ]; then state_set backup "$BACKUP_BEFORE"; else state_clear backup; fi
+    if [ -n "$BACKUP_BEFORE" ]; then backup_state_set "$BACKUP_BEFORE" "$BACKUP_FROM_BEFORE"; else backup_state_clear; fi
     if [ "$unit_changed" = 1 ]; then
         write_unit "$SERVER_DIR/releases/$old_ver" || true
         sc daemon-reload
@@ -821,7 +842,7 @@ restore_database() {
 }
 
 cmd_rollback() {
-    local force=0 restore=0 previous current backup_file data was_active=0 old_pid=0
+    local force=0 restore=0 previous current target backup_file backup_from data was_active=0 old_pid=0 switch=1
     while [ $# -gt 0 ]; do
         case $1 in
         --force) force=1 ;;
@@ -836,26 +857,43 @@ cmd_rollback() {
     previous=$(state_get previous)
     [ -n "$current" ] || die 'nothing is installed'
     [ -n "$previous" ] && [ -d "$SERVER_DIR/releases/$previous" ] || die 'there is no previous release to go back to'
-    check_release_dir "$SERVER_DIR/releases/$previous"
     backup_file=$(state_get backup)
+    backup_from=$(state_get backup_from)
     data=$(data_dir)
+    target=$previous
     if [ "$restore" = 1 ]; then
         [ -n "$backup_file" ] && [ -f "$backup_file" ] || die 'there is no database backup of the last upgrade to restore'
+        # A rollback that was made without the copy and left the old release unable to open the database: the release is the right one already.
+        if [ -n "$backup_from" ] && [ "$backup_from" = "$current" ]; then
+            switch=0
+            target=$current
+        elif [ -n "$backup_from" ] && [ "$backup_from" != "$previous" ]; then
+            die "the database copy $backup_file was taken under $backup_from, which is neither the running release ($current) nor the previous one ($previous)"
+        fi
     fi
+    check_release_dir "$SERVER_DIR/releases/$target"
     refuse_active_runs "$force" rollback
 
-    say "Rolling back $current -> $previous"
-    if [ "$restore" = 0 ]; then
-        warn "if $current migrated the database, $previous may not be able to open it: then run \`$PROG rollback --restore-backup\`, which puts back the copy taken before the upgrade (changes made since are lost)"
-    fi
-    service_active && was_active=1
+    service_wanted && was_active=1
     if read_health; then
         old_pid=$(health_value pid)
     fi
-    if [ "$was_active" = 1 ] && [ "$restore" = 1 ]; then
-        sc stop "$UNIT"
+    # A copy cannot be put under a daemon that is running outside the service: it would be writing to the file that is replaced.
+    if [ "$restore" = 1 ] && [ "$was_active" = 0 ] && [ "$old_pid" != 0 ]; then
+        die "a daemon runs outside the service (pid $old_pid): stop it first, then run this again"
+    fi
+
+    if [ "$switch" = 1 ]; then
+        say "Rolling back $current -> $previous"
+    else
+        say "Putting back the database copy of $backup_from, on $current"
+    fi
+    if [ "$restore" = 0 ]; then
+        warn "if $current migrated the database, $previous may not be able to open it: then run \`$PROG rollback --restore-backup\`, which puts back the copy taken before the upgrade (changes made since are lost)"
     fi
     if [ "$restore" = 1 ]; then
+        # Stopped first, also when it is restarting after a crash: nothing may hold the database while it is replaced.
+        ! have_systemd || sc stop "$UNIT" || true
         mkdir -p "$data/backups"
         # What is there now stays recoverable too.
         if [ -f "$data/clowdy.db" ]; then
@@ -864,11 +902,16 @@ cmd_rollback() {
         restore_database "$backup_file" "$data"
         say "database:  restored from $backup_file"
     fi
-    switch_current "$previous"
-    state_set previous "$current"
-    state_clear backup
+    if [ "$switch" = 1 ]; then
+        switch_current "$previous"
+        state_set previous "$current"
+        # The copy stays: it is the way back when the release that was rolled back to cannot open the database.
+        [ "$restore" = 0 ] || backup_state_clear
+    else
+        backup_state_clear
+    fi
     if have_systemd; then
-        if write_unit "$SERVER_DIR/releases/$previous"; then
+        if write_unit "$SERVER_DIR/releases/$target"; then
             sc daemon-reload
         fi
         if [ "$was_active" = 1 ]; then
@@ -877,10 +920,13 @@ cmd_rollback() {
             else
                 sc_start restart || true
             fi
-            if wait_healthy "$HEALTH_WAIT" "$previous" "$old_pid"; then
-                say "daemon:    healthy as $previous (pid $(health_value pid))"
+            if wait_healthy "$HEALTH_WAIT" "$target" "$old_pid"; then
+                say "daemon:    healthy as $target (pid $(health_value pid))"
             else
                 warn "the daemon did not become healthy within ${HEALTH_WAIT}s ($(describe_wait_failure)); see: $PROG logs"
+                if [ "$restore" = 0 ] && [ -n "$backup_file" ] && [ -f "$backup_file" ] && [ "$backup_from" = "$target" ]; then
+                    warn "if it cannot open the database, \`$PROG rollback --restore-backup\` puts back the copy taken before the upgrade"
+                fi
                 exit 1
             fi
         else
@@ -889,7 +935,11 @@ cmd_rollback() {
     else
         say "Start the daemon with \`$PROG run\`"
     fi
-    say "Rolled back to $previous."
+    if [ "$switch" = 1 ]; then
+        say "Rolled back to $previous."
+    else
+        say "Restored."
+    fi
 }
 
 cmd_uninstall() {

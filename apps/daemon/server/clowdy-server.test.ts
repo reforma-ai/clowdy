@@ -126,6 +126,68 @@ describe('state, releases and backups', () => {
     });
 });
 
+describe('rollback and the database copy of the last upgrade', () => {
+    const serverDir = () => join(home, 'server');
+    const data = () => join(home, 'data');
+    const copy = () => join(data(), 'backups', 'pre-upgrade-20261101T000000Z-from-1.0.0.db');
+
+    /**
+     * What `upgrade` from 1.0.0 to 2.0.0 left (`copy()` of the database, taken under 1.0.0), with `current` and `previous` as the test says, on a host
+     * with no systemd and no daemon, where the lock and the release checks are of no interest. Runs `rollback <args>` and reports the state after it.
+     */
+    const rollback = (args: string, current: string, previous: string, from = '1.0.0') => {
+        for (const version of ['1.0.0', '2.0.0', '3.0.0'])
+            mkdirSync(join(serverDir(), 'releases', version), { recursive: true });
+
+        mkdirSync(join(data(), 'backups'), { recursive: true });
+        writeFileSync(join(data(), 'clowdy.db'), 'database now');
+        writeFileSync(copy(), 'database before');
+
+        const result = sh(
+            [
+                'have_systemd() { return 1; }; acquire_lock() { :; }; check_release_dir() { :; }; refuse_active_runs() { :; }; read_health() { return 1; }',
+                'ctl() { [ "$1" != backup ] || cp "$2/clowdy.db" "$3"; }',
+                `switch_current ${current}; state_set previous ${previous}; state_set backup '${copy()}'; state_set backup_from ${from}`,
+                `cmd_rollback ${args}`,
+                'echo "current=$(current_version) previous=$(state_get previous) backup=$(state_get backup) from=$(state_get backup_from)"',
+                `echo "database=$(cat '${data()}/clowdy.db')"`,
+            ].join('\n'),
+            { CLOWDY_SERVER_DIR: serverDir(), CLOWDY_DATA_DIR: data() }
+        );
+
+        return { ...result, state: result.out.trim().split('\n').slice(-2) };
+    };
+
+    test('keeps the copy after a plain rollback, so the way back is still there when the older release cannot open the database', () => {
+        expect(rollback('', '2.0.0', '1.0.0').state).toEqual([
+            `current=1.0.0 previous=2.0.0 backup=${copy()} from=1.0.0`,
+            'database=database now',
+        ]);
+    });
+
+    test('puts the copy back under the release it belongs to when that one is running already', () => {
+        const result = rollback('--restore-backup', '1.0.0', '2.0.0');
+
+        expect(result.state).toEqual(['current=1.0.0 previous=2.0.0 backup= from=', 'database=database before']);
+        expect(readdirSync(join(data(), 'backups')).some(name => name.startsWith('before-rollback-'))).toBe(true);
+    });
+
+    test('goes back to the previous release and puts the copy back in one command', () => {
+        expect(rollback('--restore-backup', '2.0.0', '1.0.0').state).toEqual([
+            'current=1.0.0 previous=2.0.0 backup= from=',
+            'database=database before',
+        ]);
+    });
+
+    test('refuses a copy that belongs to neither the running release nor the previous one', () => {
+        const result = rollback('--restore-backup', '3.0.0', '2.0.0');
+
+        expect(result.code).not.toBe(0);
+        expect(result.err).toContain('was taken under 1.0.0');
+        expect(readFileSync(join(data(), 'clowdy.db'), 'utf8')).toBe('database now');
+    });
+});
+
 describe('placing a release', () => {
     const serverDir = () => join(home, 'server');
     const env = () => ({ CLOWDY_SERVER_DIR: serverDir() });
