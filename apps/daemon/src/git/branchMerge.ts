@@ -1,9 +1,7 @@
 import { readFile, rmdir, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
-import { listProjects } from '../db/projects';
 import { gitAnswer, gitRead } from '../domain/git';
-import { chatsWorkingIn } from '../domain/places';
 import { exclusive } from '../domain/workspaces';
 import { conflict, invalid, unavailable } from '../errors';
 import { writeLine } from './commit';
@@ -455,7 +453,6 @@ export class GitBranchMerge {
         if (mode === 'rebase' && plan.replayCommits) {
             await protectLocalFilesForRebase(path, sourceCommit, targetCommit);
             await this.#expectTarget(path, repo, target, targetCommit);
-            this.#requireIdle(path, target);
 
             const run = await runGitWrite(
                 path,
@@ -482,7 +479,6 @@ export class GitBranchMerge {
         }
 
         await this.#expectTarget(path, repo, target, targetCommit);
-        this.#requireIdle(path, target);
 
         if (mode === 'squash') {
             if (checked?.state !== 'clean') throw unavailable("Couldn't check the changes to squash");
@@ -524,7 +520,6 @@ export class GitBranchMerge {
             if (stagedTree !== checked.tree || newOperation)
                 throw conflict('The staging area changed during the squash. Review the changes before committing');
             await this.#expectTarget(path, repo, target, targetCommit);
-            this.#requireIdle(path, target);
 
             const commit = await runGitWrite(
                 path,
@@ -628,7 +623,6 @@ export class GitBranchMerge {
             await protectLocalFilesForRebase(path, commit);
             if ((await branchCommit(path, `${HEADS}${target}`, target)) !== commit)
                 throw conflict(`${target} changed during the rebase`);
-            this.#requireIdle(path, target);
             const result = await runGitWrite(
                 path,
                 ['-c', 'submodule.recurse=false', 'rebase', '--abort'],
@@ -642,8 +636,6 @@ export class GitBranchMerge {
         await this.#expectTarget(path, repo, target, commit);
 
         if ((await mergeHead(path)) !== sourceCommit) throw conflict(`The merge in ${target} changed`);
-
-        this.#requireIdle(path, target);
 
         const result = await runGitWrite(path, ['merge', '--abort'], env, this.#stopper.signal);
 
@@ -663,11 +655,6 @@ export class GitBranchMerge {
         ]);
 
         if (head !== `${HEADS}${branch}` || tip !== commit) throw conflict(`The checkout of ${branch} changed`);
-    }
-
-    #requireIdle(path: string, target: string): void {
-        if (listProjects(this.#store.db).some(project => chatsWorkingIn(this.#store, project, path) > 0))
-            throw conflict(`A chat is working in ${target}`);
     }
 
     /** Clean up an old disposable checkout when its merge is explicitly aborted. Keep files left by hooks or conflict resolution. */

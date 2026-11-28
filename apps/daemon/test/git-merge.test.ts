@@ -392,7 +392,7 @@ test.each(['--no-commit', '--squash'])(
     }
 );
 
-test('protects ignored files, refuses dirty and active targets, and keeps the source checkout', async () => {
+test('protects ignored files, refuses dirty targets, merges under a working chat, and keeps the source checkout', async () => {
     const path = makeRepo(tempDir('git-merge'));
     identify(path);
     const target = join(tempDir('git-merge'), 'next with spaces');
@@ -426,15 +426,13 @@ test('protects ignored files, refuses dirty and active targets, and keeps the so
     });
     const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'working in destination' });
     await waitFor(() => gate.isStarted('working in destination'), 'the run in next');
-    const active = await call(request);
 
-    expect(active.status).toBe(409);
-    expect(await active.text()).toContain('A chat is working in next');
-    gate.release('working in destination');
-    await waitFor(() => h.run(runId).status === 'succeeded', 'the run in next to end');
-
+    // A chat working in the destination does not stop the merge: the person decides, as they could with plain git.
     expect(await result(request)).toMatchObject({ state: 'done', target: 'next', commit: source, canPush: false });
     expect(git(target, 'rev-parse', 'HEAD')).toBe(source);
+    expect(h.run(runId).status).not.toBe('succeeded');
+    gate.release('working in destination');
+    await waitFor(() => h.run(runId).status === 'succeeded', 'the run in next to end');
     expect(git(path, 'branch', '--show-current')).toBe('main');
 });
 
