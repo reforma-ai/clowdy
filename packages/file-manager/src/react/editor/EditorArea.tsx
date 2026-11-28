@@ -26,15 +26,18 @@ import type { FileManager } from '../../FileManager';
 const DocumentTab = observer(function DocumentTab({
     manager,
     document,
+    displayPath,
 }: {
     manager: FileManager;
     document: TextDocument;
+    displayPath?: (path: string) => string;
 }) {
     const name = basename(document.path);
 
     return (
         <Tab
             label={name}
+            tooltip={displayPath?.(document.path) ?? document.path}
             icon={<FileIcon path={document.path} kind="file" />}
             active={manager.tabs.active === document}
             dirty={document.dirty}
@@ -74,7 +77,15 @@ const ViewToggle = observer(function ViewToggle({ document }: { document: TextDo
     );
 });
 
-const EditorTabs = observer(function EditorTabs({ manager, toolbar }: { manager: FileManager; toolbar?: ReactNode }) {
+const EditorTabs = observer(function EditorTabs({
+    manager,
+    toolbar,
+    displayPath,
+}: {
+    manager: FileManager;
+    toolbar?: ReactNode;
+    displayPath?: (path: string) => string;
+}) {
     // Copy so this component tracks the tab list itself.
     const documents = manager.tabs.documents.slice();
     const active = manager.tabs.active;
@@ -91,7 +102,9 @@ const EditorTabs = observer(function EditorTabs({ manager, toolbar }: { manager:
             }
         >
             <For each={documents}>
-                {document => <DocumentTab key={document.path} manager={manager} document={document} />}
+                {document => (
+                    <DocumentTab key={document.path} manager={manager} document={document} displayPath={displayPath} />
+                )}
             </For>
         </TabStrip>
     );
@@ -212,19 +225,25 @@ const DocumentPane = observer(function DocumentPane({ document }: { document: Te
 
 interface EditorAreaProps {
     manager: FileManager;
+    displayPath?: (path: string) => string;
     editorExtensions?: Extension;
     /** What the host puts at the end of the tab strip, which is there while no file is open too. */
     toolbar?: ReactNode;
 }
 
 /** Tabs, the "Changed on disk" bar, and the editor or a note for the active tab. */
-export const EditorArea = observer(function EditorArea({ manager, editorExtensions, toolbar }: EditorAreaProps) {
+export const EditorArea = observer(function EditorArea({
+    manager,
+    editorExtensions,
+    toolbar,
+    displayPath,
+}: EditorAreaProps) {
     const active = manager.tabs.active;
     const text = active?.status === 'text' ? active : null;
 
     return (
         <Box className={styles.area}>
-            <EditorTabs manager={manager} toolbar={toolbar} />
+            <EditorTabs manager={manager} toolbar={toolbar} displayPath={displayPath} />
             <Show
                 when={manager.tabs.documents.length > 0}
                 fallback={
