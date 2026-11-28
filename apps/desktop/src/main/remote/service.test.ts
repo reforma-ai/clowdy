@@ -24,12 +24,19 @@ function keyOf(seed: number) {
 }
 
 let shownKey = keyOf(1);
+/** Other keys the host offers beside the one shown. */
+let otherKeys: ReturnType<typeof keyOf>[] = [];
 
 /** What a host answers to `ssh -G` and `ssh-keyscan`. */
 const runner: SshRunner = {
     run: async (program, args) =>
         program === 'ssh-keyscan'
-            ? { code: 0, signal: null, stdout: `h ${shownKey.keyType} ${shownKey.key}\n`, stderr: '' }
+            ? {
+                  code: 0,
+                  signal: null,
+                  stdout: [shownKey, ...otherKeys].map(key => `h ${key.keyType} ${key.key}\n`).join(''),
+                  stderr: '',
+              }
             : { code: 0, signal: null, stdout: `hostname ${args.at(-1)}\nport 22\n`, stderr: '' },
     start: () => {
         throw new Error('The service starts no tunnel itself');
@@ -310,6 +317,25 @@ describe('trusting a host', () => {
         expect(service.state().status).toMatchObject({ state: 'needs-trust', fingerprint: shownKey.fingerprint });
 
         shownKey = keyOf(1);
+    });
+
+    test('trusts only the fingerprint that was shown, even when the host offers another key too', async () => {
+        const { service, known } = await setup({ build: { outcome: 'needs-trust' } });
+        const { id } = await addEnvironment(service, 'build');
+        const other = keyOf(3);
+
+        await service.connect(id);
+
+        otherKeys = [other];
+
+        try {
+            await expect(service.trust(id, other.fingerprint)).rejects.toThrow(RemoteInputError);
+
+            expect(await known.has('build')).toBe(false);
+            expect(service.state().status).toMatchObject({ state: 'needs-trust', fingerprint: shownKey.fingerprint });
+        } finally {
+            otherKeys = [];
+        }
     });
 
     test('has nothing to trust unless that environment is the active one and waits for it', async () => {

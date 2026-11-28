@@ -161,6 +161,11 @@ export class RemoteService implements RemoteActions {
                 throw new RemoteInputError('There is no host key waiting to be trusted for that environment');
             }
 
+            // A host may offer several keys: only the one this app showed is what the person looked at.
+            if (this.#status.fingerprint !== confirmed) {
+                throw new RemoteInputError('That is not the host key that was shown');
+            }
+
             try {
                 const host = await resolveHost(runner, paths, environment, 25_000);
 
