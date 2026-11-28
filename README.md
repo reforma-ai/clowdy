@@ -22,7 +22,13 @@ On Windows, run in PowerShell:
 irm https://reforma-ai.github.io/clowdy/install.ps1 | iex
 ```
 
-The installer downloads the latest release and checks its checksum. You can also download an installer manually from [GitHub Releases](https://github.com/reforma-ai/clowdy/releases/latest).
+The installer downloads the latest release and checks its checksum. To install manually, download the latest build:
+
+- [macOS — Apple silicon](https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-arm64.dmg)
+- [macOS — Intel](https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-x64.dmg)
+- [Windows](https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-Setup.exe)
+
+See [GitHub Releases](https://github.com/reforma-ai/clowdy/releases/latest) for release notes and other files.
 
 Install and sign in to a supported coding agent, then open Clowdy. Add a Space with one or more local folders, choose an agent and start a chat. You can select a worktree and choose Hands-on or Hands-off mode in the composer.
 
