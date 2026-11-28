@@ -114,18 +114,3 @@ export function describeRemaining(milliseconds: number): string {
 
     return hours % 24 === 0 ? plural(days, 'day') : `${plural(days, 'day')} ${plural(hours % 24, 'hour')}`;
 }
-
-/** How long ago, in words and in the largest unit alone, rounded down: `less than a minute`, `45 minutes`, `3 hours`, `2 days`. */
-export function describeElapsed(milliseconds: number): string {
-    const minutes = Math.floor(milliseconds / 60_000);
-
-    if (minutes < 1) return 'less than a minute';
-
-    if (minutes < 60) return plural(minutes, 'minute');
-
-    const hours = Math.floor(minutes / 60);
-
-    if (hours < 24) return plural(hours, 'hour');
-
-    return plural(Math.floor(hours / 24), 'day');
-}

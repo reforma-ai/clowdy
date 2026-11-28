@@ -40,15 +40,15 @@ describe('IdleNotice', () => {
         expect(notice()).toBeNull();
     });
 
-    it('says how long the chat has rested, in the largest unit, and that the prompt cache has probably expired', async () => {
+    it('says that the prompt cache has likely expired and how long the chat has rested', async () => {
         await draw(NOW - IDLE_NOTICE_AFTER);
-        expect(notice()?.textContent).toBe('Idle for 30 minutes, so the prompt cache has probably expired');
+        expect(notice()?.textContent).toBe('Prompt cache likely expired (idle 30m)');
 
-        await draw(NOW - (2 * 60 + 40) * MINUTE);
-        expect(notice()?.textContent).toBe('Idle for 2 hours, so the prompt cache has probably expired');
+        await draw(NOW - (4 * 60 + 48) * MINUTE);
+        expect(notice()?.textContent).toBe('Prompt cache likely expired (idle 4h 48m)');
 
         await draw(NOW - 3 * 24 * 60 * MINUTE);
-        expect(notice()?.textContent).toBe('Idle for 3 days, so the prompt cache has probably expired');
+        expect(notice()?.textContent).toBe('Prompt cache likely expired (idle 3d)');
     });
 
     it('appears by itself when the half hour passes while the page stays open, and counts on', async () => {
@@ -56,10 +56,10 @@ describe('IdleNotice', () => {
         expect(notice()).toBeNull();
 
         await act(async () => vi.advanceTimersByTime(MINUTE));
-        expect(notice()?.textContent).toContain('Idle for 30 minutes');
+        expect(notice()?.textContent).toContain('idle 30m');
 
         await act(async () => vi.advanceTimersByTime(15 * MINUTE));
-        expect(notice()?.textContent).toContain('Idle for 45 minutes');
+        expect(notice()?.textContent).toContain('idle 45m');
     });
 });
 
@@ -80,7 +80,7 @@ describe('IdleNotice in a stream', () => {
     it('ends a chat at rest, counting from its last item', async () => {
         await drawStream({ idleNotice: true, active: false });
 
-        expect(notice()?.textContent).toBe('Idle for 1 hour, so the prompt cache has probably expired');
+        expect(notice()?.textContent).toBe('Prompt cache likely expired (idle 1h 29m)');
         expect(container.querySelector('[data-slot="idle-notice"]')?.previousElementSibling?.textContent).toContain(
             'The form is fixed.'
         );

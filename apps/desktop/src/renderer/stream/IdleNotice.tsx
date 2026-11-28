@@ -1,6 +1,6 @@
 import { Marker, MarkerContent } from '@clowdy/components/Marker';
 
-import { describeElapsed } from '../shared/time';
+import { formatRemaining } from '../shared/time';
 import { useNow } from '../shared/useNow';
 import styles from './IdleNotice.module.css';
 
@@ -13,8 +13,8 @@ export interface IdleNoticeProps {
 }
 
 /**
- * The line at the end of a chat that has rested for longer than `IDLE_NOTICE_AFTER`: `Idle for 2 hours, so the prompt cache has probably expired`. It is a plain
- * line of the stream, not a warning, and says on hover what it costs (a `title`, as a note's time is). It counts on its own clock, so only this line draws again while the page stays open.
+ * The line at the end of a chat that has rested for longer than `IDLE_NOTICE_AFTER`: `Prompt cache likely expired (idle 2h 5m)`. It is a plain
+ * line of the stream, not a warning, and says on hover what it costs (a `title`, as a note's time is). The time is written as `formatRemaining` writes a duration (`28m`, `4h 48m`, `6d`). It counts on its own clock, so only this line draws again while the page stays open.
  */
 export function IdleNotice({ since }: IdleNoticeProps) {
     const idle = useNow(60_000) - since;
@@ -28,7 +28,7 @@ export function IdleNotice({ since }: IdleNoticeProps) {
             title="The next message may take longer and count more toward your usage limit, since the agent reads the whole conversation again"
         >
             <MarkerContent className={styles.words}>
-                {`Idle for ${describeElapsed(idle)}, so the prompt cache has probably expired`}
+                {`Prompt cache likely expired (idle ${formatRemaining(idle)})`}
             </MarkerContent>
         </Marker>
     );
