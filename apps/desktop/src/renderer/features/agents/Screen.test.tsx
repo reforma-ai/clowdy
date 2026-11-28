@@ -138,7 +138,7 @@ const menuItem = (name: string) => {
 
 const openGlobalArchive = async () => {
     await press(buttonNamed('Space menu'));
-    await press(menuItem('Chat archive'));
+    await press(menuItem('Archived chats'));
 };
 
 /** Opens a submenu the way a keyboard user does, so both the menu and its controls are available. */
@@ -763,7 +763,7 @@ describe('grouped by folder', () => {
                 'Open in Terminal',
                 'Copy path',
                 'Open in…',
-                'Chat archive',
+                'Archived chats',
             ]);
             expect(item('Open in Files').getAttribute('aria-disabled')).toBe('true');
             expect(item('Open in Terminal').getAttribute('aria-disabled')).toBe('true');
@@ -1323,18 +1323,21 @@ describe('grouped by folder', () => {
 
 describe('the heading', () => {
     it('offers archive and worktree management in the space menu', async () => {
-        expect(container.querySelector('button[aria-label="Chat archive"]')).toBeNull();
+        expect(container.querySelector('button[aria-label="Archived chats"]')).toBeNull();
         expect(container.querySelector('button[aria-label="Manage worktrees"]')).toBeNull();
         await press(buttonNamed('Space menu'));
-        expect(menuItem('Chat archive')).toBeTruthy();
+        expect(menuItem('Archived chats')).toBeTruthy();
         expect(menuItem('Manage worktrees')).toBeTruthy();
+        for (const name of ['Add', 'Space settings', 'Archived chats', 'Manage worktrees', 'Layout', 'Display']) {
+            expect(menuItem(name).querySelector('svg')).not.toBeNull();
+        }
     });
 
     it('opens the global archive from the keyboard and returns focus on Escape', async () => {
         const trigger = buttonNamed('Space menu');
         await press(trigger);
         await act(async () => {
-            const item = menuItem('Chat archive');
+            const item = menuItem('Archived chats');
             item.focus();
             item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
             item.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
@@ -1669,7 +1672,7 @@ describe('the archive', () => {
             menuItem('Archive').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         });
         await press(buttonNamed('Space menu'));
-        expect(menuItem('Chat archive').querySelector('svg')?.outerHTML).toBe(rowIcon.outerHTML);
+        expect(menuItem('Archived chats').querySelector('svg')?.outerHTML).toBe(rowIcon.outerHTML);
         expect(rowIcon.getAttribute('viewBox')).toBe('0 0 14 14');
     });
 });
@@ -2418,7 +2421,7 @@ describe('worktree cards', () => {
         [...container.querySelectorAll<HTMLElement>('[data-worktree-card]')].map(row => row.dataset.worktreeCard);
     const openGroupArchive = async (key: string) => {
         await press(rowOf(key).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
-        await press(menuItem('Chat archive'));
+        await press(menuItem('Archived chats'));
     };
     const arrow = (key: string, direction: string) =>
         act(async () => {
@@ -3120,7 +3123,7 @@ describe('worktree cards', () => {
             trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
             trigger.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
         });
-        await press(menuItem('Chat archive'));
+        await press(menuItem('Archived chats'));
         expect(document.body.querySelector('[aria-label="Archived chats"] [data-key="c-10"]')).not.toBeNull();
     });
 

@@ -482,7 +482,7 @@ describe('steering', () => {
         engine.steerAnswer = () => true;
 
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' }) as { chat: Chat };
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' }) as { chat: Chat };
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick a colour' }) as { runId: string };
 
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');

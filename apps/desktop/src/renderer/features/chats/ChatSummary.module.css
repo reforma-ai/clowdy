@@ -1,0 +1,7 @@
+/* What the summary popover holds: the blocks in a column, kept apart by a gap. */
+.blocks {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}

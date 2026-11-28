@@ -20,7 +20,7 @@ const asMcp = ({ cli: _shell, ...tool }: ToolDefinition): ToolDefinition => tool
  * The tools a run gets: every run the daemon drives is a chat's orchestrator. They act on the real task list and on the chat's threads: an orchestrator
  * reads, creates and changes tasks (`task_*`), starts and drives threads (`thread_*`, for a run with a chat), names the branch of its worktree once (`worktree_name`, for a chat
  * whose worktree is its own and whose branch has no name yet), reads another chat in the project (`chat_read`), and asks the user (`ask_user`) only in
- * semi-manual chats. The task tools are shell commands (`clowdy task`) for an agent that uses the `cli` door and MCP tools for one that uses `mcp`
+ * chats in the default mode. The task tools are shell commands (`clowdy task`) for an agent that uses the `cli` door and MCP tools for one that uses `mcp`
  * (`AgentSpec.taskTools`); chat and thread tools are shell commands for every agent.
  */
 export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel = 'cli'): ToolDefinition[] {
@@ -29,6 +29,6 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
     return [
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
         ...(run.chatId ? [...threadTools(deps, run), chatReadTool(deps, run), ...worktreeTools(deps, run)] : []),
-        ...(mode === 'semi' ? [askUserTool(deps, run)] : []),
+        ...(mode === 'default' ? [askUserTool(deps, run)] : []),
     ];
 }

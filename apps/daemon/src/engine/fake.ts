@@ -86,7 +86,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 /** The first words of the user's message, as a topic for the scripted prose. */
 function topicOf(prompt: string): string {
     const message = prompt
-        .replace(/^(?:Follow )?\/?clowdy:\S+ Mode: \S+\s*/, '')
+        .replace(/^(?:Follow )?\/?clowdy:\S+(?: Mode: \S+)?\s*/, '')
         .replace(/^(Complete task|Task) \S+: /m, '');
     const words = message
         .split(/\s+/)

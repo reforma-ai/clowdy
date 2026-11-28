@@ -448,12 +448,12 @@ describe('ProjectsPage project', () => {
 
         await click(radio('Mode', 'Hands-on'));
         await flush();
-        expect(settings().chatMode).toBe('semi');
+        expect(settings().chatMode).toBe('default');
 
         await click(radio('Agent', 'Last used'));
         await flush();
         expect(settings().engine).toBe(LAST_USED);
-        expect(settings().chatMode).toBe('semi');
+        expect(settings().chatMode).toBe('default');
 
         await click(radio('Mode', 'Last used'));
         await flush();

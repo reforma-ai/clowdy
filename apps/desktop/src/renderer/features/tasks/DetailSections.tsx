@@ -5,7 +5,7 @@ import { Text } from '@clowdy/components/Text';
 import { Box, CodeBraces, Commit, Page, Terminal, Tool } from '@clowdy/icons/14';
 import { type ComponentType, type CSSProperties, type ReactNode, type SVGProps, useEffect, useState } from 'react';
 
-import { RunStatusPill } from '../../shared';
+import { RunStatusPill, StatusDot } from '../../shared';
 import { AgentAvatar } from '../../stream';
 import { ChatIcon } from '../agents/ChatIcon';
 import styles from './DetailSections.module.css';
@@ -82,7 +82,18 @@ export function TaskChats({ rows, onOpen }: { rows: readonly TaskChatRow[]; onOp
                             <span className={styles.rowText}>
                                 <span className={styles.rowTitle}>{chat.title}</span>
                             </span>
-                            {run ? <RunStatusPill run={run} /> : <span className={styles.meta}>Created this task</span>}
+                            {run ? (
+                                <RunStatusPill run={run} />
+                            ) : (
+                                <Chip
+                                    tone="neutral"
+                                    shape="pill"
+                                    icon={<StatusDot tone="neutral" />}
+                                    title="Created this task"
+                                >
+                                    Created
+                                </Chip>
+                            )}
                         </button>
                     ))}
                 </div>

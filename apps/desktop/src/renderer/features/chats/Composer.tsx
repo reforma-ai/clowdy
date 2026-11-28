@@ -772,25 +772,28 @@ export function Composer({
             {!editMode && (
                 <ChatControls
                     end={
-                        <Unavailable
-                            label="Mode"
-                            hint={running ? 'The mode stays as it is while the orchestrator works' : undefined}
-                        >
-                            <ModePicker
-                                mode={target?.mode ?? draftMode}
-                                // A chat made by a first message that failed keeps the mode it was made with.
-                                isDisabled={running || (!chat && made !== undefined)}
-                                onPick={picked => {
-                                    if (chat)
-                                        void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
-                                    else setPickedMode({ projectId: start?.projectId, mode: picked });
+                        // A thread has no mode to pick: it always runs in autopilot and has no tool to ask the person.
+                        chat?.parentChatId ? undefined : (
+                            <Unavailable
+                                label="Mode"
+                                hint={running ? 'The mode stays as it is while the orchestrator works' : undefined}
+                            >
+                                <ModePicker
+                                    mode={target?.mode ?? draftMode}
+                                    // A chat made by a first message that failed keeps the mode it was made with.
+                                    isDisabled={running || (!chat && made !== undefined)}
+                                    onPick={picked => {
+                                        if (chat)
+                                            void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
+                                        else setPickedMode({ projectId: start?.projectId, mode: picked });
 
-                                    // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
-                                    setRememberedMode(picked);
-                                    writeRememberedMode(picked);
-                                }}
-                            />
-                        </Unavailable>
+                                        // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
+                                        setRememberedMode(picked);
+                                        writeRememberedMode(picked);
+                                    }}
+                                />
+                            </Unavailable>
+                        )
                     }
                 >
                     {controls}

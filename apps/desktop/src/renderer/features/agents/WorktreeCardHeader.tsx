@@ -347,7 +347,7 @@ function WorktreeCardMenu({
             onOpenPlace={tab => void openPlace(tab)}
             onClose={onClose}
             extra={[
-                { id: 'archive', label: 'Chat archive', icon: <Archive aria-hidden="true" />, run: onArchive },
+                { id: 'archive', label: 'Archived chats', icon: <Archive aria-hidden="true" />, run: onArchive },
                 ...(!card.missing &&
                 !card.pending &&
                 card.workspace?.ready !== false &&

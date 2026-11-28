@@ -92,8 +92,6 @@ function threadIntro(parent: PromptParent, threadEnabled: boolean): string {
         .join(' ');
 }
 
-const modeLabel = (mode: ChatMode) => (mode === 'semi' ? 'semi-manual' : 'autopilot');
-
 /**
  * What the agent is told about the project. No folder is called a repository: any folder can be a project's. Several folders are each named by
  * absolute path: an agent that takes no additional folders reaches the others only that way, and none reads another folder's instructions unless
@@ -145,9 +143,11 @@ export function systemPrompt(
         'Clowdy is a desktop app where a person who manages software work chats with an orchestrator and watches tasks, agents and documents while agents do the engineering.',
         skillAvailable(skillsDir, ENTRY_SKILL) ? INTRO : 'You are the orchestrator of a Clowdy chat.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
-        mode === 'semi'
-            ? 'Mode: semi-manual. Ask the user about significant unresolved product or scope decisions with ask_user; decide routine matters yourself.'
-            : 'Mode: autopilot. Decide within the user’s request and continue independently; report significant choices and stop when the user’s input is necessary.',
+        // A thread is told no mode: it has no tool to ask the person, so it decides within its brief and reports to its parent.
+        !chat?.parent &&
+            (mode === 'default'
+                ? 'Mode: default. Ask the user about significant unresolved product or scope decisions with ask_user; decide routine matters yourself.'
+                : 'Mode: autopilot. Decide within the user’s request and continue independently; report significant choices and stop when the user’s input is necessary.'),
         projectFacts(project, cwd, chat?.workspace?.folder),
         terminalsDir &&
             `The app's terminal logs for this space are in ${terminalsDir}, one plain file per shell. Read one when the person mentions the terminal.`,
@@ -198,9 +198,12 @@ export function skillPrompt(skillsDir: string | undefined, thread = false): stri
 /** What every first message of a run starts with. */
 export const FIRST_MESSAGE_START = 'Follow clowdy:';
 
-/** The first message of a run: the entry skill, the mode and the content (the user's message, or the task a chat was started from). */
-export function firstMessage(mode: ChatMode, content: string): string {
-    return `${FIRST_MESSAGE_START}${ENTRY_SKILL}. Mode: ${modeLabel(mode)}\n\n${content}`;
+/**
+ * The first message of a run: the entry skill, the mode and the content (the user's message, or the task a chat was started from). A thread has no mode to
+ * name (`undefined`): its first message is its brief.
+ */
+export function firstMessage(mode: ChatMode | undefined, content: string): string {
+    return `${FIRST_MESSAGE_START}${ENTRY_SKILL}.${mode ? ` Mode: ${mode}` : ''}\n\n${content}`;
 }
 
 /**

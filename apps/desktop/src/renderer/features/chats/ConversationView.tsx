@@ -11,6 +11,7 @@ import { StreamView, type StreamViewHandle, type StreamViewProps } from '../../s
 import styles from './ConversationView.module.css';
 import { isRunActive, liveLine } from './chatRun';
 import { perform } from './commands';
+import { promptCacheLifetime } from './promptCache';
 
 import type { ApprovalDecision, Run, StreamItem } from '@clowdy/protocol';
 import type { ReactNode, Ref } from 'react';
@@ -119,6 +120,8 @@ export function ConversationView({
         (shown === 'queued' || shown === 'blocked') && run?.statusReason?.includes(' is at its usage limit until ')
             ? usageLimitMessage(run.statusReason)
             : undefined;
+    // A chat that rests says so at its end, once its agent's provider has dropped the prompt. A native sub-agent lives in its parent's session and takes no message of its own.
+    const cacheLifetime = run && run.origin !== 'native' ? promptCacheLifetime(run.engine) : undefined;
     const runId = run?.id;
     const answerable = run?.status === 'waiting_user';
     // Stable while the run stays, so the cards of the stream do not draw again on every chunk.
@@ -178,6 +181,7 @@ export function ConversationView({
                 (!stream || stream.status === 'ready' || (stream.status === 'loading' && hasItems)) && (
                     <StreamView
                         {...streamProps}
+                        idleNoticeAfter={cacheLifetime}
                         ref={ref}
                         composerInset={composerInset}
                         composerSurfaceInset={composerSurfaceInset}

@@ -344,7 +344,7 @@ describe('a run that waits for background work', () => {
             }),
             {},
             () => true,
-            'semi'
+            'default'
         );
 
         await waits();

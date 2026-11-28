@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger, SubmenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Switch } from '@clowdy/components/Switch';
-import { Archive, Check, ChevronRight, More, WorktreeFolder } from '@clowdy/icons/14';
+import { AddFolder, Archive, Check, ChevronRight, Eye, List, More, Settings, WorktreeFolder } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import { openAddFolderDialog } from '../../shell/AddFolderDialog';
@@ -56,15 +56,18 @@ export function ProjectMenu() {
                 </Button>
                 <Popover placement="bottom end" spacing="xs" width={290}>
                     <Menu aria-label="Space menu" size="sm">
-                        {!project.personal && <MenuItem id="add-folder" text="Add…" onAction={addFolder} />}
+                        {!project.personal && (
+                            <MenuItem id="add-folder" text="Add…" icon={<AddFolder />} onAction={addFolder} />
+                        )}
                         <MenuItem
                             id="settings"
                             text="Space settings…"
+                            icon={<Settings />}
                             onAction={() => root.ui.openProjectSettings(project.id)}
                         />
                         <MenuItem
                             id="archive"
-                            text="Chat archive"
+                            text="Archived chats"
                             icon={<Archive />}
                             onAction={() => setArchiveOpen(true)}
                         />
@@ -81,6 +84,7 @@ export function ProjectMenu() {
                             <MenuItem
                                 id="layout"
                                 text="Layout"
+                                icon={<List />}
                                 endAffix={
                                     <span className={styles.summary}>
                                         {layoutLabel} <ChevronRight />
@@ -112,7 +116,7 @@ export function ProjectMenu() {
                             </Popover>
                         </SubmenuTrigger>
                         <SubmenuTrigger>
-                            <MenuItem id="display" text="Display" endAffix={<ChevronRight />} />
+                            <MenuItem id="display" text="Display" icon={<Eye />} endAffix={<ChevronRight />} />
                             <Popover spacing="xs" width={260}>
                                 <Menu aria-label="Display" size="sm">
                                     <MenuSection

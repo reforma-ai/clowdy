@@ -4,7 +4,7 @@ import type { ChatMode } from '@clowdy/protocol';
 
 const STORAGE_KEY = 'clowdy:chat-mode';
 
-const MODES: readonly ChatMode[] = ['autopilot', 'semi'];
+const MODES: readonly ChatMode[] = ['autopilot', 'default'];
 
 /** The mode the person last picked on this machine, so a new chat can start where the last one left off. Nothing when none was picked or what is stored is not a mode. */
 export function readRememberedMode(storage: KeyValueStorage | undefined = browserStorage()): ChatMode | undefined {

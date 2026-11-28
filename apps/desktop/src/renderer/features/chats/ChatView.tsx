@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
-import { isBusyRunStatus } from '@clowdy/protocol';
 import { useCallback, useMemo, useRef } from 'react';
 
 import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -25,7 +24,7 @@ import { isRunActive, overflowed } from './chatRun';
 import { chatScrollMemory } from './chatScrollMemory';
 import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
-import { LastRunPlate } from './LastRunPlate';
+import { LastRunBanner } from './LastRunBanner';
 import { chatProgress } from './progress';
 import { ReadOnlyNotice } from './ReadOnlyNotice';
 import { RunningAgents } from './RunningAgents';
@@ -37,12 +36,11 @@ import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
 import { useStreamLinks } from './useStreamLinks';
 
-import type { Chat, Run, StreamItem } from '@clowdy/protocol';
+import type { Chat, StreamItem } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
-import type { RunStream } from '../../stores';
 
 /**
- * One chat: the conversation page (`ConversationView`) with the composer banners above the message box and the composer in the box's place. When the chat's provider cannot run
+ * One chat: the conversation page (`ConversationView`) with the status blocks the person placed above the message box (the others are in the header's summary, or hidden: `ChatSummary`) and the composer in the box's place. When the chat's provider cannot run
  * (switched off, not installed, signed out) the stream stays as it is and a notice stands in place of the composer. A thread is a chat like
  * any other, with the same header over its stream (`ConversationHeader`) that names the path down to it. `controls` are what the line under the message box holds at its
  * start (where the chat works, read only), the line the new-chat page drew with controls that change; the composer adds the mode at the end of that line, so a chat
@@ -87,6 +85,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     );
     const writability = chatWritability(chat, run, agents, agentsStatus);
     const { writable } = writability;
+    const places = composerBannerPreferences;
     const progress = chatProgress(project.tasksOfChat(chat.id), project.statuses);
     // The question the orchestrator waits on is answered in the box under the chat, in place of the message field. A chat that is read only has no box, so its question stays in the stream.
     const asked = run?.status === 'waiting_user' && writable && stream ? openQuestion(stream.items) : undefined;
@@ -179,7 +178,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                 run={run}
                 stream={stream}
                 links={links}
-                top={<ConversationHeader chat={chat} />}
+                top={<ConversationHeader chat={chat} run={run} stream={stream} />}
                 scrollMemory={scrollMemory}
                 messageActions={messageActions}
                 editing={editing}
@@ -189,12 +188,12 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                 dockedQuestionId={asked?.questionId}
                 banners={
                     <>
-                        <RunningAgents chat={chat} />
+                        {places.placeOf('agents') === 'composer' && <RunningAgents chat={chat} />}
                         {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
-                        {composerBannerPreferences.showChanges && (
+                        {places.placeOf('changes') === 'composer' && (
                             <LastRunBanner chat={chat} run={run} stream={stream} />
                         )}
-                        {composerBannerPreferences.showTasks && progress && (
+                        {places.placeOf('tasks') === 'composer' && progress && (
                             <TasksBanner key={chat.id} progress={progress} />
                         )}
                     </>
@@ -232,18 +231,6 @@ function CompactAction({ chatId }: { chatId: string }) {
         <Button size="sm" variant="bordered" isPending={isPending} onPress={() => void compact()}>
             Compact
         </Button>
-    );
-}
-
-/**
- * The changes plate of the chat's last run. Its stream is read only while the run rests, which is the only time the plate can be drawn: a run that works
- * streams, and reading the items then would draw the plate on every chunk.
- */
-function LastRunBanner({ chat, run, stream }: { chat: Chat; run: Run | undefined; stream: RunStream | undefined }) {
-    const atRest = run === undefined || !isBusyRunStatus(run.status);
-
-    return (
-        <LastRunPlate chat={chat} run={run} items={atRest && stream?.status === 'ready' ? stream.items : undefined} />
     );
 }
 

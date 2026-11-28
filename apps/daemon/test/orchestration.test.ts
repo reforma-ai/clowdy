@@ -135,17 +135,17 @@ describe('task.start', () => {
     test("the chat takes the project's mode when it names one", async () => {
         const { h, engine, project, task } = await setup();
 
-        h.ok('project.update', { projectId: project.id, settings: { chatMode: 'semi' } });
+        h.ok('project.update', { projectId: project.id, settings: { chatMode: 'default' } });
 
         const { chatId } = h.ok('task.start', { taskId: task('A').id });
 
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
         expect((h.store.db.query('SELECT mode FROM chats WHERE id = ?').get(chatId) as { mode: string }).mode).toBe(
-            'semi'
+            'default'
         );
-        expect(engine.turns[0].prompt.startsWith('Follow clowdy:orchestrate. Mode: semi-manual\n\n')).toBe(true);
+        expect(engine.turns[0].prompt.startsWith('Follow clowdy:orchestrate. Mode: default\n\n')).toBe(true);
         expect(engine.turns[0].tools.map(tool => tool.name)).toContain('ask_user');
-        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('semi');
+        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('default');
         expect(h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
     });
 
@@ -241,16 +241,20 @@ describe('the prompts of a run', () => {
         expect(firstMessage('autopilot', 'Add dark mode')).toBe(
             'Follow clowdy:orchestrate. Mode: autopilot\n\nAdd dark mode'
         );
-        expect(firstMessage('semi', 'Add dark mode')).toBe(
-            'Follow clowdy:orchestrate. Mode: semi-manual\n\nAdd dark mode'
+        expect(firstMessage('default', 'Add dark mode')).toBe(
+            'Follow clowdy:orchestrate. Mode: default\n\nAdd dark mode'
         );
     });
 
+    test('the first message of a thread names no mode', () => {
+        expect(firstMessage(undefined, 'Add dark mode')).toBe('Follow clowdy:orchestrate.\n\nAdd dark mode');
+    });
+
     test('the system prompt points to the skill, states the mode and the project facts, and stays short', () => {
-        const prompt = systemPrompt('semi', project);
+        const prompt = systemPrompt('default', project);
 
         expect(prompt).toContain('You are the orchestrator of a Clowdy chat. Follow clowdy:orchestrate');
-        expect(prompt).toContain('Mode: semi-manual.');
+        expect(prompt).toContain('Mode: default.');
         // Any folder can be a project's, so none is called a repository.
         expect(prompt).toContain('Space: Car Rental, folder at /work/cars, task keys CAR-<number>.');
         expect(prompt).not.toContain('repository');
@@ -260,7 +264,7 @@ describe('the prompts of a run', () => {
 
     test('both modes retain their instructions when the orchestrator skill is disabled', () => {
         const noSkills = tempDir();
-        const handsOn = systemPrompt('semi', project, undefined, undefined, undefined, noSkills);
+        const handsOn = systemPrompt('default', project, undefined, undefined, undefined, noSkills);
         const handsOff = systemPrompt('autopilot', project, undefined, undefined, undefined, noSkills);
 
         expect(handsOn).toContain('Ask the user about significant unresolved product or scope decisions with ask_user');
@@ -271,12 +275,12 @@ describe('the prompts of a run', () => {
 
     test('the system prompt names the terminal logs when it is told where they are', () => {
         const logs = '/data/terminals/prj_1';
-        const prompt = systemPrompt('semi', project, '/work/cars', undefined, logs);
+        const prompt = systemPrompt('default', project, '/work/cars', undefined, logs);
 
         expect(prompt).toContain(
             `The app's terminal logs for this space are in ${logs}, one plain file per shell. Read one when the person mentions the terminal.`
         );
-        expect(systemPrompt('semi', project)).not.toContain('terminal logs');
+        expect(systemPrompt('default', project)).not.toContain('terminal logs');
     });
 
     test('a project of several folders names each by path, marks the main one and the one the run works in, and says where instructions and documents are', () => {
@@ -288,7 +292,7 @@ describe('the prompts of a run', () => {
                 { id: 'fld_3', path: '/notes/fleet' },
             ],
         };
-        const prompt = systemPrompt('semi', several);
+        const prompt = systemPrompt('default', several);
 
         expect(prompt).toContain(
             [
@@ -302,10 +306,10 @@ describe('the prompts of a run', () => {
         expect(prompt).not.toContain('repository');
         expect(prompt.length).toBeLessThan(1200);
         // A run whose `cwd` is another folder of the project works there, and one in a copy outside the project works in none of them.
-        expect(systemPrompt('semi', several, '/notes/fleet')).toContain(
+        expect(systemPrompt('default', several, '/notes/fleet')).toContain(
             '- /work/cars (main)\n- /work/cars-api\n- /notes/fleet (you work here)\n'
         );
-        expect(systemPrompt('semi', several, '/tmp/cars-copy')).toContain(
+        expect(systemPrompt('default', several, '/tmp/cars-copy')).toContain(
             '- /work/cars (main)\n- /work/cars-api\n- /notes/fleet\n'
         );
     });
@@ -433,11 +437,11 @@ describe('the prompts of a run', () => {
 
     test("every turn of a run is told its system prompt, with the chat's mode", async () => {
         const { h, engine, project: opened } = await setup();
-        const { chat } = h.ok('chat.create', { projectId: opened.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: opened.id, mode: 'default' });
 
         h.ok('chat.send', { chatId: chat.id, text: 'Hello' });
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect(engine.turns[0].systemPrompt).toContain('Mode: semi-manual.');
+        expect(engine.turns[0].systemPrompt).toContain('Mode: default.');
         expect(engine.turns[0].systemPrompt).toContain(`folder at ${opened.path}`);
         // A project of one folder has no other folder to hand the agent.
         expect(engine.turns[0].additionalDirectories).toEqual([]);

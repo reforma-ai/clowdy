@@ -13,7 +13,7 @@ import type { CliTool } from '../src/cli/args';
 
 afterAll(cleanTempDirs);
 
-/** The tools of the orchestrator that are not shell commands: `ask_user`, in semi-manual chats only. The skills, their README and `validate.ts` teach these and no others. */
+/** The tools of the orchestrator that are not shell commands: `ask_user`, in chats in the default mode only. The skills, their README and `validate.ts` teach these and no others. */
 const VOCABULARY = ['ask_user'];
 /** Tools the daemon no longer has (spawned child runs are gone). A skill that names one teaches a call that fails. */
 const REMOVED = ['run_spawn', 'run_inspect', 'run_wait', 'run_cancel', 'report_result'];
@@ -47,7 +47,7 @@ function skillTexts(dir = join(defaultSystemSkillsSource(), 'skills')): string[]
 }
 
 /**
- * The tools of the orchestrator of a semi-manual chat (the one with the most) that are not shell commands, by name, with their fields and schemas, and
+ * The tools of the orchestrator of a chat in the default mode (the one with the most) that are not shell commands, by name, with their fields and schemas, and
  * its shell commands (`clowdy task <command>`, `clowdy thread <command>`, `clowdy chat read`) by group and command.
  */
 async function daemonTools() {
@@ -55,7 +55,7 @@ async function daemonTools() {
 
     try {
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { store, runs, threads } = h.daemon.services;
         const orchestrator = runs.createRun({
             project: getProject(store.db, project.id)!,

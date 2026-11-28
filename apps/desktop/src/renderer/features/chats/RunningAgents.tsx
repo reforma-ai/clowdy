@@ -16,13 +16,9 @@ import {
     backgroundItemText,
     canStopAlone,
     drawnRows,
-    openBackground,
-    runningAgents,
     type StripRow,
-    stripRows,
     type ThreadAtWork,
-    threadsAtWork,
-    unlistedBackground,
+    workInProgress,
 } from './runningAgentRows';
 import { useStopRun } from './useStopRun';
 
@@ -181,12 +177,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
     const ui = useProjectUi();
     const now = useNow(1000);
     const [commandsExpanded, setCommandsExpanded] = useState(false);
-    const agents = runningAgents(project.runs.values(), chat.orchestratorRunId);
-    const threads = threadsAtWork(project.threadsOf(chat.id), project.runs);
-    const rows = stripRows(agents, threads);
-    const orchestrator = chat.orchestratorRunId === undefined ? undefined : project.runs.get(chat.orchestratorRunId);
-    // A sub-agent with a child run is shown above and is not counted again here.
-    const background = unlistedBackground(openBackground(orchestrator), agents);
+    const { rows, orchestrator, background } = workInProgress(project, chat);
     const folded = ui.agentsFolded(chat.id) && rows.length > 0;
     // A fold hides what goes on, not what waits for the person.
     const drawn = drawnRows(rows, folded);

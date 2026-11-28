@@ -8,7 +8,12 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { chatListPreferences } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
-import { ComposerBannerPreferences, composerBannerPreferences } from '../chats/composerBannerPreferences';
+import {
+    ComposerBannerPreferences,
+    composerBannerPreferences,
+    SUMMARY_BLOCKS,
+    type SummaryBlock,
+} from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { named } from './accessibleName';
@@ -32,6 +37,33 @@ const radio = (group: string, label: string) =>
     )!;
 const checked = (group: string) =>
     named(container, '[aria-labelledby]', group)?.querySelector('[role="radio"][aria-checked="true"]')?.textContent;
+const BLOCK_TITLES: Record<SummaryBlock, string> = {
+    agents: 'Running agents',
+    changes: 'Last run changes',
+    tasks: 'Tasks',
+};
+const press = (target: HTMLElement) =>
+    act(async () => {
+        target.dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+        );
+        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        target.dispatchEvent(
+            new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+        );
+        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        target.click();
+    });
+/** The button of the select in the row of a block, which shows the place the block is in. */
+const placeSelect = (block: SummaryBlock) => named<HTMLButtonElement>(container, 'button', BLOCK_TITLES[block])!;
+const choose = async (block: SummaryBlock, place: string) => {
+    await press(placeSelect(block));
+    await press(
+        [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+            option => option.textContent === place
+        )!
+    );
+};
 const finished = () => named<HTMLInputElement>(container, 'input', 'Show completed threads')!;
 const labels = (group: string) =>
     [...named(container, '[aria-labelledby]', group)!.querySelectorAll<HTMLElement>('[role="radio"]')].map(
@@ -40,8 +72,7 @@ const labels = (group: string) =>
 
 function reset() {
     busyEnter.setMode('steer');
-    composerBannerPreferences.setShowChanges(true);
-    composerBannerPreferences.setShowTasks(true);
+    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setPlace(block, 'composer');
     swipeToReply.setEnabled(true);
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
@@ -94,17 +125,55 @@ describe('ChatPage', () => {
         expect(named(container, 'input', 'Branch prefix')).toBeNull();
     });
 
-    it('stores the two composer banner choices independently', () => {
-        const changes = named<HTMLInputElement>(container, 'input', 'Show last run changes')!;
-        const tasks = named<HTMLInputElement>(container, 'input', 'Show tasks')!;
-        expect([changes.checked, tasks.checked]).toEqual([true, true]);
-        act(() => changes.click());
-        expect([changes.checked, tasks.checked]).toEqual([false, true]);
-        act(() => tasks.click());
+    it('has a section for the chat summary with a select for each block, and nothing above the composer', () => {
+        expect(container.textContent).toContain('Chat summary');
+        expect(container.textContent).not.toContain('Above the composer');
+        expect(SUMMARY_BLOCKS.map(block => placeSelect(block).textContent)).toEqual([
+            'Above the message box',
+            'Above the message box',
+            'Above the message box',
+        ]);
+        expect(container.textContent).toContain('Agents, threads and background commands that work now');
+        expect(container.textContent).toContain('The files the agent changed in its last run');
+        expect(container.textContent).toContain("The chat's tasks and their progress");
+        expect(container.textContent).not.toContain('Show tasks');
+        expect(container.textContent).not.toContain('Show last run changes');
+    });
+
+    it('offers each block three places', async () => {
+        await press(placeSelect('tasks'));
+
+        expect([...document.body.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual([
+            'Above the message box',
+            'Summary',
+            'Hidden',
+        ]);
+    });
+
+    it('stores the place of each block independently, and a new session reads it back', async () => {
+        await choose('changes', 'Summary');
+
+        expect(composerBannerPreferences.placeOf('changes')).toBe('summary');
+        expect([composerBannerPreferences.placeOf('agents'), composerBannerPreferences.placeOf('tasks')]).toEqual([
+            'composer',
+            'composer',
+        ]);
+        expect(SUMMARY_BLOCKS.map(block => placeSelect(block).textContent)).toEqual([
+            'Above the message box',
+            'Summary',
+            'Above the message box',
+        ]);
+
+        await choose('tasks', 'Hidden');
+        await choose('agents', 'Summary');
+
         const restored = new ComposerBannerPreferences(window.localStorage);
-        expect([restored.showChanges, restored.showTasks]).toEqual([false, false]);
-        act(() => changes.click());
-        expect([changes.checked, tasks.checked]).toEqual([true, false]);
+
+        expect(SUMMARY_BLOCKS.map(block => restored.placeOf(block))).toEqual(['summary', 'summary', 'hidden']);
+
+        await choose('changes', 'Above the message box');
+
+        expect(composerBannerPreferences.placeOf('changes')).toBe('composer');
     });
 
     it('offers how a message sent while the agent works goes, steering by default', () => {
@@ -155,7 +224,7 @@ describe('ChatPage', () => {
         act(() => radio('Agent', 'Codex').click());
         act(() => radio('Mode', 'Hands-on').click());
 
-        expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual(['codex', 'semi']);
+        expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual(['codex', 'default']);
         expect([checked('Agent'), checked('Mode')]).toEqual(['Codex', 'Hands-on']);
 
         act(() => radio('Agent', 'Last used').click());

@@ -613,4 +613,14 @@ export const MIGRATIONS: Migration[] = [
             )`);
         },
     },
+    {
+        version: 36,
+        up(db) {
+            // The mode that asks the person was named `semi` and is `default` now: a chat stored with it, and a project that starts its new chats in it, are renamed.
+            db.run("UPDATE chats SET mode = 'default' WHERE mode = 'semi'");
+            db.run(
+                "UPDATE projects SET settings = json_set(settings, '$.chatMode', 'default') WHERE json_extract(settings, '$.chatMode') = 'semi'"
+            );
+        },
+    },
 ];
