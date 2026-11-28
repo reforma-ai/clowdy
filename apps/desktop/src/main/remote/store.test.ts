@@ -97,6 +97,15 @@ describe('what an environment may hold', () => {
         ).toThrow();
     });
 
+    test.each(['\\\\server\\share\\id', '//server/share/id', '\\\\?\\UNC\\server\\share\\id', '\\\\.\\pipe\\x'])(
+        'refuses an identity file on a Windows network share or device path (%s)',
+        identityFile => {
+            expect(() => parseEnvironmentInput({ host: 'h', identityFile }, { platform: 'win32' })).toThrow(
+                RemoteInputError
+            );
+        }
+    );
+
     test.each([
         ['relative', 'srv/data'],
         ['a tilde', '~/data'],

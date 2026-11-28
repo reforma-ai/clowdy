@@ -102,6 +102,11 @@ export function parseEnvironmentInput(
 
         checkPath(identityFile, 'The identity file');
 
+        // Windows opens `\\server\share\key` by logging in to that server with the person's credentials: a key is a file of this computer.
+        if (platform === 'win32' && /^[\\/]{2}/.test(identityFile)) {
+            throw new RemoteInputError('The identity file must be on this computer, not on a network share');
+        }
+
         const absolute =
             platform === 'win32' ? path.win32.isAbsolute(identityFile) : path.posix.isAbsolute(identityFile);
 
