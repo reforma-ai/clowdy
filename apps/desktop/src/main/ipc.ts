@@ -11,10 +11,12 @@ import {
     type OpenApps,
     type UpdateStatus,
 } from '../shared/bridge';
+import { REMOTE_CHANNELS } from '../shared/remote';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
+import type { RemoteActions } from './remote';
 
 type Sender = Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>;
 
@@ -51,6 +53,8 @@ export interface IpcActions {
     writeClipboardFiles: (paths: unknown) => Promise<void>;
     /** Copies files and folders of the system clipboard into a folder; it checks what the page sent. */
     pasteClipboardFiles: (folder: unknown, items: unknown) => Promise<void>;
+    /** Remote environments; each action checks what the page sent. Absent: the bridge has no `remote`. */
+    remote?: RemoteActions;
 }
 
 export function registerIpc(
@@ -68,6 +72,7 @@ export function registerIpc(
         readClipboardFiles,
         writeClipboardFiles,
         pasteClipboardFiles,
+        remote,
     }: IpcActions
 ): void {
     ipcMain.on(IPC_CHANNELS.nativeScrollAvailable, event => {
@@ -168,6 +173,8 @@ export function registerIpc(
         return pasteClipboardFiles(folder, items);
     });
 
+    if (remote) registerRemoteIpc(ipcMain, trustedOrigin, remote);
+
     ipcMain.handle(IPC_CHANNELS.findInPage, (event, text: unknown, options: unknown) => {
         assertTrustedSender(event, trustedOrigin);
 
@@ -177,6 +184,49 @@ export function registerIpc(
     ipcMain.handle(IPC_CHANNELS.stopFind, event => {
         assertTrustedSender(event, trustedOrigin);
         event.sender.stopFindInPage('clearSelection');
+    });
+}
+
+/**
+ * The remote environments: what the Environments page asks. Each call is from the app's own page only, and its payload is
+ * checked by the action (`remote/validate.ts`): an environment is made of the fields the contract names, and `connect`
+ * and `trust` name a saved environment by its id, never an address.
+ */
+function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: string, remote: RemoteActions): void {
+    ipcMain.handle(REMOTE_CHANNELS.state, event => {
+        assertTrustedSender(event, trustedOrigin);
+
+        return remote.state();
+    });
+
+    ipcMain.handle(REMOTE_CHANNELS.save, (event, input: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+
+        return remote.save(input);
+    });
+
+    ipcMain.handle(REMOTE_CHANNELS.remove, (event, id: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+
+        return remote.remove(id);
+    });
+
+    ipcMain.handle(REMOTE_CHANNELS.connect, (event, id: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+
+        return remote.connect(id);
+    });
+
+    ipcMain.handle(REMOTE_CHANNELS.disconnect, event => {
+        assertTrustedSender(event, trustedOrigin);
+
+        return remote.disconnect();
+    });
+
+    ipcMain.handle(REMOTE_CHANNELS.trust, (event, id: unknown, fingerprint: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+
+        return remote.trust(id, fingerprint);
     });
 }
 
