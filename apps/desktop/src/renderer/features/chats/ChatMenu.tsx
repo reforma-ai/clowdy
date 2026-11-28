@@ -38,29 +38,15 @@ export function ChatMenu({ busy, onClose, onRename, onPromote, onArchive, onDele
                         icon={<ArrowUp />}
                         textValue="Move to root chats"
                         isDisabled={busy !== undefined}
-                        description={busy}
                     >
                         Move to root chats
                     </MenuItem>
                 )}
-                <MenuItem
-                    id="archive"
-                    icon={<Archive />}
-                    textValue="Archive"
-                    isDisabled={busy !== undefined}
-                    description={busy}
-                >
+                <MenuItem id="archive" icon={<Archive />} textValue="Archive" isDisabled={busy !== undefined}>
                     Archive
                 </MenuItem>
                 <MenuSeparator />
-                <MenuItem
-                    id="delete"
-                    icon={<Trash />}
-                    textValue="Delete"
-                    isDanger
-                    isDisabled={busy !== undefined}
-                    description={busy}
-                >
+                <MenuItem id="delete" icon={<Trash />} textValue="Delete" isDanger isDisabled={busy !== undefined}>
                     Delete
                 </MenuItem>
             </Menu>
