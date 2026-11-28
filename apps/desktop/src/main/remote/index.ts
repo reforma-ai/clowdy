@@ -5,6 +5,7 @@ import { freeLoopbackPort, getLoopback } from './probe';
 import { RemoteService, type RemoteServiceDeps } from './service';
 import { nodeSshRunner, sshPaths } from './ssh';
 import { EnvironmentStore } from './store';
+import { sweepLeftoverTunnels } from './sweep';
 import { KnownHosts } from './trust';
 
 import type { DaemonAddress } from './connection';
@@ -25,7 +26,10 @@ export interface RemoteOptions {
     overrides?: Partial<RemoteServiceDeps>;
 }
 
-/** The remote environments of this app: the store, the trust, the `ssh` runner and the service over them. */
+/**
+ * The remote environments of this app: the store, the trust, the `ssh` runner and the service over them. It first ends the
+ * tunnels that an earlier run left when it was killed (`sweep.ts`), so it is made once, by the one instance that owns `dir`.
+ */
 export async function createRemoteService({
     dir,
     reloadWindows,
@@ -34,6 +38,8 @@ export async function createRemoteService({
     platform = process.platform,
     overrides,
 }: RemoteOptions): Promise<RemoteService> {
+    await sweepLeftoverTunnels(path.join(dir, 'known_hosts'), { log });
+
     const store = new EnvironmentStore(dir, { platform, home: homedir(), log });
 
     await store.load();
