@@ -22,16 +22,18 @@ import styles from './DetailPanel.module.css';
 import { Executors, LatestActivity, RelatedChats, Results, Section } from './DetailSections';
 import { EditableText } from './EditableText';
 import { ParentRow } from './ParentRow';
+import { ReferencesSection } from './ReferencesSection';
 import { SubtasksSection } from './SubtasksSection';
 import { StatusIcon } from './status';
 import { ChecklistChip } from './TaskChips';
 import { taskNav } from './taskNav';
+import { withoutReference, withReference } from './taskReferences';
 import { checklistOf, parentCandidates, type TaskTree } from './taskTree';
 import { sendWithUndo } from './taskUndo';
 import { activeExecutors, dependencyCandidates, externalLink, startBlockedReason, taskActivity } from './taskView';
 import { useTaskReadings } from './useTaskReadings';
 
-import type { Run, Task } from '@clowdy/protocol';
+import type { Run, Task, TaskReference } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 
 export interface DetailPanelProps {
@@ -51,7 +53,7 @@ export interface DetailPanelProps {
 type TaskChanges = Partial<
     Pick<
         Extract<CommandInput, { type: 'task.update' }>,
-        'title' | 'description' | 'statusId' | 'dependsOn' | 'parentId'
+        'title' | 'description' | 'statusId' | 'dependsOn' | 'parentId' | 'references'
     >
 >;
 
@@ -74,7 +76,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
     const link = externalLink(task.external);
     const checklist = checklistOf(task);
 
-    // The panel's edits (title, description, status, dependencies, parent) are the ones the person can take back.
+    // The panel's edits (title, description, status, dependencies, parent, references) are the ones the person can take back.
     const update = async (changes: TaskChanges) =>
         (await sendWithUndo(root, project, [{ type: 'task.update', taskId: task.id, ...changes }]))[0].ok;
 
@@ -90,6 +92,15 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
     const { action: archiveLabel } = archiveWording([task], openWork(task, tree, project.statuses).length > 0);
     const archive = () =>
         archiveTasks({ root, project, ui: nav, confirm: options => openConfirmModal(options) }, [task]);
+
+    const references = task.references ?? [];
+
+    // A file the task points at already is not listed twice; the picker has it off, and a drop or a second press cannot add it either.
+    const addReference = (reference: TaskReference) => {
+        const next = withReference(references, reference);
+
+        if (next) void update({ references: next });
+    };
 
     const remove = async () => {
         const result = await sendCommand(root, { type: 'task.delete', taskId: task.id });
@@ -195,6 +206,14 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                         onOpen={id => nav.openTask(id)}
                     />
                 </Section>
+
+                <ReferencesSection
+                    references={references}
+                    folders={project.project.folders}
+                    onOpen={reference => void nav.openReference(reference)}
+                    onAdd={addReference}
+                    onRemove={reference => void update({ references: withoutReference(references, reference) })}
+                />
 
                 <RelatedChats
                     chats={project.chatsOfTask(task.id)}

@@ -3,7 +3,7 @@ import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { overrideTransport } from '../../daemon/testing';
 import { undoStack } from '../../hotkeys/undo';
 import { ARCHIVED_MEMORY_LIMIT } from '../../stores/ProjectState';
@@ -31,7 +31,7 @@ import { parentCandidates } from './taskTree';
 import { dependencyCandidates } from './taskView';
 import { RELOAD_DELAY_MS } from './useArchivedTasks';
 
-import type { TaskComment, TaskDetail } from '@clowdy/protocol';
+import type { Task, TaskComment, TaskDetail } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 
 // `Modal` cannot load under the desktop's Vitest (decorators), and neither dialog is opened here.
@@ -351,6 +351,26 @@ describe('the panel of an archived task', () => {
         expect(comments).toBeDefined();
         expect(comments.querySelector('[contenteditable="true"]')).toBeNull();
         expect(buttonNamed('Send', comments)).toBeUndefined();
+    });
+
+    it('lists the files and folders it points at, which open, with no way to add or remove one', async () => {
+        const data = createFixtureData();
+
+        (data.tasks.find(task => task.id === 't-38') as Task).references = [
+            { folderId: 'fld_car_rental', path: 'src/booking/price.ts' },
+            { folderId: 'fld_car_rental', path: 'docs/' },
+        ];
+        await mountScreen({ data, prepare: window => window.openTask('t-38') });
+        await wait(0);
+        await draw();
+
+        const references = sectionOf('CAR-38', 'References');
+
+        expect(references.textContent).toContain('price.ts');
+        expect(references.textContent).toContain('docs');
+        expect(references.querySelector('button[title="src/booking/price.ts"]')).not.toBeNull();
+        expect(buttonNamed('Add file or folder', references)).toBeUndefined();
+        expect(buttonNamed(/^Remove reference/, references)).toBeUndefined();
     });
 
     it('opens the agent that wrote one of its comments in Agents, as the panel of a task on the board does', async () => {

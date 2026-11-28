@@ -157,6 +157,53 @@ describe('what is recorded', () => {
         expect(sent.at(-1)).toEqual({ type: 'task.update', taskId: 't-26', dependsOn: was });
     });
 
+    it('records the first references of a task with [] as the previous list, and the undo takes them all off', async () => {
+        const price = { folderId: 'fld_car_rental', path: 'src/booking/price.ts' };
+
+        expect(task('t-26').references).toBeUndefined();
+
+        await edit(update('t-26', { references: [price] }));
+
+        expect(task('t-26').references).toEqual([price]);
+        expect(stack.entries.map(entry => entry.label)).toEqual(['References of CAR-26 changed']);
+
+        await stack.undoLatest(FIXTURE_PROJECT_ID);
+        await settle();
+
+        // An absent list would leave the references where they are: the command that takes them off says [].
+        expect(sent.at(-1)).toEqual({ type: 'task.update', taskId: 't-26', references: [] });
+        expect(task('t-26').references).toBeUndefined();
+    });
+
+    it('records a removed reference with the whole list before it, in its order', async () => {
+        const [price, docs, plan] = [
+            { folderId: 'fld_car_rental', path: 'src/booking/price.ts' },
+            { folderId: 'fld_car_rental', path: 'docs/' },
+            { folderId: 'fld_car_rental', path: '.briefback/plan.md' },
+        ];
+
+        await edit(update('t-26', { references: [price, docs, plan] }));
+        await edit(update('t-26', { references: [price, plan] }));
+
+        expect(task('t-26').references).toEqual([price, plan]);
+
+        await stack.undoLatest(FIXTURE_PROJECT_ID);
+        await settle();
+
+        expect(sent.at(-1)).toEqual({ type: 'task.update', taskId: 't-26', references: [price, docs, plan] });
+        expect(task('t-26').references).toEqual([price, docs, plan]);
+    });
+
+    it('records nothing for a list that is the one the task has', async () => {
+        const price = { folderId: 'fld_car_rental', path: 'src/booking/price.ts' };
+
+        await edit(update('t-26', { references: [] }));
+        await edit(update('t-26', { references: [price] }));
+        await edit(update('t-26', { references: [{ ...price }] }));
+
+        expect(stack.entries.map(entry => entry.label)).toEqual(['References of CAR-26 changed']);
+    });
+
     it('records a move under another task with the previous parent, and puts a root back as a root with null', async () => {
         expect(task('t-26').parentId).toBeUndefined();
 
@@ -312,6 +359,23 @@ describe('what an undo checks', () => {
         expect(await stack.undoLatest(FIXTURE_PROJECT_ID)).toBe(false);
         expect(sent).toEqual([]);
         expect(task('t-26').dependsOn).toEqual(['t-24', 't-27']);
+    });
+
+    it('refuses to put back references that were changed since, and does not touch the task', async () => {
+        const [price, docs] = [
+            { folderId: 'fld_car_rental', path: 'src/booking/price.ts' },
+            { folderId: 'fld_car_rental', path: 'docs/' },
+        ];
+
+        await edit(update('t-26', { references: [price] }));
+        await daemon.command({ type: 'task.update', taskId: 't-26', references: [price, docs] });
+        await settle();
+        sent.length = 0;
+
+        expect(await stack.undoLatest(FIXTURE_PROJECT_ID)).toBe(false);
+        expect(sent).toEqual([]);
+        expect(task('t-26').references).toEqual([price, docs]);
+        expect(toasts.error).toHaveBeenCalledWith({ message: 'CAR-26 changed since, so this cannot be undone' });
     });
 
     it('refuses to put back a parent that was changed since, and does not touch the task', async () => {
