@@ -1,5 +1,7 @@
 import type { Theme } from '@clowdy/constants';
 
+import type { RemoteBridge } from './remote';
+
 /** Passed to the preload when the window draws a system material behind transparent pixels. */
 export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
@@ -176,6 +178,8 @@ export interface DesktopBridge {
     daemon?: { url: string; token: string };
     /** Called with the new address when the daemon is replaced while the window is open (a development run restarts it after its sources change). Returns a function that stops listening. */
     onDaemonChange: (listener: (daemon: { url: string; token: string }) => void) => () => void;
+    /** Remote environments: a Clowdy daemon on a Linux host, reached through SSH. Absent where the app cannot connect to one. */
+    remote?: RemoteBridge;
     /** Asks the person for one or more folders with the system dialog. Resolves an empty list when they cancel. */
     chooseDirectories: () => Promise<string[]>;
     /** Says the page has rendered. An update on its first launch that never says so within 30 seconds is rolled back. */
