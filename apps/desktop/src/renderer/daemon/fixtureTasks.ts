@@ -15,6 +15,7 @@ import type {
     TaskComment,
     TaskCommentsPage,
     TaskId,
+    TaskReference,
     TaskStatus,
     TaskStatusCategory,
 } from '@clowdy/protocol';
@@ -316,6 +317,37 @@ export class FixtureTasks {
         return ids;
     }
 
+    /* -------------------------------- References ------------------------------- */
+
+    /**
+     * Validates a reference list: folders the space has, paths settled as the daemon settles them (`/` separators, no empty or `.` parts, none that climbs out of its folder,
+     * a trailing slash kept for a folder), and no repeats.
+     */
+    #checkReferences(project: Project, references: readonly TaskReference[]): TaskReference[] {
+        const settled: TaskReference[] = [];
+
+        for (const { folderId, path } of references) {
+            if (!project.folders.some(folder => folder.id === folderId))
+                throw invalid(`The space has no folder ${folderId}`);
+
+            const parts = path
+                .replaceAll('\\', '/')
+                .split('/')
+                .filter(part => part !== '' && part !== '.');
+
+            if (parts.includes('..')) throw invalid(`The path ${path} climbs out of its folder`);
+
+            if (parts.length === 0) throw invalid('A reference needs a path inside its folder');
+
+            const reference = { folderId, path: `${parts.join('/')}${path.endsWith('/') ? '/' : ''}` };
+
+            if (!settled.some(candidate => candidate.folderId === folderId && candidate.path === reference.path))
+                settled.push(reference);
+        }
+
+        return settled;
+    }
+
     /* ---------------------------------- Parent --------------------------------- */
 
     /**
@@ -383,6 +415,10 @@ export class FixtureTasks {
 
             if (command.parentId !== undefined) task.parentId = this.#checkParent(task, command.parentId);
 
+            const references = this.#checkReferences(project, command.references ?? []);
+
+            if (references.length > 0) task.references = references;
+
             this.data.tasks.push(task);
             // Only a task that was made takes its number, as the daemon's counter is part of the transaction that makes it.
             this.#nextNumbers.set(project.id, number + 1);
@@ -419,12 +455,21 @@ export class FixtureTasks {
                 next.parentId = this.#checkParent(task, command.parentId);
             }
 
+            // The whole list is replaced; none at all leaves the task without the field.
+            if (command.references !== undefined) {
+                const references = this.#checkReferences(this.#requireProject(task.projectId), command.references);
+
+                if (references.length > 0) next.references = references;
+                else delete next.references;
+            }
+
             if (
                 next.title === task.title &&
                 next.description === task.description &&
                 next.statusId === task.statusId &&
                 next.dependsOn.join() === task.dependsOn.join() &&
-                next.parentId === task.parentId
+                next.parentId === task.parentId &&
+                JSON.stringify(next.references ?? []) === JSON.stringify(task.references ?? [])
             ) {
                 return { task };
             }

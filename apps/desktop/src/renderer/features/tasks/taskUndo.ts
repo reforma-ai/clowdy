@@ -2,19 +2,23 @@ import { type ToastContent, toast } from '@clowdy/components/Toast';
 
 import { type UndoEntry, type UndoStack, undoStack } from '../../hotkeys/undo';
 import { sendEach } from './commands';
+import { sameReference } from './taskReferences';
 
-import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
+import type { CommandResult, Task, TaskId, TaskReference } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 import type { ProjectState, RootStore } from '../../stores';
 
 type TaskUpdate = Extract<CommandInput, { type: 'task.update' }>;
 
 /** The fields `task.update` changes, which are the ones an undo puts back. */
-const FIELDS = ['title', 'description', 'statusId', 'dependsOn', 'parentId'] as const;
+const FIELDS = ['title', 'description', 'statusId', 'dependsOn', 'parentId', 'references'] as const;
 
 type Field = (typeof FIELDS)[number];
 
-/** The values of the fields, as `task.update` names them: `parentId` is `null` for a task that is a root, which is how the command detaches one. */
+/**
+ * The values of the fields, as `task.update` names them: `parentId` is `null` for a task that is a root, which is how the command detaches one, and `references` is `[]`
+ * for a task with none, since the command takes an absent list for "leave it".
+ */
 type Fields = Partial<Pick<Task, Exclude<Field, 'parentId'>>> & { parentId?: TaskId | null };
 
 /** How long the offer to undo stays: longer than a plain toast, because it is a button the person has to reach for. */
@@ -30,11 +34,21 @@ interface Change {
 }
 
 /**
- * A dependency is the same dependency wherever it sits in the list, so only the set counts. A root has no parent, which the task holds as nothing and the
- * command says as `null`: the two are the same value. Other fields compare as they are.
+ * A dependency is the same dependency wherever it sits in the list, so only the set counts; references are listed in the order they were added, so their order counts, and
+ * a task with none holds nothing where the command says `[]`. A root has no parent, which the task holds as nothing and the command says as `null`: the two are the same value.
+ * Other fields compare as they are.
  */
 function sameValue(field: Field, a: Fields[Field], b: Fields[Field]): boolean {
     if (field === 'parentId') return (a ?? null) === (b ?? null);
+
+    if (field === 'references') {
+        const x = (a ?? []) as TaskReference[];
+        const y = (b ?? []) as TaskReference[];
+
+        return (
+            x.length === y.length && x.every((reference, index) => sameReference(reference, y[index] as TaskReference))
+        );
+    }
 
     if (field !== 'dependsOn') return a === b;
 
@@ -55,8 +69,13 @@ function changeOf(input: TaskUpdate, task: Task | undefined): Change | null {
 
         if (next === undefined || sameValue(field, task[field], next)) continue;
 
-        // A root is `null`, so putting it back detaches the task: an absent `parentId` would leave it where it is.
-        const previous = field === 'parentId' ? (task.parentId ?? null) : task[field];
+        // A root is `null`, so putting it back detaches the task: an absent `parentId` would leave it where it is. The same for the list of a task with no references.
+        const previous =
+            field === 'parentId'
+                ? (task.parentId ?? null)
+                : field === 'references'
+                  ? (task.references ?? [])
+                  : task[field];
 
         // Copies, so the entry owns its lists: the store replaces a task on each event, and this must not depend on it never editing one in place.
         before[field] = Array.isArray(previous) ? [...previous] : previous;
@@ -90,6 +109,7 @@ function describeChanges(project: ProjectState, changes: readonly Change[]): str
     if (field === 'description') return `Description of ${subject} changed`;
     if (field === 'dependsOn') return `Dependencies of ${subject} changed`;
     if (field === 'parentId') return `Parent of ${subject} changed`;
+    if (field === 'references') return `References of ${subject} changed`;
 
     // Every task moved to the same status, which is then worth naming. A selection that steps along the workflow ends in several.
     const targets = new Set(changes.map(change => change.after.statusId));

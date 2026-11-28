@@ -1,0 +1,88 @@
+@reference '@clowdy/styles/rulesets';
+
+/* Rows line up with the heading, and the hover plate reaches into the panel's padding, as in the panel's other lists. */
+.list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+    margin-inline: calc(var(--spacing-md) * -1);
+    padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.row:hover,
+.row:focus-within {
+    background-color: var(--color-secondary-muted-light);
+}
+
+.open {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.open:focus-visible {
+    border-radius: var(--radius-xs);
+    outline: var(--spacing-2) solid var(--color-primary-muted-border);
+}
+
+/* A reference whose folder the space no longer has: shown, as a reminder of what the task pointed at, and not a control. */
+.gone {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.icon {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+.name {
+    flex-shrink: 0;
+    max-width: 70%;
+    overflow: hidden;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The folders above the name: dim, and cut at its end when the row is narrow, so the name stays whole. */
+.directory {
+    @ruleset typography-text-xs;
+
+    min-width: 0;
+    overflow: hidden;
+    color: var(--color-secondary-muted-text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.remove {
+    opacity: 0;
+}
+
+.row:hover .remove,
+.row:focus-within .remove {
+    opacity: 1;
+}
+
+.action {
+    display: flex;
+}

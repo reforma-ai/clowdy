@@ -1,6 +1,11 @@
-import { openDocument } from '../files/openDocument';
+import { toast } from '@clowdy/components/Toast';
 
-import type { FolderId, TaskId } from '@clowdy/protocol';
+import { openDocument } from '../files/openDocument';
+import { openInFiles } from '../files/openInFiles';
+import { currentPlace, isPlaceReady } from '../sidePanel/currentPlace';
+import { isFolderReference, relativeOf } from './taskReferences';
+
+import type { FolderId, TaskId, TaskReference } from '@clowdy/protocol';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
 
 /** What `taskNav` gives: `openTask` takes no options, since `reveal` is its own. */
@@ -8,6 +13,51 @@ export interface TaskNav extends Pick<ProjectUi, 'taskId'> {
     openTask: (taskId: TaskId | null) => void;
     /** Opens a document of the project on the Docs tab (a path under the docs folder of `folderId`, the main folder's by default). */
     openDoc: (path: string, folderId?: FolderId | null) => void;
+    /** Opens a file or folder a task points at in the side panel (`openReference`). */
+    openReference: (reference: TaskReference) => Promise<boolean>;
+}
+
+/**
+ * Opens a file or folder a task points at in the side panel: a document of the Docs sources on the Docs tab, any other file on the Files tab, a folder in the tree (`openInFiles`
+ * says which). The panel shows the place the window works in, which is a folder's own checkout or the worktree of the open chat, so a reference in another folder of the space cannot be
+ * shown and a toast says so, as it does for a worktree that is not made yet and a path that is not there. A reference follows its folder, not a worktree: in a chat that works in a worktree
+ * the same path is looked for there. Resolves whether it opened.
+ */
+export async function openReference(
+    root: RootStore,
+    project: ProjectState,
+    { folderId, path }: TaskReference
+): Promise<boolean> {
+    const noun = isFolderReference({ folderId, path }) ? 'folder' : 'file';
+    const current = currentPlace(project, root.ui.forProject(project.id));
+
+    if (!project.project.folders.some(folder => folder.id === folderId)) {
+        toast.error({ message: `That ${noun}'s folder is no longer in the space` });
+
+        return false;
+    }
+
+    if (folderId !== current.folder.id) {
+        toast.error({ message: `That ${noun} is in another folder of the space` });
+
+        return false;
+    }
+
+    // A worktree that is not made yet has nothing to show; one that is made may lack a file the folder's own checkout has.
+    if (!isPlaceReady(current)) {
+        toast.error({ message: 'The worktree is not made yet' });
+
+        return false;
+    }
+
+    const opened = await openInFiles(root, project.id, current, relativeOf({ folderId, path }));
+
+    if (!opened)
+        toast.error({
+            message: current.workspace ? `That ${noun} is not in this worktree` : `That ${noun} is not on the disk`,
+        });
+
+    return opened;
 }
 
 /**
@@ -26,5 +76,6 @@ export function taskNav(
         },
         openTask: taskId => ui.openTask(taskId, { reveal }),
         openDoc: (path, folderId = null) => void openDocument(root, project, path, folderId),
+        openReference: reference => openReference(root, project, reference),
     };
 }

@@ -15,6 +15,7 @@ import { CommentsSection } from './CommentsSection';
 import { DependencyList } from './DependencyList';
 import panelStyles from './DetailPanel.module.css';
 import { None, Section } from './DetailSections';
+import { ReferencesSection } from './ReferencesSection';
 import { StatusIcon, StatusPill } from './status';
 import { ChecklistChip } from './TaskChips';
 import { taskNav } from './taskNav';
@@ -136,6 +137,15 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
                         />
                     )}
                 </Section>
+
+                <ReferencesSection
+                    references={task.references ?? []}
+                    folders={project.project.folders}
+                    isReadOnly
+                    onOpen={reference => void nav.openReference(reference)}
+                    onAdd={() => undefined}
+                    onRemove={() => undefined}
+                />
 
                 <CommentsSection taskId={task.id} isReadOnly onOpenRun={openRun} onOpenTask={id => nav.openTask(id)} />
             </div>
