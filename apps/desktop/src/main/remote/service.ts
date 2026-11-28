@@ -53,6 +53,7 @@ export class RemoteService implements RemoteActions {
     #connection?: RemoteConnection;
     #status: RemoteStatus = IDLE;
     #queue: Promise<unknown> = Promise.resolve();
+    #disposed = false;
 
     constructor(deps: RemoteServiceDeps) {
         this.#deps = deps;
@@ -75,8 +76,9 @@ export class RemoteService implements RemoteActions {
         return () => void this.#listeners.delete(listener);
     }
 
-    /** Ends every `ssh` this service started, without waiting: for the app's exit. */
+    /** Ends every `ssh` this service started, without waiting, and starts none after: for the app's exit. */
     dispose(): void {
+        this.#disposed = true;
         this.#connection?.dispose();
     }
 
@@ -267,6 +269,9 @@ export class RemoteService implements RemoteActions {
 
         await this.#end();
         await store.setActive(id);
+
+        // A `connect` or a `trust` that was waiting its turn when the app quit: its `ssh` would outlive the app.
+        if (this.#disposed) return this.#status;
 
         const connection = this.#create(environment);
 

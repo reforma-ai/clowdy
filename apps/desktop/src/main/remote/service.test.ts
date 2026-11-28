@@ -538,6 +538,23 @@ describe('launching with an environment that was active', () => {
         expect(connections[0].disposed).toBe(true);
     });
 
+    test('dispose also stops a connect that was waiting its turn: no connection is made after the app quit', async () => {
+        const scripts: Record<string, Script> = { first: { outcome: 'hang' }, second: { outcome: 'connected' } };
+        const { service, connections } = await setup(scripts);
+        const first = await addEnvironment(service, 'first');
+        const second = await addEnvironment(service, 'second');
+        const running = service.connect(first.id);
+        const waiting = service.connect(second.id);
+
+        await vi.waitFor(() => expect(connections).toHaveLength(1));
+        service.dispose();
+        await Promise.all([running, waiting]);
+
+        expect(connections).toHaveLength(1);
+        expect(connections[0].disposed).toBe(true);
+        expect(service.address()).toBeUndefined();
+    });
+
     test('dispose ends the connection without waiting', async () => {
         const { service, connections } = await setup();
         const { id } = await addEnvironment(service, 'build');
