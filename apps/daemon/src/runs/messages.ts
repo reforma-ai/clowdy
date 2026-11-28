@@ -92,6 +92,8 @@ export function sendMessage(
 
     requireEnabled(agents, engine);
 
+    // A thread is told no mode (`firstMessage`).
+    const mode = chat.parentChatId ? undefined : chat.mode;
     const files = attachments.claim(chat.projectId, attachmentIds);
     const content =
         input.content ??
@@ -120,7 +122,7 @@ export function sendMessage(
             effort: chat.effort,
             cwd: input.start?.cwd,
             assigned: input.start?.assigned,
-            nextPrompt: firstMessage(chat.mode, content),
+            nextPrompt: firstMessage(mode, content),
         });
 
         attachments.markSent(files, chatId, run.id);
@@ -153,7 +155,7 @@ export function sendMessage(
     // thread told to try again still has its brief.
     const unsent = run.sessionId === undefined ? getRunWork(store.db, run.id).nextPrompt : undefined;
 
-    runs.resume(run.id, unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage(chat.mode, content) : content);
+    runs.resume(run.id, unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage(mode, content) : content);
     driver.launch(run.id);
 
     return { chatId, runId: run.id, delivery: 'started' };

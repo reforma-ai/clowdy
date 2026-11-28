@@ -246,6 +246,10 @@ describe('the prompts of a run', () => {
         );
     });
 
+    test('the first message of a thread names no mode', () => {
+        expect(firstMessage(undefined, 'Add dark mode')).toBe('Follow clowdy:orchestrate.\n\nAdd dark mode');
+    });
+
     test('the system prompt points to the skill, states the mode and the project facts, and stays short', () => {
         const prompt = systemPrompt('semi', project);
 

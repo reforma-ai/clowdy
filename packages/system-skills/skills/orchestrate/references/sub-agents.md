@@ -10,10 +10,10 @@ Choose direct work, sub-agents or threads by the work and coordination cost. Coo
 
 ## 2. The prompt
 
-A sub-agent does not load these skills. Its prompt must hold everything it needs: the question or the edit, the owned paths, "read-only" or not, the mode line, the paths of settled decisions, and the shape of the answer ("at most 15 lines, with file paths"). It writes no documents; a significant fork goes back to you in its answer.
+A sub-agent does not load these skills. Its prompt must hold everything it needs: the question or the edit, the owned paths, "read-only" or not, the paths of settled decisions, and the shape of the answer ("at most 15 lines, with file paths"). It writes no documents; a significant fork goes back to you in its answer.
 
 ```text
-Mode: <autopilot | semi-manual>. You are a sub-agent: never ask the user.
+You are a sub-agent: never ask the user.
 Goal: <one sentence, in product terms>.
 Question or edit: <what to find out or change>. Read-only: <yes | no>.
 Read first: the project guide (AGENTS.md or similar), <relevant project documents>, <code paths>.

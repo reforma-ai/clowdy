@@ -754,6 +754,18 @@ describe('on the new-chat page', () => {
 });
 
 describe('in a chat', () => {
+    it('draws no mode on a thread, which always runs in autopilot and cannot ask the person', async () => {
+        await mount({ chat: chatOn({ parentChatId: 'c-parent' }), run: runOf() });
+
+        expect(modeTrigger()).toBeNull();
+    });
+
+    it('draws the mode on a chat of the person', async () => {
+        await mount({ chat: chatOn(), run: runOf() });
+
+        expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-off');
+    });
+
     it("holds the chat's own choice, as the store has it by now", async () => {
         const chat = chatOn({ model: 'fable', effort: 'max' });
         const { update } = await mount({ chat, run: runOf() });

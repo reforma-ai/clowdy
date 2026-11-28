@@ -397,7 +397,7 @@ describe('thread_spawn', () => {
         await expect(exec(parent.run, 'thread_spawn', { prompt: 'Work' })).rejects.toThrow();
     });
 
-    test("makes a chat below the caller's whose first message comes from the caller, and starts it on the caller's agent, model, level and mode", async () => {
+    test("makes a chat below the caller's whose first message comes from the caller, and starts it on the caller's agent, model and level, in autopilot whatever the caller's mode", async () => {
         const { h, chatOf, runOf, bodies, exec, turnOf, root, spawn } = await setup();
         const parent = await root('Plan the release', latch(), { model: 'big', effort: 'high', mode: 'semi' });
         const thread = await spawn(parent.run, 'Look into the cache\nand report what you find');
@@ -413,7 +413,7 @@ describe('thread_spawn', () => {
             parentChatId: parent.chat.id,
             projectId: parent.chat.projectId,
             title: 'Look into the cache',
-            mode: 'semi',
+            mode: 'autopilot',
             engine: 'fake',
             model: 'big',
             effort: 'high',
@@ -437,7 +437,7 @@ describe('thread_spawn', () => {
             from: fromChat(parent.chat),
         });
         expect(turnOf('and report what you find')).toMatchObject({
-            prompt: 'Follow clowdy:orchestrate. Mode: semi-manual\n\nLook into the cache\nand report what you find',
+            prompt: 'Follow clowdy:orchestrate.\n\nLook into the cache\nand report what you find',
             model: 'big',
             effort: 'high',
         });
@@ -447,11 +447,10 @@ describe('thread_spawn', () => {
         expect(chatOf(parent.chat.id).queue).toBeUndefined();
         expect(bodies(parent.run.id).filter(body => body.kind === 'user')).toHaveLength(1);
 
-        // A title is the chat's own; a model of its own leaves the caller's level behind; a mode of its own.
+        // A title is the chat's own; a model of its own leaves the caller's level behind.
         const named = await spawn(parent.run, 'Audit the logs', says('Audited'), {
             title: 'Log audit',
             model: 'small',
-            mode: 'autopilot',
         });
 
         await waitFor(() => named.run().status === 'succeeded', 'the named thread to finish');
@@ -459,6 +458,28 @@ describe('thread_spawn', () => {
         expect(named.run()).toMatchObject({ model: 'small' });
         expect(named.run().effort).toBeUndefined();
         expect(h.run(parent.run.id).status).toBe('running');
+    });
+
+    test('a thread is told no mode and has no tool to ask the person, whatever its chat is stored as', async () => {
+        const { h, root, spawn, on, turnOf } = await setup();
+        const parent = await root('Settle the plan', latch(), { mode: 'semi' });
+        const thread = await spawn(parent.run, 'Check the cache', says('Checked'));
+        const toolsOf = (ending: string) => turnOf(ending)?.tools?.map(tool => tool.name);
+
+        await waitFor(() => thread.run().status === 'succeeded', 'the thread to finish');
+        // A thread made before threads were always autopilot may be stored as semi-manual.
+        h.ok('chat.setMode', { chatId: thread.threadId, mode: 'semi' });
+        on('Go on', says('Going on'));
+        h.ok('chat.send', { chatId: thread.threadId, text: 'Go on' });
+        await waitFor(() => turnOf('Go on'), 'the thread to take the message');
+
+        expect(toolsOf('Settle the plan')).toContain('ask_user');
+        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Mode: semi-manual. Ask the user');
+
+        for (const ending of ['Check the cache', 'Go on']) {
+            expect(toolsOf(ending)).not.toContain('ask_user');
+            expect(turnOf(ending)?.systemPrompt).not.toMatch(/Mode: (semi-manual\. Ask|autopilot\. Decide)/);
+        }
     });
 
     test("works in the folder of its parent's chat, and the run's own cwd still wins", async () => {
@@ -2065,21 +2086,23 @@ describe('thread_wait', () => {
         expect(Date.now() - started).toBeGreaterThanOrEqual(950);
     });
 
-    test("answers at once for a thread that asks the person, ends with the caller's stop, and takes only threads below the caller", async () => {
-        const { exec, root, spawn } = await setup();
+    test("answers at once for a thread that waits for the person's permission, ends with the caller's stop, and takes only threads below the caller", async () => {
+        const { h, exec, root, spawn } = await setup();
         const parent = await root('Plan the release', latch());
-        const asking = await spawn(
-            parent.run,
-            'Ask the person',
-            async function* (turn) {
-                yield { type: 'session', sessionId: `s-${turn.number}` };
-                yield* turn.call('ask_user', { question: 'Which color?', options: [{ id: 'red', label: 'Red' }] });
-                yield { type: 'done', result: 'Asked' };
+        const asking = await spawn(parent.run, 'Ask the person');
+        const withdraw = new AbortController();
+        const asked = h.daemon.services.runs.askApproval(
+            asking.run().id,
+            {
+                toolCallId: 'call-ls',
+                title: 'Run ls',
+                subject: { kind: 'command', command: 'ls' },
+                decisions: ['allow_once', 'reject'],
+                key: 'command:ls',
             },
-            { mode: 'semi' }
+            withdraw.signal
         );
 
-        await waitFor(() => asking.run().status === 'waiting_user', 'the thread to ask');
         expect(await exec(parent.run, 'thread_wait', { thread: asking.threadId })).toMatchObject({
             state: 'asking',
             timedOut: false,
@@ -2101,6 +2124,8 @@ describe('thread_wait', () => {
         await expect(exec(parent.run, 'thread_wait', { thread: busy.threadId, timeoutSeconds: 601 })).rejects.toThrow(
             /Invalid input for thread_wait/
         );
+        withdraw.abort();
+        expect(await asked).toBeUndefined();
     });
 });
 
