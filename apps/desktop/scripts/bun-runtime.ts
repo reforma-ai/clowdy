@@ -17,7 +17,13 @@ import { $ } from 'bun';
 
 import { layoutRipgrep, RG_ARCHIVES, RG_VERSION, rgUrl, ripgrepLaidOut } from './ripgrep';
 
-export type RuntimeTarget = 'darwin-arm64' | 'darwin-x64' | 'win32-x64' | 'win32-arm64';
+/** The platforms the desktop app ships for. */
+export type DesktopTarget = 'darwin-arm64' | 'darwin-x64' | 'win32-x64' | 'win32-arm64';
+
+/** The Linux server package (`apps/daemon/scripts/server-bundle.ts`), which no app ships: `runtimeTargets` never picks these for a build. */
+export type ServerTarget = 'linux-x64' | 'linux-arm64';
+
+export type RuntimeTarget = DesktopTarget | ServerTarget;
 
 const BUN_VERSION = '1.4.4';
 
@@ -39,6 +45,15 @@ const ARCHIVES: Record<RuntimeTarget, { file: string; sha256: string }> = {
         file: 'bun-windows-aarch64.zip',
         sha256: '2d57a0eec0cb44d95c918c3f9734f60455a1306ae5085d76fc68f44e3ee30d09',
     },
+    // The glibc builds, not the musl ones: the server package supports Ubuntu and Debian.
+    'linux-x64': {
+        file: 'bun-linux-x64-baseline.zip',
+        sha256: 'e0446eb55995772eb9894bebae9a6be368d985a8b9271ee124486f9946eedd76',
+    },
+    'linux-arm64': {
+        file: 'bun-linux-aarch64.zip',
+        sha256: 'baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e',
+    },
 };
 
 const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
@@ -49,24 +64,24 @@ const repoRoot = path.resolve(desktopRoot, '../..');
 const runtimeDir = path.join(desktopRoot, 'runtime');
 const cacheDir = path.join(runtimeDir, '.cache');
 
-function isRuntimeTarget(value: string): value is RuntimeTarget {
+export function isRuntimeTarget(value: string): value is RuntimeTarget {
     return value in ARCHIVES;
 }
 
-/** The targets named on a command line, or this machine's when none is. Throws on a target the app does not ship for. */
+/** The targets named on a command line, or this machine's when none is. Throws on a target there is no runtime for. */
 export function runtimeTargets(args: readonly string[]): RuntimeTarget[] {
     const targets = args.length > 0 ? args : [`${process.platform}-${process.arch}`];
     const unknown = targets.filter(target => !isRuntimeTarget(target));
 
     if (unknown.length > 0)
         throw new Error(
-            `No Bun runtime for ${unknown.join(', ')}: the app ships for ${Object.keys(ARCHIVES).join(', ')}`
+            `No Bun runtime for ${unknown.join(', ')}: there are runtimes for ${Object.keys(ARCHIVES).join(', ')}`
         );
 
     return targets as RuntimeTarget[];
 }
 
-/** The Bun every target ships, which the daemon bundle is built for. */
+/** The Bun every target ships, which the daemon bundle is built for. The Linux server package pins the same one. */
 async function pinnedBun(): Promise<string> {
     const { packageManager } = (await Bun.file(path.join(repoRoot, 'package.json')).json()) as {
         packageManager: string;
