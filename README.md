@@ -116,7 +116,7 @@ Clowdy is licensed under the [Apache License 2.0](./LICENSE). See [NOTICE](./NOT
 
 ## About the author
 
-Hi, I'm [Maksim Kachurin](https://github.com/kachurun), the creator of Clowdy, CTO of Flexbe and co-founder of Reforma.
+Hi, I'm [Maksim Kachurin](https://github.com/kachurun), the creator of Clowdy and co-founder of Reforma.
 
 I'm building Clowdy because I wanted a better way to develop software with AI agents — a workspace that's powerful enough for complex engineering tasks, but still feels fast, simple and enjoyable to use.
 
