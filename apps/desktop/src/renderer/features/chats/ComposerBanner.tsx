@@ -8,7 +8,6 @@ import { cn } from '@clowdy/lib';
 import { use } from 'react';
 
 import styles from './ComposerBanner.module.css';
-import { SummaryRow } from './SummaryRow';
 import { ComposerBannerVariantContext } from './summaryContext';
 
 import type { ButtonProps } from '@clowdy/components/Button';
@@ -105,31 +104,6 @@ export function ComposerBannerStatus({
     onPress,
     pressLabel,
 }: ComposerBannerStatusProps) {
-    // In the summary popover a status row is a row of the summary's own format: the same data, drawn as the other groups are.
-    if (use(ComposerBannerVariantContext) === 'popover')
-        return (
-            <SummaryRow
-                icon={icon}
-                detail={
-                    detail && progress ? (
-                        <>
-                            {detail}, {progress}
-                        </>
-                    ) : (
-                        (detail ?? progress)
-                    )
-                }
-                pressLabel={pressLabel}
-                onPress={onPress}
-                action={action}
-                actionLabel={actionLabel}
-                onAction={onAction}
-                isActionPending={isActionPending}
-            >
-                {children}
-            </SummaryRow>
-        );
-
     const message = (
         <>
             {icon && (
