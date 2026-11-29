@@ -24,6 +24,21 @@ describe('path resolution', () => {
         });
     });
 
+    it('cancels an in-flight path resolution', async () => {
+        const controller = new AbortController();
+        const transport = new HttpTransport({
+            url: 'http://127.0.0.1:4310',
+            token: 't',
+            fetch: ((_input, init) =>
+                new Promise((_resolve, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+                })) as typeof fetch,
+        });
+        const pending = transport.resolvePath('prj', { folderId: 'fld' }, 'a', controller.signal);
+        controller.abort();
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    });
+
     it('keeps transport failure distinct from a missing path', async () => {
         const transport = new HttpTransport({
             url: 'http://127.0.0.1:4310',
