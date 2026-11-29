@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { DEFAULT_LIMIT, MAX_LIMIT, parseSince, queryTasks } from '../src/domain/taskQuery';
 
-import type { Task, TaskStatus, TaskStatusCategory } from '@clowdy/protocol';
+import type { Task, TaskLabel, TaskStatus, TaskStatusCategory } from '@clowdy/protocol';
 import type { TaskQuery } from '../src/domain/taskQuery';
 
 const statuses: TaskStatus[] = [
@@ -38,11 +38,17 @@ function task(number: number, category: TaskStatusCategory, extra: Partial<Task>
     };
 }
 
+const labels: TaskLabel[] = [
+    { id: 'lbl_blocked', projectId: 'prj_1', name: 'Blocked', color: '#eb5757' },
+    { id: 'lbl_design', projectId: 'prj_1', name: 'Design', color: '#5e6ad2' },
+];
+
 const list = (tasks: Task[], query: TaskQuery = {}, running: string[] = [], linked: string[] = []) =>
     queryTasks(
         {
             tasks,
             statuses,
+            labels,
             isRunning: id => running.includes(id),
             linkedToChat: id => linked.includes(id),
         },
@@ -161,6 +167,30 @@ describe('filters', () => {
             'CLW-2',
             'CLW-4',
         ]);
+    });
+
+    test('a label filter keeps the tasks that carry any of the labels, and a row names its labels in the order they were put on', () => {
+        const tasks = [
+            task(1, 'todo', { labelIds: ['lbl_design', 'lbl_blocked'] }),
+            task(2, 'todo', { labelIds: ['lbl_design'] }),
+            task(3, 'todo'),
+            task(4, 'done', { labelIds: ['lbl_blocked'] }),
+        ];
+
+        expect(keys(list(tasks, { labelIds: new Set(['lbl_blocked']) }))).toEqual(['CLW-1']);
+        expect(keys(list(tasks, { labelIds: new Set(['lbl_blocked', 'lbl_design']), sort: 'number' }))).toEqual([
+            'CLW-1',
+            'CLW-2',
+        ]);
+        expect(keys(list(tasks, { labelIds: new Set(['lbl_blocked']), all: true, sort: 'number' }))).toEqual([
+            'CLW-1',
+            'CLW-4',
+        ]);
+
+        const rows = list(tasks, { sort: 'number' }).tasks;
+
+        expect(rows[0].labels).toEqual(['Design', 'Blocked']);
+        expect(rows[2]).not.toHaveProperty('labels');
     });
 
     test('updatedSince keeps what changed at or after the time', () => {

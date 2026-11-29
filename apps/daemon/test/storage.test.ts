@@ -17,6 +17,7 @@ import {
     listTaskComments,
     updateTaskCommentBody,
 } from '../src/db/taskComments';
+import { listLabels } from '../src/db/taskLabels';
 import {
     childIdsOf,
     countArchivedTasks,
@@ -290,6 +291,58 @@ describe('migrations', () => {
         expect(getRun(db, run.id)).toMatchObject({ startedAt: 2, activeSince: 100 });
         upsertRun(db, { ...run, status: 'succeeded', finishedAt: 200 });
         expect(getRun(db, run.id)).not.toHaveProperty('activeSince');
+        db.close();
+    });
+
+    test('version 37 gives every project of an older database a Blocked label and its tasks none, and keeps the tasks, their links and their order', () => {
+        const path = join(tempDir(), 'clowdy.db');
+        const before = openDatabase(
+            path,
+            MIGRATIONS.filter(migration => migration.version < 37)
+        );
+        const project = before.query(
+            'INSERT INTO projects (id, name, task_prefix, settings, created_at) VALUES (?, ?, ?, ?, ?)'
+        );
+
+        project.run('prj_1', 'First', 'FIR', '{}', 1);
+        project.run('prj_2', 'Second', 'SEC', '{}', 2);
+        before
+            .query(
+                "INSERT INTO task_statuses (id, project_id, name, category, position) VALUES ('sts_1', 'prj_1', 'To do', 'todo', 0)"
+            )
+            .run();
+        before
+            .query(
+                "INSERT INTO tasks (id, project_id, number, title, status_id, created_by, created_at, updated_at) VALUES ('tsk_1', 'prj_1', 1, 'Old task', 'sts_1', '{\"kind\":\"user\"}', 1, 1)"
+            )
+            .run();
+        before.close();
+
+        const db = openDatabase(path);
+        const labels = listLabels(db, 'prj_1');
+
+        expect(version(db)).toBe(MIGRATIONS.length);
+        expect(labels).toEqual([
+            { id: expect.stringMatching(/^lbl_/), projectId: 'prj_1', name: 'Blocked', color: '#eb5757' },
+        ]);
+        expect(listLabels(db, 'prj_2')).toEqual([
+            { id: expect.stringMatching(/^lbl_/), projectId: 'prj_2', name: 'Blocked', color: '#eb5757' },
+        ]);
+        expect(listLabels(db, 'prj_2')[0].id).not.toBe(labels[0].id);
+        expect(getTask(db, 'tsk_1')).toMatchObject({ title: 'Old task', number: 1 });
+        expect(getTask(db, 'tsk_1')).not.toHaveProperty('labelIds');
+
+        upsertTask(db, { ...(getTask(db, 'tsk_1') as Task), labelIds: [labels[0].id] });
+        expect(getTask(db, 'tsk_1')?.labelIds).toEqual([labels[0].id]);
+        deleteTask(db, 'tsk_1');
+        expect((db.query('SELECT COUNT(*) AS n FROM task_label_links').get() as { n: number }).n).toBe(0);
+        expect(() =>
+            db
+                .query(
+                    "INSERT INTO task_labels (id, project_id, name, color) VALUES ('lbl_x', 'prj_1', 'BLOCKED', '#000000')"
+                )
+                .run()
+        ).toThrow();
         db.close();
     });
 

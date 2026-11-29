@@ -1329,6 +1329,7 @@ export class FixtureTransport implements Transport {
             cursor: this.#cursor,
             project,
             statuses: data.statuses[projectId] ?? DEFAULT_STATUSES,
+            labels: data.labels.filter(label => label.projectId === projectId),
             chats: data.chats.filter(chat => chat.projectId === projectId),
             // Like the daemon, which leaves the archive out: `getArchivedTasks` pages it.
             tasks: data.tasks.filter(task => task.projectId === projectId && task.archivedAt === undefined),
@@ -2186,6 +2187,7 @@ export class FixtureTransport implements Transport {
                 data.artifacts = data.artifacts.filter(artifact => artifact.projectId !== project.id);
                 runIds.forEach(runId => delete data.items[runId]);
                 delete data.statuses[project.id];
+                data.labels = data.labels.filter(label => label.projectId !== project.id);
                 // Not the documents and files: as with the daemon, they live in the folders, which stay (and another project may have them).
                 this.#emit(project.id, { type: 'project.deleted' });
 
@@ -2565,6 +2567,12 @@ export class FixtureTransport implements Transport {
                 return this.#tasks.update(command);
             case 'task.delete':
                 return this.#tasks.delete(command);
+            case 'task.label.create':
+                return this.#tasks.createLabel(command);
+            case 'task.label.update':
+                return this.#tasks.updateLabel(command);
+            case 'task.label.delete':
+                return this.#tasks.deleteLabel(command);
             case 'task.archive':
                 return this.#tasks.archive(command);
             case 'task.unarchive':
@@ -2827,6 +2835,8 @@ export class FixtureTransport implements Transport {
 
         this.#data.projects.push(project);
         this.#data.statuses[project.id] = DEFAULT_STATUSES;
+        // Like the daemon, a space starts with its `Blocked` label.
+        this.#tasks.ensureBlockedLabel(project.id);
         this.#emit(project.id, { type: 'project.upserted', project, statuses: DEFAULT_STATUSES });
 
         // Like the daemon: `{ project }`.

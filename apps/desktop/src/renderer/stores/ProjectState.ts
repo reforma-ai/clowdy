@@ -17,6 +17,8 @@ import type {
     RunTaskLink,
     Task,
     TaskId,
+    TaskLabel,
+    TaskLabelId,
     TaskStatus,
 } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
@@ -58,6 +60,8 @@ export class ProjectState {
     readonly id: ProjectId;
     project: Project;
     statuses: TaskStatus[] = [];
+    /** The project's labels in the order they were made, `Blocked` first (`labelById` reads one). They follow `task.label.upserted` and `task.label.deleted`. */
+    labels: TaskLabel[] = [];
     chats = new Map<ChatId, Chat>();
     tasks = new Map<TaskId, Task>();
     runs = new Map<RunId, Run>();
@@ -119,6 +123,7 @@ export class ProjectState {
             transport: false,
             project: observableRef,
             statuses: observableRef,
+            labels: observableRef,
             chats: observableShallow,
             tasks: observableShallow,
             runs: observableShallow,
@@ -162,6 +167,7 @@ export class ProjectState {
     applySnapshot(snapshot: ProjectSnapshot): void {
         this.project = snapshot.project;
         this.statuses = snapshot.statuses;
+        this.labels = snapshot.labels;
         this.chats = new Map(snapshot.chats.map(chat => [chat.id, chat]));
         this.tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
         // A task that is on the board is not archived any more, whatever the memory says: it was restored while the feed was away.
@@ -208,6 +214,19 @@ export class ProjectState {
             case 'project.upserted':
                 this.project = data.project;
                 this.statuses = data.statuses;
+                break;
+            case 'task.label.upserted': {
+                const known = this.labels.some(label => label.id === data.label.id);
+
+                // A label keeps its place in the order it was made when it is renamed or recolored.
+                this.labels = known
+                    ? this.labels.map(label => (label.id === data.label.id ? data.label : label))
+                    : [...this.labels, data.label];
+                break;
+            }
+            case 'task.label.deleted':
+                // The tasks that carried it came before in their own `task.upserted` events, without it.
+                this.labels = this.labels.filter(label => label.id !== data.labelId);
                 break;
             case 'chat.upserted':
                 this.chats.set(data.chat.id, data.chat);
@@ -342,6 +361,11 @@ export class ProjectState {
         }
 
         return found;
+    }
+
+    /** The project's labels by id: what a task's `labelIds` are read through. A label that is not here (one deleted a moment ago) is left out of what a view draws. */
+    get labelById(): Map<TaskLabelId, TaskLabel> {
+        return new Map(this.labels.map(label => [label.id, label]));
     }
 
     get taskList(): Task[] {

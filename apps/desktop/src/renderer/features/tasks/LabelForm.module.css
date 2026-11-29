@@ -1,0 +1,75 @@
+@reference '@clowdy/styles/rulesets';
+
+.form {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-height: var(--spacing-30);
+    padding: var(--spacing-xxs);
+}
+
+.title {
+    @ruleset typography-heading-6;
+
+    color: var(--color-text);
+}
+
+.content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-md);
+}
+
+/* A round plate of the label's color; the one that is current has a ring around it, set off from the plate by the popover's own surface. */
+.swatch {
+    flex-shrink: 0;
+    width: var(--spacing-20);
+    height: var(--spacing-20);
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-full);
+    cursor: pointer;
+}
+
+.swatch[aria-checked='true'] {
+    outline: var(--spacing-2) solid var(--color-text);
+    outline-offset: var(--spacing-2);
+}
+
+.swatch:focus-visible {
+    @ruleset focus-ring;
+}
+
+.error {
+    @ruleset typography-text-sm;
+
+    margin: 0;
+    color: var(--color-danger-text);
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}

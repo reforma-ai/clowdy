@@ -5,7 +5,7 @@ import { invalid } from '../errors';
 import { sameArchiveSide, TaskTree } from './taskTree';
 
 import type { Checklist } from '@clowdy/lib/checklist';
-import type { Task, TaskStatus, TaskStatusCategory } from '@clowdy/protocol';
+import type { Task, TaskLabel, TaskStatus, TaskStatusCategory } from '@clowdy/protocol';
 
 /** The categories of work in flight: what `task_list` shows when it is asked for nothing else. Backlog is parked, `done` and `canceled` are closed. */
 export const OPEN_CATEGORIES: readonly TaskStatusCategory[] = ['todo', 'active', 'review'];
@@ -44,6 +44,8 @@ export interface TaskQuery {
     running?: boolean;
     /** Linked to the chat that asks. */
     mine?: boolean;
+    /** The ids of the labels to match: a task that carries any of them. */
+    labelIds?: ReadonlySet<string>;
     /** Changed at or after this time (epoch milliseconds). */
     updatedSince?: number;
     sort?: TaskSort;
@@ -57,6 +59,8 @@ export interface TaskQueryContext {
     /** Every task of the project, the archived ones too: a listing leaves them out itself, but a dependency or a parent on one is still named by its key. */
     tasks: readonly Task[];
     statuses: readonly TaskStatus[];
+    /** The project's labels, to name the ones a row carries. */
+    labels: readonly TaskLabel[];
     isRunning(taskId: string): boolean;
     linkedToChat(taskId: string): boolean;
 }
@@ -70,6 +74,8 @@ export interface TaskRow {
     /** The key of the task this one is inside; absent for a root. */
     parent?: string;
     dependsOn: string[];
+    /** The names of the labels it carries; absent when it has none. */
+    labels?: string[];
     /** The dependencies that are not closed yet; absent when there are none. */
     blockedBy?: string[];
     /** The tasks directly inside it, counted by category (only the categories that have any); absent when there are none. An archived task counts its archived tasks. */
@@ -235,10 +241,11 @@ export function queryTasks(context: TaskQueryContext, query: TaskQuery): TaskPag
         throw invalid('parent, under and roots each pick a different part of the tree: give one of them');
     }
 
-    const { tasks, statuses } = context;
+    const { tasks, statuses, labels } = context;
     const tree = new TaskTree(tasks);
     const byId = new Map(tasks.map(task => [task.id, task]));
     const statusById = new Map(statuses.map(status => [status.id, status]));
+    const labelNames = new Map(labels.map(label => [label.id, label.name]));
     const categoryOf = (task: Task): TaskStatusCategory => statusById.get(task.statusId)?.category ?? 'todo';
     const unfinished = (task: Task) =>
         task.dependsOn.filter(id => byId.has(id) && !isClosedCategory(categoryOf(byId.get(id) as Task)));
@@ -263,6 +270,7 @@ export function queryTasks(context: TaskQueryContext, query: TaskQuery): TaskPag
             (!query.ready || (open && unfinished(task).length === 0)) &&
             (!query.blocked || (open && unfinished(task).length > 0)) &&
             (!query.mine || context.linkedToChat(task.id)) &&
+            (!query.labelIds || (task.labelIds ?? []).some(id => query.labelIds?.has(id))) &&
             (!query.running || context.isRunning(task.id))
         );
     });
@@ -288,6 +296,7 @@ export function queryTasks(context: TaskQueryContext, query: TaskQuery): TaskPag
                 category,
                 ...(parent && { parent: parent.key }),
                 dependsOn: task.dependsOn.flatMap(id => byId.get(id)?.key ?? []),
+                ...(task.labelIds && { labels: task.labelIds.flatMap(id => labelNames.get(id) ?? []) }),
                 ...(blockedBy.length > 0 && { blockedBy }),
                 ...(children.length > 0 && { children: countByCategory(children.map(categoryOf)) }),
                 ...(checklist && { checklist }),

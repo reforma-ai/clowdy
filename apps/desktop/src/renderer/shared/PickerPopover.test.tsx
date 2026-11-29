@@ -153,6 +153,21 @@ describe('PickerPopover', () => {
         expect(marked.map(row => row.textContent)).toEqual(['In progress']);
     });
 
+    it('draws an option’s action at the row’s very end, after the check, whether the row is current or not', async () => {
+        const action = (id: string) => <button type="button" aria-label={`Edit ${id}`} />;
+        const options = OPTIONS.map(option => ({ ...option, action: action(option.id) }));
+
+        await open({ selectedIds: ['active'], options });
+
+        expect(rows().map(row => row.querySelectorAll('button').length)).toEqual([1, 1, 1, 1]);
+
+        const current = rows().find(row => row.querySelector('[aria-label="Current"]'))!;
+        const check = current.querySelector('[aria-label="Current"]')!;
+        const button = current.querySelector('button')!;
+
+        expect(check.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
     it('moves the mark when the current option changes while the list is open, though its options are the same', async () => {
         const marked = () =>
             rows()
