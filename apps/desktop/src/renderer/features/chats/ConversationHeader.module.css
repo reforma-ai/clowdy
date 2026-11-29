@@ -6,7 +6,7 @@
 }
 
 .header {
-    padding: var(--spacing-lg) var(--spacing-xxl) var(--spacing-md);
+    padding: var(--spacing-lg) var(--spacing-lg) var(--spacing-md);
 }
 
 .line {
