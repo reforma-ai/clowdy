@@ -26,6 +26,7 @@ const MAX_FILES = 500;
 const MAX_BYTES = 10 * 1024 * 1024;
 const METADATA = '.clowdy-briefback.json';
 const TREE_ID = /^[a-f0-9]{40}$/;
+const FOLDER_HASH = /^[a-f0-9]{64}$/;
 const API_URL = 'https://api.github.com/repos/reforma-ai/briefback';
 
 export interface BriefbackStatus {
@@ -174,6 +175,31 @@ function gitTree(path: string): string {
     return createHash('sha1').update(`tree ${data.length}\0`).update(data).digest('hex');
 }
 
+/** skills 1.9.0 falls back to a normalized SHA-256 file hash when its Git tree lookup fails. */
+function cliFolderHash(files: SkillFile[]): string {
+    const hash = createHash('sha256');
+    const included = files.filter(file => {
+        const parts = file.name.split('/');
+        return (
+            !parts.includes('metadata.json') &&
+            !parts.slice(0, -1).some(part => part === '.git' || part === '__pycache__' || part === '__pypackages__')
+        );
+    });
+    included.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+    for (const file of included) {
+        const data = file.data.includes(0)
+            ? file.data
+            : Buffer.from(file.data.toString('latin1').replaceAll('\r\n', '\n'), 'latin1');
+        hash.update(file.name).update('\0').update(String(data.length)).update('\0').update(data);
+    }
+    return hash.digest('hex');
+}
+
+function matchesCliHash(folder: string, hash: string): boolean {
+    const files = sourceFiles(folder);
+    return TREE_ID.test(hash) ? gitTree(folder) === hash : FOLDER_HASH.test(hash) && cliFolderHash(files) === hash;
+}
+
 type SkillFile = { name: string; data: Buffer; mode?: number };
 
 function contentHash(files: SkillFile[]): string {
@@ -250,7 +276,7 @@ function cliIdentity(roots: readonly string[], overrideLock?: string): Identity 
         typeof entry.commit !== 'string' ||
         !TREE_ID.test(entry.commit) ||
         typeof entry.skillFolderHash !== 'string' ||
-        !TREE_ID.test(entry.skillFolderHash)
+        (!TREE_ID.test(entry.skillFolderHash) && !FOLDER_HASH.test(entry.skillFolderHash))
     )
         return undefined;
     const canonical = join(roots[1]!, 'briefback');
@@ -263,24 +289,80 @@ function cliIdentity(roots: readonly string[], overrideLock?: string): Identity 
             !(claudeStat.isSymbolicLink() && realpathSync(claude) === realpathSync(canonical)))
     )
         return undefined;
+    let tree: string | undefined;
     for (const path of [canonical, claude]) {
         const directory = realpathSync(path);
-        sourceFiles(directory);
-        if (gitTree(directory) !== entry.skillFolderHash) return undefined;
+        if (!matchesCliHash(directory, entry.skillFolderHash)) return undefined;
+        const actual = gitTree(directory);
+        if (tree && tree !== actual) return undefined;
+        tree = actual;
     }
-    return { tree: entry.skillFolderHash, commit: entry.commit };
+    return tree ? { tree, commit: entry.commit } : undefined;
+}
+
+/** Verify against the exact commit with Git when GitHub's API is unavailable. */
+async function gitIdentity(commit: string, latest: boolean): Promise<Identity | Upstream | undefined> {
+    const temp = mkdtempSync(join(tmpdir(), 'clowdy-briefback-verify-'));
+    const env = {
+        PATH: process.env.PATH,
+        HOME: temp,
+        USERPROFILE: temp,
+        TMP: temp,
+        TEMP: temp,
+        SystemRoot: process.env.SystemRoot ?? process.env.SYSTEMROOT,
+        WINDIR: process.env.WINDIR,
+        PATHEXT: process.env.PATHEXT,
+        ComSpec: process.env.ComSpec ?? process.env.COMSPEC,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_TERMINAL_PROMPT: '0',
+    };
+    const git = (args: string[]) => exec('git', args, { env, timeout: 30000, maxBuffer: 1024 * 1024 });
+    try {
+        await git(['init', '--bare', temp]);
+        const repo = ['-C', temp, '-c', 'protocol.file.allow=never'];
+        await git([
+            ...repo,
+            'fetch',
+            '--depth',
+            latest ? '500' : '1',
+            '--',
+            'https://github.com/reforma-ai/briefback.git',
+            latest ? 'main' : commit,
+        ]);
+        const head = (await git([...repo, 'rev-parse', 'FETCH_HEAD'])).stdout.trim();
+        if (!TREE_ID.test(head)) return undefined;
+        if (latest && head !== commit) {
+            await git([...repo, 'fetch', '--depth', '1', '--', 'https://github.com/reforma-ai/briefback.git', commit]);
+            await git([...repo, 'merge-base', '--is-ancestor', commit, head]);
+        }
+        const tree = (await git([...repo, 'rev-parse', `${head}:skills/briefback`])).stdout.trim();
+        if (!TREE_ID.test(tree)) return undefined;
+        return latest ? { tree, relationship: head === commit ? 'identical' : 'ahead' } : { tree, commit: head };
+    } catch {
+        return undefined;
+    } finally {
+        rmSync(temp, { recursive: true, force: true });
+    }
 }
 
 async function treeAtCommit(commit: string): Promise<string | undefined> {
-    const response = await fetch(`${API_URL}/contents/skills?ref=${commit}`, {
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Clowdy' },
-        signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) return undefined;
-    const entries: unknown = await response.json();
-    if (!Array.isArray(entries)) return undefined;
-    const entry = entries.find(item => item?.path === 'skills/briefback' && item.type === 'dir');
-    return typeof entry?.sha === 'string' && TREE_ID.test(entry.sha) ? entry.sha : undefined;
+    try {
+        const response = await fetch(`${API_URL}/contents/skills?ref=${commit}`, {
+            headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Clowdy' },
+            signal: AbortSignal.timeout(8000),
+        });
+        if (response.ok) {
+            const entries: unknown = await response.json();
+            if (Array.isArray(entries)) {
+                const entry = entries.find(item => item?.path === 'skills/briefback' && item.type === 'dir');
+                if (typeof entry?.sha === 'string' && TREE_ID.test(entry.sha)) return entry.sha;
+            }
+        }
+    } catch {
+        /* Try the Git transport below. */
+    }
+    const identity = await gitIdentity(commit, false);
+    return identity && 'commit' in identity && identity.commit === commit ? identity.tree : undefined;
 }
 
 /** Compare with the recorded commit first; a different tree alone could be a rollback. */
@@ -346,7 +428,10 @@ export async function checkBriefbackUpdate(
         if (!identity) return 'unknown';
         if (!clowdyIdentity && (await (options.recordedTree ?? treeAtCommit)(identity.commit)) !== identity.tree)
             return 'unknown';
-        const remote = await (options.upstream ?? upstreamTree)(identity.commit);
+        const remote = options.upstream
+            ? await options.upstream(identity.commit)
+            : ((await upstreamTree(identity.commit)) ??
+              ((await gitIdentity(identity.commit, true)) as Upstream | undefined));
         const after = clowdyIdentity ? installedIdentity(roots) : cliIdentity(roots, options.lockPath);
         if (
             !remote ||
@@ -372,6 +457,7 @@ type InstallOptions = {
     onCopyInstalled?: (index: number) => void;
     runCli?: (home: string) => Promise<void>;
     testHome?: string;
+    recordedTree?: (commit: string) => Promise<string | undefined>;
 };
 
 let queue = Promise.resolve();
@@ -530,22 +616,23 @@ async function install(
                 typeof entry.commit !== 'string' ||
                 !TREE_ID.test(entry.commit) ||
                 typeof entry.skillFolderHash !== 'string' ||
-                !TREE_ID.test(entry.skillFolderHash)
+                (!TREE_ID.test(entry.skillFolderHash) && !FOLDER_HASH.test(entry.skillFolderHash))
             )
                 throw new Error('Could not identify Briefback source');
             const stagedSource = join(download, '.agents', 'skills', 'briefback');
-            if (!options.runCli) {
-                sourceFiles(stagedSource);
-                if (gitTree(stagedSource) !== entry.skillFolderHash)
-                    throw new Error('Briefback source and lock do not match');
-                if ((await treeAtCommit(entry.commit)) !== entry.skillFolderHash)
-                    throw new Error('Briefback commit and lock do not match');
-            }
-            if (!options.runCli) {
-                treeId = entry.skillFolderHash;
-                commitId = entry.commit;
-            }
-            stagedLock = { ...original, skills: { ...(original.skills as Record<string, unknown>), briefback: entry } };
+            if (!matchesCliHash(stagedSource, entry.skillFolderHash))
+                throw new Error('Briefback source and lock do not match');
+            treeId = gitTree(stagedSource);
+            if ((await (options.recordedTree ?? treeAtCommit)(entry.commit)) !== treeId)
+                throw new Error('Briefback commit and lock do not match');
+            commitId = entry.commit;
+            stagedLock = {
+                ...original,
+                skills: {
+                    ...(original.skills as Record<string, unknown>),
+                    briefback: treeId ? { ...entry, skillFolderHash: treeId } : entry,
+                },
+            };
             source = stagedSource;
         }
         const files = sourceFiles(source);
