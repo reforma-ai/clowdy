@@ -222,15 +222,50 @@ describe('Environments page', () => {
     it('shows the command to run on the server when no daemon answers, and a way to set a server up', async () => {
         await draw(stateOf('env_build', { state: 'failed', failure: 'no-daemon', message: 'no daemon.json' }));
 
-        expect(card('Build server').querySelector('[aria-label="Command"]')?.textContent).toBe('clowdy-server status');
+        expect(card('Build server').querySelector('[aria-label="Command"]')?.textContent).toBe(
+            '~/.local/bin/clowdy-server status'
+        );
 
         const setup = text(container);
 
         expect(setup).toContain('How to set up a server');
+        expect(container.querySelector('[aria-label="Status command"]')?.textContent).toBe(
+            '~/.local/bin/clowdy-server status'
+        );
+        expect(setup).toContain('~/.local/bin may not be on the PATH yet');
+    });
+
+    it('asks for a coding agent signed in on the server before chats can start', async () => {
+        await draw(stateOf(null));
+
+        expect(text(container)).toContain('signed in on it, such as Claude Code or Codex');
+    });
+
+    it('fills the install command in for the environment that waits for its server, with its port and key', async () => {
+        const state = stateOf('env_lab', { state: 'failed', failure: 'no-daemon', message: 'no daemon.json' });
+
+        state.environments = [BUILD, { ...LAB, identityFile: '/keys/lab_ed25519' }];
+        await draw(state);
+
+        expect(container.querySelector('[aria-label="Install command"]')?.textContent).toBe(
+            './clowdy server install max@192.168.1.40 --port 2222 --identity /keys/lab_ed25519'
+        );
+        expect(text(container)).toContain('the login, the port and the key of Home lab');
+    });
+
+    it('shows the install command of the first environment that is not connected, and a user@host to fill in with none', async () => {
+        await draw(stateOf(null));
+
+        expect(container.querySelector('[aria-label="Install command"]')?.textContent).toBe(
+            './clowdy server install deploy@build.example.com'
+        );
+
+        stop();
+        await draw({ environments: [], activeId: null, status: { state: 'idle' } });
+
         expect(container.querySelector('[aria-label="Install command"]')?.textContent).toBe(
             './clowdy server install user@host'
         );
-        expect(container.querySelector('[aria-label="Status command"]')?.textContent).toBe('clowdy-server status');
     });
 
     it('names the app and the server and gives the install command for the login on a version mismatch', async () => {

@@ -50,6 +50,29 @@ export function installCommandOf({
     return ['./clowdy server install', loginOf({ host, user }), ...options].join(' ');
 }
 
+/**
+ * What the person runs on the server to see that it runs. The full path, since the install puts the script in `~/.local/bin`, which a shell that was open before may not have on its
+ * `PATH` yet (a new login has it).
+ */
+export const STATUS_COMMAND = '~/.local/bin/clowdy-server status';
+
+/**
+ * The environment the setup steps are written for: the one whose server is missing or of another version, else the first that is not connected, so the install command has its login,
+ * port and key. Nothing when every environment is connected, or there is none.
+ */
+export function setupTargetOf(
+    environments: readonly RemoteEnvironment[],
+    statusOf: (id: string) => RemoteStatus
+): RemoteEnvironment | undefined {
+    const needsServer = (status: RemoteStatus) =>
+        status.state === 'failed' && (status.failure === 'no-daemon' || status.failure === 'protocol-mismatch');
+
+    return (
+        environments.find(environment => needsServer(statusOf(environment.id))) ??
+        environments.find(environment => statusOf(environment.id).state !== 'connected')
+    );
+}
+
 export interface StatusView {
     /** The badge: what state the connection is in, in a word or two. */
     label: string;
@@ -119,7 +142,7 @@ export function failureAdvice(failure: RemoteFailure, environment: RemoteEnviron
             return {
                 title: 'No Clowdy server is running there',
                 body: "SSH works, but the server didn't answer. Run this on the server to see why. If it isn't installed yet, see How to set up a server below.",
-                command: 'clowdy-server status',
+                command: STATUS_COMMAND,
             };
         case 'protocol-mismatch':
             return {

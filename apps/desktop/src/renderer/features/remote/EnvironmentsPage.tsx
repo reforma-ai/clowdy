@@ -8,6 +8,9 @@ import { EnvironmentCard, LocalCard } from './EnvironmentCard';
 import { openEnvironmentDialog } from './EnvironmentDialog';
 import styles from './EnvironmentsPage.module.css';
 import { remoteEnvironments } from './remoteStore';
+import { installCommandOf, STATUS_COMMAND, setupTargetOf } from './remoteView';
+
+import type { RemoteEnvironment } from '../../../shared/remote';
 
 const DESCRIPTION = 'Run Clowdy on a Linux server you control, and pick up your chats and work from any computer';
 
@@ -25,8 +28,11 @@ export function AddEnvironmentButton() {
     );
 }
 
-/** How a server is set up, in the order it is done: the commands to copy. */
-function ServerSetup() {
+/**
+ * How a server is set up, in the order it is done: the commands to copy. The install command is the one for `target`, with its port and key, when an environment is waiting for its
+ * server; otherwise it has `user@host` to fill in.
+ */
+function ServerSetup({ target }: { target: RemoteEnvironment | undefined }) {
     return (
         <SettingsLayout.Section
             title="How to set up a server"
@@ -38,22 +44,37 @@ function ServerSetup() {
                         1. Install it from a Clowdy checkout
                     </Text>
                     <Text variant="sm" color="secondary">
-                        Run this on a computer that has the checkout, with the login you use for SSH
+                        {target
+                            ? `Run this on a computer that has the checkout. It has the login, the port and the key of ${target.name}`
+                            : 'Run this on a computer that has the checkout, with the login you use for SSH'}
                     </Text>
-                    <CopyField label="Install command" value="./clowdy server install user@host" />
+                    <CopyField
+                        label="Install command"
+                        value={target ? installCommandOf(target) : './clowdy server install user@host'}
+                    />
                 </SettingsLayout.Block>
                 <SettingsLayout.Block className={styles.step}>
                     <Text variant="sm" weight="medium">
                         2. Check that it runs
                     </Text>
                     <Text variant="sm" color="secondary">
-                        Run this on the server
+                        Run this on the server, from a new login or by its full path, since ~/.local/bin may not be on
+                        the PATH yet
                     </Text>
-                    <CopyField label="Status command" value="clowdy-server status" />
+                    <CopyField label="Status command" value={STATUS_COMMAND} />
                 </SettingsLayout.Block>
                 <SettingsLayout.Block className={styles.step}>
                     <Text variant="sm" weight="medium">
-                        3. Add it here and connect
+                        3. Sign in a coding agent on the server
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        The server needs a coding agent signed in on it, such as Claude Code or Codex, before you can
+                        start chats from the app
+                    </Text>
+                </SettingsLayout.Block>
+                <SettingsLayout.Block className={styles.step}>
+                    <Text variant="sm" weight="medium">
+                        4. Add it here and connect
                     </Text>
                     <Text variant="sm" color="secondary">
                         Clowdy uses your SSH keys and never asks for a password. It needs Linux with systemd, such as
@@ -111,7 +132,7 @@ export function EnvironmentsPage() {
                     ))}
                 </div>
             </SettingsLayout.Section>
-            <ServerSetup />
+            <ServerSetup target={setupTargetOf(environments, id => remoteEnvironments.statusOf(id))} />
         </SettingsLayout.Page>
     );
 }

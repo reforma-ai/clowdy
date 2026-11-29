@@ -7,6 +7,8 @@ import {
     hostKeyFile,
     installCommandOf,
     loginOf,
+    STATUS_COMMAND,
+    setupTargetOf,
     statusView,
     thisComputerName,
 } from './remoteView';
@@ -64,6 +66,34 @@ describe('installCommandOf', () => {
     });
 });
 
+describe('setupTargetOf', () => {
+    const lab: RemoteEnvironment = { id: 'env_2', name: 'Lab', host: 'lab', port: 2222 };
+    const idle: RemoteStatus = { state: 'idle' };
+    const connected: RemoteStatus = { state: 'connected', serverVersion: '0.1.0', protocol: 4 };
+    const statuses = (byId: Record<string, RemoteStatus>) => (id: string) => byId[id] ?? idle;
+
+    it('is the environment that waits for its server, or has one of another version', () => {
+        const target = (status: RemoteStatus) =>
+            setupTargetOf([environment, lab], statuses({ env_1: connected, env_2: status }));
+
+        expect(target({ state: 'failed', failure: 'no-daemon', message: '' })).toBe(lab);
+        expect(target({ state: 'failed', failure: 'protocol-mismatch', message: '' })).toBe(lab);
+    });
+
+    it('prefers a missing server to an environment that is only not connected', () => {
+        const status = statuses({ env_2: { state: 'failed', failure: 'no-daemon', message: '' } });
+
+        expect(setupTargetOf([environment, lab], status)).toBe(lab);
+    });
+
+    it('is the first environment that is not connected otherwise, and nothing when all are or there is none', () => {
+        expect(setupTargetOf([environment, lab], statuses({ env_1: connected }))).toBe(lab);
+        expect(setupTargetOf([environment, lab], statuses({}))).toBe(environment);
+        expect(setupTargetOf([environment], statuses({ env_1: connected }))).toBeUndefined();
+        expect(setupTargetOf([], statuses({}))).toBeUndefined();
+    });
+});
+
 describe('statusView', () => {
     const cases: Array<[RemoteStatus, string, string]> = [
         [{ state: 'idle' }, 'Not connected', 'neutral'],
@@ -112,7 +142,8 @@ describe('failureAdvice', () => {
     });
 
     it('gives the status command of the server when no daemon runs', () => {
-        expect(failureAdvice('no-daemon', environment).command).toBe('clowdy-server status');
+        expect(failureAdvice('no-daemon', environment).command).toBe('~/.local/bin/clowdy-server status');
+        expect(STATUS_COMMAND).toBe('~/.local/bin/clowdy-server status');
     });
 
     it('names the host and the install command with the login of the environment on a version mismatch', () => {
