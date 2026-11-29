@@ -1,0 +1,80 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The title of a block of the summary: the words of a plate's header (`ComposerBannerHeader`) without its button, so the blocks above the status plates read as the same family. */
+.title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    min-height: var(--spacing-30);
+    margin: var(--spacing-xxs) var(--spacing-xs);
+    padding-inline: var(--spacing-md);
+}
+
+.titleText {
+    flex-shrink: 0;
+}
+
+.titleSummary {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* A line that says why a block has nothing to list, in the words of a row. */
+.note {
+    color: var(--color-secondary-muted-text);
+}
+
+.counts {
+    display: inline-flex;
+    gap: var(--spacing-xs);
+    white-space: nowrap;
+}
+
+/* The context reading: the percent and the tokens on one line, the bar under them, in the width of the rows' text. */
+.context {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-2) var(--spacing-lg) var(--spacing-md);
+}
+
+.readout {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    white-space: nowrap;
+}
+
+/* The ring and the bar of the message box use the ink of the text while the window has room, and the warning and danger tones after: the bar of the design system does the same from its tone. */
+.meter[data-tone='primary'] {
+    --clowdy-progress-fill: var(--color-text);
+}
+
+/* The pull requests are the Changes tab's rows: the hover plate stands 4px from the block's edge, as the rows of the other blocks'. */
+.pullRequests {
+    padding: var(--spacing-xxs) var(--spacing-xs);
+}
+
+/* The folder's name keeps its room and the path takes what is left, cut at its start so the folder it ends in stays. */
+.where {
+    display: flex;
+    align-items: baseline;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+.folder {
+    flex-shrink: 0;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.path {
+    flex: 1;
+    color: var(--color-secondary-muted-text);
+}

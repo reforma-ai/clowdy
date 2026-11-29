@@ -27,7 +27,7 @@ export interface ConversationHeaderProps {
 /**
  * The header over every conversation, made of the chats' own titles, in the column of the messages (not at the page's edge) and in the type of a heading of a card (`heading-5`), with no border. A chat shows its title; a thread the path down to it (`Chat › Thread`); a native sub-agent the path of
  * its chat and then its own name, with the sub-agents it runs inside between them. Every part but the last opens that page; the last is the page itself. A long path folds its
- * middle into `…`, which opens it out, and titles truncate. It has no status of the run: the stream, the box and the list's dots say it. A sub-agent's own part is what it was asked to do (`runLabel`), so there is no line for it under the path. Stop, the model and the mode are in the message box, not here. A chat's page (not a sub-agent's) has the summary button at the end of the line (`ChatSummary`), drawn only while a block put in the summary has something to show.
+ * middle into `…`, which opens it out, and titles truncate. It has no status of the run: the stream, the box and the list's dots say it. A sub-agent's own part is what it was asked to do (`runLabel`), so there is no line for it under the path. Stop, the model and the mode are in the message box, not here. A chat's or thread's page (not a sub-agent's) has the summary button at the end of the line (`ChatSummary`), always drawn.
  */
 export function ConversationHeader({ chat, subagent, run, stream }: ConversationHeaderProps) {
     const root = useRootStore();

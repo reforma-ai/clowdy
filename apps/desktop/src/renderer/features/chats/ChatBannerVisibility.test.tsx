@@ -251,23 +251,14 @@ describe('the summary popover', () => {
         expect(button()!.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('is shut when its button comes back after it went', async () => {
+    it('stays open, with the blocks it always holds, when the last status block has nothing left to show', async () => {
         await open();
         await emptyOut();
 
-        expect(button()).toBeNull();
-        expect(popover()).toBeNull();
-
-        // The changes are back: the page reads the run, so it is drawn again.
-        lastRun.changed = true;
-        act(() => {
-            const { runs } = store.selectedProject!;
-
-            runs.set('r-orch-1', { ...runs.get('r-orch-1')! });
-        });
-
-        expect(button()!.getAttribute('aria-expanded')).toBe('false');
-        expect(popover()).toBeNull();
+        expect(button()).not.toBeNull();
+        expect(popover()).not.toBeNull();
+        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, false, false]);
+        expect(popover()!.querySelector('[aria-label="Environment"]')).not.toBeNull();
     });
 
     it('takes the focus when it opens and gives it back to its button when Escape shuts it', async () => {
@@ -293,17 +284,33 @@ describe('the summary popover', () => {
         expect(button()!.hasAttribute('aria-pressed')).toBe(false);
     });
 
-    it('goes with the button when its last block has nothing left to show', async () => {
-        await empty('agents', 'changes');
+    it('holds the blocks of the place and of the context whatever the status blocks have to show', async () => {
+        await empty('agents', 'changes', 'tasks');
         await draw('c-1');
         await press(button()!);
-        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, false, true]);
 
-        await empty('tasks');
+        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, false, false]);
+        expect(
+            [...popover()!.querySelectorAll('[role="group"]')].map(block => block.getAttribute('aria-label'))
+        ).toEqual(['Environment', 'Context', 'Changes', 'Pull requests of the branch']);
+    });
+
+    it('puts the status blocks after the blocks of the place', async () => {
         await draw('c-1');
+        await press(button()!);
 
-        expect(button()).toBeNull();
-        expect(popover()).toBeNull();
+        const blocks = [
+            '[aria-label="Environment"]',
+            '[aria-label="Context"]',
+            '[aria-label="Changes"]',
+            '[aria-label="Pull requests of the branch"]',
+            ...SUMMARY_BLOCKS.map(block => BLOCKS[block]),
+        ].map(selector => popover()!.querySelector(selector));
+
+        expect(blocks.every(block => block !== null)).toBe(true);
+        // Each block comes after the one before it in the popover.
+        for (const [index, block] of blocks.slice(1).entries())
+            expect(blocks[index]!.compareDocumentPosition(block!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 });
 
@@ -331,21 +338,35 @@ describe('the summary button and the stream', () => {
     it('reads it whatever stands above the box', async () => {
         show('changes', false);
         await draw('c-1');
+        await press(button()!);
 
         expect(itemsRead()).toBe(true);
+        expect(button()).not.toBeNull();
+    });
+
+    it('reads nothing of it while the popover is shut', async () => {
+        show('changes', false);
+        await draw('c-1');
+
+        expect(lastRun.items).toEqual([]);
         expect(button()).not.toBeNull();
     });
 });
 
 describe('the summary button', () => {
-    it('is not drawn when no block has anything to show, with every block above the box or none', async () => {
+    it('is drawn when no block has anything to show, with every block above the box or none', async () => {
         await draw('c-4');
 
-        expect(button()).toBeNull();
+        expect(button()).not.toBeNull();
 
         for (const block of SUMMARY_BLOCKS) show(block, false);
 
-        expect(button()).toBeNull();
+        expect(button()).not.toBeNull();
+
+        await press(button()!);
+
+        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, false, false]);
+        expect(popover()!.querySelector('[aria-label="Environment"]')).not.toBeNull();
     });
 
     it('is drawn once any one block has something to show, each by itself', async () => {
