@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { clearChatFolders, getChat, getChatLastRun, setChatLastRun, upsertChat } from '../src/db/chats';
@@ -102,6 +102,49 @@ describe('migrations', () => {
         expect(backup.query('SELECT name FROM projects').all()).toEqual([{ name: 'Old' }]);
         backup.close();
         upgraded.close();
+    });
+
+    test('a successful migration keeps the backup it just wrote and drops the older ones', () => {
+        const path = join(tempDir(), 'clowdy.db');
+        const through = (version: number) => MIGRATIONS.filter(migration => migration.version <= version);
+
+        openDatabase(path, through(25)).close();
+        openDatabase(path, through(26)).close();
+        expect(existsSync(`${path}.bak-v25`)).toBe(true);
+
+        const db = openDatabase(path);
+
+        expect(existsSync(`${path}.bak-v26`)).toBe(true);
+        expect(existsSync(`${path}.bak-v25`)).toBe(false);
+        db.close();
+
+        writeFileSync(`${path}.bak-v1`, 'old');
+        openDatabase(path).close();
+        expect(existsSync(`${path}.bak-v26`)).toBe(true);
+        expect(existsSync(`${path}.bak-v1`)).toBe(false);
+    });
+
+    test('a failing migration leaves the older backups in place', () => {
+        const path = join(tempDir(), 'clowdy.db');
+
+        openDatabase(
+            path,
+            MIGRATIONS.filter(migration => migration.version <= 25)
+        ).close();
+        openDatabase(path).close();
+        expect(existsSync(`${path}.bak-v25`)).toBe(true);
+
+        const broken: Migration = {
+            version: MIGRATIONS.length + 1,
+            up(db) {
+                db.run('CREATE TABLE half (id INTEGER)');
+                throw new Error('boom');
+            },
+        };
+
+        expect(() => openDatabase(path, [...MIGRATIONS, broken])).toThrow('boom');
+        expect(existsSync(`${path}.bak-v25`)).toBe(true);
+        expect(existsSync(`${path}.bak-v${MIGRATIONS.length}`)).toBe(true);
     });
 
     test("version 11 moves each project's folder into project_folders and keeps everything that points at the project", () => {
