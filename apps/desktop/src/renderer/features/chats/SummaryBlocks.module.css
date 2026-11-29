@@ -25,6 +25,10 @@
     padding-block-end: var(--spacing-xs);
 }
 
+.contextAction {
+    padding-inline: var(--spacing-lg);
+}
+
 /* The ring and the bar of the message box use the ink of the text while the window has room, and the warning and danger tones after: the bar of the design system does the same from its tone. */
 .meter[data-tone='primary'] {
     --clowdy-progress-fill: var(--color-text);

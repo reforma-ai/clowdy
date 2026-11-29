@@ -32,23 +32,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
     if (!fill) return null;
 
     return (
-        <SummaryGroup
-            title="Context"
-            summary={
-                <Button
-                    size="xs"
-                    variant="filling"
-                    color="secondary"
-                    aria-label="Compact context"
-                    tooltip={compacts.hint}
-                    isDisabled={!compacts.available || compacts.queued}
-                    isPending={isPending}
-                    onPress={() => void compact()}
-                >
-                    Compact
-                </Button>
-            }
-        >
+        <SummaryGroup title="Context">
             <SummaryRow
                 detail={`${fill.used} / ${fill.size}`}
                 footer={
@@ -70,6 +54,20 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
             >
                 {fill.label}
             </SummaryRow>
+            <div className={styles.contextAction}>
+                <Button
+                    size="xs"
+                    variant="filled"
+                    color="secondary"
+                    aria-label="Compact context"
+                    tooltip={compacts.hint}
+                    isDisabled={!compacts.available || compacts.queued}
+                    isPending={isPending}
+                    onPress={() => void compact()}
+                >
+                    Compact
+                </Button>
+            </div>
         </SummaryGroup>
     );
 }
