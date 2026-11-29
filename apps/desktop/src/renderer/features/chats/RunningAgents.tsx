@@ -10,7 +10,6 @@ import { RUN_STATUS_VIEW } from '../../shared/runStatus';
 import { useNow } from '../../shared/useNow';
 import { useProjectState, useProjectUi, useRootStore, useRunStream } from '../../stores';
 import { ChatIcon } from '../agents/ChatIcon';
-import { StatusIcon } from '../tasks/status';
 import { openChat } from './archiveChat';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerRows, ComposerBannerStatus } from './ComposerBanner';
 import { isRunActive } from './chatRun';
@@ -48,7 +47,7 @@ function useToolCalls(runId: RunId | undefined): number | undefined {
 
 const callsText = (calls: number) => `${calls} ${calls === 1 ? 'call' : 'calls'}`;
 
-/** The summary uses the same status pills as tasks, without repeating Working beside the live metrics. */
+/** Show status and live metrics in the summary without repeating Working. */
 function summaryStatus(run: Run | undefined, progress: string) {
     const status = run && shownRunStatus(run);
     const label = status ? RUN_STATUS_VIEW[status].label : 'Idle';
@@ -57,7 +56,7 @@ function summaryStatus(run: Run | undefined, progress: string) {
         return {
             label,
             detail: (
-                <Chip shape="pill" tone="success" icon={<StatusIcon category="done" />}>
+                <Chip shape="pill" tone="success">
                     Done
                 </Chip>
             ),
@@ -68,11 +67,11 @@ function summaryStatus(run: Run | undefined, progress: string) {
         return {
             label,
             detail: undefined,
-            progress: (
-                <Chip shape="pill" tone="accent" icon={<StatusIcon category="active" />}>
-                    {progress || undefined}
+            progress: progress ? (
+                <Chip shape="pill" tone="accent">
+                    {progress}
                 </Chip>
-            ),
+            ) : undefined,
         };
 
     return { label, detail: label, progress };
