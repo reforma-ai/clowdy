@@ -427,7 +427,7 @@ describe('ProjectsPage project', () => {
         expect(input.value).toBe('Clowdy');
     });
 
-    it('saves the agent and the mode of new chats, keeps Last used as a choice of its own, and follows the app with Default', async () => {
+    it('saves the agent and Autopilot of new chats, keeps Last used as a choice of its own, and follows the app with Default', async () => {
         await open(FIXTURE_EMPTY_PROJECT_ID);
 
         const settings = () => store.projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!.settings;
@@ -440,13 +440,13 @@ describe('ProjectsPage project', () => {
                 ?.textContent;
 
         // Nothing saved is Default, for the agent and for the mode: the project follows Settings > Chat.
-        expect([checked('Agent'), checked('Mode')]).toEqual(['Default', 'Default']);
+        expect([checked('Agent'), checked('Autopilot')]).toEqual(['Default', 'Default']);
 
         await click(radio('Agent', 'Codex'));
         await flush();
         expect(settings().engine).toBe('codex');
 
-        await click(radio('Mode', 'Hands-on'));
+        await click(radio('Autopilot', 'Off'));
         await flush();
         expect(settings().chatMode).toBe('default');
 
@@ -455,13 +455,13 @@ describe('ProjectsPage project', () => {
         expect(settings().engine).toBe(LAST_USED);
         expect(settings().chatMode).toBe('default');
 
-        await click(radio('Mode', 'Last used'));
+        await click(radio('Autopilot', 'Last used'));
         await flush();
         expect(settings().chatMode).toBe(LAST_USED);
-        expect([checked('Agent'), checked('Mode')]).toEqual(['Last used', 'Last used']);
+        expect([checked('Agent'), checked('Autopilot')]).toEqual(['Last used', 'Last used']);
 
         await click(radio('Agent', 'Default'));
-        await click(radio('Mode', 'Default'));
+        await click(radio('Autopilot', 'Default'));
         await flush();
         expect(settings()).not.toHaveProperty('engine');
         expect(settings()).not.toHaveProperty('chatMode');

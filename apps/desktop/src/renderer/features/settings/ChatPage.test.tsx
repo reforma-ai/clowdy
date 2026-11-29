@@ -196,21 +196,21 @@ describe('ChatPage', () => {
         expect(localStorage.getItem('clowdy:swipe-to-reply')).toBe('true');
     });
 
-    it("offers the app's agent and mode of new chats, with no Default, Last used at first", () => {
+    it("offers the app's agent and Autopilot of new chats, with no Default, Last used at first", () => {
         expect(labels('Agent')).toEqual(['Last used', 'Claude Code', 'Codex', 'Cursor']);
-        expect(labels('Mode')).toEqual(['Last used', 'Hands-off', 'Hands-on']);
-        expect([checked('Agent'), checked('Mode')]).toEqual(['Last used', 'Last used']);
+        expect(labels('Autopilot')).toEqual(['Last used', 'On', 'Off']);
+        expect([checked('Agent'), checked('Autopilot')]).toEqual(['Last used', 'Last used']);
     });
 
-    it("keeps the app's agent and mode of new chats on this computer, and Last used clears each", () => {
+    it("keeps the app's agent and Autopilot of new chats on this computer, and Last used clears each", () => {
         act(() => radio('Agent', 'Codex').click());
-        act(() => radio('Mode', 'Hands-on').click());
+        act(() => radio('Autopilot', 'Off').click());
 
         expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual(['codex', 'default']);
-        expect([checked('Agent'), checked('Mode')]).toEqual(['Codex', 'Hands-on']);
+        expect([checked('Agent'), checked('Autopilot')]).toEqual(['Codex', 'Off']);
 
         act(() => radio('Agent', 'Last used').click());
-        act(() => radio('Mode', 'Last used').click());
+        act(() => radio('Autopilot', 'Last used').click());
 
         expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual([undefined, undefined]);
     });

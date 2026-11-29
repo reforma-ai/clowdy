@@ -11,8 +11,8 @@ import type { ChatMode } from '@clowdy/protocol';
 export const FOLLOW_APP = '~default';
 
 const MODES: ReadonlyArray<{ id: ChatMode; label: string }> = [
-    { id: 'autopilot', label: 'Hands-off' },
-    { id: 'default', label: 'Hands-on' },
+    { id: 'autopilot', label: 'On' },
+    { id: 'default', label: 'Off' },
 ];
 
 export interface NewChatChoicesProps {
@@ -28,7 +28,7 @@ export interface NewChatChoicesProps {
 
 /**
  * The New chats section, the same on Settings > Chat (the app's choice) and on a project's page (its own, or Default): the agent a new chat starts
- * with and how much it decides alone. "Last used" starts it where the last chat left off on this computer; a chat can still choose for itself.
+ * with and whether Autopilot is on. "Last used" starts it where the last chat left off on this computer; a chat can still choose for itself.
  */
 export function NewChatChoices({
     engine,
@@ -79,8 +79,8 @@ export function NewChatChoices({
                 </SettingsLayout.Row>
 
                 <SettingsLayout.Row
-                    title="Mode"
-                    description={`How much a new chat decides on its own. ${defaultHint}Last used keeps the mode of your previous chat.`}
+                    title="Autopilot"
+                    description={`Whether a new chat decides on its own. ${defaultHint}Last used keeps the choice of your previous chat.`}
                     stacked
                 >
                     <ToggleButtonGroup

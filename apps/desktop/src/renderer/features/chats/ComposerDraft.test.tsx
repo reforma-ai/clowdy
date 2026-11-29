@@ -327,10 +327,10 @@ describe('Composer without a chat', () => {
         expect(sent[1]).toMatchObject({ type: 'chat.send', chatId: 'c-main' });
     });
 
-    it('starts the chat in the mode it offers: Hands-off', async () => {
+    it('starts the chat with Autopilot on', async () => {
         await mount(input => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted()));
 
-        expect(container.textContent).toContain('Hands-off');
+        expect(container.textContent).toContain('Autopilot');
     });
 
     it('is as tall as the page asks while empty, and one line otherwise', async () => {

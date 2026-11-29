@@ -138,7 +138,11 @@ const tabNames = () => tabs().map(tab => tab.getAttribute('aria-label'));
 const flyout = () => document.querySelector<HTMLElement>('[data-model-flyout]');
 const flyoutOptions = () => [...(flyout()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
 const stored = () => localStorage.getItem('clowdy:model-choice');
-const modeTrigger = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Mode:"]');
+/** The Autopilot switch on the line under the box: the checkbox inside the label that says Autopilot. */
+const autopilot = () =>
+    [...container.querySelectorAll<HTMLLabelElement>('label')]
+        .find(label => label.textContent === 'Autopilot')
+        ?.querySelector<HTMLInputElement>('input[role="switch"]') ?? null;
 
 function type(value: string) {
     act(() => {
@@ -187,16 +191,11 @@ async function openPicker() {
     await settle();
 }
 
-/** Picks a mode by its label in the mode list. */
-async function pickMode(label: string) {
-    await press(modeTrigger());
-    await settle();
-    await press(
-        [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item =>
-            item.textContent?.includes(label)
-        )
-    );
-}
+/** Turns the Autopilot switch on or off. */
+const setAutopilot = (on: boolean) =>
+    act(async () => {
+        if (autopilot()!.checked !== on) autopilot()!.click();
+    });
 
 /** Picks a model by its name in the open popover's list (on the tab of its provider, when it is not the one the list starts on), and leaves the popover open on its face. */
 async function pickModel(name: string, provider?: string) {
@@ -256,25 +255,25 @@ describe('where a new chat starts', () => {
         await pressEnter();
     }
 
-    it('draws the mode on the line under the message box, not inside its card', async () => {
+    it('draws Autopilot on the line under the message box, not inside its card', async () => {
         await mount();
 
         const card = container.querySelector('[contenteditable="true"]')!.closest('[class*="surface"]')!;
 
-        expect(card.contains(modeTrigger())).toBe(false);
-        expect(card.nextElementSibling?.contains(modeTrigger())).toBe(true);
+        expect(card.contains(autopilot())).toBe(false);
+        expect(card.nextElementSibling?.contains(autopilot())).toBe(true);
     });
 
-    it('starts in Hands-off when the project asks for no mode and none was picked before', async () => {
+    it('starts with Autopilot on when the project asks for no mode and none was picked before', async () => {
         await mount();
 
-        expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-off');
+        expect(autopilot()!.checked).toBe(true);
     });
 
     it('starts in the mode its project asks for', async () => {
         await mount({ defaults: { mode: 'default' } });
 
-        expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-on');
+        expect(autopilot()!.checked).toBe(false);
 
         await send('Build the thing');
 
@@ -284,15 +283,15 @@ describe('where a new chat starts', () => {
     it('remembers the mode that was picked, and the next new chat starts in it', async () => {
         await mount();
 
-        await pickMode('Hands-on');
+        await setAutopilot(false);
         expect(readRememberedMode()).toBe('default');
-        expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-on');
+        expect(autopilot()!.checked).toBe(false);
 
         act(() => root.unmount());
         root = createRoot(container);
         await mount();
 
-        expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-on');
+        expect(autopilot()!.checked).toBe(false);
 
         await send('Build the thing');
 
@@ -303,17 +302,17 @@ describe('where a new chat starts', () => {
         writeRememberedMode('default');
         await mount({ defaults: { mode: 'autopilot' } });
 
-        expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-off');
+        expect(autopilot()!.checked).toBe(true);
     });
 
     it('keeps a mode picked on the page of one project off the page of another', async () => {
         const page = await mount({ projectId: 'p', defaults: { mode: 'autopilot' } });
 
-        await pickMode('Hands-on');
+        await setAutopilot(false);
         saveDraft(newChatDraftKey('q'), emptyComposerDoc());
         await page.update({ projectId: 'q', defaults: { mode: 'autopilot' } });
 
-        expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-off');
+        expect(autopilot()!.checked).toBe(true);
     });
 
     it("starts on the provider its project asks for, even when another was picked last, on that provider's default model", async () => {
@@ -437,6 +436,7 @@ describe('on the new-chat page', () => {
             engine: 'claude',
             models: { claude: 'fable' },
             efforts: { 'claude/fable': 'low' },
+            recent: [{ engine: 'claude', model: 'fable' }],
         });
 
         act(() => root.unmount());
@@ -726,10 +726,10 @@ describe('on the new-chat page', () => {
             });
             expect(trigger()!.getAttribute('aria-label')).toBe('Model: GPT-6 Sol, High');
 
-            // No orchestrator has started, so the provider may still change.
+            // No orchestrator has started, so the provider may still change; the pick is the first of the recent models.
             await press(selectModel());
 
-            expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
+            expect(tabNames()).toEqual(['Recent models', 'Claude Code', 'Codex', 'Cursor']);
         });
 
         it('keeps the chat it made on its own choice, and does not call it a page with no provider, when every provider is switched off after', async () => {
@@ -778,16 +778,16 @@ describe('on the new-chat page', () => {
 });
 
 describe('in a chat', () => {
-    it('draws no mode on a thread, which always runs in autopilot and cannot ask the person', async () => {
+    it('draws no Autopilot on a thread, which always runs in autopilot and cannot ask the person', async () => {
         await mount({ chat: chatOn({ parentChatId: 'c-parent' }), run: runOf() });
 
-        expect(modeTrigger()).toBeNull();
+        expect(autopilot()).toBeNull();
     });
 
-    it('draws the mode on a chat of the person', async () => {
+    it('draws Autopilot on a chat of the person', async () => {
         await mount({ chat: chatOn(), run: runOf() });
 
-        expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-off');
+        expect(autopilot()!.checked).toBe(true);
     });
 
     it("holds the chat's own choice, as the store has it by now", async () => {
@@ -911,6 +911,7 @@ describe('in a chat', () => {
             engine: 'claude',
             models: { claude: 'sonnet' },
             efforts: { 'claude/sonnet': 'low' },
+            recent: [{ engine: 'claude', model: 'sonnet' }],
         });
     });
 
@@ -1032,7 +1033,7 @@ describe('in a chat', () => {
             });
 
             expect(trigger()).toBeNull();
-            expect(container.querySelector('button[aria-label^="Mode:"]')).not.toBeNull();
+            expect(autopilot()).not.toBeNull();
         });
 
         it('sends a pick as it does for any chat', async () => {

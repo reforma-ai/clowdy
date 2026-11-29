@@ -207,11 +207,11 @@ describe('the message box in edit mode', () => {
         it('has no mode, model or context of its own: the message goes on the chat as it is', async () => {
             await mount({ editMode: false });
 
-            expect(container.textContent).toContain('Hands-off');
+            expect(container.textContent).toContain('Autopilot');
 
             await mount();
 
-            expect(container.textContent).not.toContain('Hands-off');
+            expect(container.textContent).not.toContain('Autopilot');
             expect(
                 [...container.querySelectorAll('button')]
                     .map(node => node.getAttribute('aria-label'))

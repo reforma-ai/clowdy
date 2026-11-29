@@ -223,6 +223,6 @@ const EMPTY_CHAT = (
         fill={false}
         className={styles.empty}
         title="What are we working on?"
-        description="Describe what you want built, or ask a question. In Hands-off mode Clowdy plans and runs the work on its own; in Hands-on mode it stops to ask you at the big decisions."
+        description="Describe what you want built, or ask a question. With Autopilot on Clowdy plans and runs the work on its own; with it off it stops to ask you at the big decisions."
     />
 );

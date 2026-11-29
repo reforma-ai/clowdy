@@ -759,45 +759,23 @@ describe('Composer', () => {
             await mount(accepted, runWith('running'));
 
             expect(
-                (await mouseDown(container.querySelector('[role="button"][aria-label="Mode"]')!)).defaultPrevented
+                (await mouseDown(container.querySelector('[role="button"][aria-label="Autopilot"]')!)).defaultPrevented
             ).toBe(false);
             expect((await mouseDown(button('Stop')!)).defaultPrevented).toBe(false);
-        });
-
-        it('leaves a press inside the open mode list to the list', async () => {
-            await mount(accepted);
-
-            const trigger = container.querySelector<HTMLButtonElement>('button[aria-label^="Mode:"]')!;
-
-            await act(async () => {
-                trigger.dispatchEvent(
-                    new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-                );
-                trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-                trigger.dispatchEvent(
-                    new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-                );
-                trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-                trigger.click();
-            });
-
-            const list = document.querySelector('[role="menu"]')!.closest('[data-trigger="MenuTrigger"]')!;
-
-            expect((await mouseDown(list)).defaultPrevented).toBe(false);
         });
     });
 
     describe('while the orchestrator works', () => {
-        it('keeps the mode as it is', async () => {
+        it('keeps Autopilot as it is', async () => {
             await mount(accepted, runWith('running'));
 
-            expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Mode:"]')!.disabled).toBe(true);
+            expect(container.querySelector<HTMLInputElement>('input[role="switch"]')!.disabled).toBe(true);
         });
 
-        it('lets the mode change when it is not working', async () => {
+        it('lets Autopilot change when it is not working', async () => {
             await mount(accepted, runWith('succeeded'));
 
-            expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Mode:"]')!.disabled).toBe(false);
+            expect(container.querySelector<HTMLInputElement>('input[role="switch"]')!.disabled).toBe(false);
         });
 
         it('turns the send button into Stop while nothing is typed, and Stop cancels the run', async () => {

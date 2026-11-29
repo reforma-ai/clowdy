@@ -7,9 +7,9 @@ import styles from './ComposerPill.module.css';
 import type { ReactNode } from 'react';
 
 export interface ComposerPillProps {
-    /** What the pill says before its chevron: the mode's name, the provider's mark and the model. */
+    /** What the pill says before its chevron: the provider's mark and the model. */
     children: ReactNode;
-    /** What a screen reader says of the pill: its kind and the label (`Mode: Hands-off`). */
+    /** What a screen reader says of the pill: its kind and the label (`Model: Fable 5.2, Max`). */
     'aria-label': string;
     isDisabled?: boolean;
     className?: string;

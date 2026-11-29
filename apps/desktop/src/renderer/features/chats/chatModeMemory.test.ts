@@ -49,7 +49,7 @@ describe('chatModeMemory', () => {
         ).toBeUndefined();
     });
 
-    it('starts a chat in the mode its project asks for, else the last one picked, else Hands-off', () => {
+    it('starts a chat in the mode its project asks for, else the last one picked, else Autopilot on', () => {
         expect(startingMode('default', 'autopilot')).toBe('default');
         expect(startingMode(undefined, 'default')).toBe('default');
         expect(startingMode(undefined, undefined)).toBe('autopilot');

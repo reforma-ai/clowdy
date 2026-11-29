@@ -1,0 +1,16 @@
+/* The icon and the name stand before the switch, which the shared switch draws first: reverse the row. */
+.toggle {
+    flex-direction: row-reverse;
+    gap: var(--spacing-sm);
+}
+
+.label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+}
+
+.icon [stroke] {
+    fill: none;
+    stroke: currentColor;
+}

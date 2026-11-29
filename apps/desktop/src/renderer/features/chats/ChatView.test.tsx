@@ -1539,7 +1539,7 @@ describe('Edit in a chat', () => {
             // The queue is drawn once: in the box at the bottom, not in the frame.
             expect(frame()?.textContent).not.toContain('Then the footer');
             expect(container.textContent?.split('Then the footer')).toHaveLength(2);
-            expect(frame()?.textContent).not.toContain('Hands-off');
+            expect(frame()?.textContent).not.toContain('Autopilot');
             expect(frame()?.querySelector('[aria-label="Attach files"]')).not.toBeNull();
             expect(submitButton()).toBeDefined();
             expect(editField()?.getAttribute('aria-label')).toBe('Edit message');
@@ -2154,7 +2154,7 @@ describe('requests for permission', () => {
 });
 
 describe('a chat whose orchestrator waits for an answer', () => {
-    // c-3 is a Hands-on chat whose orchestrator waits at the question "Where should bookings be stored?".
+    // c-3 is a chat with Autopilot off whose orchestrator waits at the question "Where should bookings be stored?".
     const form = () => container.querySelector('form');
     const send = () => form()?.querySelector<HTMLButtonElement>('button[aria-label="Next"]');
     const skip = () =>

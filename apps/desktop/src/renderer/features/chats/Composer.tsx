@@ -9,6 +9,7 @@ import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
 import { folderById } from '../agents/agentTree';
 import { chatPlace } from '../sidePanel/currentPlace';
+import { AutopilotToggle } from './AutopilotToggle';
 import { branchPrefix } from './branchPrefix';
 import { busyEnter, sendMode } from './busyEnter';
 import { ChatControls } from './ChatControls';
@@ -35,7 +36,6 @@ import { dropReplyQuote, restoreReplyQuote, setReplyQuote, takeReplyQuote, useRe
 import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
 import { MentionChip } from './MentionChip';
 import { ModelPicker, ModelPickerOff } from './ModelPicker';
-import { ModePicker } from './ModePicker';
 import { mentionedFiles, pasteFiles } from './pastedFiles';
 import { ReplyCard } from './ReplyCard';
 import { useComposerFiles } from './useComposerFiles';
@@ -787,14 +787,14 @@ export function Composer({
                         // A thread has no mode to pick: it always runs in autopilot and has no tool to ask the person.
                         chat?.parentChatId ? undefined : (
                             <Unavailable
-                                label="Mode"
-                                hint={running ? 'The mode stays as it is while the orchestrator works' : undefined}
+                                label="Autopilot"
+                                hint={running ? 'Autopilot stays as it is while the orchestrator works' : undefined}
                             >
-                                <ModePicker
+                                <AutopilotToggle
                                     mode={target?.mode ?? draftMode}
                                     // A chat made by a first message that failed keeps the mode it was made with.
                                     isDisabled={running || (!chat && made !== undefined)}
-                                    onPick={picked => {
+                                    onChange={picked => {
                                         if (chat)
                                             void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
                                         else setPickedMode({ projectId: start?.projectId, mode: picked });
