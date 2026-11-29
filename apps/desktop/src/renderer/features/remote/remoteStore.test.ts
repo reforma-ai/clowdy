@@ -132,4 +132,24 @@ describe('RemoteEnvironments', () => {
         store.apply(noticed('Restarted again'));
         expect(store.notice).toBe('Restarted again');
     });
+
+    it('tells the same restart notice again after the connection went down and came back', () => {
+        const store = new RemoteEnvironments();
+        const noticed: RemoteState = {
+            ...connected,
+            status: { state: 'connected', serverVersion: '0.1.0', protocol: 4, notice: 'Runs were interrupted' },
+        };
+
+        store.apply(noticed);
+        store.dismissNotice();
+        store.apply(noticed);
+        expect(store.notice).toBeUndefined();
+
+        store.apply({
+            ...connected,
+            status: { state: 'reconnecting', since: 1, reason: 'the daemon stopped answering' },
+        });
+        store.apply(noticed);
+        expect(store.notice).toBe('Runs were interrupted');
+    });
 });

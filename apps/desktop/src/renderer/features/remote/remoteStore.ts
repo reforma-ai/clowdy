@@ -101,6 +101,9 @@ export class RemoteEnvironments {
     }
 
     apply(state: RemoteState): void {
+        // The notice of each restart is the same text, so a closed one stays closed only while the connection stays up: the next restart goes through `reconnecting` and is told again.
+        if (state.status.state !== 'connected') this.dismissedNotice = undefined;
+
         this.state = state;
         this.readFailed = false;
     }
