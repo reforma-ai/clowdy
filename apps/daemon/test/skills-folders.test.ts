@@ -86,6 +86,22 @@ describe('the catalog', () => {
         expect(warnings).toEqual(['"shared" in ~/.claude/skills is hidden by the one in ~/.agents/skills']);
     });
 
+    test('briefback in both user folders is the install layout, so it is not a clash', () => {
+        const claude = tempDir();
+        const agents = tempDir();
+
+        writeSkill(claude, 'briefback', 'From .claude');
+        writeSkill(agents, 'briefback', 'From .agents');
+
+        const { skills, warnings } = mergeUserSkills([
+            labeled('~/.claude/skills', claude),
+            labeled('~/.agents/skills', agents),
+        ]);
+
+        expect(skills.map(skill => skill.description)).toEqual(['From .agents']);
+        expect(warnings).toEqual([]);
+    });
+
     test('identical separate copies have one entry without a warning, including after a reference edit', () => {
         const claude = tempDir();
         const agents = tempDir();

@@ -36,7 +36,13 @@ export function mergeUserSkills(roots: readonly LabeledScan[]): { skills: Scanne
         for (const skill of scan.skills) {
             const hidden = byName.get(skill.folder);
 
-            if (hidden && hidden.skill.real !== skill.real && !equalSkillFolders(hidden.skill.real, skill.real)) {
+            // Briefback is installed into both user folders on purpose. The later copy winning is the layout, not a clash.
+            if (
+                hidden &&
+                skill.folder !== 'briefback' &&
+                hidden.skill.real !== skill.real &&
+                !equalSkillFolders(hidden.skill.real, skill.real)
+            ) {
                 warnings.push(`"${skill.folder}" in ${hidden.label} is hidden by the one in ${label}`);
             }
 
