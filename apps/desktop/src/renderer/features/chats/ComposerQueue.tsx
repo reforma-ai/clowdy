@@ -19,6 +19,9 @@ import { perform } from './commands';
 
 import type { Chat, MessageSource, QueuedMessage, QueuePause } from '@clowdy/protocol';
 
+/** What a thread's row can come from: the daemon's own nudges (`autopilot`) are never queued. */
+type ThreadSource = Exclude<MessageSource, { kind: 'autopilot' }>;
+
 const filesLabel = (count: number) => (count === 1 ? '1 file' : `${count} files`);
 
 /**
@@ -132,7 +135,7 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
             );
         }
 
-        if (item.from) {
+        if (item.from && item.from.kind !== 'autopilot') {
             return (
                 <ThreadItemRow
                     from={item.from}
@@ -314,7 +317,7 @@ function QueuedRow({
 }
 
 interface ThreadItemRowProps {
-    from: MessageSource;
+    from: ThreadSource;
     label: string;
     isFirst: boolean;
     /** It waits for the agent's next step, or its send is in flight. */
@@ -366,7 +369,7 @@ function ThreadItemRow({ from, label, isFirst, steering, busy, onSendNow, onRemo
  * The mark that opens a thread's row, the same as on its card in the stream: the outcome of the threads that stopped (a check for a finished one, and for several the
  * worst of them), or the agent of the chat that wrote the message.
  */
-function ThreadRowMark({ from }: { from: MessageSource }) {
+function ThreadRowMark({ from }: { from: ThreadSource }) {
     const project = useProjectState();
 
     if (from.kind === 'threadNotice') return <OutcomeMark outcome={worstOutcome(from.threads)} />;

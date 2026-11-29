@@ -71,6 +71,9 @@ export function StreamRow({
             if (body.from?.kind === 'threadNotice')
                 return <ThreadNoticeCards turn={item.id} threads={body.from.threads} />;
 
+            // The daemon's own nudge to an orchestrator that stopped with tasks open: a quiet line, not the person's bubble.
+            if (body.from?.kind === 'autopilot') return <NoteLine text={body.text} at={item.at} />;
+
             if (editing?.itemId === item.id)
                 return (
                     <EditMessage turn={item.id} onCancel={editing.onCancel}>

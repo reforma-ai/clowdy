@@ -15,6 +15,7 @@ import type { MessageSource, QueuedMessageMode, StreamItemBody, Task } from '@cl
 import type { AttachmentsService } from '../attachments/service';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
+import type { Autopilot } from './autopilot';
 import type { RunDriver } from './driver';
 import type { ChatQueue } from './queue';
 import type { RunService } from './service';
@@ -27,6 +28,8 @@ export interface MessageDeps {
     attachments: AttachmentsService;
     agents: AgentRegistry;
     queue: ChatQueue;
+    /** Told when the person writes, so the nudges Autopilot counts start over. */
+    autopilot?: Pick<Autopilot, 'personWrote'>;
 }
 
 export interface MessageInput {
@@ -78,7 +81,7 @@ export function sendMessage(
     chatId: string,
     input: MessageInput
 ): { chatId: string; runId: string; delivery: Delivery } {
-    const { store, runs, driver, attachments, agents, queue } = deps;
+    const { store, runs, driver, attachments, agents, queue, autopilot } = deps;
     const text = input.text.trim();
     const attachmentIds = input.attachmentIds ?? [];
 
@@ -89,6 +92,11 @@ export function sendMessage(
 
     const { archivedAt: _, ...chat } = requireChat(store, chatId);
     assertChatAvailable(store, chatId);
+
+    if (!input.from) {
+        autopilot?.personWrote(chatId);
+    }
+
     const project = requireProject(store, chat.projectId);
     const engine = runs.resolveEngine(project, chat.engine);
 

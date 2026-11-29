@@ -23,6 +23,8 @@ function threadWords(from: MessageSource, text: string): string {
     if (from.kind === 'thread')
         return [`Message from ${oneLine(from.title)}`, text.trim()].filter(Boolean).join('\n\n');
 
+    if (from.kind === 'autopilot') return text.trim();
+
     return from.threads
         .map(notice =>
             [
