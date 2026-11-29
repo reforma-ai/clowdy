@@ -839,25 +839,27 @@ export function createRoutes(context: RouteContext): Route[] {
                 const body = await readJson(request, gitCreatePullRequestBody);
                 const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
                 context.keepOpen(request);
-                await services.pullRequests.forget(place).catch(() => undefined);
-                try {
-                    return json(
-                        await services.createPullRequests.create(place, body, request.signal, async () => {
-                            const latest = resolvePlace(
-                                store,
-                                requireProject(store, id),
-                                body.folderId,
-                                body.workspaceId
-                            );
-                            return { place: latest, options: await gitBaseOf(latest) };
-                        })
-                    );
-                } catch (error) {
-                    if (request.signal.aborted) return new Response(null, { status: 499 });
-                    throw error;
-                } finally {
+                return gitOperation(async () => {
                     await services.pullRequests.forget(place).catch(() => undefined);
-                }
+                    try {
+                        return json(
+                            await services.createPullRequests.create(place, body, request.signal, async () => {
+                                const latest = resolvePlace(
+                                    store,
+                                    requireProject(store, id),
+                                    body.folderId,
+                                    body.workspaceId
+                                );
+                                return { place: latest, options: await gitBaseOf(latest) };
+                            })
+                        );
+                    } catch (error) {
+                        if (request.signal.aborted) return new Response(null, { status: 499 });
+                        throw error;
+                    } finally {
+                        await services.pullRequests.forget(place).catch(() => undefined);
+                    }
+                });
             },
         },
         {
