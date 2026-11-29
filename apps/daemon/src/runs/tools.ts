@@ -9,7 +9,7 @@ import type { TaskChannel } from '../engine/acp/catalog';
 import type { ToolDefinition } from '../engine/types';
 import type { ToolDeps } from './tool-kit';
 
-export { ASK_USER } from './run-tools';
+export { ASK_USER, isQuestionTool } from './run-tools';
 
 export type { ToolDeps } from './tool-kit';
 

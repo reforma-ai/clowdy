@@ -30,7 +30,7 @@ import {
 } from './prompts';
 import { lastTurnText } from './threads';
 import { sessionTitle } from './titles';
-import { ASK_USER } from './tools';
+import { isQuestionTool } from './tools';
 import { BACKGROUND_REASON, STOPPED_TO_SEND_REASON } from './transitions';
 import { TurnWriter, UNFINISHED_TOOL } from './writer';
 
@@ -1199,7 +1199,7 @@ export class RunDriver {
                     (event.type === 'tool' &&
                         event.state === 'running' &&
                         event.agentId === undefined &&
-                        event.name !== ASK_USER);
+                        !isQuestionTool(event.name));
                 if (advances && !live.questionPause && runs.statusOf(run.id) === 'waiting_user') {
                     const questionId = runs.prepareLiveQuestion(run.id);
                     if (questionId) {
@@ -1249,8 +1249,8 @@ export class RunDriver {
 
                         break;
                     case 'tool':
-                        // `ask_user` shows as a question card instead.
-                        if (event.name === ASK_USER) {
+                        // `ask_user` shows as a question card instead. Cursor reports that call as `MCP: tool` and the turn stops before its name arrives.
+                        if (isQuestionTool(event.name)) {
                             break;
                         }
 

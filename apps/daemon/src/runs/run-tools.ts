@@ -9,6 +9,17 @@ import type { ToolDeps } from './tool-kit';
 
 export const ASK_USER = 'ask_user';
 
+/**
+ * Cursor's title for the question call. It never sends the tool's name, only this, with empty input, and the turn stops
+ * for the card before a later update could name it. Left in the stream, that update is closed as a failed tool.
+ */
+export const CURSOR_QUESTION_TOOL = 'MCP: tool';
+
+/** A call that is the question card, not a tool in the stream: `ask_user`, or Cursor's unnamed report of it. */
+export function isQuestionTool(name: string): boolean {
+    return name === ASK_USER || name === CURSOR_QUESTION_TOOL;
+}
+
 /** Orchestrators in the default mode ask the user through a question card and wait for the answer. */
 export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDefinition {
     return defineTool(
