@@ -34,11 +34,11 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
 
     return (
         <SummaryGroup
-            title="Context"
+            title="Context usage"
             summary={
                 <Button
                     size="xs"
-                    variant="ghost"
+                    variant="filling"
                     color="secondary"
                     iconOnly
                     aria-label="Compact context"

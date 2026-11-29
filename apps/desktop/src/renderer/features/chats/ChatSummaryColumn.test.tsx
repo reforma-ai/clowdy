@@ -418,12 +418,12 @@ describe('the composer context reading', () => {
             await chatPage(CHAT_ID);
             const original = field();
             await act(async () => editor().commands.setContent('Draft stays here'));
-            expect(column()?.querySelector('[aria-label="Context"]')).not.toBeNull();
+            expect(column()?.querySelector('[aria-label="Context usage"]')).not.toBeNull();
             expect(container.querySelector('[data-context-ring]')).toBeNull();
             await resize(NARROW);
             expect(container.querySelector('[data-context-ring]')).not.toBeNull();
             await press(button()!);
-            expect(popover()?.querySelector('[aria-label="Context"]')).not.toBeNull();
+            expect(popover()?.querySelector('[aria-label="Context usage"]')).not.toBeNull();
             expect(container.querySelector('[data-context-ring]')).not.toBeNull();
             await press(button()!);
             await resize(WIDE);
@@ -444,7 +444,7 @@ describe('the composer context reading', () => {
         );
         page.width = WIDE;
         await chatPage(CHAT_ID);
-        expect(column()?.querySelector('[aria-label="Context"]')).toBeNull();
+        expect(column()?.querySelector('[aria-label="Context usage"]')).toBeNull();
         expect(container.querySelector('[data-context-ring]')).not.toBeNull();
         await changeUi(() =>
             runInAction(() => {
@@ -452,7 +452,7 @@ describe('the composer context reading', () => {
                 runs.set('r-orch-1', { ...runs.get('r-orch-1')!, context: undefined });
             })
         );
-        expect(column()?.querySelector('[aria-label="Context"]')).toBeNull();
+        expect(column()?.querySelector('[aria-label="Context usage"]')).toBeNull();
         expect(container.querySelector('[data-context-ring]')).toBeNull();
     });
 });

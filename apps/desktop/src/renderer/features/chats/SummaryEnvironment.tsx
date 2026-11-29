@@ -2,7 +2,6 @@ import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
-import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Copy, Folder, NewChat, Version, WorktreeFolder } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
@@ -137,6 +136,7 @@ export function BranchRow({
     return (
         <SummaryRow
             icon={<Version />}
+            detail={<PathText className={styles.path} path={name} emphasizeName={false} />}
             pressLabel={`Branch ${name}${place.workspace ? ', worktree' : ''}`}
             pressRef={pressRef}
             menu={
@@ -172,10 +172,7 @@ export function BranchRow({
                 )
             }
         >
-            <Text variant="xs" color="secondary">
-                Branch{' '}
-            </Text>
-            <span title={name}>{name}</span>
+            Branch
         </SummaryRow>
     );
 }
@@ -191,6 +188,7 @@ export function FolderRow({ git, pending }: { git: SummaryGit; pending: boolean 
     return (
         <SummaryRow
             icon={place.workspace && !pending ? <WorktreeFolder /> : <Folder />}
+            detail={<PathText className={styles.path} path={tildePath(path, homeFolder.path)} emphasizeName={false} />}
             pressLabel={`Folder ${git.folderName}, ${tildePath(path, homeFolder.path)}`}
             menu={
                 pending
@@ -204,12 +202,7 @@ export function FolderRow({ git, pending }: { git: SummaryGit; pending: boolean 
                       }
             }
         >
-            <span className={styles.where}>
-                <span className={styles.folder} title={git.folderName}>
-                    {git.folderName}
-                </span>
-                <PathText className={styles.path} path={tildePath(path, homeFolder.path)} emphasizeName={false} />
-            </span>
+            {git.folderName}
         </SummaryRow>
     );
 }

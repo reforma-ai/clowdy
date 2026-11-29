@@ -34,23 +34,7 @@
     --clowdy-progress-fill: var(--color-text);
 }
 
-/* The folder's name keeps its room and the path takes what is left, cut at its start so the folder it ends in stays. */
-.where {
-    display: flex;
-    align-items: baseline;
-    gap: var(--spacing-md);
-    min-width: 0;
-}
-
-.folder {
-    flex-shrink: 0;
-    max-width: 50%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
 .path {
-    flex: 1;
     color: var(--color-secondary-muted-text);
     text-align: right;
 }

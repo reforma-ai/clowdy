@@ -313,10 +313,10 @@ describe('the context block', () => {
         await start({ tweak: withContext(92_300, 200_000) });
         await open();
 
-        expect(text('Context')).toContain('46% full');
-        expect(text('Context')).toContain('~92.3K / 200K');
+        expect(text('Context usage')).toContain('46% full');
+        expect(text('Context usage')).toContain('~92.3K / 200K');
 
-        const meter = block('Context').querySelector('[role="meter"]')!;
+        const meter = block('Context usage').querySelector('[role="meter"]')!;
 
         expect(meter.getAttribute('aria-valuenow')).toBe('46');
         expect(meter.getAttribute('data-tone')).toBe('primary');
@@ -324,41 +324,41 @@ describe('the context block', () => {
         const chat = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
 
         expect(chat.model).toBeDefined();
-        expect(text('Context')).not.toContain(chat.model);
-        expect(rowIn('Context', 'Compact context')).not.toBeNull();
+        expect(text('Context usage')).not.toContain(chat.model);
+        expect(rowIn('Context usage', 'Compact context')).not.toBeNull();
     });
 
     it('shows zero usage when the window has a size', async () => {
         await start({ tweak: withContext(0, 200_000) });
         await open();
-        expect(block('Context').querySelector('[role="meter"]')!.getAttribute('aria-valuenow')).toBe('0');
+        expect(block('Context usage').querySelector('[role="meter"]')!.getAttribute('aria-valuenow')).toBe('0');
     });
 
     it('hides the context block when its window size is zero', async () => {
         await start({ tweak: withContext(0, 0) });
         await open();
-        expect(block('Context')).toBeNull();
+        expect(block('Context usage')).toBeNull();
     });
 
     it('takes the warning and the danger tone from the same percents as the ring', async () => {
         await start({ tweak: withContext(170_000, 200_000) });
         await open();
 
-        expect(text('Context')).toContain('85% full');
-        expect(block('Context').querySelector('[role="meter"]')!.getAttribute('data-tone')).toBe('warning');
+        expect(text('Context usage')).toContain('85% full');
+        expect(block('Context usage').querySelector('[role="meter"]')!.getAttribute('data-tone')).toBe('warning');
 
         await start({ tweak: withContext(190_000, 200_000) });
         await open();
 
-        expect(text('Context')).toContain('95% full');
-        expect(block('Context').querySelector('[role="meter"]')!.getAttribute('data-tone')).toBe('danger');
+        expect(text('Context usage')).toContain('95% full');
+        expect(block('Context usage').querySelector('[role="meter"]')!.getAttribute('data-tone')).toBe('danger');
     });
 
     it('hides the context block when the orchestrator has no usage', async () => {
         await start();
         await open();
 
-        expect(block('Context')).toBeNull();
+        expect(block('Context usage')).toBeNull();
     });
 });
 
@@ -1157,12 +1157,12 @@ describe('the context row', () => {
 
         await open();
 
-        const row = rowIn('Context', 'Compact context')!;
+        const row = rowIn('Context usage', 'Compact context')!;
 
         expect(row).not.toBeNull();
         expect(row.getAttribute('aria-label')).toBe('Compact context');
         expect(row.hasAttribute('disabled')).toBe(false);
-        expect(block('Context').querySelector('[role="meter"]')!.getAttribute('aria-valuenow')).toBe('46');
+        expect(block('Context usage').querySelector('[role="meter"]')!.getAttribute('aria-valuenow')).toBe('46');
 
         await press(row);
 
@@ -1194,11 +1194,11 @@ describe('the context row', () => {
 
         await open();
 
-        const row = rowIn('Context', 'Compact context')!;
+        const row = rowIn('Context usage', 'Compact context')!;
 
         expect(row).not.toBeNull();
         expect(row.hasAttribute('disabled') || row.getAttribute('aria-disabled') === 'true').toBe(true);
-        expect(text('Context')).toContain('Summary queued');
+        expect(text('Context usage')).toContain('Summary queued');
 
         await press(row);
 
@@ -1214,11 +1214,11 @@ describe('the context row', () => {
 
         await open();
 
-        const row = rowIn('Context', 'Compact context')!;
+        const row = rowIn('Context usage', 'Compact context')!;
 
         expect(row).not.toBeNull();
         expect(row.hasAttribute('disabled') || row.getAttribute('aria-disabled') === 'true').toBe(true);
-        expect(text('Context')).toContain("This agent can't summarize the context");
+        expect(text('Context usage')).toContain("This agent can't summarize the context");
 
         await press(row);
 
@@ -1391,7 +1391,7 @@ describe('the button and the popover for the keyboard', () => {
         await start({ tweak: withContext(92_300, 200_000) });
         await open();
 
-        const meter = block('Context').querySelector('[role="meter"]')!;
+        const meter = block('Context usage').querySelector('[role="meter"]')!;
 
         expect(meter.getAttribute('aria-label')).toBe('Context used');
         expect(meter.getAttribute('aria-valuetext')).toBe('46% full');
