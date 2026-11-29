@@ -1,5 +1,9 @@
 @reference '@clowdy/styles/rulesets';
 
+.compact {
+    margin-inline-end: calc(-1 * var(--spacing-sm));
+}
+
 /* A line that says why a group has nothing to list, in the words of a row. */
 .note {
     color: var(--color-secondary-muted-text);

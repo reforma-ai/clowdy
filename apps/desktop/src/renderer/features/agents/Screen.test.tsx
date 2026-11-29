@@ -1536,8 +1536,9 @@ describe('the archive', () => {
         [...document.body.querySelectorAll<HTMLElement>('[role="row"][data-key]')].filter(
             row => !container.contains(row)
         );
-    const titles = () => archiveRows().map(row => row.textContent);
-    const archiveRow = (title: string) => archiveRows().find(row => row.textContent?.startsWith(title))!;
+    const titles = () => archiveRows().map(row => row.textContent?.replace(/^Level \d+/, ''));
+    const archiveRow = (title: string) =>
+        archiveRows().find(row => row.querySelector('[title]')?.getAttribute('title') === title)!;
 
     it('takes a chat out of the list and lists it, last put away first, with how long ago', async () => {
         await archive('c-2', true);
@@ -2038,14 +2039,23 @@ describe('threads', () => {
         const archiveTitles = () =>
             [...document.body.querySelectorAll<HTMLElement>('[role="row"][data-key]')]
                 .filter(row => !container.contains(row))
-                .map(row => row.textContent);
+                .map(row => row.querySelector('[title]')?.getAttribute('title'));
 
         await store.command({ type: 'chat.setArchived', chatId: 'c-6b', archived: true });
         await vi.waitFor(() => expect(project().chats.get('c-6b')?.archivedAt).toBeDefined());
         await draw();
         await openGlobalArchive();
 
-        expect(archiveTitles()).toEqual([expect.stringMatching(/^Write the refund tests/)]);
+        expect(archiveTitles()).toEqual([
+            expect.stringMatching(/^Ship the checkout/),
+            expect.stringMatching(/^Write the refund tests/),
+        ]);
+        const list = document.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        expect(list.querySelector('[data-key="c-6"] button[aria-label^="Actions of"]')).toBeNull();
+        await press(list.querySelector<HTMLElement>('[data-key="c-6"] button[aria-expanded="true"]')!);
+        expect(list.querySelector('[data-key="c-6b"]')).toBeNull();
+        await press(list.querySelector<HTMLElement>('[data-key="c-6"] button[aria-expanded="false"]')!);
+        expect(list.querySelector('[data-key="c-6b"]')).not.toBeNull();
 
         await act(async () => {
             document
@@ -3158,8 +3168,9 @@ describe('worktree cards', () => {
         const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
         expect(
             [...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key')).sort()
-        ).toEqual(['c-10', 'c-6a1']);
-        expect(list.textContent).toContain('Check the currency table — thread in Fix the price rounding');
+        ).toEqual(['c-10', 'c-6', 'c-6a', 'c-6a1']);
+        expect(list.querySelector('[data-key="c-6"] button[aria-label^="Actions of"]')).toBeNull();
+        expect(list.querySelector('[data-key="c-6a1"] button[aria-label^="Actions of"]')).not.toBeNull();
         await press(list.querySelector<HTMLElement>('[data-key="c-6a1"]')!);
         await vi.waitFor(() => expect(ui().chatId).toBe('c-6a1'));
         expect(['c-6', 'c-6a', 'c-6a1'].map(id => project().chats.get(id)?.archivedAt)).toEqual([

@@ -176,12 +176,12 @@
 
 .imageCardRow {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: var(--spacing-md);
 }
 
 .thumbnails {
-    --thumb: 3.25rem;
+    --thumb: 70px;
     --step: 0.85rem;
 
     position: relative;
@@ -218,8 +218,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 3.25rem;
-    height: 3.25rem;
+    width: var(--thumb);
+    height: var(--thumb);
     overflow: hidden;
     padding: 0;
     border: 1px solid var(--color-secondary-border);

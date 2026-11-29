@@ -41,6 +41,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                     variant="filling"
                     color="secondary"
                     iconOnly
+                    className={styles.compact}
                     aria-label="Compact context"
                     tooltip={compacts.hint}
                     isDisabled={!compacts.available || compacts.queued}
