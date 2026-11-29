@@ -1,4 +1,5 @@
 import { clean, parseJson } from './json';
+import { labelIdsOf } from './taskLabels';
 
 import type { Database } from 'bun:sqlite';
 import type { Task } from '@clowdy/protocol';
@@ -23,7 +24,7 @@ interface TaskRow {
 
 const SELECT = 'SELECT t.*, p.task_prefix FROM tasks t JOIN projects p ON p.id = t.project_id';
 
-const toTask = (row: TaskRow, dependsOn: string[]): Task =>
+const toTask = (row: TaskRow, dependsOn: string[], labelIds: string[]): Task =>
     clean({
         id: row.id,
         projectId: row.project_id,
@@ -35,6 +36,7 @@ const toTask = (row: TaskRow, dependsOn: string[]): Task =>
         dependsOn,
         parentId: row.parent_id,
         references: parseJson(row.refs),
+        labelIds: labelIds.length > 0 ? labelIds : undefined,
         createdBy: JSON.parse(row.created_by),
         external: parseJson(row.external),
         createdAt: row.created_at,
@@ -69,13 +71,13 @@ export function childIdsOf(db: Database, taskId: string): string[] {
 export function getTask(db: Database, id: string): Task | undefined {
     const row = db.query(`${SELECT} WHERE t.id = ?`).get(id) as TaskRow | null;
 
-    return row ? toTask(row, dependenciesOf(db, id)) : undefined;
+    return row ? toTask(row, dependenciesOf(db, id), labelIdsOf(db, id)) : undefined;
 }
 
 export function getTaskByNumber(db: Database, projectId: string, number: number): Task | undefined {
     const row = db.query(`${SELECT} WHERE t.project_id = ? AND t.number = ?`).get(projectId, number) as TaskRow | null;
 
-    return row ? toTask(row, dependenciesOf(db, row.id)) : undefined;
+    return row ? toTask(row, dependenciesOf(db, row.id), labelIdsOf(db, row.id)) : undefined;
 }
 
 /** Every task of the project, the archived ones too: what the domain reads to walk a tree or to look a dependency up. */
@@ -117,7 +119,7 @@ export function listArchivedTasks(db: Database, projectId: string, limit: number
             : db.query(`${SELECT} WHERE t.project_id = ? AND t.archived_at IS NOT NULL ${order}`).all(projectId, limit)
     ) as TaskRow[];
 
-    return rows.map(row => toTask(row, dependenciesOf(db, row.id)));
+    return rows.map(row => toTask(row, dependenciesOf(db, row.id), labelIdsOf(db, row.id)));
 }
 
 export function countArchivedTasks(db: Database, projectId: string): number {
@@ -145,13 +147,23 @@ function withDependencies(db: Database, projectId: string, rows: TaskRow[]): Tas
         SELECT d.task_id, d.depends_on_id FROM task_deps d JOIN tasks t ON t.id = d.task_id WHERE t.project_id = ? ORDER BY d.rowid
     `)
         .all(projectId) as { task_id: string; depends_on_id: string }[];
+    const links = db
+        .query(`
+        SELECT l.task_id, l.label_id FROM task_label_links l JOIN tasks t ON t.id = l.task_id WHERE t.project_id = ? ORDER BY l.rowid
+    `)
+        .all(projectId) as { task_id: string; label_id: string }[];
     const byTask = new Map<string, string[]>();
+    const labelsByTask = new Map<string, string[]>();
 
     for (const dep of deps) {
         byTask.set(dep.task_id, [...(byTask.get(dep.task_id) ?? []), dep.depends_on_id]);
     }
 
-    return rows.map(row => toTask(row, byTask.get(row.id) ?? []));
+    for (const link of links) {
+        labelsByTask.set(link.task_id, [...(labelsByTask.get(link.task_id) ?? []), link.label_id]);
+    }
+
+    return rows.map(row => toTask(row, byTask.get(row.id) ?? [], labelsByTask.get(row.id) ?? []));
 }
 
 export function upsertTask(db: Database, task: Task): void {
@@ -181,6 +193,15 @@ export function upsertTask(db: Database, task: Task): void {
 
     for (const dependencyId of task.dependsOn) {
         db.query('INSERT INTO task_deps (task_id, depends_on_id) VALUES (?, ?)').run(task.id, dependencyId);
+    }
+
+    // The links are rewritten only when the list changed, so a task keeps the order its labels were put on, and an edit of something else costs no write.
+    if (labelIdsOf(db, task.id).join() !== (task.labelIds ?? []).join()) {
+        db.query('DELETE FROM task_label_links WHERE task_id = ?').run(task.id);
+
+        for (const labelId of task.labelIds ?? []) {
+            db.query('INSERT INTO task_label_links (task_id, label_id) VALUES (?, ?)').run(task.id, labelId);
+        }
     }
 }
 

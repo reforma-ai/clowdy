@@ -12,6 +12,8 @@ import type {
     Task,
     TaskComment,
     TaskId,
+    TaskLabel,
+    TaskLabelId,
     TaskStatus,
 } from './domain';
 
@@ -42,6 +44,10 @@ export type EventData =
     | { type: 'task.upserted'; task: Task }
     /** The task is gone, its comments with it (there is no `task.comment.deleted` for each): a client drops what it holds of them. */
     | { type: 'task.deleted'; taskId: TaskId }
+    /** A label was made, renamed or recolored. Its tasks are not announced: they hold its id, which did not change. */
+    | { type: 'task.label.upserted'; label: TaskLabel }
+    /** A label was deleted. Each task that carried it comes in its own `task.upserted` without it, just before this event. */
+    | { type: 'task.label.deleted'; labelId: TaskLabelId }
     /** A comment was added or its body changed. A client that has loaded the task's comments puts it in; one that has not ignores it. */
     | { type: 'task.comment.upserted'; comment: TaskComment }
     /** A comment was deleted (the person's command). A task that goes takes its comments with `task.deleted` instead. */
@@ -77,6 +83,8 @@ export interface ProjectSnapshot {
     cursor: number;
     project: Project;
     statuses: TaskStatus[];
+    /** The project's labels, `Blocked` among them, in the order they were made. */
+    labels: TaskLabel[];
     chats: Chat[];
     tasks: Task[];
     runs: Run[];

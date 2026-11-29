@@ -8,6 +8,7 @@ export type FolderId = string;
 export type WorkspaceId = string;
 export type ChatId = string;
 export type TaskId = string;
+export type TaskLabelId = string;
 export type RunId = string;
 export type ArtifactId = string;
 
@@ -460,6 +461,53 @@ export interface TaskReference {
     path: string;
 }
 
+/**
+ * The name of the label that says a task is not finished and waits for a decision or input only the person can give. Every project has it: the daemon makes it
+ * with the project (a migration gave it to the projects that were there) and the person can recolor it but not rename or delete it, so code finds it by this
+ * name and never by its color or its id. Names are unique in a project ignoring case, so `isBlockedLabel` is the one test.
+ */
+export const BLOCKED_LABEL = 'Blocked';
+
+/** How long a label's name is, at most, once trimmed. */
+export const MAX_TASK_LABEL_NAME = 50;
+
+/** The color of the `Blocked` label, a hex color as Linear spells them. */
+export const BLOCKED_LABEL_COLOR = '#eb5757';
+
+/** The colors a new label takes in turn when nobody picks one (never the red of `Blocked`); a hex color as Linear spells them. */
+export const TASK_LABEL_COLORS: readonly string[] = [
+    '#5e6ad2',
+    '#26b5ce',
+    '#4cb782',
+    '#f2c94c',
+    '#f2994a',
+    '#bb87fc',
+    '#bec2c8',
+];
+
+/**
+ * A label of a project, as in Linear: a stable id, a name that no other label of the project has ignoring case, and a color (`#rrggbb`). A task carries many
+ * (`Task.labelIds`) and has none by default. There are no groups. The labels of a project are in its snapshot and follow `task.label.upserted` and
+ * `task.label.deleted`.
+ */
+export interface TaskLabel {
+    id: TaskLabelId;
+    projectId: ProjectId;
+    name: string;
+    /** `#rrggbb`, in lower case. */
+    color: string;
+}
+
+/** The text two names are compared by: labels are unique in a project ignoring case and the whitespace around the name. */
+export function labelKey(name: string): string {
+    return name.trim().toLowerCase();
+}
+
+/** Whether the label is the built-in `Blocked`: not finished, and waiting for the person (`BLOCKED_LABEL`). */
+export function isBlockedLabel(label: Pick<TaskLabel, 'name'>): boolean {
+    return labelKey(label.name) === labelKey(BLOCKED_LABEL);
+}
+
 /** Where a task came from or is mirrored to. The internal list is the source of truth; providers are optional. */
 export interface TaskExternalRef {
     provider: string;
@@ -482,6 +530,8 @@ export interface Task {
     parentId?: TaskId;
     /** The files and folders the task points at, in the order they were added; absent when it has none. */
     references?: TaskReference[];
+    /** The labels the task carries (`TaskLabel.id` of its project), in the order they were put on; absent when it has none. Archiving or closing the task keeps them. */
+    labelIds?: TaskLabelId[];
     createdBy: Actor;
     external?: TaskExternalRef;
     createdAt: number;

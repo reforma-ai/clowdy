@@ -5,6 +5,7 @@ import { listArtifactsOfTask } from '../db/artifacts';
 import { chatIdsOfTask, listChats, listChatTaskLinks } from '../db/chats';
 import { listProjects, listStatuses } from '../db/projects';
 import { listRuns, listRunTaskLinks, runIdsOfTask } from '../db/runs';
+import { listLabels } from '../db/taskLabels';
 import { listTasks } from '../db/tasks';
 import { notFound } from '../errors';
 import { requireProject } from './projects';
@@ -29,6 +30,7 @@ export function projectSnapshot(store: Store, projectId: string): ProjectSnapsho
         cursor: store.headCursor(),
         project: requireProject(store, projectId),
         statuses: listStatuses(store.db, projectId),
+        labels: listLabels(store.db, projectId),
         chats: listChats(store.db, projectId),
         tasks: listTasks(store.db, projectId),
         runs: listRuns(store.db, projectId),
