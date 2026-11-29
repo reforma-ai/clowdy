@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { chatListPreferences } from '../agents/chatListPreferences';
+import { ChatListPreferences, chatListPreferences } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
 import {
     ComposerBannerPreferences,
@@ -45,6 +45,8 @@ const BLOCK_TITLES: Record<SummaryBlock, string> = {
 const blockSwitch = (block: SummaryBlock) => named<HTMLInputElement>(container, 'input', BLOCK_TITLES[block])!;
 const blockSwitches = () => SUMMARY_BLOCKS.map(block => blockSwitch(block).checked);
 const finished = () => named<HTMLInputElement>(container, 'input', 'Show completed threads')!;
+const expanding = () => named<HTMLInputElement>(container, 'input', 'Expand working threads')!;
+const unusedWorktrees = () => named<HTMLInputElement>(container, 'input', 'Show unused worktrees')!;
 const labels = (group: string) =>
     [...named(container, '[aria-labelledby]', group)!.querySelectorAll<HTMLElement>('[role="radio"]')].map(
         item => item.textContent
@@ -57,6 +59,8 @@ function reset() {
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
     chatListPreferences.setShowFinishedThreads(true);
+    chatListPreferences.setExpandRunningAgents(true);
+    chatListPreferences.setShowUnusedWorktrees(false);
 }
 
 beforeEach(async () => {
@@ -218,5 +222,59 @@ describe('ChatPage', () => {
         act(() => finished().click());
         expect(chatListPreferences.showFinishedThreads).toBe(false);
         expect(finished().checked).toBe(false);
+    });
+
+    it('offers all three options of the Agents list, in the order of the Display menu, with its wording', () => {
+        const text = container.textContent!;
+        const lines = [
+            'Show completed threads',
+            'Keeps finished delegated work in the chat list',
+            'Expand working threads',
+            'Shows ongoing delegated work under collapsed chats',
+            'Show unused worktrees',
+            'Shows worktrees without chats in the list',
+        ];
+
+        for (const line of lines) {
+            expect(text).toContain(line);
+            expect(text).not.toContain(`${line}.`);
+        }
+        expect(lines.map(line => text.indexOf(line))).toEqual(
+            lines.map(line => text.indexOf(line)).sort((a, b) => a - b)
+        );
+        expect([finished().checked, expanding().checked, unusedWorktrees().checked]).toEqual([true, true, false]);
+    });
+
+    it('keeps Expand working threads on this computer, off and on again', () => {
+        act(() => expanding().click());
+
+        expect(chatListPreferences.expandRunningAgents).toBe(false);
+        expect(expanding().checked).toBe(false);
+        expect(localStorage.getItem('clowdy:expand-running-agents')).toBe('false');
+        expect(new ChatListPreferences(window.localStorage).expandRunningAgents).toBe(false);
+        // The other two are left as they were.
+        expect([finished().checked, unusedWorktrees().checked]).toEqual([true, false]);
+
+        act(() => expanding().click());
+
+        expect(chatListPreferences.expandRunningAgents).toBe(true);
+        expect(expanding().checked).toBe(true);
+        expect(localStorage.getItem('clowdy:expand-running-agents')).toBe('true');
+    });
+
+    it('keeps Show unused worktrees on this computer, on and off again', () => {
+        act(() => unusedWorktrees().click());
+
+        expect(chatListPreferences.showUnusedWorktrees).toBe(true);
+        expect(unusedWorktrees().checked).toBe(true);
+        expect(localStorage.getItem('clowdy:show-unused-worktrees')).toBe('true');
+        expect(new ChatListPreferences(window.localStorage).showUnusedWorktrees).toBe(true);
+        expect([finished().checked, expanding().checked]).toEqual([true, true]);
+
+        act(() => unusedWorktrees().click());
+
+        expect(chatListPreferences.showUnusedWorktrees).toBe(false);
+        expect(unusedWorktrees().checked).toBe(false);
+        expect(localStorage.getItem('clowdy:show-unused-worktrees')).toBe('false');
     });
 });
