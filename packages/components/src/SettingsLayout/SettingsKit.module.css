@@ -13,10 +13,24 @@
         min-width: 0;
     }
 
+    .sectionHeader {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--spacing-md) var(--spacing-xl);
+    }
+
     .caption {
         display: flex;
+        flex: 1 1 14rem;
         flex-direction: column;
         gap: var(--spacing-xxs);
+        min-width: 0;
+    }
+
+    .sectionAction {
+        flex: 0 1 240px;
+        min-width: 0;
     }
 
     .heading {

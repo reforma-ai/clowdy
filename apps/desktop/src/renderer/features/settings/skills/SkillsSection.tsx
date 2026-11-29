@@ -6,10 +6,11 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { ShimmerBlock } from '@clowdy/components/Shimmer';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
-import { AttentionTriangle } from '@clowdy/icons/14';
+import { AttentionTriangle, Globe } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
+import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useRootStore } from '../../../stores';
 import { ReadFailed } from '../ReadFailed';
 import { RecommendedSkill } from './RecommendedSkill';
@@ -34,8 +35,13 @@ export const SkillsSection = observer(function SkillsSection() {
     const system = entries('', 'system');
     const shown = entries(selectedId, selectedId ? 'project' : 'user');
     const options = [
-        { id: 'global', name: 'Global skills', count: entries('', 'user')?.length },
-        ...root.projects.map(item => ({ id: item.id, name: item.name, count: entries(item.id, 'project')?.length })),
+        { id: 'global', name: 'Global skills', count: entries('', 'user')?.length, project: undefined },
+        ...root.projects.map(item => ({
+            id: item.id,
+            name: item.name,
+            count: entries(item.id, 'project')?.length,
+            project: item,
+        })),
     ];
     const rows = (skills: SkillEntry[]) =>
         skills.map(skill => (
@@ -119,11 +125,12 @@ export const SkillsSection = observer(function SkillsSection() {
             </SettingsLayout.Section>
             <SettingsLayout.Section
                 title="Skills"
-                aside={
+                action={
                     <Select
                         aria-label="Skills scope"
                         size="sm"
                         className={styles.select}
+                        icon={project ? <ProjectIcon project={project} /> : <Globe />}
                         items={options}
                         selectedKey={selectedId || 'global'}
                         onSelectionChange={(key: unknown) => typeof key === 'string' && setSelected(key)}
@@ -132,6 +139,7 @@ export const SkillsSection = observer(function SkillsSection() {
                             <ListBoxItem
                                 id={item.id}
                                 text={`${item.name}${item.count === undefined ? '' : ` (${item.count})`}`}
+                                icon={item.project ? <ProjectIcon project={item.project} /> : <Globe />}
                             />
                         )}
                     </Select>

@@ -8,8 +8,7 @@
 }
 
 .select {
-    margin-left: auto;
-    width: min(240px, 55%);
+    width: 100%;
     min-width: 0;
 }
 
