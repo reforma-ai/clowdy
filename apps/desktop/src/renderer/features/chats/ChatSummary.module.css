@@ -2,7 +2,7 @@
 .blocks {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: var(--spacing-sm);
     min-width: 0;
 }
 
