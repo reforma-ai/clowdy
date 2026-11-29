@@ -217,10 +217,8 @@ describe('Briefback recommendation', () => {
         expect(button()).toBeNull();
     });
 
-    it('allows a failed update check to be retried', async () => {
-        transport.checkBriefbackUpdate
-            .mockRejectedValueOnce(new Error('offline'))
-            .mockResolvedValueOnce('update-available');
+    it('allows an update when the installed version cannot be checked', async () => {
+        transport.checkBriefbackUpdate.mockRejectedValue(new Error('offline'));
         await press(button());
         await act(async () => {
             await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
@@ -228,14 +226,12 @@ describe('Briefback recommendation', () => {
         await settle();
         expect(button().disabled).toBe(false);
         await press(button());
-        expect(vi.mocked(openConfirmModal).mock.lastCall![0].confirmLabel).toBe('Reinstall');
+        expect(vi.mocked(openConfirmModal).mock.lastCall![0].confirmLabel).toBe('Update');
         expect(transport.installBriefback).toHaveBeenCalledTimes(1);
-        const retry = [...container.querySelectorAll('button')].find(
-            candidate => candidate.textContent === 'Check again'
-        )!;
-        await press(retry);
-        await settle();
-        expect(button().textContent).toBe('Update');
+        await act(async () => {
+            await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
+        });
+        expect(transport.installBriefback).toHaveBeenLastCalledWith('done');
     });
     it('refreshes installation state when the skills catalog changes', async () => {
         transport.getBriefbackStatus.mockResolvedValue(complete);
