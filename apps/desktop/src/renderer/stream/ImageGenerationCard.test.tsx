@@ -28,7 +28,7 @@ const item: StreamItem = {
 };
 
 describe('image generation', () => {
-    it('shows failure details without adding a focus stop inside the details button', async () => {
+    it('shows failure details without an empty disclosure', async () => {
         const body = {
             ...(item.body as Extract<StreamItem['body'], { kind: 'tool' }>),
             state: 'error' as const,
@@ -44,12 +44,39 @@ describe('image generation', () => {
                 </RootStoreProvider>
             )
         );
-        const button = container.querySelector('button')!;
-        expect(button.querySelector('[tabindex], button, a, input')).toBeNull();
+        expect(container.querySelector('button')).toBeNull();
+        expect(container.textContent).toContain('Provider unavailable');
+        act(() => root.unmount());
+        store.dispose();
+    });
+
+    it('shows the real provider revised prompt and expands its full text', async () => {
+        const prompt =
+            'A friendly cartoon swallow in flight with a forked tail, bold clean shapes, and a transparent background. '.repeat(
+                3
+            );
+        const body = {
+            ...(item.body as Extract<StreamItem['body'], { kind: 'tool' }>),
+            state: 'done' as const,
+            output: `Revised prompt: ${prompt}`,
+        };
+        const store = new RootStore(new FixtureTransport());
+        const container = document.createElement('div');
+        const root = createRoot(container);
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <ToolCard call={body} item={item} />
+                </RootStoreProvider>
+            )
+        );
+        const button = container.querySelector<HTMLButtonElement>('button')!;
+        expect(container.textContent).toContain(prompt.trim());
+        expect(container.textContent).not.toContain('exec-internal-id');
         expect(button.getAttribute('aria-expanded')).toBe('false');
         await act(async () => button.click());
         expect(button.getAttribute('aria-expanded')).toBe('true');
-        expect(container.textContent).toContain('Provider unavailable');
+        expect(container.textContent).toContain(prompt.trim());
         act(() => root.unmount());
         store.dispose();
     });
@@ -118,6 +145,38 @@ describe('image generation', () => {
         expect(document.querySelector('[role="dialog"] img')?.getAttribute('src')).toBe('blob:image');
         act(() => root.unmount());
         container.remove();
+        store.dispose();
+    });
+
+    it('retries a thumbnail that could not be loaded', async () => {
+        const body = {
+            ...(item.body as Extract<StreamItem['body'], { kind: 'tool' }>),
+            state: 'done' as const,
+            images: [{ id: 'image', mimeType: 'image/png' as const }],
+        };
+        const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getToolImage')
+            .mockRejectedValueOnce(new Error('unavailable'))
+            .mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:image');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const store = new RootStore(transport);
+        const container = document.createElement('div');
+        const root = createRoot(container);
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <ToolCard call={body} item={item} />
+                </RootStoreProvider>
+            )
+        );
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label="Retry image 1"]')!.click()
+        );
+        expect(container.querySelector('button[aria-label="View generated image 1"] img')?.getAttribute('src')).toBe(
+            'blob:image'
+        );
+        act(() => root.unmount());
         store.dispose();
     });
 });

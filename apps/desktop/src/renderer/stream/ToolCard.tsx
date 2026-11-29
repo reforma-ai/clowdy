@@ -9,17 +9,17 @@ import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/8';
-import { Edit, Folder, Globe, Mcp, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
+import { AttentionTriangle, Edit, Folder, Globe, Mcp, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
 import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../stores';
 import styles from './ToolCard.module.css';
-import { commandOf, describeTool, isImageGenerationTool, isRecord, type ToolIcon } from './toolView';
+import { commandOf, describeTool, firstString, isImageGenerationTool, isRecord, type ToolIcon } from './toolView';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
-import type { ComponentType, SVGProps } from 'react';
+import type { ComponentType, CSSProperties, SVGProps } from 'react';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
@@ -174,6 +174,17 @@ function ToolImage({
         };
     }, [transport, item.runId, item.id, image.id, image.mimeType, attempt]);
 
+    if (failed && thumbnail)
+        return (
+            <button
+                type="button"
+                className={styles.thumbnail}
+                aria-label={`Retry image ${index + 1}`}
+                onClick={() => setAttempt(value => value + 1)}
+            >
+                <AttentionTriangle className={styles.thumbnailError} size={16} aria-hidden />
+            </button>
+        );
     if (failed)
         return (
             <span role="status">
@@ -181,6 +192,12 @@ function ToolImage({
                 <button type="button" className={styles.retry} onClick={() => setAttempt(value => value + 1)}>
                     Retry
                 </button>
+            </span>
+        );
+    if (!src && thumbnail)
+        return (
+            <span className={styles.imagePlaceholder} role="status" aria-label={`Loading image ${index + 1}`}>
+                <ProgressLoader size={14} aria-hidden />
             </span>
         );
     if (!src) return <span role="status">Loading image {index + 1}</span>;
@@ -205,60 +222,81 @@ function ToolImage({
 }
 
 function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem }) {
+    const [expanded, setExpanded] = useState(false);
     const running = call.state === 'running';
     const failed = call.state === 'error' || Boolean(call.imageError);
+    const revised =
+        typeof call.output === 'string' ? /^Revised prompt:\s*([\s\S]+)$/i.exec(call.output.trim())?.[1] : undefined;
+    const prompt = revised?.trim() || firstString(call.input, ['prompt', 'description'])?.trim();
+    const images = call.images ?? [];
+    const title = running
+        ? 'Generating image'
+        : failed
+          ? "Couldn't generate image"
+          : images.length > 1
+            ? `Generated ${images.length} images`
+            : images.length
+              ? 'Generated image'
+              : 'No images returned';
 
     return (
-        <Collapsible className={styles.imageCard} data-state={call.state}>
+        <div className={styles.imageCard} data-state={call.state} aria-busy={running}>
             <div className={styles.imageCardRow}>
-                <div className={styles.thumbnails}>
-                    {call.images?.length ? (
-                        call.images.map((image, index) => (
-                            <ToolImage key={`${image.id}-${index}`} image={image} item={item} index={index} thumbnail />
+                <div
+                    className={styles.thumbnails}
+                    data-count={images.length || 1}
+                    style={{ '--n': images.length || 1 } as CSSProperties}
+                >
+                    {images.length ? (
+                        images.map((image, index) => (
+                            <div
+                                className={styles.thumbnailSlot}
+                                style={{ '--i': index } as CSSProperties}
+                                key={`${image.id}-${index}`}
+                            >
+                                <ToolImage image={image} item={item} index={index} thumbnail />
+                            </div>
                         ))
                     ) : (
                         <span className={styles.imagePlaceholder}>
                             {running && <ProgressLoader size={14} aria-hidden />}
+                            {!running && <AttentionTriangle className={styles.thumbnailError} size={16} aria-hidden />}
                         </span>
                     )}
                 </div>
                 <div className={styles.imageCardText}>
-                    <CollapsibleTrigger as="button" className={styles.imageCardTitle}>
-                        {failed && !running ? (
-                            <Text decoration="line-through" color="secondary" className={styles.label}>
-                                Couldn't generate image
-                            </Text>
-                        ) : (
-                            <Title
-                                verb={
-                                    running
-                                        ? 'Generating image'
-                                        : call.images?.length
-                                          ? 'Generated image'
-                                          : 'No images returned'
-                                }
-                                state={call.state}
-                            />
-                        )}
-                        <ChevronDown className={cn('chevron', 'next', styles.chevron)} aria-hidden />
-                    </CollapsibleTrigger>
-                    {call.imageError && (
+                    {running ? (
+                        <Shimmer as="span" className={styles.imageCardTitle} duration={1}>
+                            {title}
+                        </Shimmer>
+                    ) : (
+                        <Text className={styles.imageCardTitle}>{title}</Text>
+                    )}
+                    {prompt && (
+                        <>
+                            <p className={styles.prompt} data-clamped={(prompt.length > 120 && !expanded) || undefined}>
+                                {prompt}
+                            </p>
+                            {prompt.length > 120 && (
+                                <button
+                                    type="button"
+                                    className={styles.promptToggle}
+                                    aria-expanded={expanded}
+                                    onClick={() => setExpanded(value => !value)}
+                                >
+                                    {expanded ? 'Show less' : 'Show full prompt'}
+                                </button>
+                            )}
+                        </>
+                    )}
+                    {(call.imageError || call.error) && (
                         <span className={styles.imageError} role="status">
-                            {call.imageError}
+                            {call.imageError || call.error}
                         </span>
                     )}
                 </div>
             </div>
-            <CollapsibleMotionContent className={styles.collapse}>
-                <div className={styles.content}>
-                    <Section label="Input" text={payloadText(call.input)} />
-                    {call.output !== undefined && call.output !== '' && (
-                        <Section label="Output" text={payloadText(call.output)} />
-                    )}
-                    {call.error && <Section label="Error" text={call.error} danger />}
-                </div>
-            </CollapsibleMotionContent>
-        </Collapsible>
+        </div>
     );
 }
 
