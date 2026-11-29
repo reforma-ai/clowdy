@@ -4,8 +4,8 @@
     <img src="assets/icon-dark.svg" alt="Clowdy logo" width="96" height="96">
   </picture>
   <h1>Clowdy</h1>
-  <p><strong>The open-source workspace for agent-first software development.</strong></p>
-  <p>Bring your favorite coding agents, Git repositories, worktrees, tasks and specifications together in one thoughtfully designed desktop app.</p>
+  <p><strong>Clowdy is an open-source Agentic Development Environment (ADE).</strong></p>
+  <p>A desktop workspace for building software with coding agents, Git, tasks and your project files together.</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
 </div>
 

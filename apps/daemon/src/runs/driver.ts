@@ -1036,7 +1036,7 @@ export class RunDriver {
 
         const delivered = skillAvailable(this.deps.config.systemSkillsDir, 'orchestrate')
             ? prompt
-            : prompt.replace(/^Follow clowdy:orchestrate\. /, '');
+            : prompt.replace(/^Follow clowdy:orchestrate\.\s*/, '');
 
         return { prompt: delivered, lost: lostItems !== undefined };
     }

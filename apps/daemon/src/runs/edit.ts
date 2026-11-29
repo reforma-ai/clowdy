@@ -108,7 +108,7 @@ function planEdit(services: Services, chatId: string, itemId: string, input: Edi
  * `chat.edit`: the chat is rewritten from a message of the person's, which is replaced by `input` and answered anew. The agent is asked first (the copy of
  * its session cut at the point before the message, a short job of its own that takes no slot and does not touch the session the run holds), and when it
  * cannot nothing changes. The first message of a chat needs no copy: its turn starts a fresh session, which carries the first message's prefix as every first
- * message does, since nothing else gives the agent the entry skill and the mode. Returns the part that changes Clowdy, to run in the transaction that also
+ * message does, since nothing else gives the agent the entry skill. Returns the part that changes Clowdy, to run in the transaction that also
  * stores the command's result (see `executeCommandAsync`). That part is one transaction for the whole rewrite, the new message included, so nothing can leave
  * a cut chat without it.
  *

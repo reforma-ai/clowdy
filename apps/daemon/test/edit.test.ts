@@ -300,7 +300,7 @@ describe('chat.edit', () => {
 
         // Nothing is behind the new session: it has to be told the entry skill and the mode, as the first message of a chat is.
         expect(engine.turns[3].resumeSessionId).toBeUndefined();
-        expect(engine.turns[3].prompt).toStartWith('Follow clowdy:orchestrate. Mode: autopilot');
+        expect(engine.turns[3].prompt).toStartWith('Follow clowdy:orchestrate.');
         expect(engine.turns[3].prompt).toEndWith('\n\nuno');
         expect(engine.turns[3].history).toBeUndefined();
         expect(h.run(runId).sessionId).toBe('s4');

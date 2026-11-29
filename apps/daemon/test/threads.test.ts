@@ -460,7 +460,7 @@ describe('thread_spawn', () => {
         expect(h.run(parent.run.id).status).toBe('running');
     });
 
-    test('a thread is told no mode and has no tool to ask the person, whatever its chat is stored as', async () => {
+    test('a thread is told nothing of asking and has no tool to ask the person, whatever its chat is stored as', async () => {
         const { h, root, spawn, on, turnOf } = await setup();
         const parent = await root('Settle the plan', latch(), { mode: 'default' });
         const thread = await spawn(parent.run, 'Check the cache', says('Checked'));
@@ -474,11 +474,12 @@ describe('thread_spawn', () => {
         await waitFor(() => turnOf('Go on'), 'the thread to take the message');
 
         expect(toolsOf('Settle the plan')).toContain('ask_user');
-        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Mode: default. Ask the user');
+        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Ask the user about significant unresolved');
 
         for (const ending of ['Check the cache', 'Go on']) {
             expect(toolsOf(ending)).not.toContain('ask_user');
-            expect(turnOf(ending)?.systemPrompt).not.toMatch(/Mode: (default\. Ask|autopilot\. Decide)/);
+            expect(turnOf(ending)?.systemPrompt).not.toContain('Ask the user about significant unresolved');
+            expect(turnOf(ending)?.systemPrompt).not.toContain('Decide within the user’s request');
         }
     });
 

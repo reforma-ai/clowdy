@@ -93,7 +93,7 @@ Read-only work uses the main checkout. When a worktree piece is verified, merge 
 
 ## Example
 
-Manager, `Mode: autopilot`: "Customers want to export the invoices list as CSV." Two tasks, CLW-21 (endpoint, owns `apps/api/src/invoices/export*`) and CLW-22 (button, owns `apps/web/src/invoices/`), the contract `GET /invoices/export.csv?status=` written in both.
+Manager, with no `ask_user`: "Customers want to export the invoices list as CSV." Two tasks, CLW-21 (endpoint, owns `apps/api/src/invoices/export*`) and CLW-22 (button, owns `apps/web/src/invoices/`), the contract `GET /invoices/export.csv?status=` written in both.
 
 1. Two `clowdy thread spawn` calls in one step, each with its brief, `--tasks` and the contract. One line to the manager, end the turn.
 2. Woken: CLW-22's thread finished, both checks green. Set it to Review. End the turn.

@@ -1,6 +1,6 @@
 {
     "name": "clowdy",
     "version": "0.1.0",
-    "description": "Clowdy system skills: the delivery loop, scaffolding, and the autopilot and default modes",
+    "description": "Clowdy system skills: the delivery loop, scaffolding and orchestration",
     "author": { "name": "Clowdy" }
 }

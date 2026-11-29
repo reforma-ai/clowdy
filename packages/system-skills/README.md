@@ -12,7 +12,7 @@ Design settled in `.briefback/mvp/research/skills-in-engines.md` and built in St
 
 - The daemon copies the package to `<dataDir>/system-skills/<contentHash>/` (read-only, outside the app bundle) and points every engine at that copy.
 - **Every agent** runs over ACP (Claude Code and Codex through their adapters) and is asked to load no plugin, so the skill text goes in as text: see the next point. The other skills are plain files in the copy, which the agent reads with its file tool when a skill says to follow them.
-- A skill listing is advisory, so loading is made deterministic: the system prompt of every run carries the entry skill, `orchestrate`, whole, in a `<skill>` block, and the run of a thread (a chat another chat's agent started) carries `thread` after it. The first message of a run starts with `Follow clowdy:<skill>. Mode: autopilot` (or `default`), then the content. A thread is always autopilot and is told no mode: its first message is `Follow clowdy:orchestrate.`, then its brief, and it has no `ask_user`.
+- A skill listing is advisory, so loading is made deterministic: the system prompt of every run carries the entry skill, `orchestrate`, whole, in a `<skill>` block, and the run of a thread (a chat another chat's agent started) carries `thread` after it. The first message of a run is `Follow clowdy:<skill>.`, a blank line, then the content. Whether the orchestrator asks the person is told by one sentence of its system prompt and by `ask_user`, which only a chat in the default mode has; a thread has neither, so it never asks.
 - Project and user skills work alongside these. Plugin skills are namespaced, so a project skill never shadows one of ours.
 
 ## The skills

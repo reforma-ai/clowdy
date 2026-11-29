@@ -36,6 +36,11 @@ export interface AgentInfo {
     canSignIn?: boolean;
     /** Whether the agent has a command that compacts its conversation, which `chat.compact` runs (Claude and Codex have one). */
     canCompact?: boolean;
+    /**
+     * How long the agent's provider keeps the prompt it has read, in milliseconds, counted from the chat's last request: a chat that rests longer pays for the whole conversation
+     * again on its next message, and says so. Absent when the provider does not say (the clients then say nothing about the cache).
+     */
+    promptCacheTtlMs?: number;
     /** A sign-in the daemon is running or has just finished for this agent. */
     signInSession?: AgentSignInSession;
     /** The agent's own settings Clowdy can control, with their current values. Empty or absent when there are none. */

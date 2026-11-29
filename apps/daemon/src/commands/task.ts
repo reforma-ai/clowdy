@@ -75,7 +75,7 @@ export const taskHandlers: Pick<
             summary: title,
             engine: command.engine,
             assigned: [task],
-            nextPrompt: firstMessage(chat.mode, text),
+            nextPrompt: firstMessage(text),
         });
 
         linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });

@@ -588,6 +588,7 @@ export class AgentRegistry {
             ...(fetches && { fetches }),
             ...(spec?.login && { login: spec.login }),
             ...(spec?.compact && { canCompact: true }),
+            ...(spec?.promptCacheTtlMs !== undefined && { promptCacheTtlMs: spec.promptCacheTtlMs }),
             settings: settingsOf(spec, override),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override),
             ...((override.path || override.env) && {

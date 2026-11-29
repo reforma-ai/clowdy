@@ -127,7 +127,7 @@ function projectFacts(project: Project, cwd: string, worktreeOf?: string): strin
 }
 
 /**
- * The system prompt: where the system skills are, the mode, the facts about the project and, for a run of a chat, a paragraph on threads; a thread's
+ * The system prompt: where the system skills are, whether to ask the person, the facts about the project and, for a run of a chat, a paragraph on threads; a thread's
  * run is also told whose thread it is. `terminalsDir`, when given, is where that project's terminal logs are. Everything else is in the skills. `cwd` is
  * the folder the run works in.
  */
@@ -143,11 +143,11 @@ export function systemPrompt(
         'Clowdy is a desktop app where a person who manages software work chats with an orchestrator and watches tasks, agents and documents while agents do the engineering.',
         skillAvailable(skillsDir, ENTRY_SKILL) ? INTRO : 'You are the orchestrator of a Clowdy chat.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
-        // A thread is told no mode: it has no tool to ask the person, so it decides within its brief and reports to its parent.
+        // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent.
         !chat?.parent &&
             (mode === 'default'
-                ? 'Mode: default. Ask the user about significant unresolved product or scope decisions with ask_user; decide routine matters yourself.'
-                : 'Mode: autopilot. Decide within the user’s request and continue independently; report significant choices and stop when the user’s input is necessary.'),
+                ? 'Ask the user about significant unresolved product or scope decisions with ask_user; decide routine matters yourself.'
+                : 'Decide within the user’s request and continue independently; report significant choices and stop when the user’s input is necessary.'),
         projectFacts(project, cwd, chat?.workspace?.folder),
         terminalsDir &&
             `The app's terminal logs for this space are in ${terminalsDir}, one plain file per shell. Read one when the person mentions the terminal.`,
@@ -198,12 +198,9 @@ export function skillPrompt(skillsDir: string | undefined, thread = false): stri
 /** What every first message of a run starts with. */
 export const FIRST_MESSAGE_START = 'Follow clowdy:';
 
-/**
- * The first message of a run: the entry skill, the mode and the content (the user's message, or the task a chat was started from). A thread has no mode to
- * name (`undefined`): its first message is its brief.
- */
-export function firstMessage(mode: ChatMode | undefined, content: string): string {
-    return `${FIRST_MESSAGE_START}${ENTRY_SKILL}.${mode ? ` Mode: ${mode}` : ''}\n\n${content}`;
+/** The first message of a run: the entry skill, then the content (the user's message, a thread's brief, or the task a chat was started from). */
+export function firstMessage(content: string): string {
+    return `${FIRST_MESSAGE_START}${ENTRY_SKILL}.\n\n${content}`;
 }
 
 /**
