@@ -769,13 +769,13 @@ describe('Composer', () => {
         it('keeps Autopilot as it is', async () => {
             await mount(accepted, runWith('running'));
 
-            expect(container.querySelector<HTMLInputElement>('input[role="switch"]')!.disabled).toBe(true);
+            expect(container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!.disabled).toBe(true);
         });
 
         it('lets Autopilot change when it is not working', async () => {
             await mount(accepted, runWith('succeeded'));
 
-            expect(container.querySelector<HTMLInputElement>('input[role="switch"]')!.disabled).toBe(false);
+            expect(container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!.disabled).toBe(false);
         });
 
         it('turns the send button into Stop while nothing is typed, and Stop cancels the run', async () => {

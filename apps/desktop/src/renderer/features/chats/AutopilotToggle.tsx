@@ -1,5 +1,4 @@
-import { Switch } from '@clowdy/components/Switch';
-import { Text } from '@clowdy/components/Text';
+import { Button } from '@clowdy/components/Button';
 import { Autopilot } from '@clowdy/icons/14';
 
 import styles from './AutopilotToggle.module.css';
@@ -14,22 +13,28 @@ export interface AutopilotToggleProps {
 }
 
 /**
- * The toggle at the end of the line under the message box that says how the orchestrator works: on, it decides on its own and reports what it chose
- * (`autopilot`); off, it settles the significant decisions with the person, then builds as agreed (`default`).
+ * The line at the end of the row under the message box that says how the orchestrator works, and flips it when pressed: the icon, Autopilot and On or Off.
+ * On, it decides on its own and reports what it chose (`autopilot`); off, it settles the significant decisions with the person, then builds as agreed
+ * (`default`). On is green; off is gray and mutes the whole line.
  */
 export function AutopilotToggle({ mode, isDisabled, onChange }: AutopilotToggleProps) {
+    const on = mode === 'autopilot';
+
     return (
-        <Switch
+        <Button
             size="sm"
+            variant="transparent"
             className={styles.toggle}
+            aria-label="Autopilot"
+            aria-pressed={on}
             isDisabled={isDisabled}
-            isSelected={mode === 'autopilot'}
-            onChange={on => onChange(on ? 'autopilot' : 'default')}
+            onPress={() => onChange(on ? 'default' : 'autopilot')}
         >
-            <span className={styles.label}>
+            <span className={styles.name}>
                 <Autopilot aria-hidden="true" className={styles.icon} />
-                <Text truncate>Autopilot</Text>
+                Autopilot
             </span>
-        </Switch>
+            <span className={styles.value}>{on ? 'On' : 'Off'}</span>
+        </Button>
     );
 }

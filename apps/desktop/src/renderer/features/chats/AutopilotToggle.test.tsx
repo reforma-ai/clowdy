@@ -12,7 +12,7 @@ import type { ChatMode } from '@clowdy/protocol';
 let container: HTMLDivElement;
 let root: Root;
 
-const toggle = () => container.querySelector<HTMLInputElement>('input[role="switch"]')!;
+const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!;
 
 const draw = (mode: ChatMode, onChange = vi.fn(), isDisabled = false) =>
     act(async () => root.render(<AutopilotToggle mode={mode} onChange={onChange} isDisabled={isDisabled} />));
@@ -30,22 +30,22 @@ afterEach(() => {
 });
 
 describe('AutopilotToggle', () => {
-    it('is a switch named Autopilot, with its icon before the name', async () => {
+    it('is a line with its icon, the word Autopilot and On or Off', async () => {
         await draw('autopilot');
 
-        const label = container.querySelector('label')!;
-
-        expect(label.textContent).toBe('Autopilot');
-        expect(label.querySelectorAll('svg')).toHaveLength(1);
-        expect(toggle().getAttribute('role')).toBe('switch');
-    });
-
-    it('is on in autopilot and off in the other mode', async () => {
-        await draw('autopilot');
-        expect(toggle().checked).toBe(true);
+        expect(toggle().textContent).toBe('AutopilotOn');
+        expect(toggle().querySelectorAll('svg')).toHaveLength(1);
 
         await draw('default');
-        expect(toggle().checked).toBe(false);
+        expect(toggle().textContent).toBe('AutopilotOff');
+    });
+
+    it('is pressed in autopilot and not in the other mode', async () => {
+        await draw('autopilot');
+        expect(toggle().getAttribute('aria-pressed')).toBe('true');
+
+        await draw('default');
+        expect(toggle().getAttribute('aria-pressed')).toBe('false');
     });
 
     it('turns the mode over when it is pressed', async () => {

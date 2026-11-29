@@ -138,11 +138,9 @@ const tabNames = () => tabs().map(tab => tab.getAttribute('aria-label'));
 const flyout = () => document.querySelector<HTMLElement>('[data-model-flyout]');
 const flyoutOptions = () => [...(flyout()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
 const stored = () => localStorage.getItem('clowdy:model-choice');
-/** The Autopilot switch on the line under the box: the checkbox inside the label that says Autopilot. */
-const autopilot = () =>
-    [...container.querySelectorAll<HTMLLabelElement>('label')]
-        .find(label => label.textContent === 'Autopilot')
-        ?.querySelector<HTMLInputElement>('input[role="switch"]') ?? null;
+/** The Autopilot line under the box: a button that is pressed while Autopilot is on. */
+const autopilot = () => container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]');
+const isAutopilotOn = () => autopilot()!.getAttribute('aria-pressed') === 'true';
 
 function type(value: string) {
     act(() => {
@@ -191,10 +189,10 @@ async function openPicker() {
     await settle();
 }
 
-/** Turns the Autopilot switch on or off. */
+/** Turns Autopilot on or off. */
 const setAutopilot = (on: boolean) =>
     act(async () => {
-        if (autopilot()!.checked !== on) autopilot()!.click();
+        if (isAutopilotOn() !== on) autopilot()!.click();
     });
 
 /** Picks a model by its name in the open popover's list (on the tab of its provider, when it is not the one the list starts on), and leaves the popover open on its face. */
@@ -267,13 +265,13 @@ describe('where a new chat starts', () => {
     it('starts with Autopilot on when the project asks for no mode and none was picked before', async () => {
         await mount();
 
-        expect(autopilot()!.checked).toBe(true);
+        expect(isAutopilotOn()).toBe(true);
     });
 
     it('starts in the mode its project asks for', async () => {
         await mount({ defaults: { mode: 'default' } });
 
-        expect(autopilot()!.checked).toBe(false);
+        expect(isAutopilotOn()).toBe(false);
 
         await send('Build the thing');
 
@@ -285,13 +283,13 @@ describe('where a new chat starts', () => {
 
         await setAutopilot(false);
         expect(readRememberedMode()).toBe('default');
-        expect(autopilot()!.checked).toBe(false);
+        expect(isAutopilotOn()).toBe(false);
 
         act(() => root.unmount());
         root = createRoot(container);
         await mount();
 
-        expect(autopilot()!.checked).toBe(false);
+        expect(isAutopilotOn()).toBe(false);
 
         await send('Build the thing');
 
@@ -302,7 +300,7 @@ describe('where a new chat starts', () => {
         writeRememberedMode('default');
         await mount({ defaults: { mode: 'autopilot' } });
 
-        expect(autopilot()!.checked).toBe(true);
+        expect(isAutopilotOn()).toBe(true);
     });
 
     it('keeps a mode picked on the page of one project off the page of another', async () => {
@@ -312,7 +310,7 @@ describe('where a new chat starts', () => {
         saveDraft(newChatDraftKey('q'), emptyComposerDoc());
         await page.update({ projectId: 'q', defaults: { mode: 'autopilot' } });
 
-        expect(autopilot()!.checked).toBe(true);
+        expect(isAutopilotOn()).toBe(true);
     });
 
     it("starts on the provider its project asks for, even when another was picked last, on that provider's default model", async () => {
@@ -787,7 +785,7 @@ describe('in a chat', () => {
     it('draws Autopilot on a chat of the person', async () => {
         await mount({ chat: chatOn(), run: runOf() });
 
-        expect(autopilot()!.checked).toBe(true);
+        expect(isAutopilotOn()).toBe(true);
     });
 
     it("holds the chat's own choice, as the store has it by now", async () => {

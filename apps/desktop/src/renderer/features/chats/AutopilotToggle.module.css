@@ -1,10 +1,9 @@
-/* The icon and the name stand before the switch, which the shared switch draws first: reverse the row. */
-.toggle {
-    flex-direction: row-reverse;
-    gap: var(--spacing-sm);
+/* The line is its own caption, with no plate: the icon and the name, then On in green or Off in gray. Off mutes the icon and the name as well. */
+.toggle[aria-pressed='false'] {
+    color: var(--color-secondary-muted-text);
 }
 
-.label {
+.name {
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-xs);
@@ -13,4 +12,12 @@
 .icon [stroke] {
     fill: none;
     stroke: currentColor;
+}
+
+.value {
+    color: var(--color-success-text);
+}
+
+.toggle[aria-pressed='false'] .value {
+    color: inherit;
 }
