@@ -1,6 +1,7 @@
-/* The line is its own caption, with no plate: the icon and the name, then On in green or Off in gray. Off mutes the icon and the name as well. */
+/* A pill like the folder's and the model's: the icon and the name, then On in green or Off in gray. Off mutes the icon and the name as well, at rest and under the pointer. */
 .toggle[aria-pressed='false'] {
-    color: var(--color-secondary-muted-text);
+    --clowdy-button-color: var(--color-secondary-muted-text);
+    --clowdy-button-color--hover: var(--color-secondary-muted-text);
 }
 
 .name {

@@ -15,9 +15,9 @@ export interface AutopilotToggleProps {
 }
 
 /**
- * The line at the end of the row under the message box that says how the orchestrator works, and flips it when pressed: the icon, Autopilot and On or Off.
+ * The pill at the end of the row under the message box that says how the orchestrator works, and flips it when pressed: the icon, Autopilot and On or Off.
  * On, it decides on its own and reports what it chose (`autopilot`); off, it settles the significant decisions with the person, then builds as agreed
- * (`default`). On is green; off is gray and mutes the whole line.
+ * (`default`). On is green; off is gray and mutes the whole pill.
  */
 export function AutopilotToggle({ mode, hint, isDisabled, onChange }: AutopilotToggleProps) {
     const on = mode === 'autopilot';
@@ -25,7 +25,8 @@ export function AutopilotToggle({ mode, hint, isDisabled, onChange }: AutopilotT
     return (
         <Button
             size="sm"
-            variant="transparent"
+            variant="filling"
+            rounded
             className={styles.toggle}
             aria-label="Autopilot"
             aria-pressed={on}
