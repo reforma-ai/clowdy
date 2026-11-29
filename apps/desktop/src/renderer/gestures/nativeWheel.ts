@@ -33,8 +33,8 @@ export function nativeWheel(target: HTMLElement, end: (release: boolean) => void
         barrier = record.sequence;
         if (record.kind === 'cancel' || record.phase & 16) finish(false);
         else if (record.phase & 8) {
-            // Allow already queued DOM input a chance to arrive. A wheel observed after the
-            // terminal snapshot cancels instead of committing an incomplete, reordered pull.
+            // The last wheel of this swipe is often still queued when the fingers-up event arrives. Wait for it,
+            // apply it to the pull, and only then commit. Momentum is not part of that pull.
             clearTimeout(pending);
             pending = setTimeout(
                 () =>
@@ -58,13 +58,14 @@ export function nativeWheel(target: HTMLElement, end: (release: boolean) => void
             if (!snapshot) return 'fallback';
             const last = snapshot.last;
             if (gesture) {
-                if (
-                    !snapshot.active &&
-                    snapshot.gesture === gesture &&
-                    last?.kind === 'scroll' &&
-                    last.momentumPhase !== 0
-                )
-                    return 'momentum';
+                const tail = !snapshot.active && snapshot.gesture === gesture && last?.kind === 'scroll' ? last : null;
+                // Inertia after the fingers lift must not keep pulling, and must not cancel a pull that already landed.
+                if (tail && tail.momentumPhase !== 0) return 'momentum';
+                // A wheel queued behind the fingers-up event is still this swipe. The release timer commits whatever it leaves.
+                if (tail) {
+                    barrier = Math.max(barrier, snapshot.sequence);
+                    return 'phased';
+                }
                 if (!snapshot.active || snapshot.gesture !== gesture) {
                     finish(false);
                     return 'ignore';
