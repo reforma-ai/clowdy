@@ -2,7 +2,7 @@ import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collap
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
-import { AttentionCircle, Commit, Copy, FileArrow, Folder, Oclock, Upload } from '@clowdy/icons/14';
+import { AttentionCircle, Commit, Copy, Folder, Oclock, Upload } from '@clowdy/icons/14';
 import { useState } from 'react';
 
 import { useProjectState, useRootStore } from '../../stores';
@@ -231,7 +231,7 @@ export function SummaryChanges({
             rows.push(
                 <SummaryRow
                     key="branch"
-                    icon={<FileArrow />}
+                    icon={<Commit />}
                     pressLabel={`Open Changes, ${committed ?? LIST_TEXT.nothingOnBranch}`}
                     onPress={() => openChanges('branch')}
                 >
