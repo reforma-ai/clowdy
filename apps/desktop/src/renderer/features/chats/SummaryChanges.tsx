@@ -1,25 +1,12 @@
-import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collapsible';
-import { Menu, MenuItem } from '@clowdy/components/List';
-import { PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
-import { AttentionCircle, Commit, Copy, Folder, Oclock, Upload } from '@clowdy/icons/14';
-import { useState } from 'react';
+import { AttentionCircle, Commit, Folder, Oclock, Upload } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { changesSummary } from '../changes/changesStage';
-import {
-    additionsWords,
-    CHANGE_KIND_VIEW,
-    deletionsWords,
-    filesWords,
-    hasBranchFiles,
-    splitPath,
-} from '../changes/gitSummary';
+import { additionsWords, deletionsWords, filesWords, hasBranchFiles } from '../changes/gitSummary';
 import { baseStateWords, LIST_TEXT } from '../changes/listState';
 import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChanges';
-import { absolutePath, openActions, openEffects } from '../openWith';
-import { placePath } from '../sidePanel/currentPlace';
-import { plateTotals, rowCounts, rowLabel } from './lastRunRows';
+import { plateTotals } from './lastRunRows';
 import { SummaryPullRequests } from './SummaryBlocks';
 import styles from './SummaryBlocks.module.css';
 import { BranchRow } from './SummaryEnvironment';
@@ -28,7 +15,7 @@ import { useCloseSummary } from './summaryContext';
 import { type SummaryWords, stateNote } from './summaryNotes';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
-import type { Chat, GitChangedFile, GitScope } from '@clowdy/protocol';
+import type { Chat, GitScope } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { LastRunPlateData } from './LastRunPlate';
 
@@ -82,110 +69,29 @@ export function useOpenChanges(git: SummaryGit): (scope?: GitScope) => void {
     };
 }
 
-/** The menu of a changed file: the copies of its path, the same items and the same toast as `Copy path` everywhere. */
-function FileMenu({ file, git, done }: { file: GitChangedFile; git: SummaryGit; done: () => void }) {
-    const actions = openActions({
-        target: { path: absolutePath(placePath(git.place), file.path), relative: file.path, kind: 'file' },
-        programs: {},
-        effects: openEffects,
-    }).filter(action => action.group === 'copy');
-
-    return (
-        <PopoverScroll>
-            <Menu
-                aria-label={`Actions for ${file.path}`}
-                size="sm"
-                onAction={key => {
-                    done();
-                    actions.find(action => action.id === key)?.run();
-                }}
-            >
-                {actions.map(action => (
-                    <MenuItem
-                        key={action.id}
-                        id={action.id}
-                        icon={<Copy aria-hidden="true" />}
-                        textValue={action.label}
-                    >
-                        {action.label}
-                    </MenuItem>
-                ))}
-            </Menu>
-        </PopoverScroll>
-    );
-}
-
-/** One file of the last run: the letter of what happened to it, its path as the Changes tab's cards write it, and its lines. A press opens the Changes tab on the run with the file's card up. */
-function RunFileRow({ file, git, onOpen }: { file: GitChangedFile; git: SummaryGit; onOpen: (path: string) => void }) {
-    const kind = CHANGE_KIND_VIEW[file.kind];
-    const counts = rowCounts(file);
-    const { folder, name } = splitPath(file.path);
-
-    return (
-        <SummaryRow
-            icon={
-                <Text variant="xs" weight="medium" color={kind.color} className={styles.glyph}>
-                    {kind.glyph}
-                </Text>
-            }
-            detail={counts && <Counts {...counts} />}
-            pressLabel={rowLabel(file)}
-            onPress={() => onOpen(file.path)}
-            menu={{
-                label: `More for ${file.path}`,
-                render: ({ done }) => <FileMenu file={file} git={git} done={done} />,
-            }}
-        >
-            <span className={styles.filePath} dir="rtl" title={file.path}>
-                <bdi dir="ltr">
-                    {folder && <span className={styles.fileFolder}>{folder}</span>}
-                    {name}
-                </bdi>
-            </span>
-        </SummaryRow>
-    );
-}
-
-/** What the chat's last run changed: a row of its numbers that unfolds to the files, which are rows of their own. The row is not there while the run works or when it changed nothing. */
-function LastRunRows({ chat, git, lastRun }: { chat: Chat; git: SummaryGit; lastRun: LastRunPlateData }) {
+/** The last run's totals open its changes in the side panel. */
+function LastRunRow({ chat, lastRun }: { chat: Chat; lastRun: LastRunPlateData }) {
     const root = useRootStore();
     const project = useProjectState();
     const closeSummary = useCloseSummary();
-    const [expanded, setExpanded] = useState(false);
     const { changes, place, scope } = lastRun;
     const totals = plateTotals(changes);
 
     return (
-        <Collapsible as="Fragment" open={expanded} onOpenChange={setExpanded}>
-            <SummaryRow
-                icon={<Oclock />}
-                detail={
-                    <>
-                        {filesWords(changes.fileCount)} <Counts {...totals} />
-                    </>
-                }
-                expanded={expanded}
-                pressLabel={`Last run, ${filesWords(changes.fileCount)}, ${totals.additions} ${totals.deletions}`}
-                onPress={() => setExpanded(open => !open)}
-            >
-                Last run
-            </SummaryRow>
-            <CollapsibleMotionContent>
-                <div className={styles.fileList} role="group" aria-label="Files the run changed">
-                    {changes.files.map(file => (
-                        <RunFileRow
-                            key={file.path}
-                            file={file}
-                            git={git}
-                            onOpen={path => {
-                                openRunInChanges(root, project.id, place, chat.id, scope, path);
-                                closeSummary();
-                            }}
-                        />
-                    ))}
-                </div>
-            </CollapsibleMotionContent>
-        </Collapsible>
+        <SummaryRow
+            icon={<Oclock />}
+            detail={
+                <>
+                    {filesWords(changes.fileCount)} <Counts {...totals} />
+                </>
+            }
+            pressLabel={`Last run, ${filesWords(changes.fileCount)}, ${totals.additions} ${totals.deletions}`}
+            onPress={() => {
+                if (openRunInChanges(root, project.id, place, chat.id, scope)) closeSummary();
+            }}
+        >
+            Last run
+        </SummaryRow>
     );
 }
 
@@ -286,7 +192,7 @@ export function SummaryChanges({
             }
         >
             {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
-            {lastRun && <LastRunRows key={lastRun.scope} chat={chat} git={git} lastRun={lastRun} />}
+            {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
             {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
             <SummaryPullRequests git={git} />
         </SummaryGroup>

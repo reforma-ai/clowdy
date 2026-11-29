@@ -49,29 +49,3 @@
     flex: 1;
     color: var(--color-secondary-muted-text);
 }
-
-/* The files of the last run: five rows fit, more scroll. */
-.fileList {
-    max-height: calc(5 * (var(--spacing-30) + var(--spacing-2) * 2));
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-}
-
-/* The letter of what happened to a file, in the width of an icon. */
-.glyph {
-    display: inline-flex;
-    justify-content: center;
-    width: var(--spacing-md);
-}
-
-/* A file's path as the Changes tab's cards write it: the folder dimmed and the name after it, cut at its start when it is too long. */
-.filePath {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.fileFolder {
-    color: var(--color-secondary-muted-text);
-}

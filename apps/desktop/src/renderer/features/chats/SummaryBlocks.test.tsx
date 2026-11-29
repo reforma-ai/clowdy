@@ -8,7 +8,6 @@ import {
     createFixtureData,
     FIXTURE_LAST_RUN_CHAT_ID,
     FIXTURE_PROJECT_ID,
-    FIXTURE_RUN_FILES,
     FIXTURE_RUN_SCOPE,
     FIXTURE_WORKSPACE_CHAT_ID,
     FIXTURE_WORKTREE_PATH,
@@ -1078,33 +1077,11 @@ describe('the last run in the changes group', () => {
         await vi.waitFor(() => expect(rowIn('Changes', 'Last run')).not.toBeNull());
     };
 
-    it('places the run after the branch and unfolds its files', async () => {
+    it('opens the last run in Changes and closes the popover', async () => {
         await openLastRun();
-
         expect(lines('Changes')[1]).toContain('clowdy/ab12cd34');
-        expect(lines('Changes')[2]).toContain('Last run');
-        expect(rowIn('Changes', 'Last run')!.getAttribute('aria-expanded')).toBe('false');
-        expect(rowIn('Changes', 'Last run')!.textContent).toMatch(/\d+ files/);
-
+        expect(rowIn('Changes', 'Last run')!.getAttribute('aria-expanded')).toBeNull();
         await press(rowIn('Changes', 'Last run')!);
-
-        expect(rowIn('Changes', 'Last run')!.getAttribute('aria-expanded')).toBe('true');
-
-        const files = [
-            ...block('Changes').querySelectorAll<HTMLButtonElement>('[aria-label="Files the run changed"] button'),
-        ];
-
-        expect(files.length).toBeGreaterThanOrEqual(FIXTURE_RUN_FILES.length);
-        expect(popover()).not.toBeNull();
-    });
-
-    it('opens a file in the Changes tab on the run and shuts the popover', async () => {
-        await openLastRun();
-        await press(rowIn('Changes', 'Last run')!);
-
-        const first = block('Changes').querySelector<HTMLButtonElement>('[aria-label="Files the run changed"] button')!;
-
-        await press(first);
 
         const chat = store.selectedProject!.chats.get(FIXTURE_LAST_RUN_CHAT_ID)!;
         const key = {
@@ -1115,37 +1092,9 @@ describe('the last run in the changes group', () => {
         const changes = placeChangesOf(store.transport, gitFactsOf(store.transport).of(key));
 
         expect(changes.effectiveScope).toBe(FIXTURE_RUN_SCOPE);
-        expect(changes.revealRequest).toBe(FIXTURE_RUN_FILES[0]!.path);
+        expect(changes.revealRequest).toBeUndefined();
         expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('changes');
         expect(popover()).toBeNull();
-    });
-
-    it('has the copies of a file path in the menu of its row, from the "…" button and from a right click', async () => {
-        const copy = vi.spyOn(openEffects, 'copy').mockImplementation(() => undefined);
-
-        await openLastRun();
-        await press(rowIn('Changes', 'Last run')!);
-
-        const files = () => [
-            ...block('Changes').querySelectorAll<HTMLButtonElement>('[aria-label="Files the run changed"] button'),
-        ];
-        const more = block('Changes').querySelector<HTMLButtonElement>(
-            `[aria-label="Files the run changed"] button[aria-label="More for ${FIXTURE_RUN_FILES[0]!.path}"]`
-        )!;
-
-        await press(more);
-        await settle();
-        expect(menuLabels()).toEqual(['Copy path', 'Copy relative path']);
-
-        await press(item('Copy relative path'));
-        expect(copy).toHaveBeenCalledWith(FIXTURE_RUN_FILES[0]!.path);
-        expect(popover()).toBeNull();
-
-        await open();
-        await press(rowIn('Changes', 'Last run')!);
-        await rightClick(files().find(row => row.getAttribute('aria-label')?.includes(FIXTURE_RUN_FILES[1]!.path))!);
-        await settle();
-        expect(menuLabels()).toEqual(['Copy path', 'Copy relative path']);
     });
 
     it('is not there for a chat whose last run changed nothing', async () => {
