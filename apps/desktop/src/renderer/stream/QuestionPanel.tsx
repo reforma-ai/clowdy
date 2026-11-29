@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Focusable } from 'react-aria-components';
 
 import styles from './QuestionPanel.module.css';
+import { dropQuestionDraft, questionDraftOf, saveQuestionDraft } from './questionDrafts';
 import { SKIPPED_ANSWER, splitQuestion } from './questionParts';
 
 import type { StreamItemBody } from '@clowdy/protocol';
@@ -62,10 +63,17 @@ function WithRecommendedMark({ label }: { label: string }) {
  * where the box cannot.
  */
 export function QuestionPanel({ question, onAnswer, bounded }: QuestionPanelProps) {
-    const { text, options, recommended } = question;
+    const { text, options, recommended, questionId } = question;
     const { title, paragraphs } = splitQuestion(text);
-    const [selected, setSelected] = useState(recommended ?? options[0]?.id ?? CUSTOM_ID);
-    const [custom, setCustom] = useState('');
+    const start = recommended ?? options[0]?.id ?? CUSTOM_ID;
+    // A form the person left half done (moved to another chat and back) comes back as it was left.
+    const draft = questionDraftOf(questionId);
+    const [selected, setSelected] = useState(() =>
+        draft && (draft.selected === CUSTOM_ID || options.some(option => option.id === draft.selected))
+            ? draft.selected
+            : start
+    );
+    const [custom, setCustom] = useState(() => draft?.custom ?? '');
     const [isPending, setIsPending] = useState(false);
     const fieldRef = useRef<HTMLTextAreaElement>(null);
     const chosen = options.find(option => option.id === selected);
@@ -78,10 +86,17 @@ export function QuestionPanel({ question, onAnswer, bounded }: QuestionPanelProp
 
         try {
             await onAnswer(given);
+            dropQuestionDraft(questionId);
         } finally {
             setIsPending(false);
         }
     };
+
+    // A form that is back to its start keeps nothing; one the person changed is kept until it is answered.
+    useEffect(() => {
+        if (selected === start && custom === '') dropQuestionDraft(questionId);
+        else saveQuestionDraft(questionId, { selected, custom });
+    }, [questionId, selected, custom, start]);
 
     // Enter in the field sends, Shift+Enter starts a new line. The list's own key handling cannot see the field.
     const cellEditProps = useCellEditMode(event => {

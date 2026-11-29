@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuestionPanel } from './QuestionPanel';
+import { dropQuestionDraft } from './questionDrafts';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
@@ -23,6 +24,9 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    // The drafts outlive a panel, and these questions share an id.
+    dropQuestionDraft('q1');
+    dropQuestionDraft('q2');
 });
 
 const question = (fields: Partial<Question> = {}): Question => ({
@@ -117,6 +121,65 @@ describe('QuestionPanel', () => {
         await typeInField('Something');
 
         expect(send()?.disabled).toBe(false);
+    });
+
+    describe('a form left half done', () => {
+        const leave = async () => {
+            await act(async () => root.unmount());
+            root = createRoot(container);
+        };
+
+        it('comes back with the words and the row that were picked when the person moves to another chat and returns', async () => {
+            await draw(undefined, vi.fn());
+            await typeInField('Only the owner of the shop');
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(field().value).toBe('Only the owner of the shop');
+            expect(rows().at(-1)?.getAttribute('aria-selected')).toBe('true');
+            expect(send()?.disabled).toBe(false);
+        });
+
+        it('keeps the option that was picked instead of the recommended one', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => row('Everyone')?.click());
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+        });
+
+        it('belongs to its question only, and a form changed back to its start keeps nothing', async () => {
+            await draw(undefined, vi.fn());
+            await typeInField('For the first question');
+            await leave();
+            await draw({ questionId: 'q2' }, vi.fn());
+
+            expect(field().value).toBe('');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+
+            await leave();
+            await draw(undefined, vi.fn());
+            await typeInField('');
+            await act(async () => row('Admins only')?.click());
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(field().value).toBe('');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+        });
+
+        it('is forgotten once the question is answered', async () => {
+            await draw(undefined, vi.fn());
+            await typeInField('Sent words');
+            await act(async () => send()?.click());
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(field().value).toBe('');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+        });
     });
 
     describe('the row of the own answer when it, and not the field, holds the focus', () => {
