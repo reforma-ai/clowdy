@@ -226,7 +226,10 @@ describe('Briefback recommendation', () => {
             await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
         });
         await settle();
-        expect(button()).toBeNull();
+        expect(button().disabled).toBe(false);
+        await press(button());
+        expect(vi.mocked(openConfirmModal).mock.lastCall![0].confirmLabel).toBe('Reinstall');
+        expect(transport.installBriefback).toHaveBeenCalledTimes(1);
         const retry = [...container.querySelectorAll('button')].find(
             candidate => candidate.textContent === 'Check again'
         )!;

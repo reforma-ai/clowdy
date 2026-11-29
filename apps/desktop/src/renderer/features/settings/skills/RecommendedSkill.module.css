@@ -12,6 +12,12 @@
     min-width: 0;
 }
 
+.actions {
+    display: flex;
+    gap: var(--spacing-sm);
+    flex-wrap: wrap;
+}
+
 .heading {
     display: flex;
     align-items: center;

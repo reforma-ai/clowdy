@@ -320,6 +320,21 @@ describe('Briefback update check', () => {
 });
 
 describe('symlinked Briefback installations', () => {
+    test('reinstalls a Claude link to the Agents copy', async () => {
+        const { roots, source } = setup();
+        mkdirSync(roots[0]!, { recursive: true });
+        mkdirSync(join(roots[1]!, 'briefback'), { recursive: true });
+        writeFileSync(join(roots[1]!, 'briefback', 'SKILL.md'), '---\nname: briefback\ndescription: Old\n---\n');
+        symlinkSync(join(roots[1]!, 'briefback'), join(roots[0]!, 'briefback'), 'dir');
+        await installBriefback(roots, briefbackStatus(roots).fingerprint, { source });
+        expect(briefbackStatus(roots).copies).toEqual([
+            { exists: true, installed: true },
+            { exists: true, installed: true },
+        ]);
+        expect(lstatSync(join(roots[0]!, 'briefback')).isSymbolicLink()).toBe(false);
+        expect(readFileSync(join(roots[1]!, 'briefback', 'references', 'review.md'), 'utf8')).toBe('Review');
+    });
+
     test('recognizes linked directories while leaving their update status unknown', async () => {
         const { roots, source } = setup();
         for (const root of roots) {

@@ -100,9 +100,13 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
         if (state.kind !== 'ready' || installing || !state.status.backups || state.status.backups.length) return;
         const { status } = state;
         openConfirmModal({
-            title: installed ? 'Update Briefback' : 'Install Briefback',
+            title: installed
+                ? update === 'unknown'
+                    ? 'Reinstall Briefback'
+                    : 'Update Briefback'
+                : 'Install Briefback',
             message: 'Briefback goes in ~/.agents/skills and ~/.claude/skills, replacing any copy already there',
-            confirmLabel: installed ? 'Update' : 'Install',
+            confirmLabel: installed ? (update === 'unknown' ? 'Reinstall' : 'Update') : 'Install',
             initialFocus: 'cancel',
             onConfirm: async () => {
                 setInstalling(true);
@@ -129,7 +133,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                 }
             },
         });
-    }, [state, installing, installed, transport, onInstalled]);
+    }, [state, installing, installed, update, transport, onInstalled]);
 
     const partial = state.kind === 'ready' && state.status.copies.some(copy => copy.exists);
     const label =
@@ -188,7 +192,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                                 {update === 'checking'
                                     ? 'Checking for updates…'
                                     : update === 'unknown'
-                                      ? "Couldn't check for updates"
+                                      ? "Couldn't check for updates. The copy may be external or modified, or the source may be unavailable"
                                       : update === 'update-available'
                                         ? 'Update available'
                                         : 'Up to date'}
@@ -209,20 +213,31 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                         >
                             Try again
                         </Button>
-                    ) : installed && update === 'unknown' && !installing ? (
-                        <Button size="sm" variant="bordered" onPress={() => setUpdateAttempt(n => n + 1)}>
-                            Check again
-                        </Button>
-                    ) : !installed || update === 'update-available' || installing ? (
-                        <Button
-                            size="sm"
-                            variant="bordered"
-                            isDisabled={state.kind !== 'ready' || installing}
-                            onPress={install}
-                            data-testid="briefback-install"
-                        >
-                            {installing ? (installed ? 'Updating…' : 'Installing…') : installed ? 'Update' : 'Install'}
-                        </Button>
+                    ) : !installed || update === 'update-available' || update === 'unknown' || installing ? (
+                        <div className={styles.actions}>
+                            {installed && update === 'unknown' && !installing && (
+                                <Button size="sm" variant="bordered" onPress={() => setUpdateAttempt(n => n + 1)}>
+                                    Check again
+                                </Button>
+                            )}
+                            <Button
+                                size="sm"
+                                variant="bordered"
+                                isDisabled={state.kind !== 'ready' || installing}
+                                onPress={install}
+                                data-testid="briefback-install"
+                            >
+                                {installing
+                                    ? installed
+                                        ? 'Updating…'
+                                        : 'Installing…'
+                                    : installed
+                                      ? update === 'unknown'
+                                          ? 'Reinstall'
+                                          : 'Update'
+                                      : 'Install'}
+                            </Button>
+                        </div>
                     ) : null}
                 </SettingsLayout.Block>
             </SettingsLayout.Card>
