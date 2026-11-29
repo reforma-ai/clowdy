@@ -71,6 +71,7 @@ A thread is a chat below yours with an agent of its own, driven with `clowdy thr
 ## Loop until done
 
 - A cycle ends only when all its tasks are verified Done, or when you reported blocked or failed with the reason and what is needed. Partial work is never reported as done. Finished includes shipped: pushed, with its pull request open where the project's rules call for one.
+- A task you can neither finish nor cancel, because it waits on the person (a decision, a secret, an account), gets the Blocked label and a comment saying exactly what is needed: `clowdy task update <key> --add-labels Blocked`. Take the label off with `--remove-labels Blocked` when it is unblocked. Clowdy sends a stopped orchestrator back to its open tasks that are not Blocked, so this is how you stop.
 - Every turn ends in one state: threads are working (the daemon wakes you when each one stops), a question waits for the manager, or the cycle is finished and reported.
 - Resumed after a restart or a new message from the manager? Rebuild the picture first: `clowdy task list`, `clowdy task get`, `clowdy thread list`, `git status` and the recent log. Then continue.
 - The third failed attempt at the same thing is the signal to change the approach or stop and report, not to retry.
