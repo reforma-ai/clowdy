@@ -3,7 +3,7 @@ import { toast } from '@clowdy/components/Toast';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
 import { remoteEnvironments } from './features/remote/remoteStore';
-import { takeReopen } from './features/remote/reopenSettings';
+import { installationReopen, takeReopen, watchInstallationReopen } from './features/remote/reopenSettings';
 import { type Notice, RootStore } from './stores/RootStore';
 import { initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
@@ -54,7 +54,15 @@ export const root = new RootStore(transport, {
 });
 
 // A change of environment from Settings > Environments reloaded the window, which shut Settings: it comes back once, so the person sees what became of the change.
-if (takeReopen() === 'environments') root.ui.openSettings('environments');
+const outcome = installationReopen(remoteEnvironments.state);
+const stopWatchingInstallation = remoteEnvironments.bridge
+    ? watchInstallationReopen(remoteEnvironments.bridge, remoteEnvironments.state, pending => {
+          if (takeReopen(undefined, Date.now(), pending) === 'environments') root.ui.openSettings('environments');
+      })
+    : undefined;
+if (outcome !== 'unknown' && takeReopen(undefined, Date.now(), outcome === 'pending') === 'environments') {
+    root.ui.openSettings('environments');
+}
 
 void root.load();
 
@@ -67,6 +75,7 @@ if (import.meta.env.DEV) {
 import.meta.hot?.dispose(() => {
     stopFollowing?.();
     stopUpdates?.();
+    stopWatchingInstallation?.();
     remote.stop();
     root.dispose();
 });

@@ -96,7 +96,8 @@ class FakeHost {
     heldAtDiscovery: number[][] = [];
     networkCut = false;
     daemonListening = true;
-    runs: { program: string; args: string[]; input?: string; kind: 'config' | 'keyscan' | 'discovery' }[] = [];
+    runs: { program: string; args: string[]; input?: string | Uint8Array; kind: 'config' | 'keyscan' | 'discovery' }[] =
+        [];
     tunnels: FakeProcess[] = [];
     discoveries = 0;
     discoveryTimes: number[] = [];

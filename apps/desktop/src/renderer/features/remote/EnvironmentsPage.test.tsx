@@ -178,7 +178,7 @@ describe('Environments page', () => {
         ['unreachable', 'Unreachable', "Can't reach build.example.com"],
         ['host-key-changed', 'Host key changed', "The server's identity changed"],
         ['auth', 'Key refused', 'The server refused your key'],
-        ['no-daemon', 'No server running', 'No Clowdy server is running there'],
+        ['no-daemon', 'Server unavailable', 'Clowdy could not reach the server'],
         ['protocol-mismatch', 'Version mismatch', 'The server and the app are different versions'],
         ['unknown', 'Failed', 'Something went wrong'],
     ];
@@ -205,6 +205,58 @@ describe('Environments page', () => {
 
         expect(bridge.connect).toHaveBeenCalledWith('env_build');
         expect(buttonNamed(card('Build server'), 'Disconnect')).toBeDefined();
+    });
+
+    it('checks the server before offering installation', async () => {
+        const bridge = await draw(stateOf('env_build', { state: 'failed', failure: 'no-daemon', message: '' }));
+
+        await settle();
+        expect(bridge.checkInstall).toHaveBeenCalledWith('env_build');
+        await press(buttonNamed(card('Build server'), 'Install server'));
+        expect(bridge.install).toHaveBeenCalledWith('env_build', expect.any(String));
+    });
+
+    it('checks again after a connection retry remains unavailable', async () => {
+        const bridge = await draw(stateOf('env_build', { state: 'failed', failure: 'no-daemon', message: '' }));
+        await settle();
+        expect(bridge.checkInstall).toHaveBeenCalledTimes(1);
+
+        await press(buttonNamed(card('Build server'), 'Try again'));
+        await settle();
+        expect(bridge.checkInstall).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not offer installation when the check cannot establish absence', async () => {
+        const state = stateOf('env_build', { state: 'failed', failure: 'no-daemon', message: '' });
+        const bridge = mockBridge(state);
+        bridge.checkInstall.mockRejectedValue(new Error('Existing server data'));
+        await draw(state, bridge);
+
+        expect(buttonNamed(card('Build server'), 'Install server')).toBeUndefined();
+        expect(text(card('Build server'))).toContain('Existing server data');
+        expect(buttonNamed(card('Build server'), 'Check again')).toBeDefined();
+    });
+
+    it('allows retrying an unsuccessful installation check', async () => {
+        const state = stateOf('env_build', { state: 'failed', failure: 'no-daemon', message: '' });
+        const bridge = mockBridge(state);
+        bridge.checkInstall.mockRejectedValueOnce(new Error('Cannot check yet'));
+        await draw(state, bridge);
+        expect(buttonNamed(card('Build server'), 'Install server')).toBeUndefined();
+
+        await press(buttonNamed(card('Build server'), 'Check again'));
+        await settle();
+        expect(bridge.checkInstall).toHaveBeenCalledTimes(2);
+        expect(buttonNamed(card('Build server'), 'Install server')).toBeDefined();
+    });
+
+    it('shows an ongoing installation when Settings opens again', async () => {
+        const state = stateOf('env_build', { state: 'failed', failure: 'no-daemon', message: '' });
+        await draw({ ...state, installingId: 'env_build' });
+
+        expect(buttonNamed(card('Build server'), 'Installing…')).toBeDefined();
+        expect(buttonNamed(card('Build server'), 'Try again')?.disabled).toBe(true);
+        expect(buttonNamed(card('Home lab'), 'Connect')?.disabled).toBe(true);
     });
 
     it('warns that the server identity changed, refuses to connect, and offers no way to accept it', async () => {
@@ -270,12 +322,10 @@ describe('Environments page', () => {
         );
     });
 
-    it('names the app and the server and gives the install command for the login on a version mismatch', async () => {
+    it('does not offer a reinstall command on a version mismatch', async () => {
         await draw(stateOf('env_build', { state: 'failed', failure: 'protocol-mismatch', message: '' }));
 
-        expect(card('Build server').querySelector('[aria-label="Command"]')?.textContent).toBe(
-            './clowdy server install deploy@build.example.com'
-        );
+        expect(card('Build server').querySelector('[aria-label="Command"]')).toBeNull();
     });
 
     it('says the app asks for no password when the key is refused', async () => {

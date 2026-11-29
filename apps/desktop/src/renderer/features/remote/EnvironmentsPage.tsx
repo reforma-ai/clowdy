@@ -22,9 +22,14 @@ export function AddEnvironmentButton() {
     if (!bridge) return null;
 
     return (
-        <Button variant="filled" color="contrast" size="sm" onPress={() => openEnvironmentDialog({ bridge })}>
+        <Button
+            variant="filled"
+            color="contrast"
+            size="sm"
+            onPress={() => openEnvironmentDialog({ bridge: reopeningSettings(bridge) })}
+        >
             <Plus />
-            Add environment
+            Add remote server
         </Button>
     );
 }
@@ -41,6 +46,15 @@ function ServerSetup({ target }: { target: RemoteEnvironment | undefined }) {
         >
             <SettingsLayout.Card divided>
                 <SettingsLayout.Block className={styles.step}>
+                    <Text variant="sm" color="secondary">
+                        <a
+                            href="https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install"
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            Manual server setup instructions
+                        </a>
+                    </Text>
                     <Text variant="sm" weight="medium">
                         1. Install it from a Clowdy checkout
                     </Text>
@@ -122,7 +136,10 @@ export function EnvironmentsPage() {
 
     return (
         <SettingsLayout.Page description={DESCRIPTION}>
-            <SettingsLayout.Section title="Environments" description="The window works on one environment at a time">
+            <SettingsLayout.Section
+                title="Environments"
+                description="The window works on one environment at a time. The server listens on its own computer, and Clowdy reaches it through an SSH tunnel."
+            >
                 <div className={styles.list}>
                     <LocalCard bridge={reopening} isActive={state.activeId === null} />
                     {environments.map(environment => (
@@ -132,6 +149,8 @@ export function EnvironmentsPage() {
                             environment={environment}
                             status={remoteEnvironments.statusOf(environment.id)}
                             isActive={state.activeId === environment.id}
+                            isInstalling={state.installingId === environment.id}
+                            isInstallationRunning={state.installingId !== undefined}
                         />
                     ))}
                 </div>

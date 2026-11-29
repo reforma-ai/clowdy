@@ -1,8 +1,11 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { sha256 } from '../bundleManifest';
+import { signServerManifest } from '../serverManifest';
 import { type ConnectionDeps, type DaemonAddress, type RemoteConnection } from './connection';
 import { RemoteService } from './service';
 import { parseHostKey, type SshRunner, sshPaths } from './ssh';
@@ -45,7 +48,7 @@ const runner: SshRunner = {
 
 /** Says how a connection to a host ends. */
 interface Script {
-    outcome: 'connected' | 'needs-trust' | 'failed' | 'hang';
+    outcome: 'connected' | 'needs-trust' | 'failed' | 'no-daemon' | 'hang';
     port?: number;
     token?: string;
 }
@@ -70,6 +73,8 @@ class FakeConnection {
 
         if (this.script.outcome === 'needs-trust') {
             this.#set({ state: 'needs-trust', keyType: 'ssh-ed25519', fingerprint: shownKey.fingerprint });
+        } else if (this.script.outcome === 'no-daemon') {
+            this.#set({ state: 'failed', failure: 'no-daemon', message: 'No server' });
         } else if (this.script.outcome === 'failed') {
             this.#set({ state: 'failed', failure: 'unreachable', message: 'Nobody home' });
         } else {
@@ -104,7 +109,7 @@ class FakeConnection {
 
 const folders: string[] = [];
 
-async function setup(scripts: Record<string, Script> = {}) {
+async function setup(scripts: Record<string, Script> = {}, sshRunner: SshRunner = runner) {
     const dir = mkdtempSync(path.join(tmpdir(), 'clowdy-remote-service-'));
 
     folders.push(dir);
@@ -121,7 +126,7 @@ async function setup(scripts: Record<string, Script> = {}) {
     const service = new RemoteService({
         store,
         known,
-        runner,
+        runner: sshRunner,
         paths: sshPaths(path.join(dir, 'known_hosts'), 'linux'),
         get: async () => ({ kind: 'refused' }),
         freePort: async () => 51000,
@@ -604,6 +609,129 @@ describe('launching with an environment that was active', () => {
         expect(connections).toHaveLength(1);
         expect(connections[0].disposed).toBe(true);
         expect(service.address()).toBeUndefined();
+    });
+
+    test('disconnect cancels an active installation check and an installation waiting behind it', async () => {
+        let probeCount = 0;
+        const sshRunner: SshRunner = {
+            ...runner,
+            run: async (program, args, options) => {
+                if (program !== 'ssh' || args.includes('-G')) return runner.run(program, args, options);
+                probeCount++;
+                return new Promise(resolve =>
+                    options.signal?.addEventListener(
+                        'abort',
+                        () =>
+                            resolve({
+                                code: null,
+                                signal: 'SIGKILL',
+                                stdout: '',
+                                stderr: '',
+                            }),
+                        { once: true }
+                    )
+                );
+            },
+        };
+        const { service, known } = await setup({ build: { outcome: 'no-daemon' } }, sshRunner);
+        const { id } = await addEnvironment(service, 'build');
+        await known.add('build', shownKey, id);
+        await service.connect(id);
+        const checking = expect(service.checkInstall(id)).rejects.toThrow();
+        await vi.waitFor(() => expect(probeCount).toBe(1));
+        const duplicate = expect(service.checkInstall(id)).rejects.toThrow();
+        const installation = expect(service.install(id)).rejects.toThrow('cancelled');
+        const disconnecting = service.disconnect();
+
+        await Promise.all([checking, duplicate, installation, disconnecting]);
+        expect(probeCount).toBe(1);
+        expect(service.state()).toMatchObject({ activeId: null, status: { state: 'idle' } });
+    });
+
+    test('disconnect cancels an installation queued behind a pending connection', async () => {
+        const { service, connections } = await setup({ build: { outcome: 'hang' } });
+        const { id } = await addEnvironment(service, 'build');
+        const connecting = service.connect(id);
+        await vi.waitFor(() => expect(connections).toHaveLength(1));
+
+        const installation = expect(service.install(id)).rejects.toThrow('cancelled');
+        const disconnecting = service.disconnect();
+        await Promise.all([connecting, installation, disconnecting]);
+
+        expect(service.state()).toMatchObject({ activeId: null, status: { state: 'idle' } });
+    });
+
+    test('rejects a connection while an installation is queued', async () => {
+        const { service, connections } = await setup({ build: { outcome: 'hang' }, other: { outcome: 'connected' } });
+        const build = await addEnvironment(service, 'build');
+        const other = await addEnvironment(service, 'other');
+        const connecting = service.connect(build.id);
+        await vi.waitFor(() => expect(connections).toHaveLength(1));
+        const operationId = '12345678-1234-1234-1234-123456789abc';
+        const installation = expect(service.install(build.id, operationId)).rejects.toThrow('cancelled');
+
+        expect(service.state().installations?.[operationId]).toBe('pending');
+        expect(service.state().installingId).toBe(build.id);
+        const secondId = '12345678-1234-1234-1234-123456789abd';
+        await expect(service.install(other.id, secondId)).rejects.toThrow('already in progress');
+        expect(service.state().installations).toMatchObject({ [operationId]: 'pending', [secondId]: 'failed' });
+
+        await expect(service.connect(other.id)).rejects.toThrow('Disconnect to cancel');
+        const disconnecting = service.disconnect();
+        await Promise.all([connecting, installation, disconnecting]);
+        expect(connections).toHaveLength(1);
+        expect(service.state().installations?.[operationId]).toBe('failed');
+        expect(service.state().installingId).toBeUndefined();
+    });
+
+    test('publishes a successful installation before reloading the window', async () => {
+        const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
+            privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+            publicKeyEncoding: { type: 'spki', format: 'pem' },
+        });
+        const archive = Buffer.from('verified package');
+        const entry = (arch: string) => ({
+            name: `clowdy-server-42-linux-${arch}.tar.gz`,
+            size: archive.length,
+            sha256: sha256(archive),
+        });
+        const manifest = signServerManifest(
+            { version: 42, protocol: 7, archives: { x64: entry('x64'), arm64: entry('arm64') } },
+            privateKey
+        );
+        const sshRunner: SshRunner = {
+            ...runner,
+            run: async (_program, args) => ({
+                code: 0,
+                signal: null,
+                stderr: '',
+                stdout: args.includes('-G') ? 'hostname build\nport 22\n' : 'x64',
+            }),
+        };
+        const scripts: Record<string, Script> = { build: { outcome: 'no-daemon' } };
+        const { service, known, reloadWindows } = await setup(scripts, sshRunner);
+        const { id } = await addEnvironment(service, 'build');
+        await known.add('build', shownKey, id);
+        await service.connect(id);
+        service.setPackageSource({
+            repo: 'example/repo',
+            shellVersion: '1.0.0',
+            bundleVersion: 42,
+            protocol: 7,
+            publicKey,
+            fetch: async url => new Response(url.endsWith('.json') ? manifest : archive),
+        });
+        scripts.build = { outcome: 'connected' };
+        const operationId = '12345678-1234-1234-1234-123456789abc';
+        let outcomeAtReload: string | undefined;
+        reloadWindows.mockImplementation(() => {
+            outcomeAtReload = service.state().installations?.[operationId];
+        });
+
+        await service.install(id, operationId);
+
+        expect(outcomeAtReload).toBe('succeeded');
+        expect(service.state().status).toMatchObject({ state: 'connected', serverVersion: '1' });
     });
 
     test('dispose ends the connection without waiting', async () => {

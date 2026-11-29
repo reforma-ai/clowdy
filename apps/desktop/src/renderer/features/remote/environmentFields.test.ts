@@ -12,12 +12,11 @@ describe('validateFields', () => {
         expect(validateFields(valid)).toEqual({});
     });
 
-    it('asks for a name and a host', () => {
+    it('requires a host but permits an empty name', () => {
         expect(validateFields(EMPTY_FIELDS)).toEqual({
-            name: 'Give it a name',
             host: 'Enter a host name or an address',
         });
-        expect(validateFields({ ...valid, name: '   ' }).name).toBe('Give it a name');
+        expect(validateFields({ ...valid, name: '   ' }).name).toBeUndefined();
     });
 
     it('refuses a host that ssh could read as an option or that has spaces', () => {
@@ -59,6 +58,14 @@ describe('validateFields', () => {
 });
 
 describe('inputOf', () => {
+    it('accepts user@host and defaults the name to the host', () => {
+        const fields = { ...EMPTY_FIELDS, host: 'deploy@build.example.com' };
+
+        expect(validateFields(fields)).toEqual({});
+        expect(inputOf(fields)).toEqual({ name: 'build.example.com', host: 'build.example.com', user: 'deploy' });
+        expect(validateFields({ ...fields, user: 'other' }).user).toBeDefined();
+        expect(validateFields({ ...fields, host: 'a@b@c' }).host).toBeDefined();
+    });
     it('trims the fields and leaves out the optional ones that are empty', () => {
         expect(inputOf({ ...valid, name: ' Build server ', host: ' build.example.com ' })).toEqual({
             name: 'Build server',

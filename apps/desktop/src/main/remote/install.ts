@@ -1,0 +1,58 @@
+import { sha256 } from '../bundleManifest';
+import { probeInstallTarget } from './installProbe';
+import { downloadServerPackage, type PackageSource } from './packages';
+import { baseArguments, classifySsh, type SshPaths, type SshRunner } from './ssh';
+
+import type { RemoteEnvironment } from '../../shared/remote';
+import type { KnownHosts } from './trust';
+
+// The hash comes from bytes already verified against the signed manifest in the main process.
+export function installCommand(hash: string): string {
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid server package hash');
+    return `sh -c '
+set -eu
+umask 077
+d=$(mktemp -d) || exit 1
+trap "rm -rf -- \\\"$d\\\"" EXIT HUP INT TERM
+command -v sha256sum >/dev/null 2>&1 || { printf "%s\\n" "sha256sum is required" >&2; exit 1; }
+cat > "$d/archive.tar.gz" || exit 1
+printf "%s  %s\\n" "$1" "$d/archive.tar.gz" | sha256sum -c - >/dev/null || exit 1
+mkdir "$d/unpacked"
+tar -xzf "$d/archive.tar.gz" -C "$d/unpacked" || exit 1
+set -- "$d/unpacked"/*
+[ "$#" -eq 1 ] && [ -f "$1/install.sh" ] || exit 1
+"$1/install.sh" --fresh-only
+' sh ${hash}`;
+}
+
+export async function installServer(
+    environment: RemoteEnvironment,
+    runner: SshRunner,
+    paths: SshPaths,
+    known: KnownHosts,
+    source: PackageSource,
+    signal?: AbortSignal
+): Promise<void> {
+    const architecture = await probeInstallTarget(environment, runner, paths, known, signal);
+    signal?.throwIfAborted();
+    const bytes = await downloadServerPackage(source, architecture, signal);
+    signal?.throwIfAborted();
+    const result = await runner.run(
+        'ssh',
+        [...baseArguments(environment, paths), '-T', '--', environment.host, installCommand(sha256(bytes))],
+        {
+            input: bytes,
+            timeoutMs: 300_000,
+            signal,
+        }
+    );
+    signal?.throwIfAborted();
+    if (result.code === 255 || result.error || result.timedOut) {
+        throw new Error(classifySsh(result, environment.host, environment.user).message);
+    }
+    if (result.code !== 0 || result.timedOut || result.truncated) {
+        throw new Error(
+            'Server installation failed or the package does not support safe first installation. Check the server and try again'
+        );
+    }
+}

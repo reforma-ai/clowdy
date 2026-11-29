@@ -70,7 +70,7 @@ export interface SshRunner {
     run(
         program: 'ssh' | 'ssh-keyscan',
         args: readonly string[],
-        options: { input?: string; timeoutMs: number; signal?: AbortSignal }
+        options: { input?: string | Uint8Array; timeoutMs: number; signal?: AbortSignal }
     ): Promise<SshExit>;
     /** Starts `ssh` as a process that is left running. */
     start(args: readonly string[]): SshProcess;
@@ -503,7 +503,7 @@ export function classifySsh(exit: SshExit, host: string, user?: string): SshProb
     if (exit.code !== null && exit.code !== 0 && exit.code !== 255 && !exit.timedOut) {
         return {
             failure: 'no-daemon',
-            message: `SSH works, but no Clowdy daemon is running on ${host}. Start it there and try again.`,
+            message: `SSH connected, but Clowdy could not read the server record on ${host}. Check its data folder and service.`,
         };
     }
 
