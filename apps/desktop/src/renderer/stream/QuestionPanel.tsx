@@ -32,8 +32,6 @@ export interface QuestionPanelProps {
     onAnswer?: (answer: string, attachmentIds?: string[]) => void | Promise<void>;
     /** The field of the person's own words, when the box under the chat provides a message box for it. Without it the panel has a plain text field. */
     own?: OwnAnswer;
-    /** The panel stands in the box under the chat, where it may not take more than half of the window: the question and the options scroll inside it, and Skip and send stay in sight. */
-    bounded?: boolean;
 }
 
 /** The label of the option the agent recommends, with a check mark after it whose tip says so. The mark sticks to the last word, so it never wraps onto a line of its own. */
@@ -60,16 +58,15 @@ function WithRecommendedMark({ label }: { label: string }) {
 }
 
 /**
- * The form of a question the run waits on (default mode), without a frame of its own: the title, the facts, the options as numbered
- * rows with what each one means, the recommended one preselected, a block under them with the field for another answer (a message box when the chat gives one,
- * a plain field otherwise), Skip at the start of the line under them and the send button at its end. The box under the chat draws it in place of the message
- * field; `QuestionCard` frames it in the stream where the box cannot.
+ * The form under the words of a question the run waits on (default mode): the options as numbered rows with what each one means, the recommended one
+ * preselected, a block with the field for another answer (a message box when the chat gives one, a plain field otherwise), Skip at the start of the line under
+ * them and the send button at its end. It has no frame: `QuestionCard` draws it in the stream under the question, as a part of the conversation.
  *
  * The field is not a row of the list: the list's own keys (type-ahead, Space, arrows) and its way of giving the focus back to a row would fight with typing.
  */
-export function QuestionPanel({ question, onAnswer, own: provided, bounded }: QuestionPanelProps) {
+export function QuestionPanel({ question, onAnswer, own: provided }: QuestionPanelProps) {
     const { text, options, recommended, questionId } = question;
-    const { title, paragraphs } = splitQuestion(text);
+    const { title } = splitQuestion(text);
     const start = recommended ?? options[0]?.id ?? CUSTOM_ID;
     // A form the person left half done (moved to another chat and back) comes back as it was left.
     const draft = questionDraftOf(questionId);
@@ -177,92 +174,73 @@ export function QuestionPanel({ question, onAnswer, own: provided, bounded }: Qu
                 void submit();
             }}
         >
-            <div className={styles.scroll} data-bounded={bounded || undefined}>
-                <div className={styles.head}>
-                    <Text variant="lg" weight="medium" wrap="anywhere" whitespace="pre-line">
-                        {title}
-                    </Text>
-                    <Show when={paragraphs.length > 0}>
-                        <div className={styles.facts}>
-                            <For each={paragraphs}>
-                                {paragraph => (
-                                    <Text key={paragraph} variant="md" color="secondary" whitespace="pre-line">
-                                        {paragraph}
-                                    </Text>
-                                )}
-                            </For>
-                        </div>
-                    </Show>
-                </div>
+            <div className={styles.choices} role="group" aria-label={title}>
+                <Show when={options.length > 0}>
+                    <GridList
+                        className={styles.options}
+                        aria-label={title}
+                        size="md"
+                        selectionMode="single"
+                        disallowEmptySelection
+                        selectedKeys={selected === CUSTOM_ID ? [] : [selected]}
+                        keyboardNavigationBehavior="tab"
+                        onSelectionChange={(keys: Selection) => {
+                            const [key] = keys === 'all' ? [] : keys;
 
-                <div className={styles.choices} role="group" aria-label={title}>
-                    <Show when={options.length > 0}>
-                        <GridList
-                            className={styles.options}
-                            aria-label={title}
-                            size="md"
-                            selectionMode="single"
-                            disallowEmptySelection
-                            selectedKeys={selected === CUSTOM_ID ? [] : [selected]}
-                            keyboardNavigationBehavior="tab"
-                            onSelectionChange={(keys: Selection) => {
-                                const [key] = keys === 'all' ? [] : keys;
-
-                                if (key !== undefined) select(String(key));
-                            }}
-                        >
-                            <For each={options}>
-                                {(option, index) => (
-                                    <GridListItem
-                                        key={option.id}
-                                        id={option.id}
-                                        className={styles.option}
-                                        align="start"
-                                        scrollActive={false}
-                                        textValue={option.label}
-                                    >
-                                        <Text slot="icon" variant="sm" className={styles.number} aria-hidden>
-                                            {index + 1}
-                                        </Text>
-                                        <Box
-                                            slot="label"
-                                            className={styles.body}
-                                            onPointerDown={keepFromRow}
-                                            onClick={() => pickUnlessSelecting(option.id)}
-                                        >
-                                            <span>
-                                                {option.id === recommended ? (
-                                                    <WithRecommendedMark label={option.label} />
-                                                ) : (
-                                                    option.label
-                                                )}
-                                            </span>
-                                            <Show when={option.consequence}>
-                                                {consequence => (
-                                                    <Text variant="md" color="secondary">
-                                                        {consequence}
-                                                    </Text>
-                                                )}
-                                            </Show>
-                                        </Box>
-                                    </GridListItem>
-                                )}
-                            </For>
-                        </GridList>
-                    </Show>
-
-                    <div
-                        className={styles.own}
-                        data-own-answer=""
-                        data-selected={selected === CUSTOM_ID || undefined}
-                        onClick={pressOwn}
+                            if (key !== undefined) select(String(key));
+                        }}
                     >
-                        <Text variant="sm" className={styles.number} aria-hidden>
-                            <Edit />
-                        </Text>
-                        <div className={styles.ownBody}>
-                            {own.render({ onFocus: () => select(CUSTOM_ID), onSubmit: () => void submit() })}
-                        </div>
+                        <For each={options}>
+                            {(option, index) => (
+                                <GridListItem
+                                    key={option.id}
+                                    id={option.id}
+                                    className={styles.option}
+                                    align="start"
+                                    scrollActive={false}
+                                    textValue={option.label}
+                                >
+                                    <Text slot="icon" variant="sm" className={styles.number} aria-hidden>
+                                        {index + 1}
+                                    </Text>
+                                    <Box
+                                        slot="label"
+                                        className={styles.body}
+                                        onPointerDown={keepFromRow}
+                                        onClick={() => pickUnlessSelecting(option.id)}
+                                    >
+                                        <span>
+                                            {option.id === recommended ? (
+                                                <WithRecommendedMark label={option.label} />
+                                            ) : (
+                                                option.label
+                                            )}
+                                        </span>
+                                        <Show when={option.consequence}>
+                                            {consequence => (
+                                                <Text variant="md" color="secondary">
+                                                    {consequence}
+                                                </Text>
+                                            )}
+                                        </Show>
+                                    </Box>
+                                </GridListItem>
+                            )}
+                        </For>
+                    </GridList>
+                </Show>
+
+                <div
+                    className={styles.own}
+                    data-own-answer=""
+                    data-selected={selected === CUSTOM_ID || undefined}
+                    onClick={pressOwn}
+                >
+                    <Text variant="sm" className={styles.number} aria-hidden>
+                        <Edit />
+                    </Text>
+                    <div className={styles.ownBody}>
+                        {own.render({ onFocus: () => select(CUSTOM_ID), onSubmit: () => void submit() })}
                     </div>
                 </div>
             </div>

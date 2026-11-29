@@ -1,0 +1,230 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { type RootStore, RootStoreProvider } from '../../stores';
+import { OwnAnswerContext, QuestionCard } from '../../stream';
+import { answerBoxOf } from './answerBoxes';
+import { draftOf, dropDraft, messageOf } from './composerDrafts';
+import { filesOf, setFiles } from './composerFiles';
+import { questionAnswerKey, useOwnAnswer } from './useOwnAnswer';
+
+import type { Attachment, Chat, Run, StreamItemBody } from '@clowdy/protocol';
+import type { Editor } from '@tiptap/core';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+type Question = Extract<StreamItemBody, { kind: 'question' }>;
+
+const question: Question = {
+    kind: 'question',
+    questionId: 'q1',
+    text: 'Who can export orders?\n\nMy pick: Admins only.',
+    options: [
+        { id: 'admins', label: 'Admins only' },
+        { id: 'everyone', label: 'Everyone who sees orders' },
+    ],
+    recommended: 'admins',
+};
+const run = { id: 'r1', engine: 'claude' } as Run;
+
+let container: HTMLDivElement;
+let root: Root;
+// The words and the files of an answer are kept per chat and question for the whole session, so each test gets a chat of its own.
+let chat: Chat;
+let chatNumber = 0;
+let uploads: ReturnType<typeof vi.fn>;
+let onAnswer: ReturnType<typeof vi.fn<(answer: string, attachmentIds?: string[]) => Promise<void>>>;
+
+/** The chat page's part: the hook, and the context through which the card of the question in the stream takes the field. */
+function Answering() {
+    const own = useOwnAnswer(chat, run, question.questionId);
+
+    return (
+        <OwnAnswerContext value={{ questionId: question.questionId, own }}>
+            <QuestionCard question={question} at={0} onAnswer={onAnswer} />
+        </OwnAnswerContext>
+    );
+}
+
+const draw = () => {
+    const transport = {
+        uploadAttachment: uploads,
+        deleteAttachment: vi.fn(async () => undefined),
+        getDocsTree: vi.fn(async () => []),
+        getProjectFiles: vi.fn(async () => []),
+        getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
+    };
+    const store = {
+        command: vi.fn(),
+        transport,
+        skillsRevision: 0,
+        selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
+    };
+
+    return act(async () => {
+        root.render(
+            <RootStoreProvider value={store as unknown as RootStore}>
+                <Answering />
+            </RootStoreProvider>
+        );
+    });
+};
+const leave = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+};
+
+const own = () => container.querySelector<HTMLElement>('[data-own-answer]') as HTMLElement;
+const field = () => container.querySelector<HTMLElement>('[data-own-answer] [contenteditable="true"]') as HTMLElement;
+const editor = () => (field() as HTMLElement & { editor: Editor }).editor;
+const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+const tiles = () => [...container.querySelectorAll('[data-slot="attachments"] > *')];
+const key = () => questionAnswerKey(chat.id, question.questionId);
+const pickOwn = () =>
+    act(async () => {
+        own().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+const write = (text: string) =>
+    act(() => {
+        editor().commands.insertContent(text);
+    });
+const pick = async (...files: File[]) => {
+    const input = container.querySelector<HTMLInputElement>('[data-own-answer] input[type="file"]') as HTMLInputElement;
+
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    await act(async () => {
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+};
+const text = (name: string) => new File(['a'], name, { type: 'text/plain' });
+
+beforeEach(() => {
+    chat = {
+        id: `c-answer-${++chatNumber}`,
+        projectId: 'p',
+        title: 'New chat',
+        mode: 'default',
+        createdAt: 0,
+        updatedAt: 0,
+    };
+    uploads = vi.fn(
+        async (_projectId: string, file: File): Promise<Attachment> => ({
+            id: `a-${file.name}`,
+            name: file.name,
+            mediaType: file.type,
+            size: file.size,
+        })
+    );
+    onAnswer = vi.fn(async () => undefined);
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+});
+
+afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    setFiles(key(), []);
+    dropDraft(key());
+});
+
+describe('useOwnAnswer: the own answer of the question a chat waits on', () => {
+    it('is a message box with an attach button in place of a plain field', async () => {
+        await draw();
+
+        expect(field()).not.toBeNull();
+        expect(own().querySelector('textarea')).toBeNull();
+        expect(button('Attach files')).not.toBeNull();
+    });
+
+    it('sends the words as Markdown, with the ids of the files that went up with them', async () => {
+        await draw();
+        await pickOwn();
+        await write('Only **admins**');
+        await pick(text('plan.txt'));
+
+        expect(uploads).toHaveBeenCalledTimes(1);
+        expect(tiles()).toHaveLength(1);
+
+        await act(async () => button('Next')?.click());
+
+        expect(onAnswer).toHaveBeenCalledWith('Only **admins**', ['a-plan.txt']);
+        // The daemon has the files now: they are off the box, and nothing of the answer is kept.
+        expect(filesOf(key())).toHaveLength(0);
+        expect(messageOf(draftOf(key()))).toBe('');
+    });
+
+    it('sends the files alone, and picks the answer when a file is put in it', async () => {
+        await draw();
+
+        expect(own().dataset.selected).toBeUndefined();
+
+        await pick(text('plan.txt'));
+
+        expect(own().dataset.selected).toBe('true');
+        expect(button('Next')?.disabled).toBe(false);
+
+        await act(async () => button('Next')?.click());
+
+        expect(onAnswer).toHaveBeenCalledWith('', ['a-plan.txt']);
+    });
+
+    it('does not send an option with the files that were put in the box: the option is sent alone', async () => {
+        await draw();
+        await pick(text('plan.txt'));
+        await act(async () => container.querySelector<HTMLElement>('[role="row"]')?.click());
+        await act(async () => button('Next')?.click());
+
+        expect(onAnswer).toHaveBeenCalledWith('Admins only');
+    });
+
+    it('waits for a file that is still going up: nothing is sent until it is up', async () => {
+        let finish: (attachment: Attachment) => void = () => undefined;
+
+        uploads.mockImplementationOnce(() => new Promise<Attachment>(resolve => (finish = resolve)));
+        await draw();
+        await pick(text('slow.txt'));
+
+        expect(button('Next')?.disabled).toBe(true);
+
+        await act(async () => finish({ id: 'a-slow', name: 'slow.txt', mediaType: 'text/plain', size: 1 }));
+
+        expect(button('Next')?.disabled).toBe(false);
+
+        await act(async () => button('Next')?.click());
+
+        expect(onAnswer).toHaveBeenCalledWith('', ['a-slow']);
+    });
+
+    it('keeps the words and the files when the chat is left and opened again', async () => {
+        await draw();
+        await pickOwn();
+        await write('A half done answer');
+        await pick(text('plan.txt'));
+        await leave();
+        await draw();
+
+        expect(field().textContent).toContain('A half done answer');
+        expect(tiles()).toHaveLength(1);
+        expect(own().dataset.selected).toBe('true');
+        expect(uploads).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes the files dropped on the chat while the question waits, and only then', async () => {
+        expect(answerBoxOf(chat.id)).toBeUndefined();
+
+        await draw();
+
+        await act(async () => answerBoxOf(chat.id)?.addFiles([text('dropped.txt')]));
+
+        expect(uploads.mock.calls.map(call => (call[1] as File).name)).toEqual(['dropped.txt']);
+        expect(tiles()).toHaveLength(1);
+
+        await act(async () => root.unmount());
+
+        expect(answerBoxOf(chat.id)).toBeUndefined();
+        root = createRoot(container);
+    });
+});

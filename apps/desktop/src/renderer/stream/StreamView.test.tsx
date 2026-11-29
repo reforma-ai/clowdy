@@ -608,7 +608,7 @@ describe('runs of tool calls', () => {
         expect(container.querySelectorAll('button[aria-label="Next"]')).toHaveLength(1);
     });
 
-    it('draws the question the box below holds as a line, and the others as they are', async () => {
+    it('draws the question that waits as words with the form under them, and an answered one as a conversation', async () => {
         const open = item(3, {
             kind: 'question',
             questionId: 'open',
@@ -622,14 +622,27 @@ describe('runs of tool calls', () => {
             options: [],
             answer: 'Yes',
         });
-        await act(async () =>
-            root.render(<StreamView items={[asked, done, open]} active onAnswer={vi.fn()} dockedQuestionId="open" />)
-        );
-        expect(container.textContent).toContain('Answer in the box below');
-        expect(container.textContent).not.toContain('A fact about it.');
+        await act(async () => root.render(<StreamView items={[asked, done, open]} active onAnswer={vi.fn()} />));
+        expect(container.textContent).toContain('A fact about it.');
         expect(container.textContent).toContain('Earlier?');
+        expect(container.textContent).toContain('An earlier fact.');
         expect(container.textContent).toContain('Yes');
-        expect(container.querySelector('button[aria-label="Next"]')).toBeNull();
+        expect(container.querySelectorAll('form')).toHaveLength(1);
+        expect(container.querySelectorAll('button[aria-label="Next"]')).toHaveLength(1);
+        expect(container.textContent).not.toContain('Answer in the box below');
+    });
+
+    it('hands the page the question and the answer, with no files for an option', async () => {
+        const onAnswer = vi.fn();
+        const open = item(3, {
+            kind: 'question',
+            questionId: 'open',
+            text: 'Which one?',
+            options: [{ id: 'a', label: 'A' }],
+        });
+        await act(async () => root.render(<StreamView items={[asked, open]} active onAnswer={onAnswer} />));
+        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Next"]')?.click());
+        expect(onAnswer).toHaveBeenCalledWith('open', 'A', undefined);
     });
 
     it('does not offer an answer while the agent is being stopped', async () => {

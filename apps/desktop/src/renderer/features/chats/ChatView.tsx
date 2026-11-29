@@ -2,14 +2,8 @@ import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import { useCallback, useMemo, useRef } from 'react';
 
-import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
-import {
-    openQuestion,
-    QuestionPanel,
-    type StreamEditing,
-    type StreamMessageActions,
-    type StreamViewHandle,
-} from '../../stream';
+import { useAgents, useChatStream, useProjectState, useProjectUi } from '../../stores';
+import { openQuestion, type StreamEditing, type StreamMessageActions, type StreamViewHandle } from '../../stream';
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
@@ -21,7 +15,6 @@ import { ConversationView } from './ConversationView';
 import { canCompactChat, chatProvider, chatWritability } from './chatProvider';
 import { isRunActive, overflowed } from './chatRun';
 import { chatScrollMemory } from './chatScrollMemory';
-import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
 import { LastRunBanner } from './LastRunBanner';
 import { chatProgress } from './progress';
@@ -33,6 +26,7 @@ import { useCompact } from './useCompact';
 import { useEditMessage } from './useEditMessage';
 import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
+import { useOwnAnswer } from './useOwnAnswer';
 import { useStreamLinks } from './useStreamLinks';
 import { useSummaryColumn } from './useSummaryColumn';
 
@@ -53,7 +47,6 @@ import type { ReactNode } from 'react';
  * stream again and not the composer or the banners; what it hands the stream is kept stable for the same reason.
  */
 export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode }) {
-    const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
     const scrollMemory = useMemo(() => chatScrollMemory(ui, chat.id), [ui, chat.id]);
@@ -138,25 +131,8 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
         [overflowAt, chat.id]
     );
     const followLatest = useCallback(() => streamView.current?.followLatest(), []);
-    const question = useMemo(
-        () =>
-            asked && run ? (
-                <QuestionPanel
-                    bounded
-                    key={asked.questionId}
-                    question={asked}
-                    onAnswer={async answer => {
-                        await perform(root, {
-                            type: 'run.answer',
-                            runId: run.id,
-                            questionId: asked.questionId,
-                            answer,
-                        });
-                    }}
-                />
-            ) : undefined,
-        [asked, run, root]
-    );
+    // The question the orchestrator waits on is answered in the stream, where its card draws the field of this box; the message box is out of the way meanwhile.
+    const ownAnswer = useOwnAnswer(chat, run, asked?.questionId);
 
     return (
         <div ref={page} className={styles.page}>
@@ -177,7 +153,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                     forkedFrom={origin}
                     emptyState={EMPTY_CHAT}
                     errorAction={errorAction}
-                    dockedQuestionId={asked?.questionId}
+                    ownAnswer={asked && { questionId: asked.questionId, own: ownAnswer }}
                     banners={
                         <>
                             {composerBannerPreferences.isShownAbove('agents') && <RunningAgents chat={chat} />}
@@ -200,7 +176,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                                 controls={controls}
                                 suppressSuggestions={edit.session !== undefined}
                                 onSendMessage={followLatest}
-                                question={question}
+                                hidden={asked !== undefined}
                             />
                         ) : (
                             <>

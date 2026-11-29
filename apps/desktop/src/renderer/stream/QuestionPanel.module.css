@@ -3,37 +3,9 @@
 .panel {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
+    gap: var(--spacing-md);
     min-width: 0;
     width: 100%;
-}
-
-/* The question and what can be picked. In the box under the chat it stops at half of the window and scrolls, so the rest of the chat stays in view and the buttons under it are always there. */
-.scroll {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-lg);
-    min-height: 0;
-}
-
-.scroll[data-bounded] {
-    max-height: 50vh;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-}
-
-/* The question: a title with no plate of its own, and under it what is true now and the agent's pick, close to it. The options stand one step further off, so the question reads as one piece. */
-.head {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-sm);
-    padding: var(--spacing-md) var(--spacing-md) 0;
-}
-
-.facts {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-sm);
 }
 
 /* The options and the block of the person's own answer under them, one list of choices. The number's square, and the line of the words beside it: the words are set on their own line, with a pad above that centers the first one on the number. */
@@ -47,11 +19,10 @@
     gap: var(--spacing-xs);
 }
 
-/* The rows stand one step in from the card's inset, as the message box's buttons do: their plates, the rule and the buttons under them share the edges the box's own row has. */
+/* The rows stand where the text above them does: their plates reach one step out of the column, so the numbers are in line with the words of the question. */
 .options {
     width: auto;
     min-width: 0;
-    margin-inline: var(--spacing-sm);
 }
 
 /* The same step on every side, so the number sits as far from the left edge of its plate as from the top and the bottom. A row is as tall as what is in it: the list's minimum height would leave the extra under a one line row's number. */
@@ -116,7 +87,6 @@
     display: flex;
     align-items: flex-start;
     gap: var(--spacing-md);
-    margin-inline: var(--spacing-sm);
     padding: calc(var(--spacing-sm) - 1px);
     border: 1px solid transparent;
     border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
@@ -151,12 +121,10 @@
     line-height: var(--ask-option-line);
 }
 
-/* A rule under the options, one step from the last row and one from the buttons (the panel's own gap above it, the same padding below), and the buttons stand that far from the card's bottom edge as well. */
+/* Skip at the start of the line and send at its end, in line with the numbers and the words above them. */
 .footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-top: var(--spacing-lg);
-    margin: 0 var(--spacing-sm) var(--spacing-sm);
-    border-top: 1px solid var(--color-secondary-muted-border);
+    padding-inline: var(--spacing-sm);
 }

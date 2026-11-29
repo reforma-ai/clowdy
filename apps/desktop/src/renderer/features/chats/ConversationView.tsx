@@ -7,7 +7,13 @@ import { shownRunStatus } from '@clowdy/protocol';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../stores';
-import { StreamView, type StreamViewHandle, type StreamViewProps } from '../../stream';
+import {
+    OwnAnswerContext,
+    type QuestionOwnAnswer,
+    StreamView,
+    type StreamViewHandle,
+    type StreamViewProps,
+} from '../../stream';
 import styles from './ConversationView.module.css';
 import { isRunActive, liveLine } from './chatRun';
 import { perform } from './commands';
@@ -30,7 +36,7 @@ function usageLimitMessage(reason: string): string {
 export interface ConversationViewProps
     extends Pick<
         StreamViewProps,
-        'scrollMemory' | 'messageActions' | 'editing' | 'forkedFrom' | 'emptyState' | 'errorAction' | 'dockedQuestionId'
+        'scrollMemory' | 'messageActions' | 'editing' | 'forkedFrom' | 'emptyState' | 'errorAction'
     > {
     /** The run the page shows: a chat's orchestrator (none before the first message), or a native sub-agent. */
     run: Run | undefined;
@@ -42,6 +48,8 @@ export interface ConversationViewProps
     leading?: StreamItem;
     /** The page waits for what its leading item is made from: the stream is not drawn yet and the page says it is loading, so the item does not appear above what the person has begun to read. */
     holding?: boolean;
+    /** The field of the person's own words for the question the page waits on, which the card of that question in the stream draws. */
+    ownAnswer?: QuestionOwnAnswer;
     /** Over the stream: the header that says where the conversation is, `ConversationHeader`. */
     top?: ReactNode;
     /** Over the stream's bottom, above the box: the plates that tell what the chat is doing (its agents, its last run, its tasks). */
@@ -67,6 +75,7 @@ export function ConversationView({
     links,
     leading,
     holding = false,
+    ownAnswer,
     top,
     banners,
     bottom,
@@ -130,8 +139,14 @@ export function ConversationView({
     const onAnswer = useMemo(
         () =>
             runId !== undefined && answerable
-                ? async (questionId: string, answer: string) => {
-                      await perform(root, { type: 'run.answer', runId, questionId, answer });
+                ? async (questionId: string, answer: string, attachmentIds?: string[]) => {
+                      await perform(root, {
+                          type: 'run.answer',
+                          runId,
+                          questionId,
+                          answer,
+                          ...(attachmentIds && { attachmentIds }),
+                      });
                   }
                 : undefined,
         [root, runId, answerable]
@@ -180,21 +195,23 @@ export function ConversationView({
             {composerInset !== undefined &&
                 !holding &&
                 (!stream || stream.status === 'ready' || (stream.status === 'loading' && hasItems)) && (
-                    <StreamView
-                        {...streamProps}
-                        idleNoticeAfter={cacheTtl}
-                        ref={ref}
-                        composerInset={composerInset}
-                        composerSurfaceInset={composerSurfaceInset}
-                        items={items}
-                        active={isRunActive(run)}
-                        working={working}
-                        waitingNotice={usageLimit}
-                        waitingUntil={usageLimit ? run?.usageLimitUntil : undefined}
-                        links={links}
-                        onAnswer={onAnswer}
-                        onDecide={onDecide}
-                    />
+                    <OwnAnswerContext value={ownAnswer}>
+                        <StreamView
+                            {...streamProps}
+                            idleNoticeAfter={cacheTtl}
+                            ref={ref}
+                            composerInset={composerInset}
+                            composerSurfaceInset={composerSurfaceInset}
+                            items={items}
+                            active={isRunActive(run)}
+                            working={working}
+                            waitingNotice={usageLimit}
+                            waitingUntil={usageLimit ? run?.usageLimitUntil : undefined}
+                            links={links}
+                            onAnswer={onAnswer}
+                            onDecide={onDecide}
+                        />
+                    </OwnAnswerContext>
                 )}
 
             <ContentColumn

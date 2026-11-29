@@ -30,9 +30,8 @@ import type { StreamEditing, StreamMessageActions } from './StreamView';
 export interface StreamRowContext {
     messageActions?: StreamMessageActions;
     editing?: StreamEditing;
-    onAnswer?: (questionId: string, answer: string) => void | Promise<void>;
+    onAnswer?: (questionId: string, answer: string, attachmentIds?: string[]) => void | Promise<void>;
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
-    dockedQuestionId?: string;
     errorAction?: (item: StreamItem) => ReactNode;
     active: boolean;
 }
@@ -54,7 +53,7 @@ export function StreamRow({
         [item, answer, show, context]
     );
     const { body } = item;
-    const { editing, active, onAnswer, onDecide, dockedQuestionId, errorAction } = context;
+    const { editing, active, onAnswer, onDecide, errorAction } = context;
 
     switch (body.kind) {
         case 'user':
@@ -122,8 +121,9 @@ export function StreamRow({
             return (
                 <QuestionCard
                     question={body}
-                    onAnswer={onAnswer && (answer => onAnswer(body.questionId, answer))}
-                    docked={body.questionId === dockedQuestionId}
+                    itemId={item.id}
+                    at={item.at}
+                    onAnswer={onAnswer && ((answer, attachmentIds) => onAnswer(body.questionId, answer, attachmentIds))}
                 />
             );
         case 'approval':

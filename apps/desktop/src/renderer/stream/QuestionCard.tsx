@@ -1,92 +1,53 @@
-import { Show } from '@clowdy/components/Show';
 import { Text } from '@clowdy/components/Text';
-import { Message } from '@clowdy/icons/14';
+import { use } from 'react';
 
+import { AssistantMessage } from './AssistantMessage';
+import { OwnAnswerContext } from './ownAnswerContext';
 import styles from './QuestionCard.module.css';
 import { QuestionPanel } from './QuestionPanel';
-import { splitQuestion } from './questionParts';
-import { StreamCard, StreamPlate } from './StreamCard';
+import { UserBubble } from './UserBubble';
 
 import type { StreamItemBody } from '@clowdy/protocol';
-import type { ReactNode } from 'react';
 
 type QuestionBody = Extract<StreamItemBody, { kind: 'question' }>;
 
 export interface QuestionCardProps {
     question: QuestionBody;
-    /** Called with the label of the chosen option, or the person's own words. Without it the card is read-only. */
-    onAnswer?: (answer: string) => void | Promise<void>;
-    /** The box under the chat draws this question's form in place of its message field, so the card is only a line saying so. */
-    docked?: boolean;
+    /** The stream item this question is, for the reading position the stream keeps. */
+    itemId?: string;
+    /** When the question was asked. */
+    at: number;
+    /** Called with the label of the chosen option, the person's own words, or `Skipped`, and the ids of the files that go with the words. Without it the question is read-only. */
+    onAnswer?: (answer: string, attachmentIds?: string[]) => void | Promise<void>;
 }
 
 /**
- * A question that is over (Reforma's answer card): a message mark and a header, then under a rule the question at two lines, what it was about
- * at three (the facts and the agent's pick, run together), and what came of it. It is a reminder, so none of it opens: the question was
- * read in full when it was asked.
+ * A question in the stream (default mode), drawn as what it is in a conversation: the agent's words, which are Markdown like any message of its own, and under
+ * them what the person can do with them: pick an option or write their own answer (`QuestionPanel`), with the composer out of the way while the run waits. Once
+ * answered the answer stands under the question as the person's message, with its files.
  */
-function SettledCard({ header, text, children }: { header: string; text: string; children: ReactNode }) {
-    const { title, paragraphs } = splitQuestion(text);
+export function QuestionCard({ question, itemId, at, onAnswer }: QuestionCardProps) {
+    const { text, answer, attachments, state } = question;
+    const given = use(OwnAnswerContext);
+    // The field of the chat's message box is for the question the chat waits on, not for an old one in the stream.
+    const own = given?.questionId === question.questionId ? given.own : undefined;
 
     return (
-        <StreamCard slot="question" icon={<Message />} title={header}>
-            <div className={styles.settled}>
-                <Text variant="label" color="secondary" className={styles.asked}>
-                    {title}
-                </Text>
-                <Show when={paragraphs.length > 0}>
-                    <Text variant="sm" color="secondary" whitespace="pre-line" className={styles.described}>
-                        {paragraphs.join('\n')}
-                    </Text>
-                </Show>
-                {children}
-            </div>
-        </StreamCard>
-    );
-}
-
-/**
- * A question in the stream (default mode). While the run waits on it the box under the chat holds its form (`QuestionPanel`) and the card is
- * a quiet line saying so; where the box cannot (a question nobody can answer any more, a chat that is read only) the card frames the form itself.
- * Once answered it shows the answer instead.
- */
-export function QuestionCard({ question, onAnswer, docked }: QuestionCardProps) {
-    const { text, answer, state } = question;
-    if (answer !== undefined) {
-        return (
-            <SettledCard header="Answer" text={text}>
-                <Text variant="sm" wrap="anywhere" whitespace="pre-line">
-                    {answer}
-                </Text>
-            </SettledCard>
-        );
-    }
-
-    if (state) {
-        return (
-            <SettledCard header="Question" text={text}>
-                <Text variant="sm" color="secondary">
+        <div className={styles.question}>
+            <AssistantMessage itemId={itemId} text={text} at={at} />
+            {answer !== undefined ? (
+                <UserBubble text={answer} attachments={attachments} at={at} />
+            ) : state ? (
+                <Text variant="sm" color="secondary" className={styles.note}>
                     {state === 'preparing'
                         ? 'Stopping the agent…'
                         : state === 'expired'
                           ? 'Question expired'
                           : 'Question withdrawn'}
                 </Text>
-            </SettledCard>
-        );
-    }
-
-    if (docked) {
-        return (
-            <Text color="secondary" className={styles.docked}>
-                Answer in the box below
-            </Text>
-        );
-    }
-
-    return (
-        <StreamPlate size="sm">
-            <QuestionPanel question={question} onAnswer={onAnswer} />
-        </StreamPlate>
+            ) : (
+                <QuestionPanel question={question} onAnswer={onAnswer} own={own} />
+            )}
+        </div>
     );
 }

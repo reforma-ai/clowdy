@@ -10,6 +10,7 @@ import { useAgents, useProjectState, useRootStore } from '../../stores';
 import { folderById } from '../agents/agentTree';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
+import { answerBoxOf } from './answerBoxes';
 import { branchPrefix } from './branchPrefix';
 import { busyEnter, sendMode } from './busyEnter';
 import { ChatControls } from './ChatControls';
@@ -169,8 +170,8 @@ export interface ComposerProps {
     controls?: ReactNode;
     /** Called when a valid new message is sent from this composer. */
     onSendMessage?: () => void;
-    /** A question the orchestrator waits on: its form takes the card in place of the message, which stays as it is under it and comes back with the answer. */
-    question?: ReactNode;
+    /** The box is out of the way while a question of the orchestrator waits: it is answered in the stream. It is only hidden, not taken apart: the words, the files and the queue are all there when the question is answered. */
+    hidden?: boolean;
     ref?: Ref<ComposerHandle>;
 }
 
@@ -191,7 +192,7 @@ export function Composer({
     suppressSuggestions,
     controls,
     onSendMessage,
-    question,
+    hidden,
     ref,
 }: ComposerProps) {
     const root = useRootStore();
@@ -287,7 +288,7 @@ export function Composer({
             chat &&
                 !editMode &&
                 !suppressSuggestions &&
-                question === undefined &&
+                !hidden &&
                 predictionEnabled &&
                 empty &&
                 !replyTo &&
@@ -359,11 +360,18 @@ export function Composer({
     useImperativeHandle(
         ref,
         () => ({
+            // While a question waits, the box under the chat is its answer's: the files go there, not into the message that is hidden.
             addFiles: files => {
-                if (!draftLocked) attach.add(files);
+                const answering = answerBoxOf(chat?.id);
+
+                if (answering) answering.addFiles(files);
+                else if (!draftLocked) attach.add(files);
             },
             pasteFiles: files => {
-                if (!draftLocked) pasted(files);
+                const answering = answerBoxOf(chat?.id);
+
+                if (answering) answering.pasteFiles(files);
+                else if (!draftLocked) pasted(files);
             },
             reply,
             quote,
@@ -616,12 +624,10 @@ export function Composer({
     };
 
     return (
-        <>
+        // `contents` keeps the box where it stands in the page; hidden, it takes no room.
+        <div hidden={hidden} style={hidden ? undefined : { display: 'contents' }}>
             <div ref={box} className={styles.surface}>
-                {question}
-
-                {/* Under a question the message is only hidden, not taken apart: the words, the files and the queue are all there when it is answered. */}
-                <div className={styles.message} hidden={question !== undefined}>
+                <div className={styles.message}>
                     {chat && !editMode && (
                         <ComposerQueue chat={chat} busy={busy} running={running} onEdit={editQueued} />
                     )}
@@ -814,6 +820,6 @@ export function Composer({
                     {controls}
                 </ChatControls>
             )}
-        </>
+        </div>
     );
 }

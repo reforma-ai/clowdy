@@ -2159,22 +2159,24 @@ describe('a chat whose orchestrator waits for an answer', () => {
     const send = () => form()?.querySelector<HTMLButtonElement>('button[aria-label="Next"]');
     const skip = () =>
         [...(form()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(b => b.textContent === 'Skip');
-    const message = () =>
-        container.querySelector<HTMLElement>('[contenteditable="true"]')?.closest<HTMLElement>('[hidden]');
+    // The message box stands in the overlay under the stream; while a question waits it is out of the way, not taken apart.
+    const messageBox = () =>
+        container
+            .querySelector<HTMLElement>(`.${styles.overlay} [contenteditable="true"]`)
+            ?.closest<HTMLElement>('[hidden]') ?? null;
 
-    it('draws the question in the box in place of the message, and only a line in the stream', async () => {
+    it('draws the question in the stream as the words of the agent with the form under them, and hides the message box', async () => {
         await start();
         await draw('c-3');
 
         expect(container.querySelectorAll('form')).toHaveLength(1);
-        expect(form()?.textContent).toContain('Where should bookings be stored?');
-        expect(form()?.closest(`.${styles.overlay}`)).not.toBeNull();
-        expect(container.textContent).toContain('Answer in the box below');
-        // The message is hidden, not taken apart.
-        expect(message()).not.toBeNull();
+        expect(form()?.closest(`.${styles.overlay}`)).toBeNull();
+        expect(container.textContent).toContain('Where should bookings be stored?');
+        expect(container.textContent).not.toContain('Answer in the box below');
+        expect(messageBox()).not.toBeNull();
     });
 
-    it('answers the run with the option that was picked, and gives the box back to the message', async () => {
+    it('answers the run with the option that was picked, and gives the message box back', async () => {
         await start();
         await draw('c-3');
 
@@ -2192,7 +2194,7 @@ describe('a chat whose orchestrator waits for an answer', () => {
         await draw('c-3');
 
         expect(form()).toBeNull();
-        expect(message()).toBeNull();
+        expect(messageBox()).toBeNull();
         expect(container.textContent).toContain('SQLite');
     });
 
@@ -2207,6 +2209,17 @@ describe('a chat whose orchestrator waits for an answer', () => {
         expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'run.answer', answer: 'Skipped' }));
     });
 
+    it('draws the own answer as a small message box, with the attach button', async () => {
+        await start();
+        await draw('c-3');
+
+        const own = container.querySelector('[data-own-answer]');
+
+        expect(own?.querySelector('[contenteditable="true"]')).not.toBeNull();
+        expect(own?.querySelector('textarea')).toBeNull();
+        expect(own?.querySelector('button[aria-label="Attach files"]')).not.toBeNull();
+    });
+
     it('keeps the words of the draft while the question is open', async () => {
         await start();
         saveDraft('c-3', {
@@ -2216,6 +2229,6 @@ describe('a chat whose orchestrator waits for an answer', () => {
         await draw('c-3');
 
         expect(form()).not.toBeNull();
-        expect(message()?.textContent).toContain('Half a thought');
+        expect(messageBox()?.textContent).toContain('Half a thought');
     });
 });

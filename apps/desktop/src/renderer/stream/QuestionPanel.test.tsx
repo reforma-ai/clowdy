@@ -40,8 +40,8 @@ const question = (fields: Partial<Question> = {}): Question => ({
     recommended: 'admins',
     ...fields,
 });
-const draw = (fields?: Partial<Question>, onAnswer?: (answer: string) => void | Promise<void>, bounded?: boolean) =>
-    act(async () => root.render(<QuestionPanel question={question(fields)} onAnswer={onAnswer} bounded={bounded} />));
+const draw = (fields?: Partial<Question>, onAnswer?: (answer: string) => void | Promise<void>) =>
+    act(async () => root.render(<QuestionPanel question={question(fields)} onAnswer={onAnswer} />));
 const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
 /** The block of the person's own answer, which is no row of the list. */
 const own = () => container.querySelector<HTMLElement>('[data-own-answer]') as HTMLElement;
@@ -66,7 +66,8 @@ describe('QuestionPanel', () => {
     it('lists the options as numbered rows with their consequence and the recommended one preselected', async () => {
         await draw(undefined, vi.fn());
 
-        expect(container.querySelector('form')?.textContent).toContain('Who can export orders?');
+        // The words of the question are the card's, in the stream above the form; the form is named by them.
+        expect(container.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Who can export orders?');
         expect(rows().map(candidate => candidate.textContent)).toEqual([
             expect.stringMatching(/^1Admins onlyNobody gains access to personal data$/),
             '2Everyone who sees orders',
@@ -273,26 +274,6 @@ describe('QuestionPanel', () => {
 
         expect(onAnswer).toHaveBeenCalledOnce();
         expect(skip()?.disabled).toBe(true);
-    });
-
-    describe('when it stands in the box under the chat', () => {
-        it('scrolls the question and the options inside it, and keeps Skip and send outside the scroll', async () => {
-            await draw(undefined, vi.fn(), true);
-
-            const scroll = container.querySelector('[data-bounded]');
-
-            expect(scroll).not.toBeNull();
-            expect(scroll?.textContent).toContain('Who can export orders?');
-            expect(scroll?.querySelector('textarea')).not.toBeNull();
-            expect(scroll?.contains(send() ?? null)).toBe(false);
-            expect(scroll?.contains(skip() ?? null)).toBe(false);
-        });
-
-        it('has no scroll of its own in the stream', async () => {
-            await draw(undefined, vi.fn());
-
-            expect(container.querySelector('[data-bounded]')).toBeNull();
-        });
     });
 
     describe('the words of an option', () => {

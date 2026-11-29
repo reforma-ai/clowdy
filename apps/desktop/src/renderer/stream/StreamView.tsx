@@ -85,10 +85,8 @@ export interface StreamViewProps {
     /** A usage limit that will resume: shown in the conversation until the run continues. */
     waitingNotice?: string;
     waitingUntil?: number;
-    /** The person answered a `question` item. */
-    onAnswer?: (questionId: string, answer: string) => void | Promise<void>;
-    /** The question whose form the box under the stream draws: its card is a line saying so, and the form is not drawn twice. */
-    dockedQuestionId?: string;
+    /** The person answered a `question` item, with the files that go with the answer when it has any. */
+    onAnswer?: (questionId: string, answer: string, attachmentIds?: string[]) => void | Promise<void>;
     /** The person decided an `approval` item that is `open`. A card is read-only without it, and so is one that is not open. */
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     /** Shown while there are no items. */
@@ -134,7 +132,6 @@ export function StreamView({
     waitingNotice,
     waitingUntil,
     onAnswer,
-    dockedQuestionId,
     onDecide,
     emptyState,
     decorate,
@@ -220,11 +217,10 @@ export function StreamView({
             editing,
             onAnswer,
             onDecide,
-            dockedQuestionId,
             errorAction,
             active,
         }),
-        [messageActions, editing, onAnswer, onDecide, dockedQuestionId, errorAction, active]
+        [messageActions, editing, onAnswer, onDecide, errorAction, active]
     );
 
     const divider = forkedFrom && <ForkDivider title={forkedFrom.title} onOpen={forkedFrom.onOpen} />;

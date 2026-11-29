@@ -2587,7 +2587,12 @@ export class FixtureTransport implements Transport {
             case 'run.stopBackground':
                 return this.#stopBackground(command.runId, command.itemId);
             case 'run.answer':
-                return this.#answerQuestion(command.runId, command.questionId, command.answer);
+                return this.#answerQuestion(
+                    command.runId,
+                    command.questionId,
+                    command.answer,
+                    command.attachmentIds ?? []
+                );
 
             case 'run.decide':
                 return this.#decideApproval(command.runId, command.approvalId, command.decision);
@@ -3587,7 +3592,7 @@ export class FixtureTransport implements Transport {
         }
     }
 
-    #answerQuestion(runId: RunId, questionId: string, answer: string): Outcome {
+    #answerQuestion(runId: RunId, questionId: string, answer: string, attachmentIds: string[]): Outcome {
         const run = this.#data.runs.find(candidate => candidate.id === runId);
         const item = this.#data.items[runId]?.find(
             candidate => candidate.body.kind === 'question' && candidate.body.questionId === questionId
@@ -3595,14 +3600,38 @@ export class FixtureTransport implements Transport {
 
         if (!run || !item || item.body.kind !== 'question') return fail('not_found', 'No such question');
 
-        this.#saveItem(run, { ...item, body: { ...item.body, answer } });
+        if (!answer.trim() && attachmentIds.length === 0) return fail('invalid', 'The answer is empty');
+
+        // The files are claimed as a message claims its own: uploaded to the run's project and not sent yet.
+        const files: StoredFile[] = [];
+
+        for (const id of new Set(attachmentIds)) {
+            const stored = this.#files.get(id);
+
+            if (stored?.projectId !== run.projectId) return fail('not_found', `No such attachment: ${id}`);
+
+            if (stored.sent) return fail('conflict', `${stored.attachment.name} was sent already`);
+
+            files.push(stored);
+        }
+
+        for (const stored of files) stored.sent = true;
+
+        const attachments = files.map(stored => structuredClone(stored.attachment));
+
+        this.#saveItem(run, {
+            ...item,
+            body: { ...item.body, answer, ...(attachments.length > 0 && { attachments }) },
+        });
 
         // The run goes on only when no card is left to answer: a request for permission that still waits keeps it waiting, as it does in the daemon, which counts both.
         if (!this.#hasOpenCard(runId)) {
             run.status = 'running';
             run.statusReason = undefined;
             this.#saveRun(run);
-            this.#later(500, () => this.#streamReply(run, `Thanks. I will go with "${answer}" and continue.`));
+            this.#later(500, () =>
+                this.#streamReply(run, `Thanks. I will go with "${answer || 'your files'}" and continue.`)
+            );
         }
 
         return ok();
