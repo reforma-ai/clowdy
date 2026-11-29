@@ -5,6 +5,7 @@ import {
     RemoteConnection,
     resolveHost,
 } from './connection';
+import { type DaemonSource, daemonSource, type WindowDaemon, windowsMustReload } from './source';
 import { RemoteError } from './ssh';
 import { type EnvironmentStore } from './store';
 import { confirmHostKey, type KnownHosts } from './trust';
@@ -39,9 +40,6 @@ export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
 
 const IDLE: RemoteStatus = { state: 'idle' };
 
-const sameAddress = (a: DaemonAddress | undefined, b: DaemonAddress | undefined) =>
-    a?.url === b?.url && a?.token === b?.token;
-
 /**
  * The environment the app uses: local, or one remote. It owns the one `RemoteConnection` there may be, changes it for
  * `connect`, `disconnect` and `trust`, and reloads the windows when the address they use changes, so the cursors, caches
@@ -68,6 +66,11 @@ export class RemoteService implements RemoteActions {
     /** The tunnel's address while the app uses a remote daemon, also while it is being restored; none for this machine's own daemon. */
     address(): DaemonAddress | undefined {
         return this.#connection?.address;
+    }
+
+    /** The daemon a window loaded now is given: the tunnel's, this machine's own (no environment is active), or none (one is, and has no address). */
+    source(): DaemonSource {
+        return daemonSource(this.#deps.store.activeId, this.address());
     }
 
     onChange(listener: (state: RemoteState) => void): () => void {
@@ -149,7 +152,7 @@ export class RemoteService implements RemoteActions {
 
     disconnect = (): Promise<void> => {
         // A connection still being made stops now; the change itself waits its turn.
-        const before = this.address();
+        const before = this.#windows();
 
         this.#connection?.dispose();
 
@@ -250,23 +253,33 @@ export class RemoteService implements RemoteActions {
         await connection?.stop();
     }
 
-    /** Back to this machine's daemon. `before` is the address the windows had, when the caller saw it earlier. */
-    async #leave(before: DaemonAddress | undefined = this.address()): Promise<void> {
+    /** What the windows are given now. */
+    #windows(): WindowDaemon {
+        const address = this.address();
+
+        return { source: this.source(), ...(address && { address }) };
+    }
+
+    /** Back to this machine's daemon. `before` is what the windows had, when the caller saw it earlier. */
+    async #leave(before: WindowDaemon = this.#windows()): Promise<void> {
         await this.#end();
         await this.#deps.store.setActive(null);
         this.#emit();
 
-        if (before !== undefined) this.#deps.reloadWindows();
+        if (windowsMustReload(before, this.#windows())) this.#deps.reloadWindows();
     }
 
-    /** Makes the environment the active one and connects it; the windows reload when the address they use is another. */
+    /**
+     * Makes the environment the active one and connects it; the windows reload when what they are given is another thing: also when
+     * the connection ends without an address (its host key waits for the person, or it failed), which takes a window off this machine's daemon.
+     */
     async #activate(id: string, { reload, timeoutMs }: { reload: boolean; timeoutMs?: number }): Promise<RemoteStatus> {
         const { store } = this.#deps;
         const environment = store.get(id);
 
         if (!environment) throw new RemoteInputError('That environment does not exist');
 
-        const before = this.address();
+        const before = this.#windows();
 
         await this.#end();
         await store.setActive(id);
@@ -285,7 +298,7 @@ export class RemoteService implements RemoteActions {
         if (timeoutMs === undefined) await started;
         else await Promise.race([started, new Promise(resolve => setTimeout(resolve, timeoutMs).unref())]);
 
-        if (reload && !sameAddress(before, this.address())) this.#deps.reloadWindows();
+        if (reload && windowsMustReload(before, this.#windows())) this.#deps.reloadWindows();
 
         return connection.status;
     }

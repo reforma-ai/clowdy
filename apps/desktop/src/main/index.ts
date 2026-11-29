@@ -276,10 +276,11 @@ function start(): void {
             },
             // Asked on every page load, so a daemon the person restarted is found again by reloading the window.
             getDaemon: async () => {
-                // On a remote environment the window talks to the tunnel; this machine's own daemon keeps running untouched.
-                const tunnel = remote.address();
+                // On a remote environment the window talks to the tunnel, or to nothing while there is none (its first connection, a failure,
+                // a host key to trust): never to this machine's daemon, which keeps running untouched.
+                const source = remote.source();
 
-                if (tunnel) return tunnel;
+                if (source !== 'local') return source === 'tunnel' ? remote.address() : undefined;
 
                 const info = await attachDaemon(context);
 
@@ -326,7 +327,7 @@ function start(): void {
         const firstWindow = Promise.withResolvers<BrowserWindow>();
         keeper = startKeeper(context, bundle, {
             // The local daemon is replaced as ever, but a window on a remote daemon is not pointed at it.
-            windowsOnRemote: () => remote.address() !== undefined,
+            windowsOnRemote: () => remote.source() !== 'local',
             onReplaced: () =>
                 void daemonUp(true).catch((error: unknown) => console.warn('After the daemon was replaced:', error)),
             onFailed: () => void daemonDown(),
@@ -367,7 +368,7 @@ function start(): void {
 
         // A sheet on the visible window: an unparented dialog would block the main process's event loop on macOS.
         // On a remote environment this machine's own daemon is not what the window shows, so its trouble is not told.
-        if (daemonError && !remote.address()) {
+        if (daemonError && remote.source() === 'local') {
             window.once('ready-to-show', () => void showDaemonError(runtimeError ?? daemonError, window));
         }
 

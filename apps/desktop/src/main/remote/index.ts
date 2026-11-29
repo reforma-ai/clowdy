@@ -11,9 +11,11 @@ import { KnownHosts } from './trust';
 import type { DaemonAddress } from './connection';
 
 export { RemoteService } from './service';
+export { daemonSource } from './source';
 
 export type { DaemonAddress } from './connection';
 export type { RemoteActions } from './service';
+export type { DaemonSource } from './source';
 
 export interface RemoteOptions {
     /** `<userData>/remote`: the environments, and the known hosts that decide which host keys are trusted. */

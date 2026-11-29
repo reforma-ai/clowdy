@@ -185,18 +185,21 @@ describe('connecting an environment', () => {
         expect(states.map(state => state.status.state)).toEqual(['idle', 'connecting', 'connecting', 'connected']);
     });
 
-    test('while it waits for trust the window stays where it is: no reload, no remote address', async () => {
+    test('while it waits for trust the window is given no daemon: it loads again once, and never onto this machine', async () => {
         const { service, reloadWindows } = await setup({ build: { outcome: 'needs-trust' } });
         const { id } = await addEnvironment(service, 'build');
+
+        expect(service.source()).toBe('local');
 
         await service.connect(id);
 
         expect(service.state()).toMatchObject({ activeId: id, status: { state: 'needs-trust' } });
         expect(service.address()).toBeUndefined();
-        expect(reloadWindows).not.toHaveBeenCalled();
+        expect(service.source()).toBe('none');
+        expect(reloadWindows).toHaveBeenCalledTimes(1);
     });
 
-    test('a failure leaves the environment active with its message, and the window on this machine', async () => {
+    test('a failure leaves the environment active with its message and the window with no daemon, not on this machine', async () => {
         const { service, reloadWindows } = await setup({ build: { outcome: 'failed' } });
         const { id } = await addEnvironment(service, 'build');
 
@@ -204,7 +207,40 @@ describe('connecting an environment', () => {
 
         expect(service.state()).toMatchObject({ activeId: id, status: { state: 'failed', failure: 'unreachable' } });
         expect(service.address()).toBeUndefined();
-        expect(reloadWindows).not.toHaveBeenCalled();
+        expect(service.source()).toBe('none');
+        expect(reloadWindows).toHaveBeenCalledTimes(1);
+
+        // Trying again that fails again changes nothing for the window.
+        await service.connect(id);
+
+        expect(reloadWindows).toHaveBeenCalledTimes(1);
+    });
+
+    test('a connection to another environment that fails takes the window off the tunnel of the first', async () => {
+        const { service, reloadWindows } = await setup({ other: { outcome: 'failed' } });
+        const first = await addEnvironment(service, 'build');
+        const second = await addEnvironment(service, 'other');
+
+        await service.connect(first.id);
+
+        expect(service.source()).toBe('tunnel');
+
+        await service.connect(second.id);
+
+        expect(service.source()).toBe('none');
+        expect(reloadWindows).toHaveBeenCalledTimes(2);
+    });
+
+    test('a tunnel that dropped keeps its address for the window while it is restored, and the window stays on it', async () => {
+        const { service, connections, reloadWindows } = await setup();
+        const { id } = await addEnvironment(service, 'build');
+
+        await service.connect(id);
+        connections[0].listener.status({ state: 'reconnecting', since: 1, reason: 'Dropped' });
+
+        expect(service.source()).toBe('tunnel');
+        expect(service.address()).toBeDefined();
+        expect(reloadWindows).toHaveBeenCalledTimes(1);
     });
 
     test('moving to another environment stops the first and reloads once; connecting the same one again does not reload', async () => {
@@ -298,7 +334,9 @@ describe('trusting a host', () => {
 
         expect(await known.has('build')).toBe(true);
         expect(service.state().status.state).toBe('connected');
-        expect(reloadWindows).toHaveBeenCalledTimes(1);
+        expect(service.source()).toBe('tunnel');
+        // Once for the first connection that ended without an address, once for the trusted one that has it.
+        expect(reloadWindows).toHaveBeenCalledTimes(2);
     });
 
     test('refuses a key that changed between the two looks: nothing is trusted, and the new fingerprint is shown', async () => {
@@ -382,14 +420,27 @@ describe('disconnecting, changing and removing', () => {
         expect(reloadWindows).toHaveBeenCalledTimes(2);
     });
 
-    test('disconnect with nothing remote in use reloads nothing', async () => {
+    test('disconnect from an environment that failed loads the window again, onto this machine', async () => {
         const { service, reloadWindows } = await setup({ build: { outcome: 'failed' } });
         const { id } = await addEnvironment(service, 'build');
 
         await service.connect(id);
+
+        expect(reloadWindows).toHaveBeenCalledTimes(1);
+
         await service.disconnect();
 
         expect(service.state().activeId).toBeNull();
+        expect(service.source()).toBe('local');
+        expect(reloadWindows).toHaveBeenCalledTimes(2);
+    });
+
+    test('disconnect with this machine already in use reloads nothing', async () => {
+        const { service, reloadWindows } = await setup();
+
+        await service.disconnect();
+
+        expect(service.source()).toBe('local');
         expect(reloadWindows).not.toHaveBeenCalled();
     });
 
