@@ -4,17 +4,19 @@ import {
     CollapsibleTrigger,
     useCollapsible,
 } from '@clowdy/components/Collapsible';
+import { Lightbox } from '@clowdy/components/Lightbox';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Edit, Folder, Globe, Mcp, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
+import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
 import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../stores';
 import styles from './ToolCard.module.css';
-import { commandOf, describeTool, isRecord, type ToolIcon } from './toolView';
+import { commandOf, describeTool, isImageGenerationTool, isRecord, type ToolIcon } from './toolView';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { ComponentType, SVGProps } from 'react';
@@ -122,7 +124,17 @@ export interface ToolCardProps {
 type ImageResult = { id: string; mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' };
 
 /** Only bytes returned by the authenticated daemon route become an image source. */
-function ToolImage({ image, item, index }: { image: ImageResult; item: StreamItem; index: number }) {
+function ToolImage({
+    image,
+    item,
+    index,
+    thumbnail = false,
+}: {
+    image: ImageResult;
+    item: StreamItem;
+    index: number;
+    thumbnail?: boolean;
+}) {
     const { transport } = useRootStore();
     const [src, setSrc] = useState<string>();
     const [failed, setFailed] = useState(false);
@@ -173,7 +185,78 @@ function ToolImage({ image, item, index }: { image: ImageResult; item: StreamIte
         );
     if (!src) return <span role="status">Loading image {index + 1}</span>;
 
+    if (thumbnail)
+        return (
+            <Lightbox src={src} alt={`Generated image ${index + 1}`}>
+                {open => (
+                    <button
+                        type="button"
+                        className={styles.thumbnail}
+                        onClick={open}
+                        aria-label={`View generated image ${index + 1}`}
+                    >
+                        <img src={src} alt="" onError={() => setFailed(true)} />
+                    </button>
+                )}
+            </Lightbox>
+        );
+
     return <img className={styles.image} src={src} alt={`Tool result ${index + 1}`} onError={() => setFailed(true)} />;
+}
+
+function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem }) {
+    const running = call.state === 'running';
+    const failed = call.state === 'error' || Boolean(call.imageError);
+
+    return (
+        <Collapsible className={styles.imageCard} data-state={call.state}>
+            <div className={styles.imageCardRow}>
+                <div className={styles.thumbnails}>
+                    {call.images?.length ? (
+                        call.images.map((image, index) => (
+                            <ToolImage key={`${image.id}-${index}`} image={image} item={item} index={index} thumbnail />
+                        ))
+                    ) : (
+                        <span className={styles.imagePlaceholder}>
+                            {running && <ProgressLoader size={14} aria-hidden />}
+                        </span>
+                    )}
+                </div>
+                <div className={styles.imageCardText}>
+                    <CollapsibleTrigger as="button" className={styles.imageCardTitle}>
+                        <Title
+                            verb={
+                                running
+                                    ? 'Generating image'
+                                    : failed
+                                      ? "Couldn't generate image"
+                                      : call.images?.length
+                                        ? 'Generated image'
+                                        : 'No images returned'
+                            }
+                            state={call.state}
+                            reason={call.error || call.imageError}
+                        />
+                        <ChevronDown className={cn('chevron', 'next', styles.chevron)} aria-hidden />
+                    </CollapsibleTrigger>
+                    {call.imageError && (
+                        <span className={styles.imageError} role="status">
+                            {call.imageError}
+                        </span>
+                    )}
+                </div>
+            </div>
+            <CollapsibleMotionContent className={styles.collapse}>
+                <div className={styles.content}>
+                    <Section label="Input" text={payloadText(call.input)} />
+                    {call.output !== undefined && call.output !== '' && (
+                        <Section label="Output" text={payloadText(call.output)} />
+                    )}
+                    {call.error && <Section label="Error" text={call.error} danger />}
+                </div>
+            </CollapsibleMotionContent>
+        </Collapsible>
+    );
 }
 
 /** Image results stay visible even when a call's details are closed. */
@@ -205,6 +288,7 @@ export function ToolImages({ call, item }: { call: ToolBody; item: StreamItem })
  * shows the input and output. Every tool looks the same for now; a tool that deserves its own view gets one later.
  */
 export function ToolCard({ call, item }: ToolCardProps) {
+    if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
     const { log, icon } = describeTool(call.name, call.input, call.output, call);

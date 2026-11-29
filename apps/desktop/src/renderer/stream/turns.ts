@@ -1,6 +1,6 @@
 import { COMPACT_TOOL } from './compaction';
 import { isSubagentTool } from './subagents';
-import { WORKSPACE_TOOL } from './toolView';
+import { isImageGenerationTool, WORKSPACE_TOOL } from './toolView';
 
 import type { StreamItem } from '@clowdy/protocol';
 
@@ -49,7 +49,8 @@ const isThought = (item: StreamItem) => item.body.kind === 'reasoning';
 const needsAttention = (item: StreamItem) =>
     item.body.kind === 'error' ||
     item.body.kind === 'question' ||
-    (item.body.kind === 'tool' && (item.body.images !== undefined || Boolean(item.body.imageError))) ||
+    (item.body.kind === 'tool' &&
+        (isImageGenerationTool(item.body.name) || item.body.images !== undefined || Boolean(item.body.imageError))) ||
     (item.body.kind === 'approval' && item.body.state === 'open');
 
 function plain(turn: StreamItem[], answer?: StreamItem): StreamBlock[] {
@@ -166,6 +167,7 @@ export function streamBlocks(items: readonly StreamItem[], active: boolean): Str
 const isRunItem = (item: StreamItem) =>
     item.body.kind === 'reasoning' ||
     (item.body.kind === 'tool' &&
+        !isImageGenerationTool(item.body.name) &&
         item.body.images === undefined &&
         !item.body.imageError &&
         item.body.name !== COMPACT_TOOL &&
