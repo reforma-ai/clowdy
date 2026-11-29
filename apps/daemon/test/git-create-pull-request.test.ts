@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { CreatePullRequests } from '../src/git/createPullRequest';
+import { PullRequestDescriptionError } from '../src/providers/prDescription';
 
 import type { Place } from '../src/domain/places';
 
@@ -64,6 +65,19 @@ afterEach(() => {
 });
 
 describe('creating a described PR', () => {
+    it('reports unsupported Codex configuration before creating a pull request', async () => {
+        const action = service(
+            writer(async () => {
+                throw new PullRequestDescriptionError('configuration');
+            })
+        );
+        await expect(action.create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
+            code: 'invalid',
+            message: expect.stringContaining('Codex configuration'),
+        });
+        expect(existsSync(join(dir, 'created'))).toBe(false);
+    });
+
     it('reports an uncertain result when GitHub returns malformed creation output', async () => {
         writeFileSync(join(dir, 'bad-response'), '');
         await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({

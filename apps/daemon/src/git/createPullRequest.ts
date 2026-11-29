@@ -140,6 +140,10 @@ export class CreatePullRequests {
                 if (error instanceof PullRequestDescriptionError) {
                     if (error.reason === 'unsupported')
                         throw invalid('Select Codex for commit messages in Settings to create a pull request');
+                    if (error.reason === 'configuration')
+                        throw invalid(
+                            'Check Codex configuration: PR creation supports the default OpenAI provider without a profile'
+                        );
                     if (error.reason === 'unavailable')
                         throw unavailable('Install and enable the selected agent, then try again');
                     if (error.reason === 'timed_out')

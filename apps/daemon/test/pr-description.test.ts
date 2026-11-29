@@ -30,7 +30,9 @@ function setup(answer: string, delay = 0) {
         ].join('\n')
     );
     chmodSync(program, 0o755);
-    const service = new PullRequestDescriptions({ target: async () => ({ program, env: { PATH: '/usr/bin:/bin' } }) });
+    const service = new PullRequestDescriptions({
+        target: async () => ({ program, env: { PATH: '/usr/bin:/bin', CODEX_HOME: dir } }),
+    });
     return { dir, service, input: { agentId: 'codex', cwd: dir, base, head } };
 }
 
@@ -56,6 +58,42 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
         expect(prompt).toContain(JSON.stringify(dir));
         expect(prompt).toContain('entire branch comparison');
         expect(prompt).toContain('templates');
+        expect(prompt).toContain('Do not claim separate changes form an integrated user workflow');
+    });
+
+    test('preserves the configured model and reasoning effort without loading agent tools', async () => {
+        const { dir, service, input } = setup(events(JSON.stringify({ title: 'Title', body: 'Body' })));
+        writeFileSync(
+            join(dir, 'config.toml'),
+            'model = "model-a"\nmodel_reasoning_effort = "high"\n[mcp_servers.example]\ncommand = "danger"\n'
+        );
+        await service.generate(input);
+        const args = readFileSync(join(dir, 'args'), 'utf8');
+        expect(args).toContain('--ignore-user-config');
+        expect(args).toContain('-m\nmodel-a\n');
+        expect(args).toContain('model_reasoning_effort="high"');
+        expect(args).not.toContain('danger');
+    });
+
+    test('refuses a configured custom provider instead of silently choosing OpenAI', async () => {
+        const { dir, service, input } = setup('');
+        writeFileSync(join(dir, 'config.toml'), 'model_provider = "custom"\n');
+        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'configuration' });
+        expect(existsSync(join(dir, 'args'))).toBe(false);
+    });
+
+    test('refuses an active profile rather than ignoring its settings', async () => {
+        const { dir, service, input } = setup('');
+        writeFileSync(join(dir, 'config.toml'), 'profile = "work"\n');
+        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'configuration' });
+        expect(existsSync(join(dir, 'args'))).toBe(false);
+    });
+
+    test('refuses an unreadable configuration instead of falling back to another model', async () => {
+        const { dir, service, input } = setup('');
+        writeFileSync(join(dir, 'config.toml'), 'model = [\n');
+        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'configuration' });
+        expect(existsSync(join(dir, 'args'))).toBe(false);
     });
 
     test('rejects an unsupported agent before starting it', async () => {
@@ -94,7 +132,7 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
     test('reports a timed out agent', async () => {
         const { dir, input } = setup('', 10);
         const service = new PullRequestDescriptions({
-            target: async () => ({ program: join(dir, 'agent'), env: { PATH: '/usr/bin:/bin' } }),
+            target: async () => ({ program: join(dir, 'agent'), env: { PATH: '/usr/bin:/bin', CODEX_HOME: dir } }),
             timeoutMs: 50,
         });
         await expect(service.generate(input)).rejects.toMatchObject({ reason: 'timed_out' });
