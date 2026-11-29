@@ -2,13 +2,23 @@ import { GridListItem } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { ChevronRight } from '@clowdy/icons/14';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import styles from './ChangesItem.module.css';
 import { useCloseSummary } from './summaryContext';
 
-import type { ReactNode, RefObject } from 'react';
+import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 import type { SummaryRowMenu } from './SummaryRow';
+
+const MenuOwner = createContext<{ active: string | null; setActive: Dispatch<SetStateAction<string | null>> }>({
+    active: null,
+    setActive: () => {},
+});
+
+export function WorkspaceMenuOwner({ children }: { children: ReactNode }) {
+    const [active, setActive] = useState<string | null>(null);
+    return <MenuOwner.Provider value={{ active, setActive }}>{children}</MenuOwner.Provider>;
+}
 
 /** Workspace rows share one action target and an anchored menu. */
 export function ChangesItem({
@@ -17,6 +27,7 @@ export function ChangesItem({
     detail,
     pressLabel,
     menu,
+    onPress,
     pressRef,
     after,
 }: {
@@ -25,6 +36,7 @@ export function ChangesItem({
     detail?: ReactNode;
     pressLabel?: string;
     menu?: SummaryRowMenu;
+    onPress?: () => void;
     pressRef?: RefObject<HTMLDivElement | null>;
     after?: ReactNode;
 }) {
@@ -33,7 +45,8 @@ export function ChangesItem({
     const rowRef = pressRef ?? ownRef;
     const menuRef = useRef<HTMLDivElement>(null);
     const keyboardOpen = useRef(false);
-    const [open, setOpen] = useState(false);
+    const { active, setActive } = useContext(MenuOwner);
+    const open = active === id;
     const pinned = useRef(false);
     const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const closeSummary = useCloseSummary();
@@ -41,15 +54,21 @@ export function ChangesItem({
     const close = () => {
         cancelClose();
         pinned.current = false;
-        setOpen(false);
+        setActive(current => (current === id ? null : current));
     };
     const scheduleClose = () => {
         cancelClose();
         timer.current = setTimeout(() => {
-            if (!pinned.current && !menuRef.current?.contains(document.activeElement)) setOpen(false);
+            if (!pinned.current && !menuRef.current?.contains(document.activeElement)) close();
         }, 250);
     };
     useEffect(() => () => clearTimeout(timer.current), []);
+    useLayoutEffect(() => {
+        if (!open) {
+            cancelClose();
+            pinned.current = false;
+        }
+    }, [open]);
     useLayoutEffect(() => {
         const row = rowRef.current;
         if (!row || !menu) return;
@@ -120,7 +139,7 @@ export function ChangesItem({
                 menu
                     ? () => {
                           if (!open || keyboardOpen.current) pinned.current = true;
-                          setOpen(true);
+                          setActive(id);
                           if (keyboardOpen.current) {
                               keyboardOpen.current = false;
                               requestAnimationFrame(() =>
@@ -128,18 +147,14 @@ export function ChangesItem({
                               );
                           }
                       }
-                    : undefined
+                    : onPress
             }
-            plateless={!menu}
-            onPointerEnter={
-                menu
-                    ? event => {
-                          if (event.pointerType === 'touch') return;
-                          cancelClose();
-                          setOpen(true);
-                      }
-                    : undefined
-            }
+            plateless={!menu && !onPress}
+            onPointerEnter={event => {
+                if (event.pointerType === 'touch') return;
+                cancelClose();
+                setActive(menu ? id : null);
+            }}
             onPointerLeave={
                 menu
                     ? event => {
@@ -153,7 +168,7 @@ export function ChangesItem({
                           if (!event.currentTarget.contains(event.target as Node)) return;
                           event.preventDefault();
                           pinned.current = true;
-                          setOpen(true);
+                          setActive(id);
                           if (keyboardOpen.current) {
                               keyboardOpen.current = false;
                               requestAnimationFrame(() =>

@@ -517,12 +517,6 @@ describe('the column', () => {
 
         // A row that opens the Changes tab: the panel opens, so the column gives way to the panel, and the header's button is back.
         await press(row);
-        expect(ui().sidePanelOpen).toBe(false);
-        const action = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-            item => item.textContent === 'Open in Changes'
-        )!;
-        await press(action);
-
         expect(ui().sidePanelOpen).toBe(true);
         expect(ui().sidePanelTab).toBe('changes');
         expect(column()).toBeNull();
