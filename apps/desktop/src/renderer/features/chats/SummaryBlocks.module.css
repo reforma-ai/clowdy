@@ -52,4 +52,5 @@
 .path {
     flex: 1;
     color: var(--color-secondary-muted-text);
+    text-align: right;
 }
