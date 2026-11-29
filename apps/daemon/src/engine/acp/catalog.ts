@@ -90,6 +90,11 @@ export interface AgentSpec {
     clientMeta?: Record<string, unknown>;
     /** The message that makes the agent compact its conversation (verified: both report it as a "Compact conversation" tool call and a smaller context). Absent when it has none. */
     compact?: string;
+    /**
+     * How long the agent's provider keeps the prompt it has read, in milliseconds, counted from the last request (`AgentInfo.promptCacheTtlMs`). Declared by the
+     * provider module from what its vendor documents; absent when the vendor does not say, and clients then claim nothing about the cache.
+     */
+    promptCacheTtlMs?: number;
     /** The ACP version the engine speaks to the agent: `v1` unless set. */
     protocol?: AgentProtocol;
     /** This adapter has been verified to forward MCP form elicitation to its ACP client. */

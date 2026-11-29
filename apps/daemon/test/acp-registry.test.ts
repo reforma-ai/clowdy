@@ -427,6 +427,7 @@ describe('AgentRegistry', () => {
             fetches: pinned('claude'),
             login: 'claude auth login',
             canCompact: true,
+            promptCacheTtlMs: 60 * 60_000,
             settings: expect.any(Array),
             permissions: expect.any(Object),
         });
@@ -1019,6 +1020,14 @@ describe('AgentRegistry', () => {
 
         expect(await byId(reg, 'codex')).toMatchObject({ status: 'ready', version: '0.166.0', canCompact: true });
         expect(await byId(reg, 'claude')).toMatchObject({ status: 'missing' });
+    });
+
+    test("an agent's provider declares how long it keeps a cached prompt, and an agent whose provider does not say reports none", async () => {
+        const reg = registry();
+
+        expect(await byId(reg, 'claude')).toMatchObject({ promptCacheTtlMs: 60 * 60_000 });
+        expect(await byId(reg, 'codex')).toMatchObject({ promptCacheTtlMs: 30 * 60_000 });
+        expect(await byId(reg, 'cursor')).not.toHaveProperty('promptCacheTtlMs');
     });
 
     test("an adapter starts through the daemon's own Bun (`bun x --bun`) with the user's own program, and without optional dependencies", async () => {

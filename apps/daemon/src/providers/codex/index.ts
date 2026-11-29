@@ -22,6 +22,8 @@ export const codex: Provider = {
         elicitation: true,
         wakesOnBackgroundEnd: true,
         compact: '/compact',
+        // OpenAI keeps a cached prompt for half an hour (the owner's figure of 2026-11-28).
+        promptCacheTtlMs: 30 * 60_000,
         // `codex-acp@2.8.0` reads the same fork point (`SessionFork.ts`: the message id is looked up among the thread's items and `thread/fork` runs through the
         // turn that holds it, which is a turn end, where Clowdy only ever forks). ON BY THE OWNER'S DECISION OF 2026-11-21, NOT CHECKED against the real adapter
         // (the pin could not be launched on the check's machine before 2026-11-22): the owner tests it. A turn whose message the adapter gives no id for shows no

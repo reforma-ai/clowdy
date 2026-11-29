@@ -455,6 +455,7 @@ function fixtureAgents(now: number): AgentInfo[] {
             login: 'claude auth login',
             canSignIn: true,
             canCompact: true,
+            promptCacheTtlMs: 60 * MINUTE,
             signIn: { status: 'signed-in', account: { ...account, plan: 'Max' }, checkedAt: now },
             usage: {
                 state: 'ok',
@@ -539,6 +540,7 @@ function fixtureAgents(now: number): AgentInfo[] {
             login: 'codex login',
             canSignIn: true,
             canCompact: true,
+            promptCacheTtlMs: 30 * MINUTE,
             signIn: { status: 'signed-in', account: { ...account, plan: 'Plus' }, checkedAt: now },
             usage: {
                 state: 'ok',

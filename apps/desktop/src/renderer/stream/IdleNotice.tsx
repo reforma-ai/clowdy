@@ -11,7 +11,7 @@ const EXPLAIN_AFTER = 2000;
 export interface IdleNoticeProps {
     /** When the chat last did anything (the `at` of its last item). */
     since: number;
-    /** How long a chat may rest before its agent's provider drops the cached prompt, in milliseconds (`promptCacheLifetime`). */
+    /** How long a chat may rest before its agent's provider drops the cached prompt, in milliseconds (`AgentInfo.promptCacheTtlMs`). */
     after: number;
 }
 

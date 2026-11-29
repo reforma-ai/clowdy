@@ -6,12 +6,11 @@ import { AttentionCircle } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { useRootStore } from '../../stores';
+import { useAgents, useRootStore } from '../../stores';
 import { StreamView, type StreamViewHandle, type StreamViewProps } from '../../stream';
 import styles from './ConversationView.module.css';
 import { isRunActive, liveLine } from './chatRun';
 import { perform } from './commands';
-import { promptCacheLifetime } from './promptCache';
 
 import type { ApprovalDecision, Run, StreamItem } from '@clowdy/protocol';
 import type { ReactNode, Ref } from 'react';
@@ -120,8 +119,10 @@ export function ConversationView({
         (shown === 'queued' || shown === 'blocked') && run?.statusReason?.includes(' is at its usage limit until ')
             ? usageLimitMessage(run.statusReason)
             : undefined;
-    // A chat that rests says so at its end, once its agent's provider has dropped the prompt. A native sub-agent lives in its parent's session and takes no message of its own.
-    const cacheLifetime = run && run.origin !== 'native' ? promptCacheLifetime(run.engine) : undefined;
+    // A chat that rests says so at its end, once its agent's provider has dropped the prompt (the agent declares how long it keeps it; none that does not say). A native sub-agent lives in its parent's session and takes no message of its own.
+    const { agents } = useAgents();
+    const cacheTtl =
+        run && run.origin !== 'native' ? agents.find(agent => agent.id === run.engine)?.promptCacheTtlMs : undefined;
     const runId = run?.id;
     const answerable = run?.status === 'waiting_user';
     // Stable while the run stays, so the cards of the stream do not draw again on every chunk.
@@ -181,7 +182,7 @@ export function ConversationView({
                 (!stream || stream.status === 'ready' || (stream.status === 'loading' && hasItems)) && (
                     <StreamView
                         {...streamProps}
-                        idleNoticeAfter={cacheLifetime}
+                        idleNoticeAfter={cacheTtl}
                         ref={ref}
                         composerInset={composerInset}
                         composerSurfaceInset={composerSurfaceInset}
