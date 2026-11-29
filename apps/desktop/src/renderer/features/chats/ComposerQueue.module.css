@@ -9,7 +9,7 @@
 
 .paused {
     display: block;
-    padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-md) var(--spacing-lg);
+    padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
 }
 
 .list {
@@ -21,7 +21,7 @@
     align-items: center;
     gap: var(--spacing-10);
     min-height: calc(var(--spacing-30) + var(--spacing-4));
-    padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-lg);
+    padding: var(--spacing-xs);
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-secondary-light);
