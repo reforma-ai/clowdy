@@ -3,9 +3,11 @@ import { CollapsibleContent } from '@clowdy/components/Collapsible';
 import { GridList } from '@clowdy/components/List';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
+import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { use } from 'react';
+import { use, useState } from 'react';
+import { Focusable } from 'react-aria-components';
 
 import styles from './ComposerBanner.module.css';
 import { ComposerBannerVariantContext } from './summaryContext';
@@ -78,6 +80,8 @@ export interface ComposerBannerStatusProps {
     /** Optional trailing status or progress, kept visible beside a truncated name. */
     detail?: ReactNode;
     progress?: ReactNode;
+    /** Details shown on the status badge and when the row is focused. */
+    detailTooltip?: string;
     /** The words of the row's button, such as `Stop`. No button without it. */
     action?: string;
     /** Accessible name when the visible action needs context. */
@@ -97,6 +101,7 @@ export function ComposerBannerStatus({
     icon,
     detail,
     progress,
+    detailTooltip,
     action,
     actionLabel,
     onAction,
@@ -104,6 +109,7 @@ export function ComposerBannerStatus({
     onPress,
     pressLabel,
 }: ComposerBannerStatusProps) {
+    const [tooltipOpen, setTooltipOpen] = useState(false);
     const message = (
         <>
             {icon && (
@@ -138,9 +144,25 @@ export function ComposerBannerStatus({
             data-has-action={action ? true : undefined}
         >
             {onPress ? (
-                <button type="button" className={styles.press} aria-label={pressLabel} onClick={onPress}>
-                    {message}
-                </button>
+                <TooltipTrigger
+                    isOpen={!!detailTooltip && tooltipOpen}
+                    isDisabled={!detailTooltip}
+                    onOpenChange={setTooltipOpen}
+                >
+                    <Focusable>
+                        <button
+                            type="button"
+                            className={styles.press}
+                            aria-label={pressLabel}
+                            onClick={onPress}
+                            onFocus={() => setTooltipOpen(true)}
+                            onBlur={() => setTooltipOpen(false)}
+                        >
+                            {message}
+                        </button>
+                    </Focusable>
+                    {detailTooltip && <TooltipContent>{detailTooltip}</TooltipContent>}
+                </TooltipTrigger>
             ) : (
                 message
             )}
