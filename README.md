@@ -4,12 +4,18 @@
     <img src="assets/icon-dark.svg" alt="Clowdy logo" width="96" height="96">
   </picture>
   <h1>Clowdy</h1>
-  <p><strong>Clowdy is an open-source Agentic Development Environment (ADE).</strong></p>
-  <p>A desktop workspace for building software with coding agents, Git, tasks and your project files together.</p>
+  <p><strong>Build software with a team of agents, from task to result.</strong></p>
+  <p>Clowdy is an open-source Agentic Development Environment (ADE) for orchestrating agents and following their work through tasks, chats and project files.</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
 </div>
 
 ![Clowdy workspace showing tasks, agents and task details](./assets/readme-workspace.png)
+
+## From task to result
+
+Give Clowdy a goal and let an orchestrator coordinate the work. It can break the goal into tasks, delegate to other agents, review their work and keep track of what remains. Tasks connect the work to its context and dependencies, while chats let you follow each agent, inspect changes and steer the work as it progresses.
+
+With **Autopilot** on, the orchestrator makes decisions within your request and works independently. If it stops with unfinished work linked to the chat, Clowdy can prompt it to continue. It may still need you for things only you can provide, such as an account or a missing decision. Turn Autopilot off to be consulted on significant product and scope decisions.
 
 ## Installation
 
@@ -46,6 +52,7 @@ Install and sign in to a supported coding agent, then open Clowdy. Add a Space w
 | Developer Tools | Browse and edit files, use a terminal and search across your work. | Available |
 | Agent Orchestration | Delegate work to accessible child threads and let agents collaborate on complex tasks. | Available |
 | Task Management | Track work with integrated tasks, dependencies, checklists and a Kanban board. | Available |
+| Autopilot | The orchestrator makes decisions, and Clowdy can prompt it to continue unfinished work. | Available |
 | Spec-driven Development | Browse specifications, research, plans and documentation alongside tasks. | Available |
 | Remote Execution | Run agents on your own remote server while your computer is offline. | Coming next |
 | Automations & Workflows | Automate repetitive development processes and define reusable agent workflows. | Planned |
@@ -74,11 +81,11 @@ Spaces bring the repositories and folders for a project or area of work together
 
 For agent-first development, Clowdy replaces IDEs like VS Code and WebStorm: browse and edit files, run commands, and review changes without switching apps.
 
-### From individual agents to coordinated execution
+### A team of agents for your task
 
 Give an agent a goal and let it delegate independent pieces to child threads, each with its own agent, context and, when needed, worktree. One agent can implement a change while another reviews it. Open any thread to follow its work or talk to the agent directly; each reports back to the parent.
 
-Turn **Autopilot** off when you want to weigh in on significant decisions, or on when you want the agent to proceed independently and involve you when needed. You can steer a running agent or queue a follow-up message.
+Steer a running agent or queue a follow-up message. Switch Autopilot off when you want to weigh in on significant decisions.
 
 ### Tasks are part of the development process
 
