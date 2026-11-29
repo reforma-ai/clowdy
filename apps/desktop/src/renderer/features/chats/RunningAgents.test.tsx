@@ -7,6 +7,7 @@ import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData'
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { RunningAgents } from './RunningAgents';
+import { summaryWork } from './runningAgentRows';
 import { ComposerBannerVariantContext } from './summaryContext';
 
 import type { BackgroundItem, Chat, Run } from '@clowdy/protocol';
@@ -902,6 +903,24 @@ describe('the summary agents', () => {
                 </RootStoreProvider>
             );
         });
+
+    it('summarizes agent states, including mixed and finished work', async () => {
+        put({ ...runs().get('r-na-03')!, status: 'succeeded' });
+        put({ ...runs().get('r-na-02')!, status: 'running' });
+        await renderSummary('c-1');
+        const summary = () => container.querySelector('[aria-label="Agents"] [title]')?.getAttribute('title');
+        expect(summary()).toBe('1 working, 1 in background, 2 finished, 1 failed');
+
+        for (const { run } of summaryWork(store.selectedProject!, store.selectedProject!.chats.get('c-1')!).rows) {
+            if (run) put({ ...run, status: 'succeeded', awaitingUser: false });
+        }
+        await renderSummary('c-1');
+        expect(summary()).toBe('5 finished');
+
+        put({ ...runs().get('r-na-02')!, status: 'failed' });
+        await renderSummary('c-1');
+        expect(summary()).toBe('4 finished, 1 failed');
+    });
 
     it('shows finished and failed agents without Stop or a ticking duration, while active work can be stopped and opened', async () => {
         const now = Date.now();

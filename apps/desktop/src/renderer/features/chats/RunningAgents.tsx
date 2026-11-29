@@ -47,6 +47,33 @@ function useToolCalls(runId: RunId | undefined): number | undefined {
 
 const callsText = (calls: number) => `${calls} ${calls === 1 ? 'call' : 'calls'}`;
 
+function agentsSummary(rows: ReturnType<typeof summaryWork>['rows']): string {
+    const counts = new Map<string, number>();
+    for (const { run } of rows) {
+        const status = run ? shownRunStatus(run) : 'idle';
+        counts.set(status, (counts.get(status) ?? 0) + 1);
+    }
+
+    const labels = [
+        ['running', 'working'],
+        ['waiting_user', 'waiting'],
+        ['waiting_background', 'in background'],
+        ['queued', 'queued'],
+        ['blocked', 'blocked'],
+        ['succeeded', 'finished'],
+        ['failed', 'failed'],
+        ['cancelled', 'cancelled'],
+        ['interrupted', 'interrupted'],
+        ['idle', 'idle'],
+    ] as const;
+    return labels
+        .flatMap(([status, label]) => {
+            const count = counts.get(status);
+            return count ? [`${count} ${label}`] : [];
+        })
+        .join(', ');
+}
+
 /** Show status and live metrics in the summary without repeating Working. */
 function summaryStatus(run: Run | undefined, progress: string) {
     const status = run && shownRunStatus(run);
@@ -248,7 +275,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
         return (
             <SummaryStack label="Agents and background work">
                 {summary.rows.length > 0 && (
-                    <SummaryGroup title="Agents" summary={`${summary.rows.length}`}>
+                    <SummaryGroup title="Agents" summary={agentsSummary(summary.rows)}>
                         {summary.rows.map(row =>
                             row.kind === 'agent' ? (
                                 <AgentRow key={row.id} run={row.run} now={now} />
