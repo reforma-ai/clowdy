@@ -211,4 +211,122 @@ describe('useFolderGit', () => {
         await act(async () => undefined);
         expect(shown()).toBe('none');
     });
+    it('reopens with the last answer and replaces a removed origin on successful refresh', async () => {
+        const reads: Array<(value: ProjectInfo[]) => void> = [];
+        const daemon = { getProjectsInfo: () => new Promise<ProjectInfo[]>(resolve => reads.push(resolve)) };
+        const store = { transport: daemon } as unknown as RootStore;
+        const Git = () => {
+            const git = useFolderGit('p-1', 'f-a');
+            return <span>{git ? `${git.branch ?? '-'} ${git.remoteUrl ?? '-'}` : 'none'}</span>;
+        };
+        const render = () =>
+            act(() =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <Git />
+                    </RootStoreProvider>
+                )
+            );
+        render();
+        await act(async () =>
+            reads[0]!([
+                {
+                    ...info({ 'f-a': 'main' })[0]!,
+                    folders: [
+                        {
+                            folderId: 'f-a',
+                            exists: true,
+                            branch: 'main',
+                            remoteUrl: 'https://github.com/a/b',
+                            chats: 0,
+                        },
+                    ],
+                },
+            ])
+        );
+        act(() => root.render(null));
+        render();
+        expect(shown()).toBe('main https://github.com/a/b');
+        await act(async () => reads[1]!(info({ 'f-a': 'next' })));
+        expect(shown()).toBe('next -');
+    });
+
+    it('isolates transports and rejects older responses across remounts and concurrent readers', async () => {
+        const daemon = transport();
+        const other = transport();
+        const store = { transport: daemon } as unknown as RootStore;
+        const otherStore = { transport: other } as unknown as RootStore;
+        draw(store, 'f-a');
+        act(() => root.render(null));
+        draw(store, 'f-a');
+        await daemon.answer(1, info({ 'f-a': 'new' }));
+        await daemon.answer(0, info({ 'f-a': 'old' }));
+        expect(shown()).toBe('new');
+        draw(otherStore, 'f-a');
+        expect(shown()).toBe('none');
+        await other.answer(0, info({ 'f-a': 'other' }));
+        expect(shown()).toBe('other');
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Branch folderId="f-a" />
+                    <Branch folderId="f-a" />
+                </RootStoreProvider>
+            )
+        );
+        expect(shown()).toBe('newnew');
+        await daemon.answer(3, info({ 'f-a': 'latest' }));
+        await daemon.answer(2, info({ 'f-a': 'older' }));
+        expect(shown()).toBe('latestlatest');
+    });
+
+    it('forgets a previous ready worktree when it is being created again', async () => {
+        const daemon = transport();
+        const store = { transport: daemon } as unknown as RootStore;
+        const Head = ({ ready }: { ready: boolean }) => (
+            <span>{useFolderGit('p-1', 'f-a', { id: 'w', ready })?.branch ?? 'none'}</span>
+        );
+        const render = (ready: boolean) =>
+            act(() =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <Head ready={ready} />
+                    </RootStoreProvider>
+                )
+            );
+        render(true);
+        await daemon.answer(0, [
+            { ...info({ 'f-a': 'main' })[0]!, workspaces: [{ workspaceId: 'w', exists: true, branch: 'old' }] },
+        ]);
+        expect(shown()).toBe('old');
+        render(false);
+        render(true);
+        expect(shown()).toBe('none');
+        await daemon.answer(2, [{ ...info({ 'f-a': 'main' })[0]!, workspaces: [{ workspaceId: 'w', exists: false }] }]);
+        expect(shown()).toBe('none');
+    });
+    it('keeps an active answer when other idle places fill the cache', async () => {
+        const daemon = transport();
+        const store = { transport: daemon } as unknown as RootStore;
+        const render = (folderId?: string) =>
+            act(() =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <Branch folderId="active" />
+                        {folderId && <Branch folderId={folderId} />}
+                    </RootStoreProvider>
+                )
+            );
+        const visitIdlePlaces = async () => {
+            for (let i = 0; i < 8; i++) {
+                render(`idle-${i}`);
+                await daemon.answer(i + 1, info({ [`idle-${i}`]: 'idle' }));
+            }
+            render();
+        };
+        render();
+        await visitIdlePlaces();
+        await daemon.answer(0, info({ active: 'main' }));
+        expect(shown()).toBe('main');
+    });
 });
