@@ -397,6 +397,36 @@ describe('ProjectsPage project', () => {
         expect(container.textContent).not.toContain('Tidy up worktrees');
     });
 
+    it('deletes archived chats older than 30 days from this space, and leaves a newer one', async () => {
+        const data = createFixtureData();
+        const old = data.chats.find(chat => chat.id === 'c-2')!;
+        const young = data.chats.find(chat => chat.id === 'c-4')!;
+        const sent: unknown[] = [];
+
+        old.archivedAt = Date.now() - 40 * 24 * 60 * 60 * 1000;
+        young.archivedAt = Date.now() - 24 * 60 * 60 * 1000;
+        await open(
+            FIXTURE_PROJECT_ID,
+            (base: Transport) => ({
+                command: async input => {
+                    sent.push(input);
+
+                    return base.command(input);
+                },
+            }),
+            data
+        );
+        await vi.waitFor(() => expect(container.textContent).toContain('1 archived chat is older than 30 days'));
+
+        await click(named('Delete chats'));
+        expect(lastConfirm().title).toBe('Delete 1 archived chat?');
+        await act(async () => {
+            await lastConfirm().onConfirm?.();
+        });
+
+        expect(sent).toEqual([{ type: 'chat.delete', chatId: 'c-2' }]);
+    });
+
     it('renames on blur, and puts the name back on Escape', async () => {
         await open(FIXTURE_EMPTY_PROJECT_ID);
 
