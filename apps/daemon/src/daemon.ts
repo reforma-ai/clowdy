@@ -29,6 +29,7 @@ import { announceAgentsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
 import { ModelCatalog } from './providers/models';
 import { ProvidersService } from './providers/service';
+import { Autopilot } from './runs/autopilot';
 import { RunDriver } from './runs/driver';
 import { ThreadNotices } from './runs/notices';
 import { ChatQueue } from './runs/queue';
@@ -150,6 +151,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const queue = new ChatQueue({ store, runs, driver, attachments });
         // After the queue, whose status hook it extends, and before the recovery, whose interrupted threads it tells their parents of.
         const notices = new ThreadNotices({ store, config, runs, driver, queue, attachments, agents });
+        // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
+        const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents });
         const threads = new ThreadService({ store, config, runs, driver, queue, attachments, agents, notices });
         const providers =
             options.providers ??
@@ -170,6 +173,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             power,
             driver,
             queue,
+            autopilot,
             threads,
             files,
             fs: new FsService(files, {}, { ripgrep: config.ripgrep }),

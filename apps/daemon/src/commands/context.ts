@@ -15,6 +15,7 @@ import type { GitSwitch } from '../git/switch';
 import type { PowerService } from '../power';
 import type { ModelCatalog } from '../providers/models';
 import type { ProvidersService } from '../providers/service';
+import type { Autopilot } from '../runs/autopilot';
 import type { RunDriver } from '../runs/driver';
 import type { ChatQueue } from '../runs/queue';
 import type { RunService } from '../runs/service';
@@ -32,6 +33,8 @@ export interface Services {
     driver: RunDriver;
     /** What the person writes while a chat's orchestrator works: the queue, its turns and its steers. */
     queue: ChatQueue;
+    /** The nudge to an Autopilot orchestrator that stopped with its tasks still open; the person's messages reset its count. */
+    autopilot: Autopilot;
     /** Threads: chats an agent of another chat starts and drives with its `thread_*` tools. */
     threads: ThreadService;
     files: FilesService;

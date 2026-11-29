@@ -381,11 +381,13 @@ export interface ThreadNotice {
 
 /**
  * Where a message came from when the person did not write it. `thread` is a message another thread of the same tree sent (`clowdy thread tell`, or the
- * first message a parent gave when it started the thread); `threadNotice` is what a parent is told when threads below it stop, one entry per thread.
+ * first message a parent gave when it started the thread); `threadNotice` is what a parent is told when threads below it stop, one entry per thread;
+ * `autopilot` is the daemon's own nudge to an orchestrator that stopped with its tasks still open.
  */
 export type MessageSource =
     | { kind: 'thread'; chatId: ChatId; title: string }
-    | { kind: 'threadNotice'; threads: ThreadNotice[] };
+    | { kind: 'threadNotice'; threads: ThreadNotice[] }
+    | { kind: 'autopilot' };
 
 /** How a message written while the orchestrator works reaches it: `steer` hands it to the turn in flight when the agent can take one, `queue` waits for the next turn. */
 export type QueuedMessageMode = 'steer' | 'queue';
