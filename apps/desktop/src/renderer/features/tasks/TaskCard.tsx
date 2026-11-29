@@ -1,6 +1,7 @@
 import { Box } from '@clowdy/icons/14';
 
 import { AgentChip } from '../../shared';
+import { LabelChips, useTaskLabels } from './LabelChips';
 import styles from './TaskCard.module.css';
 import { ChecklistChip, RollUpChip } from './TaskChips';
 
@@ -26,8 +27,8 @@ export interface TaskCardProps {
 }
 
 /**
- * A task on the board: key (and the task it is inside, when the board shows it away from its parent), title, the chips for its checklist and the work inside it,
- * and a chip for each agent working on it. Drag it to another column to change its status.
+ * A task on the board: key (and the task it is inside, when the board shows it away from its parent), title, the chips for its checklist, the work inside it and
+ * its labels, and a chip for each agent working on it. Drag it to another column to change its status.
  * Clicks and keys are read by the screen from `data-task-id`, not here, so a card has no handler of its own.
  */
 export function TaskCard({
@@ -42,6 +43,7 @@ export function TaskCard({
     onDragEnd,
 }: TaskCardProps) {
     const { rollUp, checklist, parentKey } = notes;
+    const labels = useTaskLabels(task);
 
     return (
         <article
@@ -64,10 +66,11 @@ export function TaskCard({
             <button type="button" className={styles.title} aria-pressed={isSelected} aria-current={isOpen || undefined}>
                 {task.title}
             </button>
-            {(checklist || rollUp) && (
+            {(checklist || rollUp || labels.length > 0) && (
                 <div className={styles.chips}>
                     {checklist && <ChecklistChip checklist={checklist} />}
                     {rollUp && <RollUpChip rollUp={rollUp} taskKey={task.key} onPress={onOpenScope} />}
+                    <LabelChips labels={labels} />
                 </div>
             )}
             {executors.length > 0 && (

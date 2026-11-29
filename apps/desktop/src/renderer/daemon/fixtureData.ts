@@ -1,4 +1,6 @@
 import {
+    BLOCKED_LABEL,
+    BLOCKED_LABEL_COLOR,
     branchPrefixOf,
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
@@ -8,6 +10,7 @@ import {
     MAX_GIT_VIEWED_PATH_LENGTH,
     PERMISSION_PRESET_NAMES,
     PERMISSION_PRESETS,
+    TASK_LABEL_COLORS,
     turnScope,
     turnScopeTrees,
 } from '@clowdy/protocol';
@@ -50,6 +53,7 @@ import type {
     StreamItemBody,
     Task,
     TaskComment,
+    TaskLabel,
     TaskStatus,
     WorktreeInfo,
 } from '@clowdy/protocol';
@@ -74,6 +78,8 @@ export interface FixtureData {
     /** Worktree and branch changes by repository path. */
     worktreeEdits?: Record<string, FixtureWorktreeEdits>;
     statuses: Record<string, TaskStatus[]>;
+    /** The labels of every project in the order they were made, each project's `Blocked` first (the daemon makes it with the project). */
+    labels: TaskLabel[];
     chats: Chat[];
     /** Every task of every project, the archived ones too: the snapshot leaves those out, and `getTaskDetail` and the archive's pages read them. */
     tasks: Task[];
@@ -213,6 +219,15 @@ function fixtureSkills(projectId: ProjectId): FixtureSkill[] {
 export const FIXTURE_PROJECT_ID = 'p-car';
 export const FIXTURE_EMPTY_PROJECT_ID = 'p-clowdy';
 export const FIXTURE_PERSONAL_PROJECT_ID = 'p-personal';
+
+/** The labels of the car project, `Blocked` first: the ids the seeded tasks carry. The last one is long on purpose, to see a name cut. */
+export const FIXTURE_LABELS = {
+    blocked: 'lbl-car-blocked',
+    payments: 'lbl-car-payments',
+    bug: 'lbl-car-bug',
+    design: 'lbl-car-design',
+    legal: 'lbl-car-legal',
+} as const;
 /** The run (a native sub-agent), and the two items of its stream, that the fixture timeline keeps changing. */
 export const FIXTURE_LIVE_RUN_ID = 'r-na-03';
 export const FIXTURE_LIVE_TOOL_ID = 'r-na-03-8';
@@ -2058,10 +2073,12 @@ export function createFixtureData(now = Date.now()): FixtureData {
             description: 'Return free cars for a date range in one call.',
         }),
         task(23, 'Weekend pricing rules', 'review', {
+            labelIds: [FIXTURE_LABELS.payments, FIXTURE_LABELS.bug],
             dependsOn: ['t-22'],
             description: 'Weekend days cost 15% more. Cover the edge of a booking that spans a month end.',
         }),
         task(24, 'Update the booking form', 'active', {
+            labelIds: [FIXTURE_LABELS.design],
             dependsOn: ['t-22'],
             createdBy: { kind: 'run', runId: 'r-orch-1' },
             description:
@@ -2091,17 +2108,22 @@ export function createFixtureData(now = Date.now()): FixtureData {
                 'Take card payments at checkout, and give the money back.\n\nThe tasks inside it are the stages.',
         }),
         task(32, 'Card checkout', 'active', {
+            labelIds: [FIXTURE_LABELS.payments, FIXTURE_LABELS.bug, FIXTURE_LABELS.design],
             parentId: 't-31',
             createdBy: { kind: 'run', runId: 'r-orch-1' },
             description: 'The card form and the payment call.',
         }),
         task(33, 'Tokenize the card in the browser', 'done', { parentId: 't-32' }),
+        // The one that waits for the person: the built-in label.
         task(34, 'Handle a declined card', 'todo', {
+            labelIds: [FIXTURE_LABELS.blocked],
             parentId: 't-32',
             dependsOn: ['t-33'],
             description: 'Show the reason and keep what the person typed.',
         }),
+        // Four labels, one more than a card or a row shows.
         task(35, 'Refund flow', 'todo', {
+            labelIds: [FIXTURE_LABELS.payments, FIXTURE_LABELS.legal, FIXTURE_LABELS.bug, FIXTURE_LABELS.design],
             parentId: 't-31',
             description:
                 'Steps to cover:\n\n- [x] Refund a whole booking\n- [x] Refund after a cancel\n- [ ] Refund part of a booking\n- [ ] Tell the person by email\n- [ ] Show the refund in the booking list',
@@ -2112,7 +2134,7 @@ export function createFixtureData(now = Date.now()): FixtureData {
             description: 'Dropped: nobody asked for it.',
         }),
         // An archived piece: a finished task with two tasks inside it, archived together. The snapshot leaves them out; the archive's page lists them.
-        task(38, 'Clean up the admin pages', 'done', { archivedAt }),
+        task(38, 'Clean up the admin pages', 'done', { archivedAt, labelIds: [FIXTURE_LABELS.design] }),
         task(39, 'Remove the old reports page', 'done', { parentId: 't-38', archivedAt }),
         task(40, 'Drop the admin theme switch', 'canceled', { parentId: 't-38', archivedAt }),
     ];
@@ -2140,6 +2162,28 @@ export function createFixtureData(now = Date.now()): FixtureData {
             createdAt: ago(60 * 3),
             editedAt: ago(60 * 2),
         },
+    ];
+
+    // As the daemon keeps them: every project has `Blocked` first, and the car project made four more, each with the next color of the palette.
+    const blocked = (id: string, projectId: ProjectId): TaskLabel => ({
+        id,
+        projectId,
+        name: BLOCKED_LABEL,
+        color: BLOCKED_LABEL_COLOR,
+    });
+    const labels: TaskLabel[] = [
+        blocked(FIXTURE_LABELS.blocked, projectId),
+        { id: FIXTURE_LABELS.payments, projectId, name: 'Payments', color: TASK_LABEL_COLORS[0] },
+        { id: FIXTURE_LABELS.bug, projectId, name: 'Bug', color: TASK_LABEL_COLORS[1] },
+        { id: FIXTURE_LABELS.design, projectId, name: 'Design', color: TASK_LABEL_COLORS[2] },
+        {
+            id: FIXTURE_LABELS.legal,
+            projectId,
+            name: 'Waiting for the legal review of the rental terms',
+            color: TASK_LABEL_COLORS[3],
+        },
+        blocked('lbl-clowdy-blocked', FIXTURE_EMPTY_PROJECT_ID),
+        blocked('lbl-personal-blocked', FIXTURE_PERSONAL_PROJECT_ID),
     ];
 
     const chats: Chat[] = [
@@ -3327,6 +3371,7 @@ export function createFixtureData(now = Date.now()): FixtureData {
             [FIXTURE_EMPTY_PROJECT_ID]: DEFAULT_STATUSES,
             [FIXTURE_PERSONAL_PROJECT_ID]: DEFAULT_STATUSES,
         },
+        labels,
         // As the daemon's migration leaves them: a chat that has an orchestrator records the engine and model it runs on.
         chats: chats.map(chat => {
             const orchestrator = runs.find(candidate => candidate.id === chat.orchestratorRunId);

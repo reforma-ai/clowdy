@@ -21,6 +21,7 @@ import { DescriptionField } from './DescriptionField';
 import styles from './DetailPanel.module.css';
 import { LatestActivity, Results, Section, TaskChats } from './DetailSections';
 import { EditableText } from './EditableText';
+import { LabelsSection } from './LabelsSection';
 import { ParentRow } from './ParentRow';
 import { ReferencesSection } from './ReferencesSection';
 import { SubtasksSection } from './SubtasksSection';
@@ -54,7 +55,7 @@ export interface DetailPanelProps {
 type TaskChanges = Partial<
     Pick<
         Extract<CommandInput, { type: 'task.update' }>,
-        'title' | 'description' | 'statusId' | 'dependsOn' | 'parentId' | 'references'
+        'title' | 'description' | 'statusId' | 'dependsOn' | 'parentId' | 'references' | 'labelIds'
     >
 >;
 
@@ -76,7 +77,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
     const link = externalLink(task.external);
     const checklist = checklistOf(task);
 
-    // The panel's edits (title, description, status, dependencies, parent, references) are the ones the person can take back.
+    // The panel's edits (title, description, status, dependencies, parent, references, labels) are the ones the person can take back.
     const update = async (changes: TaskChanges) =>
         (await sendWithUndo(root, project, [{ type: 'task.update', taskId: task.id, ...changes }]))[0].ok;
 
@@ -166,6 +167,8 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                         </Button>
                     )}
                 </div>
+
+                <LabelsSection task={task} onChange={labelIds => void update({ labelIds })} />
 
                 <ParentRow
                     task={task}

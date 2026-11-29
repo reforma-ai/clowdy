@@ -1,12 +1,12 @@
 import { autorun, reaction } from 'mobx';
 import { describe, expect, it } from 'vitest';
 
-import { createFixtureData, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
+import { createFixtureData, FIXTURE_LABELS, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { ARCHIVED_MEMORY_LIMIT, KEY_READS_AT_ONCE, ProjectState, UNRESOLVED_KEYS_LIMIT } from './ProjectState';
 
-import type { ClowdyEvent, EventData, Run, Task, TaskComment } from '@clowdy/protocol';
+import type { ClowdyEvent, EventData, Run, Task, TaskComment, TaskLabel } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 
 async function loadedProject() {
@@ -932,6 +932,110 @@ describe('ProjectState', () => {
 
         expect(state.cursor).toBe(1002);
         expect(state.artifactsRevision).toBe(1);
+    });
+
+    describe('labels', () => {
+        const label = (id: string, name: string): TaskLabel => ({
+            id,
+            projectId: FIXTURE_PROJECT_ID,
+            name,
+            color: '#123456',
+        });
+
+        it('keeps the snapshot labels in the order they were made, Blocked first, and reads one by id', async () => {
+            const { state } = await loadedProject();
+
+            expect(state.labels.map(candidate => candidate.name)).toEqual([
+                'Blocked',
+                'Payments',
+                'Bug',
+                'Design',
+                'Waiting for the legal review of the rental terms',
+            ]);
+            expect(state.labelById.get(FIXTURE_LABELS.bug)?.name).toBe('Bug');
+            expect(state.labelById.get('lbl-none')).toBeUndefined();
+        });
+
+        it('adds a label that was made at the end of the list', async () => {
+            const { state } = await loadedProject();
+
+            state.applyEvent(event(1001, { type: 'task.label.upserted', label: label('lbl-new', 'Research') }));
+
+            expect(state.labels.at(-1)).toEqual(label('lbl-new', 'Research'));
+            expect(state.labelById.get('lbl-new')?.name).toBe('Research');
+        });
+
+        it('replaces a label that was renamed or recolored where it stands', async () => {
+            const { state } = await loadedProject();
+            const before = state.labels.map(candidate => candidate.id);
+
+            state.applyEvent(event(1001, { type: 'task.label.upserted', label: label(FIXTURE_LABELS.bug, 'Defect') }));
+
+            expect(state.labels.map(candidate => candidate.id)).toEqual(before);
+            expect(state.labelById.get(FIXTURE_LABELS.bug)).toMatchObject({ name: 'Defect', color: '#123456' });
+        });
+
+        it('drops a deleted label, after the tasks that carried it were announced without it', async () => {
+            const { state } = await loadedProject();
+            const { labelIds: _, ...task } = state.tasks.get('t-24')!;
+
+            state.applyEvent(event(1001, { type: 'task.upserted', task }));
+            state.applyEvent(event(1002, { type: 'task.label.deleted', labelId: FIXTURE_LABELS.design }));
+
+            expect(state.labelById.has(FIXTURE_LABELS.design)).toBe(false);
+            expect(state.labels).toHaveLength(4);
+            expect(state.tasks.get('t-24')?.labelIds).toBeUndefined();
+            expect(state.cursor).toBe(1002);
+        });
+
+        it('takes the label ids of a task event like any other field', async () => {
+            const { state } = await loadedProject();
+
+            expect(state.tasks.get('t-23')?.labelIds).toEqual([FIXTURE_LABELS.payments, FIXTURE_LABELS.bug]);
+
+            state.applyEvent(
+                event(1001, {
+                    type: 'task.upserted',
+                    task: { ...state.tasks.get('t-23')!, labelIds: [FIXTURE_LABELS.bug] },
+                })
+            );
+
+            expect(state.tasks.get('t-23')?.labelIds).toEqual([FIXTURE_LABELS.bug]);
+        });
+
+        it('skips a label event at or before the cursor, and takes the labels of a later snapshot', async () => {
+            const { state, transport } = await loadedProject();
+
+            state.applyEvent(event(1000, { type: 'task.label.deleted', labelId: FIXTURE_LABELS.bug }));
+            expect(state.labelById.has(FIXTURE_LABELS.bug)).toBe(true);
+
+            await transport.command({
+                type: 'task.label.create',
+                projectId: FIXTURE_PROJECT_ID,
+                name: 'Research',
+            });
+            await state.load();
+
+            expect(state.labels.at(-1)?.name).toBe('Research');
+        });
+
+        it('keeps the labels of an archived task that is read, by id and by key', async () => {
+            const { state } = await loadedProject();
+
+            expect((await state.readTask('t-38'))?.labelIds).toEqual([FIXTURE_LABELS.design]);
+            expect(state.taskById('t-38')?.labelIds).toEqual([FIXTURE_LABELS.design]);
+        });
+
+        it('follows a label deleted while an archived task carries it', async () => {
+            const { state } = await loadedProject();
+            const archived = (await state.readTask('t-38'))!;
+            const { labelIds: _, ...without } = archived;
+
+            state.applyEvent(event(1001, { type: 'task.upserted', task: without }));
+            state.applyEvent(event(1002, { type: 'task.label.deleted', labelId: FIXTURE_LABELS.design }));
+
+            expect(state.taskById('t-38')?.labelIds).toBeUndefined();
+        });
     });
 
     it('records a failed load and ignores events until a load succeeds', async () => {

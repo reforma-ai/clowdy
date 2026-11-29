@@ -1,4 +1,14 @@
-import { ACTIVE_RUN_STATUSES, isClosedCategory, MAX_TASK_DEPTH } from '@clowdy/protocol';
+import {
+    ACTIVE_RUN_STATUSES,
+    BLOCKED_LABEL,
+    BLOCKED_LABEL_COLOR,
+    isBlockedLabel,
+    isClosedCategory,
+    labelKey,
+    MAX_TASK_DEPTH,
+    MAX_TASK_LABEL_NAME,
+    TASK_LABEL_COLORS,
+} from '@clowdy/protocol';
 
 import { DEFAULT_STATUSES, type FixtureData } from './fixtureData';
 import { fail, type Outcome, ok } from './fixtureOutcome';
@@ -15,13 +25,14 @@ import type {
     TaskComment,
     TaskCommentsPage,
     TaskId,
+    TaskLabel,
     TaskReference,
     TaskStatus,
     TaskStatusCategory,
 } from '@clowdy/protocol';
 
 /*
- * The task rules of the daemon (`apps/daemon/src/domain/tasks.ts`, `taskTree.ts`, `taskArchive.ts`, `taskComments.ts`) over the fixture's data: the same checks in the
+ * The task rules of the daemon (`apps/daemon/src/domain/tasks.ts`, `taskTree.ts`, `taskArchive.ts`, `taskComments.ts`, `taskLabels.ts`) over the fixture's data: the same checks in the
  * same order, the same messages, the same events in the same order, so a screen that works against the fixture meets what the real daemon would answer.
  * It is a model written beside the daemon's code, not a copy of it, so a rule that moves there has to be moved here by hand.
  */
@@ -58,6 +69,8 @@ function pageSize(limit: number | undefined): number {
 
 /** The most tasks an archive refusal names; the rest are counted. */
 const MAX_NAMED = 5;
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
 const byNumber = (a: Task, b: Task) => a.number - b.number;
 
@@ -419,6 +432,10 @@ export class FixtureTasks {
 
             if (references.length > 0) task.references = references;
 
+            const labelIds = this.#checkLabelIds(project.id, command.labelIds ?? []);
+
+            if (labelIds.length > 0) task.labelIds = labelIds;
+
             this.data.tasks.push(task);
             // Only a task that was made takes its number, as the daemon's counter is part of the transaction that makes it.
             this.#nextNumbers.set(project.id, number + 1);
@@ -463,13 +480,22 @@ export class FixtureTasks {
                 else delete next.references;
             }
 
+            // The whole list is replaced, in the order given; none at all leaves the task without the field.
+            if (command.labelIds !== undefined) {
+                const labelIds = this.#checkLabelIds(task.projectId, command.labelIds);
+
+                if (labelIds.length > 0) next.labelIds = labelIds;
+                else delete next.labelIds;
+            }
+
             if (
                 next.title === task.title &&
                 next.description === task.description &&
                 next.statusId === task.statusId &&
                 next.dependsOn.join() === task.dependsOn.join() &&
                 next.parentId === task.parentId &&
-                JSON.stringify(next.references ?? []) === JSON.stringify(task.references ?? [])
+                JSON.stringify(next.references ?? []) === JSON.stringify(task.references ?? []) &&
+                (next.labelIds ?? []).join() === (task.labelIds ?? []).join()
             ) {
                 return { task };
             }
@@ -542,6 +568,168 @@ export class FixtureTasks {
             this.host.emit(task.projectId, { type: 'task.deleted', taskId: task.id });
 
             return { taskId: task.id };
+        });
+    }
+
+    /* ----------------------------------- Labels ------------------------------------ */
+
+    #labelsOf(projectId: ProjectId): TaskLabel[] {
+        return this.data.labels.filter(label => label.projectId === projectId);
+    }
+
+    #requireLabel(labelId: string): TaskLabel {
+        const label = this.data.labels.find(candidate => candidate.id === labelId);
+
+        if (!label) throw notFound('Label', labelId);
+
+        return label;
+    }
+
+    /** The project's label that has this name in any case: names are unique that way, so there is at most one. */
+    #labelNamed(projectId: ProjectId, name: string): TaskLabel | undefined {
+        const wanted = labelKey(name);
+
+        return this.#labelsOf(projectId).find(label => labelKey(label.name) === wanted);
+    }
+
+    /** A name as a label keeps it: the whitespace around it dropped, and nothing, or too long a text, refused. */
+    #cleanLabelName(name: string): string {
+        const trimmed = name.trim();
+
+        if (!trimmed) throw invalid('A label name cannot be empty');
+
+        if (trimmed.length > MAX_TASK_LABEL_NAME)
+            throw invalid(`A label name is at most ${MAX_TASK_LABEL_NAME} characters`);
+
+        return trimmed;
+    }
+
+    #cleanLabelColor(color: string): string {
+        if (!HEX_COLOR.test(color)) throw invalid(`"${color}" is not a color: write it as #rrggbb`);
+
+        return color.toLowerCase();
+    }
+
+    #requireFreeLabelName(projectId: ProjectId, name: string, except?: string): void {
+        const taken = this.#labelNamed(projectId, name);
+
+        if (taken && taken.id !== except) throw invalid(`The space already has a label named ${taken.name}`);
+    }
+
+    /** Makes the project's `Blocked` label when it has none: what a project made now starts with. The answer is the label; an event announces it when it was made. */
+    ensureBlockedLabel(projectId: ProjectId): TaskLabel {
+        const held = this.#labelNamed(projectId, BLOCKED_LABEL);
+
+        if (held) return held;
+
+        const label: TaskLabel = {
+            id: this.host.id('lbl'),
+            projectId,
+            name: BLOCKED_LABEL,
+            color: BLOCKED_LABEL_COLOR,
+        };
+
+        this.data.labels.push(label);
+        this.host.emit(projectId, { type: 'task.label.upserted', label: structuredClone(label) });
+
+        return label;
+    }
+
+    /** Checks a list of label ids put on a task of `projectId`: each is a label of the project, and each counts once, in the order given. */
+    #checkLabelIds(projectId: ProjectId, ids: readonly string[]): string[] {
+        const known = new Set(this.#labelsOf(projectId).map(label => label.id));
+        const checked = [...new Set(ids)];
+
+        for (const id of checked) {
+            if (!known.has(id)) throw invalid(`Label ${id} does not belong to space ${projectId}`);
+        }
+
+        return checked;
+    }
+
+    createLabel(command: Command<'task.label.create'>): Outcome {
+        return this.#answer(() => {
+            const project = this.#requireProject(command.projectId);
+            const name = this.#cleanLabelName(command.name);
+            const color = command.color === undefined ? undefined : this.#cleanLabelColor(command.color);
+
+            this.#requireFreeLabelName(project.id, name);
+
+            // Each label of the project that is not `Blocked` moves the next color of the palette on by one.
+            const made = this.#labelsOf(project.id).filter(label => !isBlockedLabel(label)).length;
+            const label: TaskLabel = {
+                id: this.host.id('lbl'),
+                projectId: project.id,
+                name,
+                color: color ?? TASK_LABEL_COLORS[made % TASK_LABEL_COLORS.length],
+            };
+
+            this.data.labels.push(label);
+            this.host.emit(project.id, { type: 'task.label.upserted', label: structuredClone(label) });
+
+            return { label };
+        });
+    }
+
+    /** `Blocked` can be recolored and not renamed; setting what is set changes nothing and announces nothing. */
+    updateLabel(command: Command<'task.label.update'>): Outcome {
+        return this.#answer(() => {
+            const label = this.#requireLabel(command.labelId);
+            const name = command.name === undefined ? label.name : this.#cleanLabelName(command.name);
+            const color = command.color === undefined ? label.color : this.#cleanLabelColor(command.color);
+
+            if (isBlockedLabel(label) && labelKey(name) !== labelKey(label.name)) {
+                throw invalid(
+                    `The ${label.name} label cannot be renamed: it has a meaning of its own, the task waits for the person`
+                );
+            }
+
+            // The built-in is found by its name, so it keeps it: a name that only differs in case is the same name.
+            const nextName = isBlockedLabel(label) ? label.name : name;
+
+            this.#requireFreeLabelName(label.projectId, nextName, label.id);
+
+            if (nextName === label.name && color === label.color) return { label };
+
+            Object.assign(label, { name: nextName, color });
+            this.host.emit(label.projectId, { type: 'task.label.upserted', label: structuredClone(label) });
+
+            return { label };
+        });
+    }
+
+    /** Takes the label off every task that carries it, the archived ones too (each is announced, with a new `updatedAt`), then deletes it. `Blocked` stays. */
+    deleteLabel(command: Command<'task.label.delete'>): Outcome {
+        return this.#answer(() => {
+            const label = this.#requireLabel(command.labelId);
+
+            if (isBlockedLabel(label)) {
+                throw invalid(
+                    `The ${label.name} label cannot be deleted: it has a meaning of its own, the task waits for the person`
+                );
+            }
+
+            const now = Date.now();
+            const carrying = this.#projectTasks(label.projectId)
+                .filter(task => task.labelIds?.includes(label.id))
+                .sort(byNumber);
+
+            this.data.labels = this.data.labels.filter(candidate => candidate.id !== label.id);
+
+            for (const task of carrying) {
+                const labelIds = (task.labelIds ?? []).filter(id => id !== label.id);
+                const next: Task = { ...task, updatedAt: now };
+
+                if (labelIds.length > 0) next.labelIds = labelIds;
+                else delete next.labelIds;
+
+                this.#replace(task, next);
+                this.#announce(task);
+            }
+
+            this.host.emit(label.projectId, { type: 'task.label.deleted', labelId: label.id });
+
+            return { labelId: label.id };
         });
     }
 

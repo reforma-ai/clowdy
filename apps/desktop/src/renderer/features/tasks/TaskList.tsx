@@ -3,6 +3,7 @@ import { FoldButton } from '@clowdy/components/Panel';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@clowdy/components/Table';
 
 import { AgentChip } from '../../shared';
+import { TaskLabelChips } from './LabelChips';
 import { StatusPill } from './status';
 import { ChecklistChip, RollUpChip } from './TaskChips';
 import styles from './TaskList.module.css';
@@ -31,8 +32,8 @@ export interface TaskListProps {
 }
 
 /**
- * The tasks of the scope as a tree, one row each: the task under its parent, indented, with a chevron to fold what is inside it, then key, title, status,
- * and the agents working on it. Tasks of one parent run by workflow status and then number.
+ * The tasks of the scope as a tree, one row each: the task under its parent, indented, with a chevron to fold what is inside it, then key, title (with the chips of its
+ * checklist, the work inside it and its labels), status, and the agents working on it. Tasks of one parent run by workflow status and then number.
  * The table only shows the selection: `selectedKeys` mirrors the cursor's, and its own selection changes are ignored,
  * because the screen decides what a click, `X` or Shift+arrow selects. Arrow keys and `J`/`K` are the screen's too; the keys
  * it does not take (type-ahead, Space, `Tab`) are still the table's.
@@ -114,6 +115,7 @@ export function TaskList({
                                                 )}
                                             </span>
                                         )}
+                                        <TaskLabelChips task={task} />
                                     </div>
                                 </TableCell>
                                 <TableCell>
