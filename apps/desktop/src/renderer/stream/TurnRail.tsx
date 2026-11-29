@@ -67,7 +67,7 @@ function tickIdAt(root: HTMLElement, y: number): string | null {
 }
 
 /**
- * The turns of a stream, as a short column of ticks on its right, centred in the part the composer does not cover.
+ * The turns of a stream, as a short column of ticks on its right, centred between the top of the chat and the message box. The plates above the box are part of that span.
  * Hidden below {@link TURN_RAIL_MIN} messages. Past twenty ticks the column scrolls, faded at the edges, with no thumb.
  */
 export function TurnRail({ marks, scroller }: TurnRailProps) {

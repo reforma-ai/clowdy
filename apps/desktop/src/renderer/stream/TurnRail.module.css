@@ -1,12 +1,13 @@
 /*
- * Turns, on the right of the stream, centred in the part the composer does not cover. Twenty ticks at most
- * (each tick is 8px); past that the column scrolls inside, faded at the edges, with no thumb.
+ * Turns, on the right of the stream, centred between the top of the chat and the message box. The plates
+ * above the box are part of that span. Twenty ticks at most (each tick is 8px); past that the column scrolls
+ * inside, faded at the edges, with no thumb.
  */
 .frame {
     --turn-rail-max: var(--spacing-160);
     position: absolute;
     z-index: 2;
-    top: calc((100% - var(--composer-inset, 0px)) / 2);
+    top: calc((100% - var(--composer-surface-inset, var(--composer-inset, 0px))) / 2);
     right: var(--spacing-10);
     translate: 0 -50%;
     width: 2.5rem;
