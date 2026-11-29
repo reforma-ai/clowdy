@@ -4,7 +4,7 @@ import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/Tog
 import { LAST_USED, type QueuedMessageMode } from '@clowdy/protocol';
 
 import { hotkeys } from '../../hotkeys/registry';
-import { chatListPreferences } from '../agents/chatListPreferences';
+import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
 import { composerBannerPreferences, SUMMARY_BLOCKS, type SummaryBlock } from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
@@ -111,16 +111,11 @@ export function ChatPage() {
 
             <SettingsLayout.Section title="Agents list">
                 <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="Show completed threads"
-                        description="Show completed threads below the chat that started them"
-                    >
-                        <Switch
-                            size="sm"
-                            isSelected={chatListPreferences.showFinishedThreads}
-                            onChange={show => chatListPreferences.setShowFinishedThreads(show)}
-                        />
-                    </SettingsLayout.Row>
+                    {CHAT_LIST_OPTIONS.map(option => (
+                        <SettingsLayout.Row key={option.id} title={option.title} description={option.description}>
+                            <Switch size="sm" isSelected={option.isOn()} onChange={on => option.set(on)} />
+                        </SettingsLayout.Row>
+                    ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
         </SettingsLayout.Page>
