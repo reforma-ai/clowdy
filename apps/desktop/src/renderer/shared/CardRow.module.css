@@ -68,6 +68,8 @@ button.body:focus-visible {
     align-items: center;
     gap: var(--spacing-md);
     min-width: 0;
+    /* The marks are 20px badges beside an 18px title. The line keeps the badge's height, so the counts arriving do not grow the row. */
+    min-height: var(--spacing-20);
 }
 
 .actions {
