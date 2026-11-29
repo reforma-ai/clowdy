@@ -133,6 +133,22 @@
     text-align: end;
 }
 
+/* The far end of a chat's row: its folder, when the project has several, and when it was last active, which tells apart chats of the same title. */
+.trail {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--spacing-12);
+    min-width: 0;
+    max-width: 16rem;
+    margin-inline-start: auto;
+}
+
+.time {
+    flex: none;
+    white-space: nowrap;
+}
+
 .main mark {
     border-radius: var(--radius-xs);
     background-color: color-mix(in srgb, var(--color-warning) 40%, transparent);
