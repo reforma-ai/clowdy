@@ -2,7 +2,7 @@ import { isBusyRunStatus, isTerminalRunStatus } from '@clowdy/protocol';
 
 import type { Run, RunStatus } from '@clowdy/protocol';
 
-/** The orchestrator is still on this chat: it can be stopped, and its mode cannot change. */
+/** The orchestrator is still on this chat: it can be stopped, and a change of its mode applies from its next message. */
 export function isRunActive(run: Run | undefined): run is Run {
     return run !== undefined && !isTerminalRunStatus(run.status);
 }

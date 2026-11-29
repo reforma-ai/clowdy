@@ -758,24 +758,26 @@ describe('Composer', () => {
         it('leaves a press on a control to the control', async () => {
             await mount(accepted, runWith('running'));
 
-            expect(
-                (await mouseDown(container.querySelector('[role="button"][aria-label="Autopilot"]')!)).defaultPrevented
-            ).toBe(false);
+            expect((await mouseDown(button('Autopilot')!)).defaultPrevented).toBe(false);
             expect((await mouseDown(button('Stop')!)).defaultPrevented).toBe(false);
         });
     });
 
     describe('while the orchestrator works', () => {
-        it('keeps Autopilot as it is', async () => {
+        it('lets Autopilot change, which applies from the next message', async () => {
             await mount(accepted, runWith('running'));
 
-            expect(container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!.disabled).toBe(true);
+            expect(button('Autopilot')!.disabled).toBe(false);
+
+            await act(async () => button('Autopilot')!.click());
+
+            expect(sent).toEqual([{ type: 'chat.setMode', chatId: chat.id, mode: 'default' }]);
         });
 
         it('lets Autopilot change when it is not working', async () => {
             await mount(accepted, runWith('succeeded'));
 
-            expect(container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!.disabled).toBe(false);
+            expect(button('Autopilot')!.disabled).toBe(false);
         });
 
         it('turns the send button into Stop while nothing is typed, and Stop cancels the run', async () => {

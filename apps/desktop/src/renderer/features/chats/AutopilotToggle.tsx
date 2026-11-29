@@ -7,7 +7,9 @@ import type { ChatMode } from '@clowdy/protocol';
 
 export interface AutopilotToggleProps {
     mode: ChatMode;
-    /** The mode cannot change now (the orchestrator works, or the chat is being made): the toggle stays as it is. */
+    /** What a tooltip says of the line, when there is something to tell: the change takes effect later. */
+    hint?: string;
+    /** The mode cannot change now (the chat is being made): the toggle stays as it is. */
     isDisabled?: boolean;
     onChange: (mode: ChatMode) => void;
 }
@@ -17,7 +19,7 @@ export interface AutopilotToggleProps {
  * On, it decides on its own and reports what it chose (`autopilot`); off, it settles the significant decisions with the person, then builds as agreed
  * (`default`). On is green; off is gray and mutes the whole line.
  */
-export function AutopilotToggle({ mode, isDisabled, onChange }: AutopilotToggleProps) {
+export function AutopilotToggle({ mode, hint, isDisabled, onChange }: AutopilotToggleProps) {
     const on = mode === 'autopilot';
 
     return (
@@ -27,6 +29,8 @@ export function AutopilotToggle({ mode, isDisabled, onChange }: AutopilotToggleP
             className={styles.toggle}
             aria-label="Autopilot"
             aria-pressed={on}
+            tooltip={hint}
+            tooltipPlacement="top"
             isDisabled={isDisabled}
             onPress={() => onChange(on ? 'default' : 'autopilot')}
         >

@@ -14,8 +14,10 @@ let root: Root;
 
 const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!;
 
-const draw = (mode: ChatMode, onChange = vi.fn(), isDisabled = false) =>
-    act(async () => root.render(<AutopilotToggle mode={mode} onChange={onChange} isDisabled={isDisabled} />));
+const draw = (mode: ChatMode, onChange = vi.fn(), isDisabled = false, hint?: string) =>
+    act(async () =>
+        root.render(<AutopilotToggle mode={mode} onChange={onChange} isDisabled={isDisabled} hint={hint} />)
+    );
 
 beforeEach(() => {
     container = document.createElement('div');
@@ -68,5 +70,22 @@ describe('AutopilotToggle', () => {
 
         expect(toggle().disabled).toBe(true);
         expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('says what it does only when it has a hint, reached with the keyboard', async () => {
+        await draw('autopilot');
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            toggle().focus();
+        });
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+
+        await draw('autopilot', vi.fn(), false, 'Applies from the next message');
+        await act(async () => {
+            toggle().blur();
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            toggle().focus();
+        });
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Applies from the next message');
     });
 });

@@ -125,7 +125,7 @@ export interface EditMode {
 export interface ComposerProps {
     /** The chat to write to. Absent on the new-chat page, where the first message makes the chat (see `start`). */
     chat: Chat | undefined;
-    /** The chat's orchestrator, once the first message started one. While it works the mode stays as it is. */
+    /** The chat's orchestrator, once the first message started one. While it works the mode still changes, from its next message on. */
     run: Run | undefined;
     /**
      * For the new-chat page: the project the chat is made in, the folder of it the chat works in (none: the main folder) and where in that folder (`workspace`: a
@@ -786,25 +786,22 @@ export function Composer({
                     end={
                         // A thread has no mode to pick: it always runs in autopilot and has no tool to ask the person.
                         chat?.parentChatId ? undefined : (
-                            <Unavailable
-                                label="Autopilot"
-                                hint={running ? 'Autopilot stays as it is while the orchestrator works' : undefined}
-                            >
-                                <AutopilotToggle
-                                    mode={target?.mode ?? draftMode}
-                                    // A chat made by a first message that failed keeps the mode it was made with.
-                                    isDisabled={running || (!chat && made !== undefined)}
-                                    onChange={picked => {
-                                        if (chat)
-                                            void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
-                                        else setPickedMode({ projectId: start?.projectId, mode: picked });
+                            <AutopilotToggle
+                                mode={target?.mode ?? draftMode}
+                                // While the orchestrator works the mode still changes, from its next message on.
+                                hint={running ? 'Applies from the next message' : undefined}
+                                // A chat made by a first message that failed keeps the mode it was made with.
+                                isDisabled={!chat && made !== undefined}
+                                onChange={picked => {
+                                    if (chat)
+                                        void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
+                                    else setPickedMode({ projectId: start?.projectId, mode: picked });
 
-                                        // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
-                                        setRememberedMode(picked);
-                                        writeRememberedMode(picked);
-                                    }}
-                                />
-                            </Unavailable>
+                                    // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
+                                    setRememberedMode(picked);
+                                    writeRememberedMode(picked);
+                                }}
+                            />
                         )
                     }
                 >

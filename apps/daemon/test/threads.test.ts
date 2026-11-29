@@ -483,6 +483,27 @@ describe('thread_spawn', () => {
         }
     });
 
+    test('applies a mode changed while the orchestrator works from its next turn', async () => {
+        const { h, root, on, turnOf, runOf, chatOf } = await setup();
+        const gate = latch();
+        const parent = await root('Settle the plan', gate, { mode: 'default' });
+        const toolsOf = (ending: string) => turnOf(ending)?.tools?.map(tool => tool.name);
+
+        expect(h.ok('chat.setMode', { chatId: parent.chat.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
+        expect(chatOf(parent.chat.id).mode).toBe('autopilot');
+
+        gate.release();
+        await waitFor(() => runOf(parent.chat.id).status === 'succeeded', 'the first turn to finish');
+        on('Go on', says('Going on'));
+        h.ok('chat.send', { chatId: parent.chat.id, text: 'Go on' });
+        await waitFor(() => turnOf('Go on'), 'the next turn to start');
+
+        expect(toolsOf('Settle the plan')).toContain('ask_user');
+        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Ask the user about significant unresolved');
+        expect(toolsOf('Go on')).not.toContain('ask_user');
+        expect(turnOf('Go on')?.systemPrompt).toContain('Do not ask the user');
+    });
+
     test("works in the folder of its parent's chat, and the run's own cwd still wins", async () => {
         const { h, engine, chatOf, on, turnOf, spawn } = await setup();
         const parentDir = tempDir('clowdy-thread-folders');
