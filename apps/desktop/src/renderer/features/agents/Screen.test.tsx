@@ -1460,7 +1460,15 @@ describe('the heading', () => {
         vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
         try {
             await press(buttonNamed('Space menu'));
+            await vi.waitFor(() => expect(menuItem('Add…')).toBeTruthy());
             await press(menuItem('Add…'));
+            await vi.waitFor(() =>
+                expect(
+                    [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+                        node => node.textContent?.trim() === 'Clone Git repository'
+                    )
+                ).toBeTruthy()
+            );
             const clone = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
                 node => node.textContent?.trim() === 'Clone Git repository'
             )!;
@@ -2023,7 +2031,7 @@ describe('threads', () => {
 
         await press(rowOf('c-6').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
 
-        expect(menuItem('Archive').textContent).toContain('Stop its threads first');
+        expect(menuItem('Archive').getAttribute('aria-disabled')).toBe('true');
     });
 
     it('lists archived threads even when their parent is archived', async () => {

@@ -222,7 +222,8 @@ describe('a comment', () => {
         await show(ready([AGENTS]));
 
         expect(article('c-agent').querySelectorAll('[data-streamdown="list-item"]')).toHaveLength(2);
-        expect(article('c-agent').querySelector('[data-streamdown="inline-code"]')?.textContent).toBe('/api/pay');
+        expect(article('c-agent').querySelector('[aria-label="Open /api/pay"]')).not.toBeNull();
+        expect(article('c-agent').querySelector('[data-streamdown="inline-code"]')?.textContent).toBe('402');
 
         const chip = [...article('c-agent').querySelectorAll('button')].find(button =>
             button.textContent?.includes('CAR-34')

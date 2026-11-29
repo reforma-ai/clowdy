@@ -18,6 +18,7 @@ interface State {
     doc: ComposerDoc;
     files: readonly DraftFile[];
     pending?: PendingSend;
+    reply?: ReplyMessage;
 }
 const states = new Map<string, State>();
 const storageKey = (key: string) => `clowdy:existing-composer:${key}`;

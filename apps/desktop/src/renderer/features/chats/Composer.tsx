@@ -39,6 +39,7 @@ import {
     replyQuoteOf,
     restoreReplyQuote,
     setReplyQuote,
+    syncReplyQuote,
     takeReplyQuote,
     useReplyQuote,
 } from './composerQuotes';
@@ -434,15 +435,17 @@ export function Composer({
             if (current.pending?.command.requestId !== pending.command.requestId) return;
             const currentDoc = draftOf(chatKey);
             const currentFiles = filesOf(chatKey);
-            const attempted = pending.reply
-                ? {
-                      ...pending.doc,
-                      content: [
-                          ...(withQuoteLast(emptyComposerDoc(), pending.reply.text).content ?? []),
-                          ...(pending.doc.content ?? []),
-                      ],
-                  }
-                : pending.doc;
+            const reply = result.ok ? current.reply : (current.reply ?? pending.reply);
+            const attempted =
+                pending.reply && current.reply
+                    ? {
+                          ...pending.doc,
+                          content: [
+                              ...(withQuoteLast(emptyComposerDoc(), pending.reply.text).content ?? []).slice(0, -1),
+                              ...(pending.doc.content ?? []),
+                          ],
+                      }
+                    : pending.doc;
             const restored = result.ok
                 ? currentDoc
                 : messageOf(currentDoc)
@@ -452,9 +455,10 @@ export function Composer({
             const files = result.ok
                 ? currentFiles
                 : [...pending.files.filter(file => !present.has(file.attachment?.id ?? file.key)), ...currentFiles];
-            if (!transitionExisting(chatKey, { doc: restored, files })) return;
+            if (!transitionExisting(chatKey, { doc: restored, files, reply })) return;
             syncDraft(chatKey, restored);
             syncFiles(chatKey, files);
+            syncReplyQuote();
             if (result.ok) releaseFiles(pending.files);
             setShown(previous => (previous.key === chatKey ? { key: chatKey, doc: restored } : previous));
         } catch {
@@ -521,7 +525,7 @@ export function Composer({
                 return;
             syncDraft(key, emptyComposerDoc());
             syncFiles(key, []);
-            takeReplyQuote(key);
+            syncReplyQuote();
             setShown({ key, doc: emptyComposerDoc() });
             onSendMessage?.();
             await recoverExisting(key);

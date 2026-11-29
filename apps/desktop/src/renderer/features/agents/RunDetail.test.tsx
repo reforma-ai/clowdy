@@ -472,7 +472,7 @@ describe('RunDetail, questions', () => {
 
         const form = container.querySelector('form')!;
 
-        expect(form.textContent).toContain('Which helper is the one to change?');
+        expect(container.textContent).toContain('Which helper is the one to change?');
 
         const command = vi.spyOn(store, 'command');
 

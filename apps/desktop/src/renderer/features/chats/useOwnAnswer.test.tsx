@@ -136,6 +136,8 @@ describe('useOwnAnswer: the own answer of the question a chat waits on', () => {
 
         expect(field()).not.toBeNull();
         expect(own().querySelector('textarea')).toBeNull();
+        expect(button('Attach files')).toBeNull();
+        await pickOwn();
         expect(button('Attach files')).not.toBeNull();
     });
 

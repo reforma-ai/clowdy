@@ -407,8 +407,10 @@ describe('Composer', () => {
         await press('Enter');
         await act(async () => root.render(null));
         await mount(accepted);
-        expect(text()).toContain('Earlier message');
-        expect(text()).toContain('My reply');
+        expect(container.querySelector('[role="group"][aria-label^="Replying to"]')?.textContent).toContain(
+            'Earlier message'
+        );
+        expect(text()).toBe('My reply');
         expect(sent).toHaveLength(1);
     });
 

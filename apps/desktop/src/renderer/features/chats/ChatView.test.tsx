@@ -1363,6 +1363,9 @@ describe('Edit in a chat', () => {
     const withTurns =
         (files: Attachment[] = []) =>
         (fixtures: FixtureData) => {
+            fixtures.attachments.push(
+                ...files.map(attachment => ({ projectId: FIXTURE_PROJECT_ID, attachment, content: 'file' }))
+            );
             const items = fixtures.items['r-orch-2'];
             const now = Date.now();
             const next = (

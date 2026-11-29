@@ -55,6 +55,18 @@ describe('chat draft persistence', () => {
         expect((await import('./composerFiles')).filesOf('chat-files')).toEqual([]);
     });
 
+    it('retains a reply card across reload and forgets it when removed', async () => {
+        const quotes = await import('./composerQuotes');
+        const reply = { role: 'assistant' as const, text: 'Earlier answer' };
+        quotes.setReplyQuote('chat-reply', reply);
+        vi.resetModules();
+        const reloaded = await import('./composerQuotes');
+        expect(reloaded.replyQuoteOf('chat-reply')).toEqual(reply);
+        reloaded.dropReplyQuote('chat-reply');
+        vi.resetModules();
+        expect((await import('./composerQuotes')).replyQuoteOf('chat-reply')).toBeUndefined();
+    });
+
     it('recovers the exact pending request and newer editable content after a reload', async () => {
         const { transitionExisting } = await import('./existingChatJournal');
         const { saveDraft } = await import('./composerDrafts');

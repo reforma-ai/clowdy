@@ -44,6 +44,7 @@ let onCancel: Mock<EditMode['onCancel']>;
 
 async function mount(options: { editMode?: Partial<EditMode> | false; status?: Run['status']; chat?: Chat } = {}) {
     const transport = {
+        getAttachment: vi.fn(async () => new Blob(['file'])),
         uploadAttachment: uploads,
         deleteAttachment: deletions,
         getDocsTree: vi.fn(async () => []),
