@@ -129,13 +129,14 @@ describe('headlineWindow', () => {
         ).toBe('session');
     });
 
-    it('is nothing without a trusted reading: no usage, not ok, no windows or signed out', () => {
+    it('is nothing without a measurement: no usage, unavailable, an error that kept no windows, or signed out', () => {
         const windows = [meter('session', 50)];
 
         expect(headlineWindow(agent())).toBeUndefined();
         expect(headlineWindow(agent({ usage: usage(windows, 'unavailable') }))).toBeUndefined();
-        // The last good windows of a failed read are not news.
-        expect(headlineWindow(agent({ usage: usage(windows, 'error') }))).toBeUndefined();
+        expect(headlineWindow(agent({ usage: usage([], 'error') }))).toBeUndefined();
+        // A failed read keeps the last measurement, and that is what the badge shows.
+        expect(headlineWindow(agent({ usage: usage(windows, 'error') }))?.id).toBe('session');
         expect(headlineWindow(agent({ usage: usage([]) }))).toBeUndefined();
         expect(
             headlineWindow(agent({ usage: usage(windows), signIn: { status: 'signed-out', checkedAt: 1 } }))
@@ -172,11 +173,12 @@ describe('weeklyMark', () => {
         expect(weeklyMark(claude([meter('session', 8), meter('on-demand', 90)]))).toBeUndefined();
     });
 
-    it('leaves out a scoped window and an untrusted reading', () => {
+    it('leaves out a scoped window, and keeps the last week when a later read failed', () => {
         expect(weeklyMark(claude([meter('session', 8), meter('weekly:fable', 99)]))).toBeUndefined();
-        expect(
-            weeklyMark(agent({ usage: usage([meter('session', 8), meter('weekly', 80)], 'error') }))
-        ).toBeUndefined();
+        expect(weeklyMark(agent({ usage: usage([], 'error') }))).toBeUndefined();
+        expect(weeklyMark(agent({ usage: usage([meter('session', 8), meter('weekly', 80)], 'error') }))?.id).toBe(
+            'weekly'
+        );
         expect(
             weeklyMark(
                 agent({

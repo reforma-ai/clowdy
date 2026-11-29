@@ -8,11 +8,6 @@
     list-style: none;
 }
 
-/* The last good reading, shown while the newest could not be read. */
-.rows[data-stale] {
-    opacity: var(--opacity-inactive);
-}
-
 .row {
     display: flex;
     flex-direction: column;

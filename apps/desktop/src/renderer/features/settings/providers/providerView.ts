@@ -54,11 +54,19 @@ function isSpendWindow(window: AgentUsageWindow): boolean {
     return window.id === 'on-demand';
 }
 
-/** The windows of a reading that can be shown. A failed read keeps the last windows, and those are not news. */
+/**
+ * The windows of a reading that can be shown. A failed read keeps the last windows, and those stay on show:
+ * a dropped reading is the previous measurement, not an empty badge.
+ * Nothing when there is no measurement: unavailable, an error that kept no windows, or signed out.
+ */
 function readableWindows(agent: AgentInfo): readonly AgentUsageWindow[] | undefined {
-    if (agent.usage?.state !== 'ok' || agent.signIn?.status === 'signed-out') return undefined;
+    const { usage, signIn } = agent;
 
-    return agent.usage.windows;
+    if (!usage || usage.state === 'unavailable' || signIn?.status === 'signed-out' || usage.windows.length === 0) {
+        return undefined;
+    }
+
+    return usage.windows;
 }
 
 /** A window of the plan's own quota: not one model's limit (`isScopedWindow`) and not spend (`isSpendWindow`). */
@@ -72,8 +80,8 @@ function isPlanQuota(agent: AgentInfo, window: AgentUsageWindow): boolean {
  * percent: a session at zero is still the limit that comes next, and a weekly one that happens to be fuller is not.
  * One model's limit says little about the plan, so a scoped window is left out, and so is spend (`isSpendWindow`) unless the plan has
  * no quota to show, as when Cursor reports no plan percent: spend is then all there is.
- * Nothing when there is no reading to trust: the usage is not `ok` (a failed read keeps the last windows, which are not
- * news), nobody is signed in, or it has no window of the plan.
+ * Nothing when there is no measurement to show: nobody is signed in, the usage is unavailable, the read failed and kept
+ * no windows, or it has no window of the plan. A failed read that kept windows shows those.
  */
 export function headlineWindow(agent: AgentInfo): AgentUsageWindow | undefined {
     const windows = readableWindows(agent);
