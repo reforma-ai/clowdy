@@ -1,0 +1,16 @@
+@reference '@clowdy/styles/rulesets';
+
+.popover {
+    width: 17rem;
+}
+
+/* The daemon's own words, under the list: a name that is too long, or a label that was refused. They are the person's to copy. */
+.error {
+    @ruleset typography-text-sm;
+
+    margin: 0;
+    padding: var(--spacing-md) var(--spacing-lg);
+    color: var(--color-danger-text);
+    overflow-wrap: anywhere;
+    user-select: text;
+}

@@ -4,20 +4,20 @@ import { type UndoEntry, type UndoStack, undoStack } from '../../hotkeys/undo';
 import { sendEach } from './commands';
 import { sameReference } from './taskReferences';
 
-import type { CommandResult, Task, TaskId, TaskReference } from '@clowdy/protocol';
+import type { CommandResult, Task, TaskId, TaskLabelId, TaskReference } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 import type { ProjectState, RootStore } from '../../stores';
 
 type TaskUpdate = Extract<CommandInput, { type: 'task.update' }>;
 
 /** The fields `task.update` changes, which are the ones an undo puts back. */
-const FIELDS = ['title', 'description', 'statusId', 'dependsOn', 'parentId', 'references'] as const;
+const FIELDS = ['title', 'description', 'statusId', 'dependsOn', 'parentId', 'references', 'labelIds'] as const;
 
 type Field = (typeof FIELDS)[number];
 
 /**
- * The values of the fields, as `task.update` names them: `parentId` is `null` for a task that is a root, which is how the command detaches one, and `references` is `[]`
- * for a task with none, since the command takes an absent list for "leave it".
+ * The values of the fields, as `task.update` names them: `parentId` is `null` for a task that is a root, which is how the command detaches one, and `references` and `labelIds`
+ * are `[]` for a task with none, since the command takes an absent list for "leave it".
  */
 type Fields = Partial<Pick<Task, Exclude<Field, 'parentId'>>> & { parentId?: TaskId | null };
 
@@ -36,7 +36,7 @@ interface Change {
 /**
  * A dependency is the same dependency wherever it sits in the list, so only the set counts; references are listed in the order they were added, so their order counts, and
  * a task with none holds nothing where the command says `[]`. A root has no parent, which the task holds as nothing and the command says as `null`: the two are the same value.
- * Other fields compare as they are.
+ * Labels are listed in the order they were put on, so their order counts too, and a task with none holds nothing where the command says `[]`. Other fields compare as they are.
  */
 function sameValue(field: Field, a: Fields[Field], b: Fields[Field]): boolean {
     if (field === 'parentId') return (a ?? null) === (b ?? null);
@@ -48,6 +48,13 @@ function sameValue(field: Field, a: Fields[Field], b: Fields[Field]): boolean {
         return (
             x.length === y.length && x.every((reference, index) => sameReference(reference, y[index] as TaskReference))
         );
+    }
+
+    if (field === 'labelIds') {
+        const x = (a ?? []) as TaskLabelId[];
+        const y = (b ?? []) as TaskLabelId[];
+
+        return x.length === y.length && x.every((id, index) => id === y[index]);
     }
 
     if (field !== 'dependsOn') return a === b;
@@ -75,7 +82,9 @@ function changeOf(input: TaskUpdate, task: Task | undefined): Change | null {
                 ? (task.parentId ?? null)
                 : field === 'references'
                   ? (task.references ?? [])
-                  : task[field];
+                  : field === 'labelIds'
+                    ? (task.labelIds ?? [])
+                    : task[field];
 
         // Copies, so the entry owns its lists: the store replaces a task on each event, and this must not depend on it never editing one in place.
         before[field] = Array.isArray(previous) ? [...previous] : previous;
@@ -110,6 +119,7 @@ function describeChanges(project: ProjectState, changes: readonly Change[]): str
     if (field === 'dependsOn') return `Dependencies of ${subject} changed`;
     if (field === 'parentId') return `Parent of ${subject} changed`;
     if (field === 'references') return `References of ${subject} changed`;
+    if (field === 'labelIds') return `Labels of ${subject} changed`;
 
     // Every task moved to the same status, which is then worth naming. A selection that steps along the workflow ends in several.
     const targets = new Set(changes.map(change => change.after.statusId));

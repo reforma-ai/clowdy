@@ -9,6 +9,7 @@ import { useProjectState, useRootStore } from '../../stores';
 import styles from './ArchiveView.module.css';
 import { restoreTask } from './archiveActions';
 import { type ArchiveBatch, archiveBatches, offersRestore } from './archiveBatches';
+import { TaskLabelChips } from './LabelChips';
 import { StatusPill } from './status';
 import { TaskTree } from './taskTree';
 import { formatAgo } from './taskView';
@@ -190,6 +191,7 @@ export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_
                                 <span className={styles.key}>{task.key}</span>
                                 <span className={styles.title}>{task.title}</span>
                             </button>
+                            <TaskLabelChips task={task} />
                             <span className={styles.status}>
                                 <StatusPill status={statuses.find(status => status.id === task.statusId)} />
                             </span>

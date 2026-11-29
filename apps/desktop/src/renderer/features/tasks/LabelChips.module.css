@@ -1,0 +1,25 @@
+@reference '@clowdy/styles/rulesets';
+
+/* A long name is cut by the chip's own label; the full name is its title. */
+.chip {
+    max-width: 12rem;
+}
+
+/* The color is the label's own and comes from its data, so it is set inline; this is only the shape. */
+.dot {
+    display: block;
+    flex-shrink: 0;
+    width: var(--spacing-8);
+    height: var(--spacing-8);
+    border-radius: var(--radius-full);
+}
+
+/* The chips of one row, side by side; the row's title keeps at least the other half. */
+.group {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+    max-width: 50%;
+    overflow: hidden;
+}
