@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ModelPicker, ModelPickerOff, type ModelPickerProps, type PickerProvider } from './ModelPicker';
-import { type ModelChoice, readRemembered, writeRemembered } from './modelSelection';
+import { type ModelChoice, readRemembered, remember, writeRemembered } from './modelSelection';
 import { type ModelStoreOptions, modelStore } from './modelTestKit';
 
 import type { AgentModel, AgentModels } from '@clowdy/protocol';
@@ -1171,6 +1171,196 @@ describe('the provider strip', () => {
         await settle();
 
         expect(document.querySelector('[role="tooltip"]')!.textContent).toBe('Codex');
+    });
+});
+
+/** Seeds the memory with these picks, the latest first. */
+const rememberRecent = (...recent: [engine: string, model: string][]) =>
+    writeRemembered({ models: {}, efforts: {}, recent: recent.map(([engine, model]) => ({ engine, model })) });
+
+const checked = () => texts(options().filter(option => option.getAttribute('aria-selected') === 'true'));
+
+describe('the recent models tab', () => {
+    it('is not there before anything was picked', async () => {
+        await setup(opus);
+        await openList();
+
+        expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual(['Claude Code', 'Codex', 'Cursor']);
+    });
+
+    it('is the first tab, and lists the last picks of every provider with their marks, the latest first, on the model in force', async () => {
+        rememberRecent(['codex', 'gpt-6-sol'], ['claude', 'opus'], ['cursor', 'composer-2.5']);
+        await setup(opus);
+        await openList();
+
+        expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual([
+            'Recent models',
+            'Claude Code',
+            'Codex',
+            'Cursor',
+        ]);
+        expect(tabs().every(tab => tab.querySelector('svg') !== null && tab.textContent === '')).toBe(true);
+        expect(selectedTab()).toEqual(['Recent models']);
+        expect(texts(options())).toEqual(['GPT-6 Sol', 'Opus 5.5', 'Composer 2.5']);
+        expect(options().map(option => option.getAttribute('data-engine'))).toEqual(['codex', 'claude', 'cursor']);
+        expect(options().every(option => option.querySelector('svg') !== null)).toBe(true);
+        expect(checked()).toEqual(['Opus 5.5']);
+    });
+
+    it('opens on the provider in force when the model in force is not one of the recent ones, and is one press away', async () => {
+        rememberRecent(['codex', 'gpt-6-sol']);
+        await setup(opus);
+        await openList();
+
+        expect(selectedTab()).toEqual(['Claude Code']);
+
+        await press(tabNamed('Recent models'));
+
+        expect(selectedTab()).toEqual(['Recent models']);
+        expect(texts(options())).toEqual(['GPT-6 Sol']);
+        expect(checked()).toEqual([]);
+        expect(picks).toEqual([]);
+        expect(onList()).toBe(true);
+    });
+
+    it('picks a model of any provider from it, at the level it was last used at there, and returns to the face', async () => {
+        writeRemembered({
+            models: {},
+            efforts: { 'codex/gpt-6-sol': 'ultra' },
+            recent: [
+                { engine: 'claude', model: 'opus' },
+                { engine: 'codex', model: 'gpt-6-sol' },
+            ],
+        });
+        await setup(opus);
+        await openList();
+        await press(optionNamed('GPT-6 Sol'));
+
+        expect(picks).toEqual([{ engine: 'codex', model: 'gpt-6-sol', effort: 'ultra' }]);
+        expect(onFace()).toBe(true);
+    });
+
+    it('just goes back when the model in force is picked from it', async () => {
+        rememberRecent(['claude', 'opus'], ['codex', 'gpt-6-sol']);
+        await setup(opus);
+        await openList();
+        await press(optionNamed('Opus 5.5'));
+
+        expect(picks).toEqual([]);
+        expect(onFace()).toBe(true);
+    });
+
+    it('has no "More models" row, and is reached with the keys of the strip', async () => {
+        rememberRecent(['claude', 'opus'], ['codex', 'gpt-6-sol']);
+        await setup(opus);
+        await openList();
+
+        expect(optionNamed('More models')).toBeUndefined();
+
+        tabNamed('Recent models').focus();
+        await key(document.activeElement!, 'ArrowRight');
+
+        expect(selectedTab()).toEqual(['Claude Code']);
+
+        await key(document.activeElement!, 'Home');
+
+        expect(selectedTab()).toEqual(['Recent models']);
+        expect(document.activeElement).toBe(tabNamed('Recent models'));
+
+        await key(document.activeElement!, 'ArrowLeft');
+
+        expect(selectedTab()).toEqual(['Cursor']);
+    });
+
+    it('leaves out a model its provider no longer lists and a provider that is not offered, and shows a model that two ids name once', async () => {
+        rememberRecent(
+            ['cursor', 'composer-2.5'],
+            ['claude', 'retired'],
+            ['claude', 'default'],
+            ['claude', 'opus'],
+            ['codex', 'gpt-6-sol']
+        );
+        await setup(opus, {}, ['claude', 'codex']);
+        await openList();
+
+        expect(selectedTab()).toEqual(['Recent models']);
+        expect(texts(options())).toEqual(['Opus 5.5', 'GPT-6 Sol']);
+        expect(checked()).toEqual(['Opus 5.5']);
+    });
+
+    it('is not there for one provider, which has no strip', async () => {
+        rememberRecent(['claude', 'opus'], ['codex', 'gpt-6-sol']);
+        await setup(opus, {}, ['claude']);
+        await openList();
+
+        expect(tabs()).toEqual([]);
+        expect(options().some(option => option.textContent === 'Opus 5.5')).toBe(true);
+    });
+
+    it('is not there for a provider-less list of recent picks of providers that are not offered', async () => {
+        rememberRecent(['cursor', 'composer-2.5']);
+        await setup(opus, {}, ['claude', 'codex']);
+        await openList();
+
+        expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual(['Claude Code', 'Codex']);
+        expect(selectedTab()).toEqual(['Claude Code']);
+    });
+
+    it('reads the memory each time the list opens, so a model picked a moment ago is its first row', async () => {
+        rememberRecent(['claude', 'opus'], ['codex', 'gpt-6-sol']);
+        await setup(opus);
+        await openList();
+
+        expect(texts(options())).toEqual(['Opus 5.5', 'GPT-6 Sol']);
+
+        await press(optionNamed('GPT-6 Sol'));
+
+        const next = picks[0]!;
+
+        // What the composer does with a pick it takes.
+        writeRemembered(remember(readRemembered(), next));
+        props = { ...props, choice: next };
+        await draw();
+        await press(selectModel());
+
+        expect(selectedTab()).toEqual(['Recent models']);
+        expect(texts(options())).toEqual(['GPT-6 Sol', 'Opus 5.5']);
+        expect(checked()).toEqual(['GPT-6 Sol']);
+    });
+
+    it('says the models are being read while no row is there to show', async () => {
+        const read = vi.fn(() => new Promise<AgentModels>(() => undefined));
+
+        rememberRecent(['claude', 'opus'], ['codex', 'gpt-6-sol']);
+        await setup(opus, { read, preload: false });
+        await openList();
+
+        expect(selectedTab()).toEqual(['Recent models']);
+        expect(options()).toEqual([]);
+        expect(listLayer().textContent).toContain('Reading the models…');
+    });
+
+    it('says so when none of the recent models is listed anymore', async () => {
+        rememberRecent(['claude', 'retired']);
+        await setup({ engine: 'claude', model: 'retired' });
+        await openList();
+
+        expect(selectedTab()).toEqual(['Recent models']);
+        expect(options()).toEqual([]);
+        expect(listLayer().textContent).toContain('Recent models are not available');
+    });
+
+    it('shows its name as a tooltip when it is reached with the keyboard', async () => {
+        rememberRecent(['claude', 'opus']);
+        await setup(opus);
+        await openList();
+        tabNamed('Recent models').focus();
+        await key(document.activeElement!, 'ArrowRight');
+        await key(document.activeElement!, 'ArrowLeft');
+        await settle();
+
+        expect(document.activeElement).toBe(tabNamed('Recent models'));
+        expect(document.querySelector('[role="tooltip"]')!.textContent).toBe('Recent models');
     });
 });
 

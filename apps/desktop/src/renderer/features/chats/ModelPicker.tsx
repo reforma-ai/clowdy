@@ -9,6 +9,7 @@ import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/10';
 import { Check, ChevronLeft, ChevronRight } from '@clowdy/icons/14';
+import { History } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
 import {
     type KeyboardEvent,
@@ -34,6 +35,7 @@ import {
     modelRow,
     moreModels,
     pickableModels,
+    type RecentModel,
     readRemembered,
 } from './modelSelection';
 import { ReasoningSlider } from './ReasoningSlider';
@@ -129,6 +131,39 @@ function noteOf(provider: PickerProvider): { busy: true } | { busy: false; text:
     if (answer.state !== 'ok') return { busy: false, text: answer.detail ?? `${name} cannot list its models` };
 
     return answer.models.length === 0 ? { busy: false, text: `${name} lists no models` } : undefined;
+}
+
+/** A row of the list: a model and the provider it is of. */
+interface ModelEntry {
+    provider: PickerProvider;
+    model: AgentModel;
+}
+
+/** The id of the strip's first tab, the models picked last. It is not spelled like the id of any provider. */
+const RECENT_TAB = '@recent';
+
+/** The rows of the recent picks, the latest first: those of a provider the picker offers that still lists the model, once each (Claude's `default` and `opus` are one row). */
+function recentEntries(recent: readonly RecentModel[], providers: readonly PickerProvider[]): ModelEntry[] {
+    const seen = new Set<string>();
+
+    return recent.flatMap(({ engine, model }) => {
+        const provider = providers.find(candidate => candidate.id === engine);
+        const answer = provider?.list.models;
+        const row = provider && answer?.state === 'ok' ? modelRow(answer.models, model) : undefined;
+
+        if (!provider || !row || seen.has(rowKey(provider.id, row.id))) return [];
+
+        seen.add(rowKey(provider.id, row.id));
+
+        return [{ provider, model: row }];
+    });
+}
+
+/** What the recent tab says when it has no row to show: its providers are still being read, or do not list those models. */
+function recentNoteOf(providers: readonly PickerProvider[]): ReturnType<typeof noteOf> {
+    return providers.some(provider => noteOf(provider)?.busy)
+        ? { busy: true }
+        : { busy: false, text: 'Recent models are not available' };
 }
 
 function Trigger({
@@ -271,9 +306,16 @@ function EffortFooter({ held, onLevel }: { held: Held; onLevel: (level: string) 
     );
 }
 
+/** One tab of the strip: the recent models, or a provider. */
+interface StripTab {
+    id: string;
+    name: string;
+    icon: ReactNode;
+}
+
 interface StripProps {
-    providers: readonly PickerProvider[];
-    /** The provider whose models the list shows. */
+    tabs: readonly StripTab[];
+    /** The tab whose models the list shows. */
     value: string;
     /** The list is in view. Its tabs have a tooltip only then: React Aria's tooltip wants a trigger that can be focused, and a pane out of view is `inert`. */
     active: boolean;
@@ -281,16 +323,16 @@ interface StripProps {
 }
 
 /**
- * The marks of the providers the list offers, as tabs: one is selected and the list shows its models. A tab picks nothing, it only turns
+ * The recent models and the providers the list offers, as tabs (marks, the recent ones first): one is selected and the list shows its models. A tab picks nothing, it only turns
  * the list to another provider. The arrows, Home and End move between the tabs (and select the one they land on: a tab shows a list, which
  * is cheap to show), and only the selected tab is in the tab order.
  */
-function ProviderStrip({ providers, value, active, onChange }: StripProps) {
+function ProviderStrip({ tabs, value, active, onChange }: StripProps) {
     const strip = useRef<HTMLDivElement>(null);
 
     const onKeyDown = (event: KeyboardEvent) => {
-        const last = providers.length - 1;
-        const index = providers.findIndex(provider => provider.id === value);
+        const last = tabs.length - 1;
+        const index = tabs.findIndex(tab => tab.id === value);
         const next =
             event.key === 'ArrowRight'
                 ? index >= last
@@ -310,32 +352,32 @@ function ProviderStrip({ providers, value, active, onChange }: StripProps) {
 
         event.preventDefault();
         event.stopPropagation();
-        onChange(providers[next]!.id);
+        onChange(tabs[next]!.id);
         strip.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
     };
 
     return (
         <div ref={strip} className={styles.strip} role="tablist" aria-label="Provider" onKeyDown={onKeyDown}>
-            <For each={providers}>
-                {provider => {
+            <For each={tabs}>
+                {item => {
                     const tab = (
                         <button
-                            key={provider.id}
+                            key={item.id}
                             type="button"
                             role="tab"
                             className={styles.tab}
-                            aria-label={provider.name}
-                            aria-selected={provider.id === value}
-                            tabIndex={provider.id === value ? 0 : -1}
-                            data-tab={provider.id}
-                            onClick={() => onChange(provider.id)}
+                            aria-label={item.name}
+                            aria-selected={item.id === value}
+                            tabIndex={item.id === value ? 0 : -1}
+                            data-tab={item.id}
+                            onClick={() => onChange(item.id)}
                         >
-                            <ProviderIcon agentId={provider.id} size={16} aria-hidden="true" />
+                            {item.icon}
                         </button>
                     );
 
                     return active ? (
-                        <Tooltip key={provider.id} content={provider.name} placement="bottom">
+                        <Tooltip key={item.id} content={item.name} placement="bottom">
                             {tab}
                         </Tooltip>
                     ) : (
@@ -390,6 +432,8 @@ interface ListProps {
     choice: ModelChoice;
     held: Held;
     providers: readonly PickerProvider[];
+    /** The models the person picked last, the latest first: the strip's first tab, when there are several providers to turn between. */
+    recent: readonly RecentModel[];
     /** The list is the pane in view. When it is not, what the person did in it (the provider they turned to, the flyout) is let go. */
     active: boolean;
     onBack?: () => void;
@@ -399,9 +443,10 @@ interface ListProps {
 
 /**
  * The second pane: a head row (back, the title and, when there are several providers, their strip at its end), then the main models of the one the strip shows and a "More models"
- * row that opens a flyout with the rest, or what that provider says instead (it is being read, or why it gives no models).
+ * row that opens a flyout with the rest, or what that provider says instead (it is being read, or why it gives no models). The strip's first
+ * tab is the models picked last, across the providers; it opens first when the model in force is one of them.
  */
-function ModelList({ choice, held, providers, active, onBack, onPickModel, alternatives }: ListProps) {
+function ModelList({ choice, held, providers, recent, active, onBack, onPickModel, alternatives }: ListProps) {
     const [viewed, setViewed] = useState<string>();
     const [flyoutFor, setFlyoutFor] = useState<string>();
     const [wasActive, setWasActive] = useState(active);
@@ -418,18 +463,46 @@ function ModelList({ choice, held, providers, active, onBack, onPickModel, alter
         }
     }
 
-    const shown =
-        providers.find(provider => provider.id === viewed) ??
-        providers.find(provider => provider.id === choice.engine) ??
-        providers[0];
+    const offered = recent.filter(item => providers.some(provider => provider.id === item.engine));
+    const hasRecent = providers.length > 1 && offered.length > 0;
+    const startOnRecent = offered.some(item => item.engine === choice.engine && item.model === choice.model);
+    const recentView = hasRecent && (viewed === undefined ? startOnRecent : viewed === RECENT_TAB);
+    // The provider whose list is shown: none on the recent tab.
+    const shown = recentView
+        ? undefined
+        : (providers.find(provider => provider.id === viewed) ??
+          providers.find(provider => provider.id === choice.engine) ??
+          providers[0]);
     const rows = shown ? rowsOf(shown) : [];
     const selectedId = shown && held.provider?.id === shown.id ? held.model?.id : undefined;
-    const main = mainModels(rows, selectedId);
-    const more = moreModels(rows, selectedId);
-    const note = shown ? noteOf(shown) : undefined;
-    const selected = shown && selectedId !== undefined ? rowKey(shown.id, selectedId) : undefined;
-    const byKey = new Map(rows.map(model => [rowKey(shown!.id, model.id), model] as const));
-    const flyoutOpen = active && shown !== undefined && flyoutFor === shown.id && more.length > 0;
+    const recentRows = recentView ? recentEntries(offered, providers) : [];
+    const main: ModelEntry[] = shown
+        ? mainModels(rows, selectedId).map(model => ({ provider: shown, model }))
+        : recentRows;
+    const moreRows: ModelEntry[] = shown ? moreModels(rows, selectedId).map(model => ({ provider: shown, model })) : [];
+    const note = recentView
+        ? recentRows.length === 0
+            ? recentNoteOf(providers.filter(provider => offered.some(item => item.engine === provider.id)))
+            : undefined
+        : shown
+          ? noteOf(shown)
+          : undefined;
+    const selected =
+        held.provider && held.model && (recentView || held.provider.id === shown?.id)
+            ? rowKey(held.provider.id, held.model.id)
+            : undefined;
+    const byKey = new Map(
+        [...main, ...moreRows].map(entry => [rowKey(entry.provider.id, entry.model.id), entry] as const)
+    );
+    const tabs: StripTab[] = [
+        ...(hasRecent ? [{ id: RECENT_TAB, name: 'Recent models', icon: <History aria-hidden="true" /> }] : []),
+        ...providers.map(provider => ({
+            id: provider.id,
+            name: provider.name,
+            icon: <ProviderIcon agentId={provider.id} size={16} aria-hidden="true" />,
+        })),
+    ];
+    const flyoutOpen = active && shown !== undefined && flyoutFor === shown.id && moreRows.length > 0;
 
     const openFlyout = () => {
         if (shown) setFlyoutFor(shown.id);
@@ -456,15 +529,15 @@ function ModelList({ choice, held, providers, active, onBack, onPickModel, alter
             return;
         }
 
-        const model = typeof key === 'string' ? byKey.get(key) : undefined;
+        const entry = typeof key === 'string' ? byKey.get(key) : undefined;
 
-        if (shown && model) {
+        if (entry) {
             if (flyoutOpen) closeFlyout(false);
-            onPickModel(shown, model);
+            onPickModel(entry.provider, entry.model);
         }
     };
 
-    const renderRow = (provider: PickerProvider, model: AgentModel) => {
+    const renderRow = ({ provider, model }: ModelEntry) => {
         const key = rowKey(provider.id, model.id);
 
         return (
@@ -511,10 +584,8 @@ function ModelList({ choice, held, providers, active, onBack, onPickModel, alter
                 )}
                 <Text className={styles.listTitle}>Select model</Text>
 
-                <Show when={providers.length > 1 && shown}>
-                    {current => (
-                        <ProviderStrip providers={providers} value={current.id} active={active} onChange={setViewed} />
-                    )}
+                <Show when={providers.length > 1 && (recentView ? RECENT_TAB : shown?.id)}>
+                    {current => <ProviderStrip tabs={tabs} value={current} active={active} onChange={setViewed} />}
                 </Show>
             </div>
 
@@ -534,15 +605,15 @@ function ModelList({ choice, held, providers, active, onBack, onPickModel, alter
                         ))}
                     </div>
                 )}
-                {!shown && (
+                {!shown && !recentView && (
                     <div className={styles.note}>
                         <Text className={styles.noteText}>No available provider</Text>
                     </div>
                 )}
-                <Show when={shown && rows.length > 0}>
+                <Show when={main.length > 0}>
                     {/* One list per provider: the rows of another provider would otherwise be matched to the key the old list had focused, and Tab would land on its last row. */}
                     <ListBox
-                        key={shown?.id}
+                        key={shown?.id ?? RECENT_TAB}
                         className={styles.modelList}
                         aria-label="Model"
                         size="sm"
@@ -553,9 +624,9 @@ function ModelList({ choice, held, providers, active, onBack, onPickModel, alter
                             if (keys !== 'all') pickKey([...keys][0]);
                         }}
                     >
-                        <For each={main}>{model => renderRow(shown!, model)}</For>
+                        <For each={main}>{entry => renderRow(entry)}</For>
 
-                        <Show when={more.length > 0}>
+                        <Show when={moreRows.length > 0}>
                             <ListBoxItem
                                 key={MORE_KEY}
                                 id={MORE_KEY}
@@ -571,9 +642,9 @@ function ModelList({ choice, held, providers, active, onBack, onPickModel, alter
                     </ListBox>
                 </Show>
 
-                <Show when={shown && note}>
+                <Show when={note}>
                     {current => (
-                        <div className={styles.note} data-provider={shown!.id}>
+                        <div className={styles.note} data-provider={shown?.id}>
                             {current.busy ? (
                                 <span className={styles.noteBusy}>
                                     <Spinner size="xs" />
@@ -582,9 +653,11 @@ function ModelList({ choice, held, providers, active, onBack, onPickModel, alter
                             ) : (
                                 <>
                                     <Text className={styles.noteText}>{current.text}</Text>
-                                    <Button size="xs" variant="bordered" onPress={() => void shown!.list.reload()}>
-                                        Retry
-                                    </Button>
+                                    {shown && (
+                                        <Button size="xs" variant="bordered" onPress={() => void shown.list.reload()}>
+                                            Retry
+                                        </Button>
+                                    )}
                                 </>
                             )}
                         </div>
@@ -593,7 +666,7 @@ function ModelList({ choice, held, providers, active, onBack, onPickModel, alter
             </Scrollable>
 
             {/* The flyout is a popover of its own, beside the row, and may reach past the picker's edge: it is where there is room. */}
-            <Show when={shown && more.length > 0}>
+            <Show when={shown && moreRows.length > 0}>
                 <Popover
                     isOpen={flyoutOpen}
                     onOpenChange={open => {
@@ -621,7 +694,7 @@ function ModelList({ choice, held, providers, active, onBack, onPickModel, alter
                                     if (keys !== 'all') pickKey([...keys][0]);
                                 }}
                             >
-                                <For each={more}>{model => renderRow(shown!, model)}</For>
+                                <For each={moreRows}>{entry => renderRow(entry)}</For>
                             </ListBox>
                         </Scrollable>
                     </FlyoutBody>
@@ -652,6 +725,8 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
     const settled = useRef(false);
     const wasPicking = useRef(false);
     const held = holdOf(choice, providers);
+    // The recent models as they were when the list was opened: a pick does not reshuffle them under the pointer.
+    const [recent, setRecent] = useState(() => readRemembered().recent ?? []);
 
     // Opening the popover asks every list for its models: a list that has some is left alone, one that has none (not read yet, or the
     // last read failed or said the agent could not list them) is read again. Between openings only Retry reads, so nothing loops.
@@ -708,6 +783,7 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
 
     const openList = () => {
         settled.current = false;
+        setRecent(readRemembered().recent ?? []);
         setPicking(true);
     };
 
@@ -784,6 +860,7 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
                         choice={choice}
                         held={held}
                         providers={providers}
+                        recent={recent}
                         active={picking}
                         onBack={direct ? undefined : () => setPicking(false)}
                         alternatives={

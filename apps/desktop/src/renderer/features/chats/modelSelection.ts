@@ -9,6 +9,12 @@ export interface ModelChoice {
     effort?: string;
 }
 
+/** A model the person picked, with the provider it belongs to. */
+export interface RecentModel {
+    engine: string;
+    model: string;
+}
+
 /** What the person last picked on this machine, so a new chat starts where the last one left off. */
 export interface RememberedChoice {
     /** The provider of the last pick. */
@@ -17,7 +23,12 @@ export interface RememberedChoice {
     models: Record<string, string>;
     /** The last reasoning level of each model, under `provider/model`. */
     efforts: Record<string, string>;
+    /** The last picks across providers, the latest first, for the picker's first tab. A record from before the tab has none. */
+    recent?: RecentModel[];
 }
+
+/** How many models the "Recent models" tab keeps. */
+const RECENT_COUNT = 5;
 
 const STORAGE_KEY = 'clowdy:model-choice';
 
@@ -37,6 +48,25 @@ const strings = (value: unknown): Record<string, string> =>
           )
         : {};
 
+/** The stored recent picks that are what we wrote: a provider and a model each, once, at most `RECENT_COUNT` of them. */
+function recents(value: unknown): RecentModel[] {
+    if (!Array.isArray(value)) return [];
+
+    const found: RecentModel[] = [];
+
+    for (const item of value) {
+        if (typeof item !== 'object' || item === null) continue;
+
+        const { engine, model } = item as Record<string, unknown>;
+
+        if (typeof engine !== 'string' || typeof model !== 'string') continue;
+
+        if (!found.some(other => other.engine === engine && other.model === model)) found.push({ engine, model });
+    }
+
+    return found.slice(0, RECENT_COUNT);
+}
+
 /** What was stored, or nothing remembered when there is none or it is not what we wrote. */
 export function readRemembered(storage: KeyValueStorage | undefined = browserStorage()): RememberedChoice {
     const stored = readStored(storage, STORAGE_KEY);
@@ -46,6 +76,7 @@ export function readRemembered(storage: KeyValueStorage | undefined = browserSto
         ...(typeof record.engine === 'string' && { engine: record.engine }),
         models: strings(record.models),
         efforts: strings(record.efforts),
+        recent: recents(record.recent),
     };
 }
 
@@ -56,15 +87,22 @@ export function writeRemembered(
     writeStored(storage, STORAGE_KEY, remembered);
 }
 
-/** The memory after the person picked `choice`: the provider, its model, and the model's level (a model with no level keeps what it had). */
+/** The memory after the person picked `choice`: the provider, its model, the model's level (a model with no level keeps what it had), and the model first among the recent ones. */
 export function remember(remembered: RememberedChoice, choice: ModelChoice): RememberedChoice {
     const { model, effort } = choice;
+    const recent = remembered.recent ?? [];
 
     return {
         engine: choice.engine,
         models: model ? { ...remembered.models, [choice.engine]: model } : remembered.models,
         efforts:
             model && effort ? { ...remembered.efforts, [levelKey(choice.engine, model)]: effort } : remembered.efforts,
+        recent: model
+            ? [
+                  { engine: choice.engine, model },
+                  ...recent.filter(other => other.engine !== choice.engine || other.model !== model),
+              ].slice(0, RECENT_COUNT)
+            : recent,
     };
 }
 

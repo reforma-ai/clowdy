@@ -20,7 +20,7 @@ import {
 
 import type { AgentModel } from '@clowdy/protocol';
 
-const NOTHING: RememberedChoice = { models: {}, efforts: {} };
+const NOTHING: RememberedChoice = { models: {}, efforts: {}, recent: [] };
 const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const claude: AgentModel[] = [
@@ -404,11 +404,20 @@ describe('what is remembered', () => {
             engine: 'codex',
             models: { claude: 'opus', codex: 'gpt-6-luna' },
             efforts: { 'claude/opus': 'max', 'codex/gpt-6-luna': 'low' },
+            recent: [
+                { engine: 'codex', model: 'gpt-6-luna' },
+                { engine: 'claude', model: 'opus' },
+            ],
         });
         expect(bare).toEqual({
             engine: 'claude',
             models: { claude: 'haiku-4-5', codex: 'gpt-6-luna' },
             efforts: second.efforts,
+            recent: [
+                { engine: 'claude', model: 'haiku-4-5' },
+                { engine: 'codex', model: 'gpt-6-luna' },
+                { engine: 'claude', model: 'opus' },
+            ],
         });
     });
 
@@ -426,8 +435,13 @@ describe('what is remembered', () => {
 
         remember(before, { engine: 'codex', model: 'gpt-6-sol', effort: 'low' });
 
-        expect(NOTHING).toEqual({ models: {}, efforts: {} });
-        expect(before).toEqual({ engine: 'claude', models: { claude: 'opus' }, efforts: { 'claude/opus': 'max' } });
+        expect(NOTHING).toEqual({ models: {}, efforts: {}, recent: [] });
+        expect(before).toEqual({
+            engine: 'claude',
+            models: { claude: 'opus' },
+            efforts: { 'claude/opus': 'max' },
+            recent: [{ engine: 'claude', model: 'opus' }],
+        });
     });
 
     it('keeps a stored key like __proto__ as an entry of its own and never as a prototype', () => {
@@ -464,7 +478,7 @@ describe('what is remembered', () => {
         ).toEqual(NOTHING);
         expect(
             readRemembered(store(JSON.stringify({ engine: 4, models: { claude: 'opus', codex: 7 }, efforts: 'x' })))
-        ).toEqual({ models: { claude: 'opus' }, efforts: {} });
+        ).toEqual({ models: { claude: 'opus' }, efforts: {}, recent: [] });
         expect(() =>
             writeRemembered(NOTHING, {
                 getItem: () => null,
@@ -473,5 +487,65 @@ describe('what is remembered', () => {
                 },
             })
         ).not.toThrow();
+    });
+
+    it('keeps the last five picks, the latest first, and a model once', () => {
+        const picked = ['a', 'b', 'c', 'd', 'e', 'f'].reduce(
+            (memory, model) => remember(memory, { engine: 'claude', model }),
+            NOTHING
+        );
+
+        expect(picked.recent).toEqual(['f', 'e', 'd', 'c', 'b'].map(model => ({ engine: 'claude', model })));
+
+        // A model picked again moves up and is not listed twice; the same id of another provider is another model.
+        const again = remember(remember(picked, { engine: 'codex', model: 'd' }), { engine: 'claude', model: 'c' });
+
+        expect(again.recent).toEqual([
+            { engine: 'claude', model: 'c' },
+            { engine: 'codex', model: 'd' },
+            { engine: 'claude', model: 'f' },
+            { engine: 'claude', model: 'e' },
+            { engine: 'claude', model: 'd' },
+        ]);
+    });
+
+    it('moves the model to the front when only its level was moved, and leaves the recent ones alone for a pick with no model', () => {
+        const memory = remember(remember(NOTHING, { engine: 'claude', model: 'opus' }), {
+            engine: 'codex',
+            model: 'gpt-6-sol',
+        });
+
+        expect(remember(memory, { engine: 'claude', model: 'opus', effort: 'low' }).recent).toEqual([
+            { engine: 'claude', model: 'opus' },
+            { engine: 'codex', model: 'gpt-6-sol' },
+        ]);
+        expect(remember(memory, { engine: 'cursor' }).recent).toEqual(memory.recent);
+        expect(remember({ models: {}, efforts: {} }, { engine: 'claude', model: 'opus' }).recent).toEqual([
+            { engine: 'claude', model: 'opus' },
+        ]);
+    });
+
+    it('reads only the recent picks it wrote: a provider and a model each, once, five at most', () => {
+        const recent = [
+            { engine: 'claude', model: 'opus' },
+            { engine: 'claude', model: 'opus' },
+            { engine: 'claude' },
+            { model: 'orphan' },
+            { engine: 4, model: 'x' },
+            null,
+            'claude/opus',
+            { engine: 'codex', model: 'a' },
+            { engine: 'codex', model: 'b' },
+            { engine: 'codex', model: 'c' },
+            { engine: 'codex', model: 'd' },
+            { engine: 'codex', model: 'e' },
+        ];
+
+        expect(readRemembered(store(JSON.stringify({ recent }))).recent).toEqual([
+            { engine: 'claude', model: 'opus' },
+            ...['a', 'b', 'c', 'd'].map(model => ({ engine: 'codex', model })),
+        ]);
+        expect(readRemembered(store(JSON.stringify({ recent: 'opus' }))).recent).toEqual([]);
+        expect(readRemembered(store(JSON.stringify({ models: { claude: 'opus' } }))).recent).toEqual([]);
     });
 });
