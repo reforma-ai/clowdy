@@ -3,7 +3,7 @@
 .panel {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm);
+    gap: var(--spacing-lg);
     min-width: 0;
     width: 100%;
 }
@@ -38,15 +38,18 @@
 
 /* The rows stand one step in from the card's inset, as the message box's buttons do: their plates, the rule and the buttons under them share the edges the box's own row has. */
 .options {
-    --ask-option-line: var(--leading-lg);
+    /* The number's square, and the line of the words beside it: the words are set on their own line, with a pad above that centers the first one on the number. */
+    --ask-option-mark: var(--leading-lg);
+    --ask-option-line: var(--leading-sm);
 
     width: auto;
     min-width: 0;
     margin-inline: var(--spacing-sm);
 }
 
+/* The same step on every side, so the number sits as far from the left edge of its plate as from the top. */
 .option {
-    --clowdy-listbox-item-padding: var(--spacing-xs) var(--spacing-sm);
+    --clowdy-listbox-item-padding: var(--spacing-xs);
 }
 
 .number {
@@ -54,8 +57,8 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: var(--ask-option-line);
-    height: var(--ask-option-line);
+    width: var(--ask-option-mark);
+    height: var(--ask-option-mark);
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-secondary-muted-light);
@@ -74,9 +77,10 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: var(--spacing-xxs);
+    gap: 1px;
     min-width: 0;
     width: 100%;
+    padding-top: calc((var(--ask-option-mark) - var(--ask-option-line)) / 2);
     overflow: visible;
     white-space: normal;
     text-overflow: clip;
@@ -98,9 +102,15 @@
     color: var(--color-success-text);
 }
 
-/* The 1px edge is always there, so turning it visible does not move the row. */
+/* The 1px edge is always there, so turning it visible does not move the row. It takes its pixel out of the padding, so the number and the words stand where they do in the rows above, and the field has no edge of its own inside. */
 .option[data-field] {
+    --clowdy-listbox-item-padding: calc(var(--spacing-xs) - 1px);
+
     border: 1px solid transparent;
+}
+
+.option[data-field] .body {
+    --clowdy-textarea-border-width: 0px;
 }
 
 .option[data-field]:is([data-selected], :focus-within) {
@@ -118,12 +128,12 @@
     line-height: var(--ask-option-line);
 }
 
-/* A rule under the options, as far from the last row as from the buttons: the panel's own gap above it, the same padding below. */
+/* A rule under the options, one step from the last row and one from the buttons (the panel's own gap above it, the same padding below), and the buttons stand that far from the card's bottom edge as well. */
 .footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-top: var(--spacing-sm);
+    padding-top: var(--spacing-lg);
     margin: 0 var(--spacing-sm) var(--spacing-sm);
     border-top: 1px solid var(--color-secondary-muted-border);
 }
