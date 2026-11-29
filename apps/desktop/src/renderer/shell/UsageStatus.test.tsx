@@ -319,8 +319,8 @@ describe('the badges', () => {
                     detail: 'Signed in with an API key: there are no plan limits.',
                 };
                 providers.cursor.usage = {
-                    ...providers.cursor.usage!,
                     state: 'error',
+                    windows: [],
                     detail: 'The usage endpoint answered 429.',
                 };
             })
@@ -574,7 +574,7 @@ describe('the popover', () => {
         expect(store.ui.settingsPage).toBe('providers');
     });
 
-    it("shows the daemon's reason when the usage is unavailable, and when the last read failed along with the last good bars", async () => {
+    it('says why there is nothing to show, and keeps the last measurement when a later read fails', async () => {
         await start(
             agentsWith(providers => {
                 providers.codex.usage = {
@@ -585,6 +585,11 @@ describe('the popover', () => {
                 providers.claude.usage = {
                     ...providers.claude.usage!,
                     state: 'error',
+                    detail: 'Claude Code did not report its limits in time',
+                };
+                providers.cursor.usage = {
+                    state: 'error',
+                    windows: [],
                     detail: 'The usage endpoint answered 429.',
                 };
             })
@@ -595,10 +600,21 @@ describe('the popover', () => {
         expect(bars(section('Codex'))).toHaveLength(0);
 
         await close();
+        await openPopover('Cursor');
+
+        expect(section('Cursor').textContent).toContain('The usage endpoint answered 429.');
+        expect(bars(section('Cursor'))).toHaveLength(0);
+
+        await close();
         await openPopover();
 
-        expect(section('Claude Code').textContent).toContain('The usage endpoint answered 429.');
-        expect(bars(section('Claude Code'))).toHaveLength(3);
+        const claude = section('Claude Code');
+
+        expect(claude.textContent).not.toContain('did not report its limits');
+        expect(claude.querySelector('[data-stale]')).toBeNull();
+        expect(bars(claude)).toHaveLength(3);
+        expect(badge('Claude Code').hasAttribute('data-muted')).toBe(false);
+        expect(badge('Claude Code').textContent).toContain('8%');
     });
 
     it('counts the time to reset down while it is open', async () => {

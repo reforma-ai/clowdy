@@ -604,7 +604,8 @@ describe('the usage', () => {
         );
 
         expect(card('Claude Code').querySelectorAll('[role="progressbar"]')).toHaveLength(3);
-        expect(card('Claude Code').textContent).toContain('The usage endpoint answered 429.');
+        expect(card('Claude Code').textContent).not.toContain('The usage endpoint answered 429.');
+        expect(card('Claude Code').querySelector('[data-stale]')).toBeNull();
     });
 
     it('asks the person to sign in when the daemon has no limits and no words on why', async () => {

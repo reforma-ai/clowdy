@@ -87,9 +87,14 @@ export function RefreshUsageButton({ isRefreshing, onRefresh, size = 'xs', class
     );
 }
 
-/** Says why there is nothing to show, or why what is shown is old: the daemon's own words when it has some. Nothing when the usage is fine. */
+/**
+ * Says why there is nothing to show: the daemon's own words when it has some. Nothing when the usage is fine, and
+ * nothing when a failed read still has the last measurement: that measurement stays, and the miss is not shown over it.
+ */
 function UsageNote({ usage }: { usage: AgentUsage }) {
     const { state, windows, detail } = usage;
+
+    if (state === 'error' && windows.length > 0) return null;
 
     if (state !== 'ok' && detail) {
         return (
@@ -121,14 +126,14 @@ export interface UsageReadingProps {
 }
 
 /**
- * What a provider's usage says, shared by the Providers page and the window header's popover: a bar per window, in the order the daemon lists them (the nearest first; the last good
- * reading, faded, when the newest read failed) and, under them, the daemon's own words when there is something to explain.
+ * What a provider's usage says, shared by the Providers page and the window header's popover: a bar per window, in the order the daemon lists them (the nearest first; the last
+ * measurement, at full strength, when the newest read failed) and, under them, the daemon's own words when there is nothing left to show.
  */
 export function UsageReading({ usage, now }: UsageReadingProps) {
     return (
         <>
             {usage.windows.length > 0 && (
-                <ul className={styles.rows} data-stale={usage.state === 'error' || undefined}>
+                <ul className={styles.rows}>
                     {usage.windows.map(window => (
                         <UsageRow key={window.id} window={window} now={now} />
                     ))}
