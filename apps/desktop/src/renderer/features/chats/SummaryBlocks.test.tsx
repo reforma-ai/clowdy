@@ -20,6 +20,7 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { gitFactsOf } from '../changes/gitFacts';
 import { openEffects } from '../openWith';
+import { currentPlace } from '../sidePanel/currentPlace';
 import { ConversationHeader } from './ConversationHeader';
 
 import type { KeyValueStorage } from '../../stores/storage';
@@ -127,6 +128,12 @@ const press = (target: Element) =>
     });
 const button = () => container.querySelector<HTMLButtonElement>('button[aria-label="Chat summary"]')!;
 const popover = () => document.body.querySelector<HTMLElement>('[data-placement]');
+const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Chat summary"]');
+const key = (target: Element, name: string) =>
+    act(async () => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
+        target.dispatchEvent(new KeyboardEvent('keyup', { key: name, bubbles: true }));
+    });
 /** Opens the popover and waits for the facts of the place to be read. */
 const open = async () => {
     await press(button());
@@ -315,24 +322,44 @@ describe('the changes block', () => {
         await start();
         await open();
 
-        expect(text('Changes')).toContain('3 files not committed');
+        expect(text('Changes')).toContain('3 uncommitted files');
         expect(text('Changes')).toMatch(/\d+ files on the branch/);
         expect(text('Changes')).toMatch(/\+\d+/);
         expect(text('Changes')).toMatch(/−\d+/);
 
         const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
+        const chat = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        const panelPlace = { folder: store.selectedProject!.project.folders[0]! };
 
-        // Another place stands in the panel, and the tab is shut.
-        act(() => ui.setSidePanelPlace({ folder: store.selectedProject!.project.folders[0]! }));
+        // The chat is the open one, another place stands in the panel for Files and the terminal, and the panel is shut.
+        act(() => ui.openChat(chat.id));
+        act(() => ui.setSidePanelPlace(panelPlace));
         act(() => ui.closeSidePanel());
 
         await press(block('Changes').querySelector('button')!);
 
         expect(ui.sidePanelOpen).toBe(true);
         expect(ui.sidePanelTab).toBe('changes');
-        // The tab shows what the open chat works in, which is what the block counted.
-        expect(ui.sidePanelPlace).toBeNull();
+        // The Changes tab shows the place of the open chat, which is what the block counted; the place the person put in the panel is theirs and stays.
+        expect(currentPlace(store.selectedProject!, ui).workspace?.id).toBe(chat.workspace!.id);
+        expect(ui.sidePanelPlace).toBe(panelPlace);
         expect(popover()).toBeNull();
+    });
+
+    it('says a tree too big to list has more files than it counts, as the rail does', async () => {
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitStatus: async (...args) => {
+                        const status = await base.getGitStatus(...args);
+
+                        return status.isRepository ? { ...status, truncated: true } : status;
+                    },
+                }),
+        });
+        await open();
+
+        expect(text('Changes')).toContain('3+ uncommitted files');
     });
 
     it('says nothing is changed for a clean checkout', async () => {
@@ -397,6 +424,32 @@ describe('the pull requests block', () => {
 
         expect(rows()).toHaveLength(0);
         expect(lines('Pull requests of the branch')).toEqual(['Pull requests', 'No pull request']);
+    });
+
+    it('says why a place on a detached HEAD has no pull request', async () => {
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitStatus: async (...args) => {
+                        const status = await base.getGitStatus(...args);
+
+                        return status.isRepository
+                            ? {
+                                  ...status,
+                                  head: { kind: 'detached', commit: 'abcdef1234567890abcdef1234567890abcdef12' },
+                              }
+                            : status;
+                    },
+                }),
+        });
+        await open();
+
+        expect(text('Environment')).toContain('Detached at abcdef1');
+        expect(rows()).toHaveLength(0);
+        expect(lines('Pull requests of the branch')).toEqual([
+            'Pull requests',
+            'No pull request while no branch is checked out',
+        ]);
     });
 
     it('says what the Changes tab says when gh is missing or signed out', async () => {
@@ -571,6 +624,75 @@ describe('the git of a shut popover', () => {
         await press(button());
 
         expect(text('Environment')).toContain('clowdy/ab12cd34');
-        expect(text('Changes')).toContain('3 files not committed');
+        expect(text('Changes')).toContain('3 uncommitted files');
+    });
+
+    it('lets go of the place of the chat it was drawn for when the page shows another chat, and observes the new one', async () => {
+        await start({ undrawn: true });
+
+        const { counts } = watch();
+
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        await open();
+        await vi.waitFor(() => expect(counts).toEqual({ facts: 1, histories: 1 }));
+
+        await draw(CHECKOUT_CHAT_ID);
+        await settle();
+
+        // Still open, now on the folder's own checkout: one place observed, not two.
+        expect(popover()).not.toBeNull();
+        await vi.waitFor(() => expect(text('Environment')).toContain('Even with origin/main'));
+        expect(text('Environment')).not.toContain('Worktree');
+        await vi.waitFor(() => expect(counts).toEqual({ facts: 1, histories: 1 }));
+    });
+
+    it('leaves no observer when the page goes while the popover is open', async () => {
+        await start({ undrawn: true });
+
+        const { counts } = watch();
+
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        await open();
+        await vi.waitFor(() => expect(counts).toEqual({ facts: 1, histories: 1 }));
+
+        act(() => reactRoot.unmount());
+        reactRoot = createRoot(container);
+        await settle();
+
+        expect(popover()).toBeNull();
+        expect(counts).toEqual({ facts: 0, histories: 0 });
+    });
+});
+
+describe('the button and the popover for the keyboard', () => {
+    it('opens from the keyboard, takes the focus in and gives it back to the button on Escape', async () => {
+        await start();
+
+        const trigger = button();
+
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+        trigger.focus();
+        await key(trigger, 'Enter');
+        await vi.waitFor(() => expect(dialog()).not.toBeNull());
+        await vi.waitFor(() => expect(dialog()!.contains(document.activeElement)).toBe(true));
+
+        expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+        await key(document.activeElement!, 'Escape');
+        await vi.waitFor(() => expect(dialog()).toBeNull());
+        await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('names the meter and gives it the reading', async () => {
+        await start({ tweak: withContext(92_300, 200_000) });
+        await open();
+
+        const meter = block('Context').querySelector('[role="meter"]')!;
+
+        expect(meter.getAttribute('aria-label')).toBe('Context used');
+        expect(meter.getAttribute('aria-valuetext')).toBe('46% full');
     });
 });

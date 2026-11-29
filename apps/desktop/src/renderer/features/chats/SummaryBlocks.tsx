@@ -8,6 +8,7 @@ import { Commit, Folder, Version, WorktreeFolder } from '@clowdy/icons/14';
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
 import { useAgentModels, useProjectState, useRootStore } from '../../stores';
+import { changesSummary } from '../changes/changesStage';
 import {
     accessHint,
     accessHintTitle,
@@ -95,7 +96,7 @@ export function SummaryEnvironment({ git }: { git: SummaryGit }) {
         reading: 'Reading the branch',
         unreadable: "Couldn't read the branch",
     };
-    let branch: ReactNode = stateNote(git, words);
+    let branch: ReactNode;
 
     if (state.kind === 'pending') {
         branch = (
@@ -126,6 +127,8 @@ export function SummaryEnvironment({ git }: { git: SummaryGit }) {
                 <span title={name}>{name}</span>
             </ComposerBannerStatus>
         );
+    } else {
+        branch = stateNote(git, words);
     }
 
     const base = state.kind === 'repository' ? aheadBehindWords(git.facts?.base) : undefined;
@@ -198,8 +201,8 @@ export function SummaryChanges({ git, onOpen }: { git: SummaryGit; onOpen: () =>
     const rows: ReactNode[] = [];
 
     if (state.kind === 'repository' && facts) {
-        const uncommitted = state.status.entries.length;
-        const line = uncommitted > 0 ? `${filesWords(uncommitted)} not committed` : 'Everything is committed';
+        // The rail's own line, so a tree too big to list reads `1000+ uncommitted files` here as there.
+        const line = changesSummary(state.status, undefined)?.uncommittedLine ?? 'Everything is committed';
         const { branch } = facts;
 
         rows.push(
@@ -291,7 +294,7 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
         ) : pullRequest.error !== undefined && pullRequest.value === undefined ? (
             <Note>{words.unreadable}</Note>
         ) : (
-            <Note>{git.branch ? 'No pull request' : 'No pull request without a branch'}</Note>
+            <Note>{git.branch ? 'No pull request' : 'No pull request while no branch is checked out'}</Note>
         );
     }
 
@@ -303,18 +306,17 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     );
 }
 
-/** Pressing Changes in the summary: the Changes tab of the side panel on this chat's place, the panel opened if it is shut. */
+/**
+ * Pressing Changes in the summary: the Changes tab of the side panel, the panel opened if it is shut. The tab always shows the place the window works in (`currentPlace`), which is
+ * this chat's, so the place a worktree card put in the panel for Files and the terminal (`sidePanelPlace`) is left as the person set it.
+ */
 export function useOpenChanges(): () => void {
     const root = useRootStore();
     const project = useProjectState();
     const closeSummary = useCloseSummary();
 
     return () => {
-        const ui = root.ui.forProject(project.id);
-
-        // The tab shows the place the window works in, which is this chat's unless a worktree card has put another in the panel.
-        ui.setSidePanelPlace(null);
-        ui.openSidePanelTab('changes');
+        root.ui.forProject(project.id).openSidePanelTab('changes');
         closeSummary();
     };
 }
