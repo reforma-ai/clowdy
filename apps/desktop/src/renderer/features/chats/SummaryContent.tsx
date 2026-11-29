@@ -34,8 +34,8 @@ function useBlocksToShow(chat: Chat, run: Run | undefined, stream: RunStream | u
 }
 
 /**
- * What the summary holds, in the popover while it is open and in the column while it stands, in one format (`SummaryGroup` and `SummaryRow`): the place's environment, the context window, one group of everything the place has
- * changed (the last run's among it) and the pull requests of the branch, then the work in progress and the tasks of the chat while they have something to show (the same data the plates
+ * What the summary holds, in the popover while it is open and in the column while it stands, in one format (`SummaryGroup` and `SummaryRow`): the place's environment, everything the place has
+ * changed (the last run's among it) and the pull requests of the branch, the tasks and work in progress, and finally the context window (the same work data the plates
  * above the message box have, which the person may switch off there in Settings > Chat, and which the popover holds all the same).
  * The git groups are the only readers of the place's git, so nothing is read while neither the popover nor the column is drawn, and a reopened one draws the last answer the facts kept at once.
  */
@@ -54,10 +54,10 @@ export function SummaryContent({
     return (
         <div className={styles.blocks}>
             <SummaryEnvironment git={git} />
-            <SummaryContext chat={chat} run={run} />
             <SummaryChanges chat={chat} git={git} lastRun={lastRun} />
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
             {blocks.includes('agents') && <RunningAgents chat={chat} />}
+            <SummaryContext chat={chat} run={run} />
         </div>
     );
 }
