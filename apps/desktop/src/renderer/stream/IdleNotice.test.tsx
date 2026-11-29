@@ -70,6 +70,39 @@ describe('IdleNotice', () => {
     });
 });
 
+describe('IdleNotice, its tooltip', () => {
+    const tooltip = () => document.querySelector('[role="tooltip"]');
+    /** A mouse arriving: React Aria opens a tooltip on hover only once it has seen a pointer move, so the move comes first. */
+    const hover = (target: Element) =>
+        act(async () => {
+            const mouse = { bubbles: true, pointerType: 'mouse', isPrimary: true } as const;
+
+            target.dispatchEvent(new PointerEvent('pointermove', mouse));
+            target.dispatchEvent(new PointerEvent('pointerover', mouse));
+        });
+
+    it('says what the line costs only after the pointer has rested on it for two seconds', async () => {
+        await draw(NOW - 45 * MINUTE);
+        await hover(notice()!.firstElementChild!);
+
+        await act(async () => vi.advanceTimersByTime(1900));
+        expect(tooltip()).toBeNull();
+
+        await act(async () => vi.advanceTimersByTime(100));
+        expect(tooltip()?.textContent).toContain('The next message may take longer');
+    });
+
+    it('is there at once for the keyboard, which has no pointer to wait for', async () => {
+        await draw(NOW - 45 * MINUTE);
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            notice()!.querySelector<HTMLElement>('[tabindex]')!.focus();
+        });
+
+        expect(tooltip()?.textContent).toContain('The next message may take longer');
+    });
+});
+
 describe('IdleNotice in a stream', () => {
     const items: StreamItem[] = [
         { id: 'i-0', runId: 'r', seq: 0, at: NOW - 90 * MINUTE, body: { kind: 'user', text: 'Fix the form' } },
