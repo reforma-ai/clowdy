@@ -224,19 +224,22 @@ function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem 
                 </div>
                 <div className={styles.imageCardText}>
                     <CollapsibleTrigger as="button" className={styles.imageCardTitle}>
-                        <Title
-                            verb={
-                                running
-                                    ? 'Generating image'
-                                    : failed
-                                      ? "Couldn't generate image"
-                                      : call.images?.length
-                                        ? 'Generated image'
-                                        : 'No images returned'
-                            }
-                            state={call.state}
-                            reason={call.error || call.imageError}
-                        />
+                        {failed && !running ? (
+                            <Text decoration="line-through" color="secondary" className={styles.label}>
+                                Couldn't generate image
+                            </Text>
+                        ) : (
+                            <Title
+                                verb={
+                                    running
+                                        ? 'Generating image'
+                                        : call.images?.length
+                                          ? 'Generated image'
+                                          : 'No images returned'
+                                }
+                                state={call.state}
+                            />
+                        )}
                         <ChevronDown className={cn('chevron', 'next', styles.chevron)} aria-hidden />
                     </CollapsibleTrigger>
                     {call.imageError && (

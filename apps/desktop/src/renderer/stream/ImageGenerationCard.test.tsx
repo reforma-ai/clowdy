@@ -28,6 +28,32 @@ const item: StreamItem = {
 };
 
 describe('image generation', () => {
+    it('shows failure details without adding a focus stop inside the details button', async () => {
+        const body = {
+            ...(item.body as Extract<StreamItem['body'], { kind: 'tool' }>),
+            state: 'error' as const,
+            error: 'Provider unavailable',
+        };
+        const store = new RootStore(new FixtureTransport());
+        const container = document.createElement('div');
+        const root = createRoot(container);
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <ToolCard call={body} item={item} />
+                </RootStoreProvider>
+            )
+        );
+        const button = container.querySelector('button')!;
+        expect(button.querySelector('[tabindex], button, a, input')).toBeNull();
+        expect(button.getAttribute('aria-expanded')).toBe('false');
+        await act(async () => button.click());
+        expect(button.getAttribute('aria-expanded')).toBe('true');
+        expect(container.textContent).toContain('Provider unavailable');
+        act(() => root.unmount());
+        store.dispose();
+    });
+
     it('keeps a running generation visible alongside other calls without exposing its internal id', async () => {
         const previous: StreamItem = {
             id: 'other',
