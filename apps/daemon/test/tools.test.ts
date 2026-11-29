@@ -1527,9 +1527,9 @@ describe('ask_user', () => {
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const bodies = h.store.db
-            .query('SELECT body FROM stream_items WHERE run_id = ?')
+            .query<{ body: string }, [string]>('SELECT body FROM stream_items WHERE run_id = ?')
             .all(runId)
-            .map((row: { body: string }) => JSON.parse(row.body) as { kind: string; name?: string });
+            .map(row => JSON.parse(row.body) as { kind: string; name?: string });
 
         expect(bodies.some(body => body.kind === 'question')).toBe(true);
         expect(bodies.some(body => body.kind === 'tool' && body.name === 'Read')).toBe(true);
