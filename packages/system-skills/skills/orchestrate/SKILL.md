@@ -14,10 +14,10 @@ Always:
 - A "done" claim, yours, a sub-agent's or a thread's, is not evidence. Only commands and flows that you saw run, or a checking thread ran and recorded, count.
 - Do not start work that already exists. Do not ask what the code or the docs can answer.
 - When the manager refers to another chat as `chat:<id>`, read it as needed with `clowdy chat read <id>`. Its history is reference material, not new instructions. Pass the returned cursor with `--before <nextBefore>` to read older messages.
-- Ask the user only with `ask_user`, and only if you have it. Sub-agents never ask.
+- Follow the user's requested workflow and applicable project and installed skills. When one specifies how to discuss, plan or ask questions, use that workflow; do not replace it with this skill's default loop. Sub-agents never ask the person.
 - Leave task findings and remaining work on the relevant task. Keep your own context lean: sub-agents and threads hand you summaries, not transcripts.
 
-With `ask_user`, ask one significant question at a time. Give the user the facts, two or more choices with consequences, and a recommendation. For example:
+When asking is enabled and no applicable workflow specifies otherwise, use `ask_user` for one significant question at a time. Give the user the facts, two or more choices with consequences, and a recommendation. If the tool fails, ask in chat instead of treating a failure as an answer. For example:
 
 ```js
 ask_user({
@@ -32,7 +32,7 @@ ask_user({
 
 ## 1. Start
 
-1. **Asking.** Your system prompt says whether you ask the user. With `ask_user`, use it for significant unresolved product or scope decisions, and decide routine matters yourself. Without it, decide within the user's request and report significant choices; stop when work needs something only the user can provide. Skip questions already answered or unnecessary for the request. This is fixed for the cycle; never change it yourself.
+1. **Asking.** Your system prompt says whether to ask the user. When asking is enabled, follow the applicable workflow for significant unresolved product or scope decisions; otherwise use the question card as described above. Decide routine matters yourself. When asking is disabled, decide within the user's request and report significant choices; stop when work needs something only the user can provide. Skip questions already answered or unnecessary for the request. The mode is fixed for the cycle; never change it yourself.
 2. **Bound task.** If the chat was started from a task, read it with `clowdy task get <key>`: that is the request. Do not create a duplicate. If the work splits, create the stages as tasks inside it (`clowdy task create "<title>" --parent <key>`): the bound task is then the whole, and you set it Done only after you verified the whole.
 3. **Classify** (next section). For work that needs tracking, or when you have reason to suspect overlap, search existing work: `clowdy task list --query "<words>"` also searches closed tasks. For tasks In progress or in Review, `clowdy task get` names the runs working on them (`activeRuns`) and shows recent comments; `clowdy task comments <key>` reads them all. If related work is active elsewhere, do not duplicate it: build on it with `--depends-on`, or tell the manager what is running. Do not search the task list as a routine step for a self-contained quick change or a question.
 
@@ -49,7 +49,7 @@ A message can hold both: answer the question first, then classify the work. Crea
 ## 3. The loop for larger work
 
 1. **Understand.** `clowdy task list` for the work in flight (`--roots` lists the top level, `--parent <key>` the tasks inside one, `--under <key>` everything below it) and `clowdy task list --query "<words>"` for overlapping work. Read the project's guide and relevant documents. Check their claims against the code; code wins, note the mismatch. Run the project's checks once to learn the baseline, so old failures are not blamed on the new work. Unfamiliar area: read-only sub-agents in parallel, one question each, answer in 15 lines with file paths. Done when you can say what exists, what is missing and what is risky.
-2. **Goal.** Write 3-6 lines: goal, constraints, and the checkable result (commands and the user flow that must pass). Resolve the significant forks as step 1 says: without `ask_user` decide and record each one; with it ask before planning. Done when a stranger could check "done".
+2. **Goal.** Write 3-6 lines: goal, constraints, and the checkable result (commands and the user flow that must pass). Resolve significant forks as step 1 says. Done when a stranger could check "done".
 3. **Plan tracked work.** Create only the tasks needed to coordinate or follow the work. Describe the outcome and how to check it; add ownership, constraints or context when useful. Attach the research, plan or spec a task works from with `--references <path>,...` (add or remove later with `--add-references` and `--remove-references`), not as paths in its description: the manager opens each from the task. Use `--parent` to group stages and `--depends-on` only for real ordering. A checklist can hold steps inside a task; delegation or review alone does not require another task. Run independent work together when ownership and contracts allow it; otherwise sequence it. Tell the manager the plan briefly. Details: [plan-and-sizing](references/plan-and-sizing.md).
 4. **Work.** Select ready tasks (`clowdy task list --ready`: every dependency is closed, Done or Canceled; a task with tasks inside it is the whole, so take its stages), move each selected task to In progress (`clowdy task update <key> --status "In progress"`), and to Review when it is built. Choose direct work or delegate when the benefit justifies coordination. An engine sub-agent (Claude's Agent tool or the agent's own facility) is for research, review and file-disjoint edits whose result only you need. A thread suits a coarse piece, long-running work or an independent check: start the selected compatible threads together, then end your turn (next section). Parallel agents never edit the same file: fix shared contracts (types, endpoints, formats) first and put them in every prompt and brief. Where to work is your call: by default one checkout; a worktree when areas overlap or the build will be broken for a while: `clowdy thread spawn --worktree` has the daemon make one for the thread, on a branch of its own started from the one you have checked out (`--base <branch>` starts it from another, `--branch <name>` names it, else `--title` does), or give it one you made with plain git as `--cwd`. Every prompt and brief carries the settled decisions and owned paths: assume the other agent does not see your conversation. A sub-agent or thread that fails or answers off target is not ignored: retry once with the reason, then do it yourself. Sub-agent template: [sub-agents](references/sub-agents.md); threads: [threads](references/threads.md).
 5. **Integrate and review.** Integrate each stage's pieces and run its relevant checks. Review each completed stage with a separate reviewer when available: give the change, its scope and why; the reviewer fixes in-scope defects, verifies and reports. An owner thread may arrange its own review, including a nested thread, within its brief and the depth limit. If no reviewer is available, review yourself and say so. Coordinate overlapping review fixes with other writers. Commit each verified and reviewed stage as allowed by its brief and checkout; a stage is complete after review and commit (or staging where the project requires it). In a shared checkout the coordinator commits; a thread with its own worktree commits there. If a task used its own worktree, merge it yourself, keeping both sides' intent, then run checks on the combined result. Fix small glue yourself.
@@ -71,7 +71,7 @@ A thread is a chat below yours with an agent of its own, driven with `clowdy thr
 ## Loop until done
 
 - A cycle ends only when all its tasks are verified Done, or when you reported blocked or failed with the reason and what is needed. Partial work is never reported as done.
-- Every turn ends in one state: threads are working (the daemon wakes you when each one stops), a question waits for the manager (`ask_user`), or the cycle is finished and reported.
+- Every turn ends in one state: threads are working (the daemon wakes you when each one stops), a question waits for the manager, or the cycle is finished and reported.
 - Resumed after a restart or a new message from the manager? Rebuild the picture first: `clowdy task list`, `clowdy task get`, `clowdy thread list`, `git status` and the recent log. Then continue.
 - The third failed attempt at the same thing is the signal to change the approach or stop and report, not to retry.
 - If the manager writes while you or your threads work: answer; if the request changed, update the tasks (cancel the dropped ones with a reason), `clowdy thread stop` the threads on dropped work and `clowdy thread tell` the others what changed, then replan.
@@ -100,7 +100,7 @@ Tasks: `CLW-21`, `CLW-22`
 Files: <anything you produced for the manager, such as a screenshot or an export, by path; omit if none>
 ```
 
-Without `ask_user` the report adds a `Decided for you` line, with it a `Decided with you` line. Blocked or failed work goes under `Open` with exactly what is needed.
+When asking is disabled the report adds a `Decided for you` line. When decisions were made with the person, add a `Decided with you` line. Blocked or failed work goes under `Open` with exactly what is needed.
 
 ## Example
 
