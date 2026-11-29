@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 
 import {
     installCommand,
+    loginFailure,
     PREPARE_COMMAND,
     parseDestination,
     parseIdentity,
@@ -103,6 +104,40 @@ describe('the tar writer', () => {
 
         expect(listed).toContain(path);
         expect(() => writeTar([{ path: 'x'.repeat(300), data: text(''), mode: 0o644 }])).toThrow('too long');
+    });
+});
+
+describe('why a login failed', () => {
+    const remote = { user: 'me', host: 'build-host', port: 2200, options: [] };
+
+    test('an unknown host key says how to trust it first, and that it is trust on first use', () => {
+        const message = loginFailure(remote, 'Host key verification failed.\n', 255);
+
+        expect(message).toContain('Could not log in to me@build-host: Host key verification failed.');
+        expect(message).toContain('not in your known_hosts yet');
+        expect(message).toContain('`ssh -p 2200 me@build-host`');
+        expect(message).toContain('--ssh-option StrictHostKeyChecking=accept-new');
+        expect(message).toContain('trust on first use');
+    });
+
+    test('a key that changed is a warning, not a case for accept-new', () => {
+        const message = loginFailure(
+            { host: 'build-host', options: [] },
+            '@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.\n',
+            255
+        );
+
+        expect(message).toContain('not the one in your known_hosts');
+        expect(message).not.toContain('accept-new');
+    });
+
+    test('any other refusal asks for a key that needs no prompt', () => {
+        const message = loginFailure(remote, 'me@build-host: Permission denied (publickey).', 255);
+
+        expect(message).toContain('Permission denied');
+        expect(message).toContain('--identity');
+        expect(message).not.toContain('known_hosts');
+        expect(loginFailure(remote, '', 255)).toContain('ssh exited with 255');
     });
 });
 

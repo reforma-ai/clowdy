@@ -19,7 +19,7 @@ From a checkout of this repository, with key or agent login to the host (no pass
 ./clowdy server install me@build-host --port 2200 --identity ~/.ssh/id_ed25519
 ```
 
-It asks the host for its architecture, builds the matching package, copies it over `scp`, and runs the installer there. The host key must already be in your `known_hosts`; for a throwaway host pass `--ssh-option StrictHostKeyChecking=accept-new`. Run it again with another `--version`, or `--tarball <file> --version <v>` for a package you built earlier, and it upgrades.
+It asks the host for its architecture, builds the matching package, copies it over `scp`, and runs the installer there. The host key must already be in your `known_hosts`, because the login is in batch mode and ssh cannot ask. Trust a new host first: run `ssh me@build-host` once and check the fingerprint it shows against the host's own, or pass `--ssh-option StrictHostKeyChecking=accept-new`, which records the key at the first connection without asking. Both are trust on first use: whoever answers at that moment is the host you trust from then on, so accept-new suits a throwaway host or a network you trust. A key that later changes is refused with a warning, and accept-new does not override that. Run it again with another `--version`, or `--tarball <file> --version <v>` for a package you built earlier, and it upgrades.
 
 By hand, with a package from `./clowdy server build [linux-x64|linux-arm64]` (written to `apps/daemon/dist/server`):
 
@@ -27,6 +27,8 @@ By hand, with a package from `./clowdy server build [linux-x64|linux-arm64]` (wr
 tar -xzf clowdy-server-<version>-linux-<arch>.tar.gz
 ./clowdy-server-<version>-linux-<arch>/install.sh
 ```
+
+The installer puts the `clowdy-server` command in `~/.local/bin`. If that folder is not on the `PATH` of the shell that ran the installer, it says so: open a new login (the default `~/.profile` adds the folder once it exists), or run `~/.local/bin/clowdy-server status`.
 
 The installer is idempotent. It copies the release to `~/.local/share/clowdy/server/releases/<version>/`, points `current` at it, links `~/.local/bin/clowdy-server`, writes `~/.config/systemd/user/clowdy-daemon.service`, starts the service, and waits until the daemon answers `/v1/health`.
 

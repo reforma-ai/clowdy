@@ -143,6 +143,27 @@ async function run(program: string, args: string[]): Promise<number> {
     return child.exited;
 }
 
+/**
+ * Why `ssh` could not log in, in words that say what to do. An unknown host key is the common first-contact failure: ssh cannot ask in batch mode, so it
+ * stops, and the person is told how to trust the host first (trust on first use). A key that changed is not offered that way out, since it is the one
+ * case where trusting would be wrong.
+ */
+export function loginFailure(remote: RemoteHost, stderr: string, code: number): string {
+    const where = destination(remote);
+    const reason = `Could not log in to ${where}: ${stderr.trim() || `ssh exited with ${code}`}`;
+    const port = remote.port === undefined ? '' : `-p ${remote.port} `;
+
+    if (/REMOTE HOST IDENTIFICATION HAS CHANGED|host key for .* has changed/i.test(stderr)) {
+        return `${reason}\nThe host key of ${remote.host} is not the one in your known_hosts. That can be a reinstalled host or someone in between: check it with whoever runs the host before you remove the old entry (ssh-keygen -R ${remote.host}).`;
+    }
+
+    if (/host key verification failed/i.test(stderr)) {
+        return `${reason}\nThe host key of ${remote.host} is not in your known_hosts yet, and ssh cannot ask in batch mode. Trust it first, on first use: run \`ssh ${port}${where}\` once and check the fingerprint it shows against the host's own, or pass \`--ssh-option StrictHostKeyChecking=accept-new\`, which records the key at this first connection without asking (the same trust on first use, with no check by you).`;
+    }
+
+    return `${reason}\nThe host must accept your key without a prompt (ssh BatchMode): load it in your ssh agent or pass --identity <key-file>.`;
+}
+
 /** The first line `ssh` prints for a command, or why it failed. */
 async function probe(remote: RemoteHost): Promise<string> {
     const child = Bun.spawn(['ssh', ...sshArgs(remote, PROBE_COMMAND)], {
@@ -154,11 +175,7 @@ async function probe(remote: RemoteHost): Promise<string> {
         child.exited,
     ]);
 
-    if (code !== 0) {
-        throw new Error(
-            `Could not log in to ${destination(remote)}: ${err.trim() || `ssh exited with ${code}`}\nThe host must accept your key without a prompt (ssh BatchMode), and its host key must be known (ssh once by hand, or pass --ssh-option StrictHostKeyChecking=accept-new).`
-        );
-    }
+    if (code !== 0) throw new Error(loginFailure(remote, err, code));
 
     return out.trim();
 }

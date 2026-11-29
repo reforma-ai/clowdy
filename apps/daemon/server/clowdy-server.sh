@@ -503,7 +503,7 @@ cmd_install() {
     say "command:    $BIN_DIR/clowdy-server"
     case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
-    *) warn "$BIN_DIR is not on your PATH: add it to your shell profile to run \`$PROG\` by name" ;;
+    *) warn "$BIN_DIR is not on the PATH of this shell: open a new login (or add it to your shell profile) to run \`$PROG\` by name, or run $BIN_DIR/$PROG status" ;;
     esac
     write_env_template
     say "settings:   $ENV_FILE"
