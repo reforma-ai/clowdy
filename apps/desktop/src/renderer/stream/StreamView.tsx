@@ -246,7 +246,7 @@ export function StreamView({
                     } as CSSProperties
                 }
             >
-                <div ref={scrollRef} className={styles.scroll}>
+                <div ref={scrollRef} className={styles.scroll} data-swipe-root="">
                     <ContentColumn ref={contentRef} className={styles.content}>
                         {items.length === 0 && emptyState}
                         {blocks.map(block => {

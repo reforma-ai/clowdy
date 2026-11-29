@@ -734,6 +734,37 @@ describe('swipe to reply', () => {
 });
 
 describe('native wheel lifecycle', () => {
+    it('listens once for the whole list, however many messages can be swiped', async () => {
+        let subscriptions = 0;
+        const listeners = new Set<(event: import('../../shared/bridge').NativeScrollRecord) => void>();
+
+        vi.stubGlobal('desktop', {
+            nativeScroll: {
+                available: true,
+                snapshot: () => null,
+                subscribe: (listener: (event: import('../../shared/bridge').NativeScrollRecord) => void) => {
+                    subscriptions += 1;
+                    listeners.add(listener);
+                    return () => listeners.delete(listener);
+                },
+            },
+        });
+
+        await draw(
+            <>
+                {Array.from({ length: 12 }, (_, index) => (
+                    <UserBubble key={index} text={`Message ${index}`} at={at} turn={`i-${index}`} actions={config()} />
+                ))}
+            </>
+        );
+
+        expect([subscriptions, listeners.size]).toEqual([1, 1]);
+
+        await draw(<></>);
+
+        expect(listeners.size).toBe(0);
+    });
+
     function phases() {
         let sequence = 0;
         let active = false;

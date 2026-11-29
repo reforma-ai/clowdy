@@ -48,7 +48,8 @@ function scrollerBelow(target: EventTarget | null, message: HTMLElement, pull: n
  * far enough. Reply is for the end of the swipe, never for the middle of it: the pointer is let go, or the native phase reports release, or an unphased wheel goes quiet, and the message is held past the threshold at that moment. A pull taken
  * back below it replies to nothing. The message then settles back. A mouse drag is left alone, since it selects text, and so is a swipe to the right, everything
  * that goes mostly up or down, and whatever a code block or table inside the message can still scroll sideways. The decisions are in `swipeReply.ts`; this puts
- * them on the page: native listeners on the returned element (React's wheel listener is passive and cannot cancel the event), the pull as the element's own
+ * them on the page: the messages' parent listens for the wheel once and delegates to the message under the pointer (React's own wheel listener is passive and
+ * cannot cancel the event), and every message shares one native-scroll subscription. Pointer listeners stay on the element. The pull is the element's own
  * `translate`, `--swipe-progress`, `data-swipe` (`left`) and `data-swipe-armed` for the Reply mark. The settle is not
  * animated for a person who asked for reduced motion.
  */
@@ -210,6 +211,7 @@ export function useSwipeReply<T extends HTMLElement>({ enabled, onReply }: Swipe
             lifecycle.cancel();
             end(false);
         };
+        lifecycle.onWheel(onWheel);
         lifecycle.onOutsideWheel(event => {
             if (state.phase !== 'pulling') return;
             if (
@@ -222,7 +224,6 @@ export function useSwipeReply<T extends HTMLElement>({ enabled, onReply }: Swipe
             onWheel(event);
         });
         window.addEventListener('blur', blur);
-        message.addEventListener('wheel', onWheel, { passive: false });
         message.addEventListener('pointerdown', onPointerDown);
         message.addEventListener('pointermove', onPointerMove);
         message.addEventListener('pointerup', onPointerEnd);
@@ -232,7 +233,6 @@ export function useSwipeReply<T extends HTMLElement>({ enabled, onReply }: Swipe
             clearTimeout(idle);
             lifecycle.dispose();
             window.removeEventListener('blur', blur);
-            message.removeEventListener('wheel', onWheel);
             message.removeEventListener('pointerdown', onPointerDown);
             message.removeEventListener('pointermove', onPointerMove);
             message.removeEventListener('pointerup', onPointerEnd);
