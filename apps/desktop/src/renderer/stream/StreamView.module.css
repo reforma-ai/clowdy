@@ -18,6 +18,8 @@
     flex-direction: column;
     gap: var(--spacing-lg);
     padding: var(--spacing-xxl);
+    /* The scrollbar takes its width out of this column. Give it back from the right padding, so the text lands on the same 20px edge as the header and the composer. */
+    padding-inline-end: calc(var(--spacing-xxl) - var(--scrollbar-size));
     /* Air under the last message, so it can be scrolled up away from the message box: what the agent is writing is read at eye level, not at the bottom edge. */
     padding-block-end: var(--spacing-192);
 }

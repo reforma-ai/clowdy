@@ -49,7 +49,7 @@ export function ProjectMenu() {
                 >
                     <More />
                 </Button>
-                <Popover placement="bottom end" spacing="xs" width={290}>
+                <Popover placement="bottom end" spacing="xs" width={240}>
                     <Menu aria-label="Space menu" size="sm">
                         {!project.personal && (
                             <MenuItem id="add-folder" text="Add…" icon={<AddFolder />} onAction={addFolder} />
