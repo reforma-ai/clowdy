@@ -16,7 +16,6 @@ import { compactState } from './compactState';
 import { contextFill } from './contextUsage';
 import styles from './SummaryBlocks.module.css';
 import { SummaryGroup, SummaryRow } from './SummaryRow';
-import { useCloseSummary } from './summaryContext';
 import { useCompact } from './useCompact';
 import { type SummaryGit, type SummaryPullRequest, summaryGitState } from './useSummaryGit';
 
@@ -84,11 +83,13 @@ function PullRequestMenu({ pr, done }: { pr: SummaryPullRequest; done: () => voi
             <Menu
                 aria-label={`Actions for pull request ${pr.number}`}
                 size="sm"
-                onAction={() => {
+                onAction={key => {
                     done();
-                    copyWithFeedback(pr.url, () => toast.success({ message: 'Link copied' }));
+                    if (key === 'open') openEffects.openUrl(pr.url);
+                    else copyWithFeedback(pr.url, () => toast.success({ message: 'Link copied' }));
                 }}
             >
+                <MenuItem id="open">Open on GitHub</MenuItem>
                 <MenuItem id="copyLink" icon={<Copy aria-hidden="true" />} textValue="Copy link">
                     Copy link
                 </MenuItem>
@@ -99,7 +100,6 @@ function PullRequestMenu({ pr, done }: { pr: SummaryPullRequest; done: () => voi
 
 /** One pull request, the Changes tab's data in a row of the summary: the state mark, the title, its number and its checks. A press opens it on GitHub; the menu has the copy of its link. */
 function PullRequestRow({ pr }: { pr: SummaryPullRequest }) {
-    const closeSummary = useCloseSummary();
     const state = PULL_REQUEST_STATE_LABEL[pr.state];
 
     return (
@@ -112,10 +112,6 @@ function PullRequestRow({ pr }: { pr: SummaryPullRequest }) {
                 </span>
             }
             pressLabel={pullRequestLabel(pr)}
-            onPress={() => {
-                openEffects.openUrl(pr.url);
-                closeSummary();
-            }}
             menu={{
                 label: `More for pull request ${pr.number}, ${state}`,
                 render: ({ done }) => <PullRequestMenu pr={pr} done={done} />,

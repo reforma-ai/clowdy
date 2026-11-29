@@ -1,4 +1,5 @@
-import { GridList } from '@clowdy/components/List';
+import { GridList, Menu, MenuItem } from '@clowdy/components/List';
+import { PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { AttentionCircle, Commit, Oclock, Page, Upload } from '@clowdy/icons/14';
 
@@ -71,6 +72,26 @@ export function useOpenChanges(git: SummaryGit): (scope?: GitScope) => void {
     };
 }
 
+function changesMenu(action: () => void) {
+    return {
+        label: 'Changes actions',
+        render: ({ close }: { close: () => void }) => (
+            <PopoverScroll>
+                <Menu
+                    aria-label="Changes actions"
+                    size="sm"
+                    onAction={() => {
+                        close();
+                        action();
+                    }}
+                >
+                    <MenuItem id="open">Open in Changes</MenuItem>
+                </Menu>
+            </PopoverScroll>
+        ),
+    };
+}
+
 /** The last run's totals open its changes in the side panel. */
 function LastRunRow({ chat, lastRun }: { chat: Chat; lastRun: LastRunPlateData }) {
     const root = useRootStore();
@@ -88,9 +109,9 @@ function LastRunRow({ chat, lastRun }: { chat: Chat; lastRun: LastRunPlateData }
                 </>
             }
             pressLabel={`Last run, ${filesWords(changes.fileCount)}, ${totals.additions} ${totals.deletions}`}
-            onPress={() => {
+            menu={changesMenu(() => {
                 if (openRunInChanges(root, project.id, place, chat.id, scope)) closeSummary();
-            }}
+            })}
         >
             Last run
         </SummaryRow>
@@ -132,7 +153,7 @@ export function SummaryChanges({
                         committed && <Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />
                     }
                     pressLabel={`Open Changes, ${committed ?? LIST_TEXT.nothingOnBranch}${committed ? `, ${additionsWords(branch)} ${deletionsWords(branch)}` : ''}`}
-                    onPress={() => openChanges('branch')}
+                    menu={changesMenu(() => openChanges('branch'))}
                 >
                     {committed ?? LIST_TEXT.nothingOnBranch}
                 </SummaryRow>
@@ -155,7 +176,7 @@ export function SummaryChanges({
                     key="uncommitted"
                     icon={<Page />}
                     pressLabel={`Open Changes, ${line}`}
-                    onPress={() => openChanges('uncommitted')}
+                    menu={changesMenu(() => openChanges('uncommitted'))}
                 >
                     {line}
                 </SummaryRow>
@@ -168,7 +189,7 @@ export function SummaryChanges({
                     key="stage"
                     icon={<AttentionCircle />}
                     pressLabel={`Open Changes, ${summary.stageLine}`}
-                    onPress={() => openChanges()}
+                    menu={changesMenu(() => openChanges())}
                 >
                     {summary.stageLine}
                 </SummaryRow>
@@ -180,7 +201,7 @@ export function SummaryChanges({
                     key="sync"
                     icon={<Upload />}
                     pressLabel={`Open Changes, ${summary.syncLine}`}
-                    onPress={() => openChanges()}
+                    menu={changesMenu(() => openChanges())}
                 >
                     {summary.syncLine}
                 </SummaryRow>
