@@ -276,7 +276,7 @@ describe.skipIf(!hasSsh)('against the real ssh', () => {
         const result = spawnSync('ssh', ['-F', config, '-G', ...args.slice(0, -2), '--', 'hostile'], {
             encoding: 'utf8',
         });
-        const lines = result.stdout.split('\n');
+        const lines = result.stdout.split(/\r?\n/);
         const value = (name: string) => lines.filter(line => line.startsWith(`${name} `));
 
         // Parsed without a "Bad configuration option": every option above is known to this ssh (or ignored by IgnoreUnknown).
