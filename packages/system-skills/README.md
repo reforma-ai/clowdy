@@ -20,7 +20,7 @@ Design settled in `.briefback/mvp/research/skills-in-engines.md` and built in St
 | Skill | Teaches |
 | --- | --- |
 | `orchestrate` | Entry skill of every orchestrator run: classify (question, small change, larger work), then understand, plan a task graph (stages as tasks inside a larger one, checklists for the steps one owner takes), work (itself, with the engine's own sub-agents for read-only research and disjoint edits, or through threads for coarse pieces, long-running work and independent checks), integrate, verify with commands that ran, record, report. References: threads, sub-agents, verification and probes, plan and sizing, self-hosting. |
-| `thread` | The manual of a chat that is a thread: the first message is the whole brief, the last message of every turn is the report to the parent (how it went first, then what it ran and saw, then what is left), when to message the parent, and what a thread leaves to others. Loaded with `orchestrate` into a thread's system prompt. |
+| `thread` | The manual of a chat that is a thread: the first message is the whole brief, the last message of every turn is the report to the parent (the result first, in the form the work calls for, then what it ran and saw, then what is left), when to message the parent, and what a thread leaves to others. Loaded with `orchestrate` into a thread's system prompt. |
 
 How they plug together: `orchestrate` coordinates work with Clowdy tasks and threads. A thread runs `orchestrate` too, plus `thread`. Modes determine whether the agent decides or asks the user. Each thread gets a self-contained brief and reports back to its parent.
 

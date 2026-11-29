@@ -1,6 +1,6 @@
 # Verification
 
-Load this when you verify: the integrated result of a cycle, a foundation task that others wait on, or a small change (compact steps at the end). A thread you started to check the work follows the same steps.
+Load this when you verify: the integrated result of a cycle, a foundation task that others wait on, or a small change (compact steps at the end). A thread you started to check the work follows the same steps, and its report opens `Passed:`, `Failed:` or `Blocked:` as in step 6.
 
 You wrote or integrated the work, so your claim that it works is a hypothesis. It earns a pass only with commands you ran in this turn. Take an adversarial stance toward your own result: your job is to find what is wrong with it.
 

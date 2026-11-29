@@ -84,7 +84,7 @@ function threadIntro(parent: PromptParent, threadEnabled: boolean): string {
         `This chat is a thread: the chat "${parent.title}" (${parent.id}) started it, and the first message is your assignment from that chat.`,
         parent.worktreeBase &&
             `It had a git worktree made for you alone, on a branch started from ${parent.worktreeBase}: commit your work on your own branch and name that branch in your report. Merging it back is your parent's job, so do not merge it or switch to another branch.`,
-        'Your last message of each turn is your report to it, delivered when you stop: start with how it went and a colon (Done, Partly done, Failed or Blocked), then say plainly what you ran and saw and what is left.',
+        'Your last message of each turn is your report to it, delivered when you stop: open with the result in one plain line (Done, Partly done, Failed or Blocked for work you did; Passed or Failed for a check; the answer itself for research), then say what you ran and saw and what is left.',
         `Ask your parent with \`clowdy thread tell ${parent.id} "<question>"\` only when you are blocked. Write to no other chat unless your assignment says so. You may start threads of your own while the depth limit allows.`,
         threadEnabled && 'Follow clowdy:thread as well.',
     ]

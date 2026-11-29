@@ -360,7 +360,7 @@ describe('the prompts of a run', () => {
             'This chat is a thread: the chat "Plan the release" (cht_parent) started it, and the first message is your assignment from that chat.'
         );
         expect(thread).toContain(
-            'Your last message of each turn is your report to it, delivered when you stop: start with how it went'
+            'Your last message of each turn is your report to it, delivered when you stop: open with the result in one plain line'
         );
         expect(thread).toContain('`clowdy thread tell cht_parent "<question>"` only when you are blocked');
         expect(thread).toContain('Write to no other chat unless your assignment says so');
