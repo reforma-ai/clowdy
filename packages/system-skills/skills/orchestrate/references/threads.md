@@ -12,7 +12,7 @@ A thread is a chat below yours with an agent of its own. You start it with a bri
 | **Engine sub-agent** (Claude's `Agent` tool; Codex's own sub-agent facility if it has one) | Research, review and file-disjoint edits when the result is only needed by you. | In-process; ends with your session. Choose the number by the work and available capacity. |
 | **Thread** (`clowdy thread spawn`) | A coarse piece worth an agent of its own: a task of 30 minutes or more, long-running work that should not hold your turn, an independent check of what you built, or a piece for another agent or model. | A full agent session and a turn of yours for each of its reports. It keeps its chat after a restart and the user can follow it. 2-6 at once is normal. |
 
-Choose direct work, sub-agents or threads when the gain in speed, quality or context justifies coordination. Each completed stage needs a separate reviewer when available; the stage owner can arrange one, including a nested thread within the depth limit. Review yourself and report the limit if no reviewer is available. A fresh thread may independently check a user flow or risky change. Do not hand off work whose result you cannot check.
+Choose direct work, sub-agents or threads when the gain in speed, quality or context justifies coordination. Review every completed stage; choose a separate reviewer when the risk or likely blind spots justify the cost, or when the applicable workflow requires one. The stage owner can arrange one, including a nested thread within the depth limit. If reviewing yourself, say so. A fresh thread may independently check a user flow or risky change. Do not hand off work whose result you cannot check.
 
 ## 2. The brief
 
@@ -60,7 +60,7 @@ Name the role for the work and leave the agent and model unset unless the user a
 
 ## 5. Check what a thread built
 
-A thread's "done" is a claim. Run the relevant gates on the integrated result. Each completed stage gets a separate reviewer when available; the owner may arrange its review and report the evidence. For a user flow or risky change, a fresh checking thread may additionally run [verification](verification.md): give it the claim, acceptance criteria, location and commands, never the author's reasoning. Ask it to fix nothing and write a check report. Return a failure with its repro to the owner, then check again.
+A thread's "done" is a claim. Run the relevant gates on the integrated result. Review the stage, choosing a separate reviewer as described above; the owner may arrange its review and report the evidence. For a user flow or risky change, a fresh checking thread may additionally run [verification](verification.md): give it the claim, acceptance criteria, location and commands, never the author's reasoning. Ask it to fix nothing and write a check report. Return a failure with its repro to the owner, then check again.
 
 ## 6. File ownership
 
