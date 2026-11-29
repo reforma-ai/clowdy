@@ -20,6 +20,7 @@ import { LastRunBanner } from './LastRunBanner';
 import { chatProgress } from './progress';
 import { ReadOnlyNotice } from './ReadOnlyNotice';
 import { RunningAgents } from './RunningAgents';
+import { summaryColumnPreferences } from './summaryColumnPreferences';
 import { swipeToReply } from './swipeReplyPreference';
 import { TasksBanner } from './TasksBanner';
 import { useCompact } from './useCompact';
@@ -40,7 +41,7 @@ import type { ReactNode } from 'react';
  * start (where the chat works, read only), the line the new-chat page drew with controls that change; the composer adds the mode at the end of that line, so a chat
  * that can be written to always has the line, and a read only one has it only when the caller has `controls`.
  *
- * With the side panel shut and room beside the chat, the summary stands as a column to the right of the conversation (`useSummaryColumn`, `ChatSummaryColumn`) and the header has no button for it. The
+ * With the side panel shut and room beside the chat, the summary stands as a column to the right of the conversation (`useSummaryColumn`, `ChatSummaryColumn`) and the header button toggles it. The
  * conversation stays where it is in the tree whether the column is there or not, so showing it rebuilds nothing: the draft in the box and the stream's place are kept.
  *
  * The page reads the stream's items only while the run rests (its question, the failure to compact, the edited message by id), so a streamed chunk draws the
@@ -62,7 +63,8 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const composer = useRef<ComposerHandle>(null);
     const streamView = useRef<StreamViewHandle>(null);
     const page = useRef<HTMLDivElement>(null);
-    const summaryColumn = useSummaryColumn(page);
+    const summaryRoom = useSummaryColumn(page);
+    const summaryColumn = summaryRoom && summaryColumnPreferences.enabled;
     const stream = useChatStream(chat);
     const run = chat.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const handOff = useHandoff(chat, run);
@@ -146,7 +148,15 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                     run={run}
                     stream={stream}
                     links={links}
-                    top={<ConversationHeader chat={chat} run={run} stream={stream} summaryInColumn={summaryColumn} />}
+                    top={
+                        <ConversationHeader
+                            chat={chat}
+                            run={run}
+                            stream={stream}
+                            summaryInColumn={summaryColumn}
+                            summaryRoom={summaryRoom}
+                        />
+                    }
                     scrollMemory={scrollMemory}
                     messageActions={messageActions}
                     editing={editing}

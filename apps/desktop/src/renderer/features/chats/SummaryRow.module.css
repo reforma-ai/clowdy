@@ -37,6 +37,11 @@
     white-space: nowrap;
 }
 
+/* Keep a heading action's focus ring visible. */
+.summary:has(button) {
+    overflow: visible;
+}
+
 /* A row is a list item of the small size (30px) between two 2px insets. The "…" button (24px) sits 3px from the item's edges, as in a list. */
 .row {
     position: relative;
@@ -44,14 +49,8 @@
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     min-height: calc(var(--spacing-30) + var(--spacing-2) * 2);
-    padding: var(--spacing-2) calc(var(--spacing-xs) + (var(--spacing-30) - var(--spacing-24)) / 2) var(--spacing-2)
-        var(--spacing-lg);
+    padding: var(--spacing-2) var(--spacing-lg);
     isolation: isolate;
-}
-
-/* A row with a "…" button keeps the room it takes, so the numbers at the right stay where they are while the button shows. */
-.row[data-has-menu] {
-    padding-inline-end: calc(var(--spacing-xs) + var(--spacing-30));
 }
 
 /* The press target is the row but for its buttons: it carries the icon, the text and the numbers, and the hover plate is drawn under the whole row, 4px inside the popover. */
@@ -156,7 +155,6 @@
 .footer {
     grid-column: 1 / -1;
     min-width: 0;
-    padding-inline-end: calc(var(--spacing-lg) - var(--spacing-xs) - var(--spacing-2));
     pointer-events: none;
 }
 
@@ -185,6 +183,10 @@
         pointer-events: auto;
     }
 
+    .row[data-has-menu]:is(:hover, :focus-within, [data-open]) .detail {
+        visibility: hidden;
+    }
+
     .row[data-has-action] .action {
         position: absolute;
         inset-inline-end: var(--spacing-xs);
@@ -201,5 +203,12 @@
 
     .row[data-has-action]:is(:hover, :focus-within) .detail {
         display: none;
+    }
+}
+
+/* Touch keeps the menu visible, with room for its control. */
+@media (hover: none) {
+    .row[data-has-menu] {
+        padding-inline-end: calc(var(--spacing-xs) + var(--spacing-30));
     }
 }

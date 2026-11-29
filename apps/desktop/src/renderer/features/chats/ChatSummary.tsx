@@ -1,9 +1,11 @@
 import { Button } from '@clowdy/components/Button';
-import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
+import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Summary } from '@clowdy/icons/14';
+import { useEffect, useRef, useState } from 'react';
 
 import { SummaryContent } from './SummaryContent';
-import { ComposerBannerVariantContext } from './summaryContext';
+import { summaryColumnPreferences } from './summaryColumnPreferences';
+import { CloseSummaryContext, ComposerBannerVariantContext } from './summaryContext';
 
 import type { Chat, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';
@@ -18,23 +20,60 @@ export function ChatSummary({
     chat,
     run,
     stream,
+    summaryRoom = false,
+    summaryInColumn = false,
 }: {
     chat: Chat;
     run: Run | undefined;
     stream: RunStream | undefined;
+    summaryRoom?: boolean;
+    summaryInColumn?: boolean;
 }) {
+    const [open, setOpen] = useState(false);
+    const triggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
+
+    // A resize can move the summary from a popover to a column. Keep the trigger mounted,
+    // and discard the old popover state so it does not reopen on the next resize.
+    useEffect(() => {
+        if (summaryRoom) setOpen(false);
+    }, [summaryRoom]);
+
     return (
-        <PopoverTrigger>
-            <Button variant="filling" size="sm" iconOnly aria-label="Chat summary" tooltip="Chat summary">
+        <>
+            <Button
+                ref={triggerRef}
+                variant="filling"
+                size="sm"
+                iconOnly
+                aria-label="Chat summary"
+                tooltip="Chat summary"
+                aria-pressed={summaryRoom ? summaryInColumn : undefined}
+                aria-haspopup={summaryRoom ? undefined : 'dialog'}
+                aria-expanded={summaryRoom ? undefined : open}
+                onPress={() => {
+                    if (summaryRoom) summaryColumnPreferences.setEnabled(!summaryInColumn);
+                    else setOpen(value => !value);
+                }}
+            >
                 <Summary />
             </Button>
-            <Popover placement="bottom end" spacing="xs" width={360} aria-label="Chat summary">
+            <Popover
+                triggerRef={triggerRef}
+                isOpen={!summaryRoom && open}
+                onOpenChange={setOpen}
+                placement="bottom end"
+                spacing="xs"
+                width={360}
+                aria-label="Chat summary"
+            >
                 <PopoverScroll maxHeight="min(70vh, 34rem)">
-                    <ComposerBannerVariantContext value="popover">
-                        <SummaryContent chat={chat} run={run} stream={stream} />
-                    </ComposerBannerVariantContext>
+                    <CloseSummaryContext value={() => setOpen(false)}>
+                        <ComposerBannerVariantContext value="popover">
+                            <SummaryContent chat={chat} run={run} stream={stream} />
+                        </ComposerBannerVariantContext>
+                    </CloseSummaryContext>
                 </PopoverScroll>
             </Popover>
-        </PopoverTrigger>
+        </>
     );
 }

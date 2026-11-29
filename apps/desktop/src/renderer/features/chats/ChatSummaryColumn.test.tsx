@@ -55,9 +55,10 @@ vi.mock('./SummaryBlocks', async importOriginal => {
         SummaryPullRequests: observer(actual.SummaryPullRequests),
     };
 });
-vi.mock('./SummaryEnvironment', async importOriginal => ({
-    SummaryEnvironment: observer((await importOriginal<typeof import('./SummaryEnvironment')>()).SummaryEnvironment),
-}));
+vi.mock('./SummaryEnvironment', async importOriginal => {
+    const actual = await importOriginal<typeof import('./SummaryEnvironment')>();
+    return { ...actual, SummaryEnvironment: observer(actual.SummaryEnvironment) };
+});
 vi.mock('./SummaryChanges', async importOriginal => {
     const actual = await importOriginal<typeof import('./SummaryChanges')>();
 
@@ -307,8 +308,8 @@ describe.each([
         if (expected.panel === 'beside') expect(ui().sidePanelOpen && !ui().sidePanelCoversChat).toBe(true);
 
         expect(column() !== null).toBe(expected.column);
-        // The button is the summary where the column is not, and is not drawn where the column is.
-        expect(button() !== null).toBe(!expected.column);
+        // The button is always available on a chat.
+        expect(button()).not.toBeNull();
     });
 
     it('follows the panel: gone when it opens, back with the button when it shuts', async () => {
@@ -316,7 +317,7 @@ describe.each([
         await chatPage(chatId);
 
         expect(column()).not.toBeNull();
-        expect(button()).toBeNull();
+        expect(button()).not.toBeNull();
 
         await panel('beside');
 
@@ -331,7 +332,7 @@ describe.each([
         await panel('shut');
 
         expect(column()).not.toBeNull();
-        expect(button()).toBeNull();
+        expect(button()).not.toBeNull();
     });
 
     it('follows the setting and the width as they change, and draws one summary at a time', async () => {
@@ -344,7 +345,7 @@ describe.each([
         await resize(WIDE);
 
         expect(column()).not.toBeNull();
-        expect(button()).toBeNull();
+        expect(button()).not.toBeNull();
 
         await changeUi(() => summaryColumnPreferences.setEnabled(false));
 
@@ -354,8 +355,32 @@ describe.each([
         await changeUi(() => summaryColumnPreferences.setEnabled(true));
 
         expect(column()).not.toBeNull();
-        expect(button()).toBeNull();
+        expect(button()).not.toBeNull();
         expect(container.querySelectorAll('aside[aria-label="Chat summary"]')).toHaveLength(1);
+    });
+
+    it('toggles the column at wide widths and preserves trigger focus across resize', async () => {
+        page.width = WIDE;
+        await chatPage(chatId);
+        const trigger = button()!;
+        expect(trigger.getAttribute('aria-haspopup')).toBe(null);
+        expect(trigger.getAttribute('aria-expanded')).toBe(null);
+        trigger.focus();
+        await press(trigger);
+        expect(column()).toBeNull();
+        expect(summaryColumnPreferences.enabled).toBe(false);
+        await press(trigger);
+        expect(column()).not.toBeNull();
+        expect(summaryColumnPreferences.enabled).toBe(true);
+        await resize(NARROW);
+        expect(button()).toBe(trigger);
+        expect(document.activeElement).toBe(trigger);
+        expect(trigger.getAttribute('aria-pressed')).toBeNull();
+        expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+        await press(trigger);
+        expect(popover()).not.toBeNull();
+        expect(trigger.getAttribute('aria-expanded')).toBe('true');
     });
 
     it('does not carry an open popover over to the column, and draws the button again with it shut', async () => {
@@ -369,7 +394,7 @@ describe.each([
         await resize(WIDE);
 
         expect(column()).not.toBeNull();
-        expect(button()).toBeNull();
+        expect(button()).not.toBeNull();
         expect(popover()).toBeNull();
 
         await resize(NARROW);
@@ -409,7 +434,7 @@ describe('the column', () => {
 
         const groups = [...column()!.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label'));
 
-        expect(groups).toEqual(expect.arrayContaining(['Environment', 'Context', 'Changes']));
+        expect(groups).toEqual(expect.arrayContaining(['Environment', 'Changes']));
 
         // The popover of the same chat, with the column gone, holds the same groups.
         await resize(NARROW);
@@ -449,7 +474,7 @@ describe('the column', () => {
         await panel('shut');
 
         expect(column()).not.toBeNull();
-        expect(button()).toBeNull();
+        expect(button()).not.toBeNull();
     });
 });
 
@@ -528,7 +553,7 @@ describe('the hysteresis at the edge', () => {
             await resize(width);
 
             expect(column(), `${width}px`).not.toBeNull();
-            expect(button()).toBeNull();
+            expect(button()).not.toBeNull();
         }
 
         await resize(SUMMARY_ROOM - 1);
@@ -547,7 +572,7 @@ describe('the hysteresis at the edge', () => {
         await resize(SUMMARY_ROOM + SUMMARY_ROOM_HYSTERESIS);
 
         expect(column()).not.toBeNull();
-        expect(button()).toBeNull();
+        expect(button()).not.toBeNull();
     });
 
     it('never leaves the conversation with less than its least while the column is drawn', async () => {

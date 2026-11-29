@@ -1,7 +1,8 @@
+import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collapsible';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
-import { AttentionCircle, Commit, Copy, Folder, Oclock } from '@clowdy/icons/14';
+import { AttentionCircle, Commit, Copy, FileArrow, Folder, Oclock, Upload } from '@clowdy/icons/14';
 import { useState } from 'react';
 
 import { useProjectState, useRootStore } from '../../stores';
@@ -19,8 +20,10 @@ import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChange
 import { absolutePath, openActions, openEffects } from '../openWith';
 import { placePath } from '../sidePanel/currentPlace';
 import { plateTotals, rowCounts, rowLabel } from './lastRunRows';
+import { SummaryPullRequests } from './SummaryBlocks';
 import styles from './SummaryBlocks.module.css';
-import { SummaryGroup, SummaryRow } from './SummaryRow';
+import { BranchRow } from './SummaryEnvironment';
+import { SummaryGroup, SummaryNote, SummaryRow } from './SummaryRow';
 import { useCloseSummary } from './summaryContext';
 import { type SummaryWords, stateNote } from './summaryNotes';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
@@ -153,7 +156,7 @@ function LastRunRows({ chat, git, lastRun }: { chat: Chat; git: SummaryGit; last
     const totals = plateTotals(changes);
 
     return (
-        <>
+        <Collapsible as="Fragment" open={expanded} onOpenChange={setExpanded}>
             <SummaryRow
                 icon={<Oclock />}
                 detail={
@@ -167,7 +170,7 @@ function LastRunRows({ chat, git, lastRun }: { chat: Chat; git: SummaryGit; last
             >
                 Last run
             </SummaryRow>
-            {expanded && (
+            <CollapsibleMotionContent>
                 <div className={styles.fileList} role="group" aria-label="Files the run changed">
                     {changes.files.map(file => (
                         <RunFileRow
@@ -181,17 +184,12 @@ function LastRunRows({ chat, git, lastRun }: { chat: Chat; git: SummaryGit; last
                         />
                     ))}
                 </div>
-            )}
-        </>
+            </CollapsibleMotionContent>
+        </Collapsible>
     );
 }
 
-/**
- * Everything the chat's place has changed, in one group and the words of the Changes tab's rail (`changesSummary`, the source of its tooltip, its dot and its panel): the last run (a row
- * that unfolds to its files, drawn only while the run rests and changed some), the files not committed (`3 uncommitted files`, or `Everything is committed`), what is committed on the
- * branch against its base with its lines, then the lines about commits that the rail's tooltip has (`30 commits not in origin/main`, `9 commits to push`, and a stopped merge or rebase).
- * A press on a row opens the Changes tab on the row's scope and shuts the popover; no git command runs from here.
- */
+/** Branch, changes, and pull requests for the chat's place. Rows open the corresponding scope without running git commands. */
 export function SummaryChanges({
     chat,
     git,
@@ -208,38 +206,40 @@ export function SummaryChanges({
 
     if (state.kind === 'repository' && facts) {
         const summary = changesSummary(state.status, facts.pr);
-        const line = summary?.uncommittedLine ?? LIST_TEXT.everythingCommitted;
+        const line = summary?.uncommittedLine;
         const { branch } = facts;
 
-        rows.push(
-            <SummaryRow
-                key="uncommitted"
-                icon={<Folder />}
-                pressLabel={`Open Changes, ${line}`}
-                onPress={() => openChanges('uncommitted')}
-            >
-                {line}
-            </SummaryRow>
-        );
+        if (line)
+            rows.push(
+                <SummaryRow
+                    key="uncommitted"
+                    icon={<Folder />}
+                    pressLabel={`Open Changes, ${line}`}
+                    onPress={() => openChanges('uncommitted')}
+                >
+                    {line}
+                </SummaryRow>
+            );
 
         if (branch?.baseState === 'ready') {
-            const committed = hasBranchFiles(branch) ? `${filesWords(branch.files)} on the branch` : null;
+            const ahead = state.status.base.state === 'ready' ? state.status.base.ahead : undefined;
+            const committed =
+                hasBranchFiles(branch) || (ahead !== undefined && ahead > 0)
+                    ? `${filesWords(branch.files)} on the branch${ahead !== undefined ? ` (${ahead} ${ahead === 1 ? 'commit' : 'commits'})` : ''}`
+                    : null;
 
             rows.push(
                 <SummaryRow
                     key="branch"
-                    icon={<Commit />}
+                    icon={<FileArrow />}
                     pressLabel={`Open Changes, ${committed ?? LIST_TEXT.nothingOnBranch}`}
-                    detail={
-                        hasBranchFiles(branch) && (
-                            <Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />
-                        )
-                    }
                     onPress={() => openChanges('branch')}
                 >
                     {committed ?? LIST_TEXT.nothingOnBranch}
                 </SummaryRow>
             );
+        } else if (!branch && facts.changes.error && facts.changes.value === undefined) {
+            rows.push(<SummaryNote key="branch-error">{WORDS.unreadable}</SummaryNote>);
         } else if (branch) {
             rows.push(
                 <SummaryRow key="base" icon={<Commit />}>
@@ -251,13 +251,13 @@ export function SummaryChanges({
         }
 
         // The lines of the rail's tooltip about commits: the stage's own while it is about commits or a stopped merge, and the sync button's.
-        if (summary?.stageLine && (summary.stage === 'ahead' || summary.stage === 'problem'))
+        if (summary?.stageLine && summary.stage === 'problem')
             rows.push(
                 <SummaryRow
                     key="stage"
-                    icon={summary.stage === 'problem' ? <AttentionCircle /> : <Commit />}
+                    icon={<AttentionCircle />}
                     pressLabel={`Open Changes, ${summary.stageLine}`}
-                    onPress={() => openChanges(summary.stage === 'ahead' ? 'branch' : undefined)}
+                    onPress={() => openChanges()}
                 >
                     {summary.stageLine}
                 </SummaryRow>
@@ -267,7 +267,7 @@ export function SummaryChanges({
             rows.push(
                 <SummaryRow
                     key="sync"
-                    icon={<Commit />}
+                    icon={<Upload />}
                     pressLabel={`Open Changes, ${summary.syncLine}`}
                     onPress={() => openChanges()}
                 >
@@ -277,9 +277,18 @@ export function SummaryChanges({
     }
 
     return (
-        <SummaryGroup title="Changes">
+        <SummaryGroup
+            title="Changes"
+            summary={
+                state.kind === 'repository' && facts?.branch?.baseState === 'ready' && hasBranchFiles(facts.branch) ? (
+                    <Counts additions={additionsWords(facts.branch)} deletions={deletionsWords(facts.branch)} />
+                ) : undefined
+            }
+        >
+            {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
             {lastRun && <LastRunRows key={lastRun.scope} chat={chat} git={git} lastRun={lastRun} />}
-            {rows.length > 0 ? rows : stateNote(git, WORDS)}
+            {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
+            <SummaryPullRequests git={git} />
         </SummaryGroup>
     );
 }

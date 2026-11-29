@@ -1,7 +1,6 @@
 import { createContext, type RefObject, use, useLayoutEffect, useState } from 'react';
 
 import { useProjectUi } from '../../stores';
-import { summaryColumnPreferences } from './summaryColumnPreferences';
 
 /**
  * The room the summary column needs, in pixels of the page (the part of the window right of the list of chats and left of the side panel). The conversation keeps at least a reading column
@@ -50,15 +49,11 @@ export const observeWidth: WidthSource = (element, onWidth) => {
 /** Where the page's width comes from: the browser's layout, or what a test hands in, since its DOM has no layout. */
 export const WidthSourceContext = createContext<WidthSource>(observeWidth);
 
-/**
- * Whether the summary stands as a column beside the chat right now, for the page `page` points at: the person has not switched it off (`summaryColumnPreferences`), the side panel is shut (open
- * beside the chat or covering it, the page has no column: the panel is where the person's attention goes, and the button and its popover are back), and the page has room
- * (`hasRoomForSummary`, read from the page's width with the hysteresis that makes). The width is observed only while the first two hold, so a chat with the panel open follows nothing.
- */
+/** Whether the side panel is shut and the page has room for the summary column. */
 export function useSummaryColumn(page: RefObject<Element | null>): boolean {
     const source = use(WidthSourceContext);
     const { sidePanelOpen } = useProjectUi();
-    const allowed = summaryColumnPreferences.enabled && !sidePanelOpen;
+    const allowed = !sidePanelOpen;
     const [room, setRoom] = useState(false);
 
     useLayoutEffect(() => {

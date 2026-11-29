@@ -27,6 +27,8 @@ export interface SummaryGit {
     pullRequests: SummaryPullRequest[];
     /** The branch's pull request history has not answered yet and has no kept answer. */
     pullRequestsReading: boolean;
+    /** No history could be read and there is no kept answer. */
+    pullRequestsError: boolean;
 }
 
 /**
@@ -75,6 +77,7 @@ export function useSummaryGit(chat: Chat): SummaryGit {
         branch,
         pullRequests: partitionPullRequests(rows).visible,
         pullRequestsReading: history !== undefined && history.value === undefined && history.error === undefined,
+        pullRequestsError: history !== undefined && history.value === undefined && history.error !== undefined,
     };
 }
 

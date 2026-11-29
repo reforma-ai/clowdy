@@ -1,4 +1,3 @@
-import { Chip } from '@clowdy/components/Chip';
 import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
@@ -18,17 +17,8 @@ import { ExtraMenuSection } from '../openWith/OpenWithMenu';
 import { placePath } from '../sidePanel/currentPlace';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './SummaryBlocks.module.css';
-import { SummaryGroup, type SummaryMenuControls, SummaryNote, SummaryRow } from './SummaryRow';
-import { type SummaryWords, stateNote } from './summaryNotes';
+import { SummaryGroup, type SummaryMenuControls, SummaryRow } from './SummaryRow';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
-
-import type { ReactNode } from 'react';
-
-const WORDS: SummaryWords = {
-    pending: 'Worktree not made yet',
-    reading: 'Reading the branch',
-    unreadable: "Couldn't read the branch",
-};
 
 /** What the branch row says of the HEAD: the branch's name, or where a detached or unborn HEAD stands. */
 function headName(head: Extract<ReturnType<typeof summaryGitState>, { kind: 'repository' }>['status']['head']): string {
@@ -120,8 +110,8 @@ function BranchMenu({
     );
 }
 
-/** The branch the place has checked out, with the Worktree badge when the chat works in a worktree. A press opens its menu. */
-function BranchRow({
+/** The branch the place has checked out. A press opens its menu. */
+export function BranchRow({
     git,
     status,
 }: {
@@ -144,13 +134,6 @@ function BranchRow({
     return (
         <SummaryRow
             icon={<Version />}
-            detail={
-                place.workspace && (
-                    <Chip size="xs" icon={<WorktreeFolder />}>
-                        Worktree
-                    </Chip>
-                )
-            }
             pressLabel={`Branch ${name}${place.workspace ? ', worktree' : ''}`}
             pressRef={pressRef}
             menu={
@@ -225,27 +208,12 @@ function FolderRow({ git, pending }: { git: SummaryGit; pending: boolean }) {
     );
 }
 
-/**
- * Where the chat works: the folder with its path (home as `~`) and the branch with a Worktree badge when the chat works in a worktree of the folder. A press on the folder opens
- * the menu of its path, and a press on the branch the menu of the branch (a worktree: a new chat in it, the branch to copy or to open on GitHub, Remove worktree…; the folder's own checkout:
- * Switch branch…). The right click on either opens the same menu. How far the branch is from its base is said by the changes, in the rail's words.
- */
+/** The folder and path the chat works in, with the folder actions. */
 export function SummaryEnvironment({ git }: { git: SummaryGit }) {
     const state = summaryGitState(git);
-    let branch: ReactNode;
-
-    if (state.kind === 'pending') {
-        branch = <SummaryNote icon={<WorktreeFolder />}>{WORDS.pending}</SummaryNote>;
-    } else if (state.kind === 'repository') {
-        branch = <BranchRow git={git} status={state.status} />;
-    } else {
-        branch = stateNote(git, WORDS);
-    }
-
     return (
         <SummaryGroup title="Environment">
             <FolderRow git={git} pending={state.kind === 'pending'} />
-            {branch}
         </SummaryGroup>
     );
 }

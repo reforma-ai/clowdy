@@ -6,7 +6,7 @@ import { useLastRunPlate } from './LastRunPlate';
 import { chatProgress } from './progress';
 import { RunningAgents } from './RunningAgents';
 import { workInProgress } from './runningAgentRows';
-import { SummaryContext, SummaryPullRequests } from './SummaryBlocks';
+import { SummaryContext } from './SummaryBlocks';
 import { SummaryChanges } from './SummaryChanges';
 import { SummaryEnvironment } from './SummaryEnvironment';
 import { TasksBanner } from './TasksBanner';
@@ -56,9 +56,8 @@ export function SummaryContent({
             <SummaryEnvironment git={git} />
             <SummaryContext chat={chat} run={run} />
             <SummaryChanges chat={chat} git={git} lastRun={lastRun} />
-            <SummaryPullRequests git={git} />
-            {blocks.includes('agents') && <RunningAgents chat={chat} />}
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
+            {blocks.includes('agents') && <RunningAgents chat={chat} />}
         </div>
     );
 }

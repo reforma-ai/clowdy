@@ -9,9 +9,12 @@ export type ComposerBannerVariant = 'composer' | 'popover';
 
 export const ComposerBannerVariantContext = createContext<ComposerBannerVariant>('composer');
 
+export const CloseSummaryContext = createContext<(() => void) | undefined>(undefined);
+
 /** Shuts the summary popover a plate stands in, for a press that opens something else beside it; above the message box and in the summary's column there is nothing to shut. */
 export function useCloseSummary(): () => void {
     const overlay = use(OverlayTriggerStateContext);
+    const close = use(CloseSummaryContext);
 
-    return () => overlay?.close();
+    return () => (close ? close() : overlay?.close());
 }
