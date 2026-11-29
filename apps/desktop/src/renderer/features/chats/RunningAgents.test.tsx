@@ -922,7 +922,7 @@ describe('the summary agents', () => {
         expect(summary()).toBe('4 finished, 1 failed');
     });
 
-    it('shows finished and failed agents without Stop or a ticking duration, while active work can be stopped and opened', async () => {
+    it('shows statuses without Stop and opens an active agent', async () => {
         const now = Date.now();
         put({ ...runs().get('r-na-03')!, status: 'succeeded', startedAt: now - 10000, finishedAt: now - 5000 });
         put({ ...runs().get('r-na-02')!, status: 'failed', canStopAlone: true });
@@ -951,11 +951,28 @@ describe('the summary agents', () => {
         expect(active.querySelector('[data-tone="accent"]')).not.toBeNull();
         expect(active.textContent).not.toContain('Working');
         expect(active.getAttribute('aria-label')).toContain('Working');
-        const command = vi.spyOn(store, 'command');
-        await act(async () =>
-            [...container.querySelectorAll('button')].find(button => button.textContent === 'Stop')!.click()
+        expect(active.parentElement?.querySelectorAll('button')).toHaveLength(1);
+        await act(async () => active.click());
+        expect(ui().runId).toBe('r-na-02');
+    });
+
+    it('shows the newest agents first in the summary', async () => {
+        put({ ...runs().get('r-na-03')!, createdAt: 0 });
+        put({ ...runs().get('r-na-02')!, createdAt: Date.now() + 86400000 });
+        await renderSummary('c-1');
+        const labels = [...container.querySelectorAll('[aria-label="Agents"] button[aria-label^="Open"]')].map(row =>
+            row.getAttribute('aria-label')
         );
-        expect(command).toHaveBeenCalledWith({ type: 'run.cancel', runId: 'r-na-02' });
+        expect(labels[0]).toContain('Find where the price is computed');
+        expect(labels.at(-1)).toContain('Update the booking form');
+    });
+
+    it('opens a running thread without offering Stop in the summary', async () => {
+        await renderSummary('c-6');
+        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
+        expect(row.parentElement?.querySelectorAll('button')).toHaveLength(1);
+        await act(async () => row.click());
+        await vi.waitFor(() => expect(ui().chatId).toBe('c-6a'));
     });
 
     it('shows completed native activity on focus and badge hover while retaining navigation', async () => {

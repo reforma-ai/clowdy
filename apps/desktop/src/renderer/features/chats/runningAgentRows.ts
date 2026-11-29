@@ -160,7 +160,7 @@ export function workInProgress(
     };
 }
 
-/** All visible agents and direct threads in a chat's summary, ordered by creation. */
+/** All visible agents and direct threads in a chat's summary, newest first. */
 export function summaryWork(
     project: Pick<ProjectState, 'runs' | 'threadsOf'>,
     chat: Pick<Chat, 'id' | 'orchestratorRunId'>
@@ -195,7 +195,7 @@ export function summaryWork(
                 run: orchestratorOf(thread, project.runs),
                 createdAt: thread.createdAt,
             })),
-    ].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    ].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
     const orchestrator = chat.orchestratorRunId === undefined ? undefined : project.runs.get(chat.orchestratorRunId);
     return { rows, orchestrator, background: unlistedBackground(openBackground(orchestrator), agents) };
 }

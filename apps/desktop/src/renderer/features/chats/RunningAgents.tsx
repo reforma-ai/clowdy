@@ -157,7 +157,7 @@ function AgentRow({ run, now }: { run: Run; now: number }) {
     const detail = badge ? badge.detail : waiting ? 'Waiting for you' : undefined;
     const detailLabel = badge ? badge.label : waiting ? 'Waiting for you' : undefined;
     const name = agentRowLabel(run);
-    const stoppable = isRunActive(run) && canStopAlone(run);
+    const stoppable = !summary && isRunActive(run) && canStopAlone(run);
 
     return (
         <ComposerBannerStatus
@@ -222,8 +222,8 @@ function ThreadRow({ chat, run, now }: { chat: Chat; run: Run | undefined; now: 
             progress={badge ? badge.progress : progress}
             detail={detail}
             detailTooltip={completedDetail || undefined}
-            action={isRunActive(run) ? 'Stop' : undefined}
-            onAction={isRunActive(run) ? stop : undefined}
+            action={!summary && isRunActive(run) ? 'Stop' : undefined}
+            onAction={!summary && isRunActive(run) ? stop : undefined}
             isActionPending={isStopping}
             onPress={() => {
                 void openChat(root, project, ui, chat.id);
