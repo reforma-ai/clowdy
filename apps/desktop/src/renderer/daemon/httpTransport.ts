@@ -484,8 +484,11 @@ export class HttpTransport implements Transport {
         return this.#get(`${ROUTES.projectFiles(projectId)}?${params}`);
     }
 
-    resolvePath(projectId: ProjectId, place: PlaceRef, path: string): Promise<ResolvedPath> {
-        return this.#get(`/v1/projects/${encodeURIComponent(projectId)}/path/resolve?${placeQuery(place, { path })}`);
+    resolvePath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<ResolvedPath> {
+        return this.#read(
+            `/v1/projects/${encodeURIComponent(projectId)}/path/resolve?${placeQuery(place, { path })}`,
+            signal
+        );
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {

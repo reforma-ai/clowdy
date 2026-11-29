@@ -350,7 +350,7 @@ export interface Transport {
         limit?: number,
         workspaceId?: WorkspaceId
     ) => Promise<ProjectFileMatch[]>;
-    resolvePath: (projectId: ProjectId, place: PlaceRef, path: string) => Promise<ResolvedPath>;
+    resolvePath: (projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal) => Promise<ResolvedPath>;
     /**
      * One folder of the project as a file system, for the file manager to browse and edit; the daemon checks every path against the folder. Nothing is asked until the file system is used.
      * With a `workspaceId` (a worktree of that folder, made) it is the worktree's files, not the folder's own checkout's.
