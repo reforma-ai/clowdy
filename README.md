@@ -4,16 +4,18 @@
     <img src="assets/icon-dark.svg" alt="Clowdy logo" width="96" height="96">
   </picture>
   <h1>Clowdy</h1>
-  <p><strong>Build software with a team of agents, from task to result.</strong></p>
-  <p>Clowdy is an open-source Agentic Development Environment (ADE) for orchestrating agents and following their work through tasks, chats and project files.</p>
+  <p><strong>Stay in control of development with a team of agents.</strong></p>
+  <p>Clowdy is an open-source Agentic Development Environment (ADE) that brings agents, tasks, worktrees and project files together so you can move faster and see what everyone is working on.</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
 </div>
 
 ![Clowdy workspace showing tasks, agents and task details](./assets/readme-workspace.png)
 
-## From task to result
+## Your development, in view
 
-Give Clowdy a goal and let an orchestrator coordinate the work. It can break the goal into tasks, delegate to other agents, review their work and keep track of what remains. Tasks connect the work to its context and dependencies, while chats let you follow each agent, inspect changes and steer the work as it progresses.
+Clowdy organizes your work into Spaces, with the folders, repositories, worktrees, chats and tasks that belong together. See which worktree a chat uses, follow its agents and their threads, and inspect the files and changes they work on. Tasks keep goals, dependencies and progress visible across the work.
+
+Give Clowdy a goal and let an orchestrator coordinate the work. It can break the goal into tasks, delegate to other agents and review their work. Run work in parallel while you follow each thread, steer the agents and decide where to focus.
 
 With **Autopilot** on, the orchestrator makes decisions within your request and works independently. If it stops with unfinished work linked to the chat, Clowdy can prompt it to continue. It may still need you for things only you can provide, such as an account or a missing decision. Turn Autopilot off to be consulted on significant product and scope decisions.
 
