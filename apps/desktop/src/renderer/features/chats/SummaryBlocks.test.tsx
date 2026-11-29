@@ -168,6 +168,11 @@ const lines = (name: string) =>
 const menuItems = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
 const menuLabels = () => menuItems().map(item => item.textContent);
 const item = (label: string) => menuItems().find(entry => entry.textContent === label)!;
+const openChangesRow = async (row: Element) => {
+    await press(row);
+    await settle();
+    await press(item('Open in Changes'));
+};
 const rightClick = (target: Element) =>
     act(async () => {
         target.dispatchEvent(
@@ -381,7 +386,7 @@ describe('the changes block', () => {
         act(() => ui.setSidePanelPlace(panelPlace));
         act(() => ui.closeSidePanel());
 
-        await press(rowIn('Workspace', 'Open Changes, 3 uncommitted files'));
+        await openChangesRow(rowIn('Workspace', 'Open Changes, 3 uncommitted files'));
 
         expect(ui.sidePanelOpen).toBe(true);
         expect(ui.sidePanelTab).toBe('changes');
@@ -483,6 +488,8 @@ describe('the pull requests block', () => {
         expect(rows()[0]!.querySelector('[data-check="passed"]')).not.toBeNull();
 
         await press(rows()[0]!);
+        expect(opened).toEqual([]);
+        await press(item('Open on GitHub'));
 
         expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
         expect(popover()).toBeNull();
@@ -658,17 +665,13 @@ describe('the pull requests block', () => {
         await start();
         await open();
 
-        const more = block('Workspace').querySelector<HTMLButtonElement>(
-            'button[aria-label^="More for pull request 128"]'
-        )!;
-
-        expect(more).not.toBeNull();
-        expect(more.getAttribute('aria-expanded')).toBe('false');
-        await press(more);
+        const row = rows()[0]!;
+        expect(row.getAttribute('aria-expanded')).toBe('false');
+        await press(row);
         await settle();
         expect(opened).toEqual([]);
-        expect(more.getAttribute('aria-expanded')).toBe('true');
-        expect(menuLabels()).toEqual(['Copy link']);
+        expect(row.getAttribute('aria-expanded')).toBe('true');
+        expect(menuLabels()).toEqual(['Open on GitHub', 'Copy link']);
 
         await press(item('Copy link'));
 
@@ -678,7 +681,7 @@ describe('the pull requests block', () => {
         await open();
         await rightClick(rows()[0]!);
         await settle();
-        expect(menuLabels()).toEqual(['Copy link']);
+        expect(menuLabels()).toEqual(['Open on GitHub', 'Copy link']);
     });
 });
 
@@ -874,6 +877,22 @@ describe('the rows of the environment', () => {
         expect(menuLabels()).toEqual([]);
     });
 
+    it('keeps a hover-open menu open on a row press until an action is chosen', async () => {
+        await start();
+        await open();
+        const row = rowIn('Workspace', 'Open Changes, 3 uncommitted files');
+        await act(async () => {
+            row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        });
+        await settle();
+        expect(row.getAttribute('aria-expanded')).toBe('true');
+        await press(row);
+        expect(row.getAttribute('aria-expanded')).toBe('true');
+        expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelOpen).toBe(false);
+        await press(item('Open in Changes'));
+        expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('changes');
+    });
+
     it('opens the branch menu with the keyboard context-menu shortcut', async () => {
         await start();
         await open();
@@ -887,6 +906,10 @@ describe('the rows of the environment', () => {
         await settle();
         expect(menuLabels()).toContain('Copy branch name');
         expect(row.getAttribute('aria-expanded')).toBe('true');
+        await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'));
+        await key(document.activeElement!, 'Escape');
+        await vi.waitFor(() => expect(document.activeElement).toBe(row));
+        expect(row.getAttribute('aria-expanded')).toBe('false');
     });
 
     it('opens the same menu on a right click on the branch', async () => {
@@ -932,21 +955,21 @@ describe('the rows of the changes group', () => {
     it('opens the Changes tab on the scope of the uncommitted files from their row, and on the branch from the branch row, shutting the popover', async () => {
         await start();
         await open();
-        await press(rowIn('Workspace', 'Open Changes, 3 uncommitted files'));
+        await openChangesRow(rowIn('Workspace', 'Open Changes, 3 uncommitted files'));
 
         expect(model().scope).toBe('uncommitted');
         expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('changes');
         expect(popover()).toBeNull();
 
         await open();
-        await press(rowIn('Workspace', 'Open Changes, ') as HTMLButtonElement);
+        await openChangesRow(rowIn('Workspace', 'Open Changes, ') as HTMLButtonElement);
         expect(popover()).toBeNull();
     });
 
     it('opens the branch scope from the row of the files on the branch', async () => {
         await start();
         await open();
-        await press(
+        await openChangesRow(
             [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
                 /\d+ commits?, \d+ files?/.test(row.textContent ?? '')
             )!
@@ -966,13 +989,13 @@ describe('the rows of the changes group', () => {
         expect(totals.getAttribute('aria-label')).toContain('−5');
         const rows = [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')];
         expect(rows[rows.indexOf(totals) + 1].getAttribute('aria-label')).toBe('Open Changes, 3+ uncommitted files');
-        await press(totals);
+        await openChangesRow(totals);
         expect(model().scope).toBe('branch');
         await open();
         expect(lines('Workspace')).toContain('9 commits to push');
         expect(lines('Workspace')).toContain('3+ uncommitted files');
 
-        await press(
+        await openChangesRow(
             [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
                 /\d+ commits?, \d+ files?/.test(row.textContent ?? '')
             )!
@@ -982,7 +1005,7 @@ describe('the rows of the changes group', () => {
 
         await act(async () => model().setScope('all'));
         await open();
-        await press(rowIn('Workspace', 'Open Changes, 9 commits to push'));
+        await openChangesRow(rowIn('Workspace', 'Open Changes, 9 commits to push'));
         // A line with no scope of its own opens the tab as the person left it: no git command is run, the tab's Sync button has them.
         expect(model().scope).toBe('all');
         expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('changes');
@@ -997,15 +1020,15 @@ describe('the rows of the changes group', () => {
         );
         const commands = vi.spyOn(store, 'command');
         await open();
-        await press(rowIn('Workspace', 'Open Changes, 3+ uncommitted files'));
+        await openChangesRow(rowIn('Workspace', 'Open Changes, 3+ uncommitted files'));
         await open();
-        await press(
+        await openChangesRow(
             [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
                 /\d+ commits?, \d+ files?/.test(row.textContent ?? '')
             )!
         );
         await open();
-        await press(rowIn('Workspace', 'Open Changes, 9 commits to push'));
+        await openChangesRow(rowIn('Workspace', 'Open Changes, 9 commits to push'));
 
         expect(popover()).toBeNull();
         expect(writes.every(spy => spy.mock.calls.length === 0)).toBe(true);
@@ -1060,7 +1083,7 @@ describe('the rows of the changes group', () => {
         const totals = rowIn('Workspace', 'Open Changes, 30 commits');
         expect(totals.getAttribute('aria-label')).toContain('+102');
         expect(totals.getAttribute('aria-label')).toContain('−5');
-        await press(totals);
+        await openChangesRow(totals);
         expect(model().scope).toBe('branch');
         await open();
         expect(commitLines().sort()).toEqual(['3+ uncommitted files', '9 commits to push']);
@@ -1118,8 +1141,8 @@ describe('the last run in the changes group', () => {
     it('opens the last run in Changes and closes the popover', async () => {
         await openLastRun();
         expect(lines('Workspace')[2]).toContain('clowdy/ab12cd34');
-        expect(rowIn('Workspace', 'Last run')!.getAttribute('aria-expanded')).toBeNull();
-        await press(rowIn('Workspace', 'Last run')!);
+        expect(rowIn('Workspace', 'Last run')!.getAttribute('aria-expanded')).toBe('false');
+        await openChangesRow(rowIn('Workspace', 'Last run')!);
 
         const chat = store.selectedProject!.chats.get(FIXTURE_LAST_RUN_CHAT_ID)!;
         const key = {

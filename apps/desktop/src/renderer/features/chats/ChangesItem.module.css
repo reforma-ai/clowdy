@@ -13,9 +13,7 @@
     color: var(--color-secondary-muted-text);
 }
 
-@media (hover: none) {
-    .controls[data-show] {
-        opacity: 1;
-        pointer-events: auto;
-    }
+.chevron {
+    flex: none;
+    color: var(--color-secondary-muted-text);
 }
