@@ -5,3 +5,22 @@
     gap: var(--spacing-xs);
     min-width: 0;
 }
+
+.popover {
+    display: flex;
+    flex-direction: column;
+    max-height: min(70vh, 34rem);
+}
+
+.scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.footer {
+    flex: none;
+    max-height: 50%;
+    overflow-y: auto;
+    padding-block-start: var(--spacing-sm);
+    border-block-start: 1px solid var(--color-surface-border);
+}

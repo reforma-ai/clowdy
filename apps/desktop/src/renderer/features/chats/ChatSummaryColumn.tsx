@@ -1,6 +1,7 @@
 import { Scrollable } from '@clowdy/components/Scrollable';
 
 import styles from './ChatSummaryColumn.module.css';
+import { SummaryContext } from './SummaryBlocks';
 import { SummaryContent } from './SummaryContent';
 import { ComposerBannerVariantContext } from './summaryContext';
 import { SUMMARY_COLUMN_GAP, SUMMARY_COLUMN_WIDTH } from './useSummaryColumn';
@@ -28,11 +29,16 @@ export function ChatSummaryColumn({
             className={styles.column}
             style={{ width: SUMMARY_COLUMN_WIDTH, marginInlineStart: SUMMARY_COLUMN_GAP }}
         >
-            <Scrollable className={styles.scroll} contentClass={styles.content}>
-                <ComposerBannerVariantContext value="popover">
+            <ComposerBannerVariantContext value="popover">
+                <Scrollable className={styles.scroll} contentClass={styles.content}>
                     <SummaryContent chat={chat} run={run} stream={stream} />
-                </ComposerBannerVariantContext>
-            </Scrollable>
+                </Scrollable>
+                {run?.context && run.context.size > 0 && (
+                    <div className={styles.footer}>
+                        <SummaryContext chat={chat} run={run} />
+                    </div>
+                )}
+            </ComposerBannerVariantContext>
         </aside>
     );
 }

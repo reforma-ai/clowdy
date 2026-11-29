@@ -55,10 +55,7 @@ vi.mock('./SummaryBlocks', async importOriginal => {
         SummaryPullRequests: observer(actual.SummaryPullRequests),
     };
 });
-vi.mock('./SummaryEnvironment', async importOriginal => {
-    const actual = await importOriginal<typeof import('./SummaryEnvironment')>();
-    return { ...actual, SummaryEnvironment: observer(actual.SummaryEnvironment) };
-});
+
 vi.mock('./SummaryChanges', async importOriginal => {
     const actual = await importOriginal<typeof import('./SummaryChanges')>();
 
@@ -434,7 +431,7 @@ describe('the column', () => {
 
         const groups = [...column()!.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label'));
 
-        expect(groups).toEqual(expect.arrayContaining(['Environment', 'Changes']));
+        expect(groups).toEqual(expect.arrayContaining(['Changes']));
 
         // The popover of the same chat, with the column gone, holds the same groups.
         await resize(NARROW);

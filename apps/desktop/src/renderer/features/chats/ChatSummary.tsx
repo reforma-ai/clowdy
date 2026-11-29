@@ -1,8 +1,11 @@
 import { Button } from '@clowdy/components/Button';
-import { Popover, PopoverScroll } from '@clowdy/components/Popover';
+import { Popover } from '@clowdy/components/Popover';
+import { Scrollable } from '@clowdy/components/Scrollable';
 import { Summary } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
+import styles from './ChatSummary.module.css';
+import { SummaryContext } from './SummaryBlocks';
 import { SummaryContent } from './SummaryContent';
 import { summaryColumnPreferences } from './summaryColumnPreferences';
 import { CloseSummaryContext, ComposerBannerVariantContext } from './summaryContext';
@@ -66,13 +69,20 @@ export function ChatSummary({
                 width={360}
                 aria-label="Chat summary"
             >
-                <PopoverScroll maxHeight="min(70vh, 34rem)">
+                <div className={styles.popover}>
                     <CloseSummaryContext value={() => setOpen(false)}>
                         <ComposerBannerVariantContext value="popover">
-                            <SummaryContent chat={chat} run={run} stream={stream} />
+                            <Scrollable className={styles.scroll}>
+                                <SummaryContent chat={chat} run={run} stream={stream} />
+                            </Scrollable>
+                            {run?.context && run.context.size > 0 && (
+                                <div className={styles.footer}>
+                                    <SummaryContext chat={chat} run={run} />
+                                </div>
+                            )}
                         </ComposerBannerVariantContext>
                     </CloseSummaryContext>
-                </PopoverScroll>
+                </div>
             </Popover>
         </>
     );

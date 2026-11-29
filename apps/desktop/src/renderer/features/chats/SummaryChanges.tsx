@@ -9,7 +9,7 @@ import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChange
 import { plateTotals } from './lastRunRows';
 import { SummaryPullRequests } from './SummaryBlocks';
 import styles from './SummaryBlocks.module.css';
-import { BranchRow } from './SummaryEnvironment';
+import { BranchRow, FolderRow } from './SummaryEnvironment';
 import { SummaryGroup, SummaryNote, SummaryRow } from './SummaryRow';
 import { useCloseSummary } from './summaryContext';
 import { type SummaryWords, stateNote } from './summaryNotes';
@@ -191,6 +191,7 @@ export function SummaryChanges({
                 ) : undefined
             }
         >
+            <FolderRow git={git} pending={state.kind === 'pending'} />
             {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
             {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
             {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}

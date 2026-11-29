@@ -54,10 +54,7 @@ vi.mock('./SummaryBlocks', async importOriginal => {
         SummaryPullRequests: observer(actual.SummaryPullRequests),
     };
 });
-vi.mock('./SummaryEnvironment', async importOriginal => {
-    const actual = await importOriginal<typeof import('./SummaryEnvironment')>();
-    return { ...actual, SummaryEnvironment: observer(actual.SummaryEnvironment) };
-});
+
 vi.mock('./SummaryChanges', async importOriginal => {
     const actual = await importOriginal<typeof import('./SummaryChanges')>();
 
@@ -179,7 +176,7 @@ const rightClick = (target: Element) =>
 const rowIn = (group: string, name: string) =>
     block(group)?.querySelector<HTMLButtonElement>(`button[aria-label^="${name}"]`) as HTMLButtonElement;
 /** Everything the three git blocks say, for a state that all of them name. */
-const gitText = () => ['Environment', 'Changes'].map(text);
+const gitText = () => ['Changes'].map(text);
 
 const placeOf = (data: FixtureData, chatId: string) => data.chats.find(chat => chat.id === chatId)!;
 const noRepository = (data: FixtureData) => {
@@ -217,32 +214,31 @@ afterEach(() => {
 });
 
 describe('the environment block', () => {
-    it('names the folder and path in Environment and places the branch in Changes', async () => {
+    it('places the folder and branch in Changes', async () => {
         await start();
         await open();
 
-        const environment = block('Environment');
+        const environment = block('Changes');
 
         expect(environment).not.toBeNull();
-        expect(text('Environment')).toContain('car-rental');
+        expect(text('Changes')).toContain('car-rental');
         // The home folder is `~` where the path allows it.
         expect(tildePath(FIXTURE_WORKTREE_PATH, HOME).startsWith('~/')).toBe(true);
-        expect(text('Environment')).toContain(tildePath(FIXTURE_WORKTREE_PATH, HOME));
-        expect(text('Environment')).not.toContain(HOME);
+        expect(text('Changes')).toContain(tildePath(FIXTURE_WORKTREE_PATH, HOME));
+        expect(text('Changes')).not.toContain(HOME);
         expect(text('Changes')).toContain('clowdy/ab12cd34');
-        expect(text('Environment')).not.toContain('Worktree');
+        expect(text('Changes')).not.toContain('Worktree');
         // The space's name and how far the branch is from its base are not here: the base is said by the changes, in the rail's words.
-        expect(text('Environment')).not.toContain('Car Rental');
-        expect(text('Environment')).not.toContain('ahead');
+        expect(text('Changes')).not.toContain('Car Rental');
     });
 
     it('has no Worktree badge for a chat in the folder own checkout', async () => {
         await start({ chat: CHECKOUT_CHAT_ID });
         await open();
 
-        expect(text('Environment')).toContain('~/car-rental');
+        expect(text('Changes')).toContain('~/car-rental');
         expect(text('Changes')).toContain('main');
-        expect(text('Environment')).not.toContain('Worktree');
+        expect(text('Changes')).not.toContain('Worktree');
     });
 
     it('says a place that is no repository is none, and a worktree that is not made yet is not', async () => {
@@ -256,8 +252,8 @@ describe('the environment block', () => {
 
         expect(text('Changes')).toContain('No changes until the worktree is made');
         // Until it is made the chat stands in the folder, which is the path the block shows.
-        expect(text('Environment')).toContain('~/car-rental');
-        expect(text('Environment')).not.toContain(tildePath(FIXTURE_WORKTREE_PATH, HOME));
+        expect(text('Changes')).toContain('~/car-rental');
+        expect(text('Changes')).not.toContain(tildePath(FIXTURE_WORKTREE_PATH, HOME));
     });
 
     it('says the place could not be read when its status is not there, and keeps the last answer when a later read fails', async () => {
@@ -451,13 +447,13 @@ describe('the changes block', () => {
         await start({ tweak: noRepository });
         await open();
 
-        expect(lines('Changes')).toEqual(['Changes', 'Not a git repository']);
-        expect(block('Changes').querySelector('button')).toBeNull();
+        expect(lines('Changes').at(-1)).toBe('Not a git repository');
+        expect(rowIn('Changes', 'Branch')).toBeNull();
 
         await start({ tweak: worktreeNotMade });
         await open();
 
-        expect(lines('Changes')).toEqual(['Changes', 'No changes until the worktree is made']);
+        expect(lines('Changes').at(-1)).toBe('No changes until the worktree is made');
     });
 });
 
@@ -738,7 +734,7 @@ describe('the rows of the environment', () => {
         await start();
         await openChat(FIXTURE_WORKSPACE_CHAT_ID);
         await open();
-        await press(rowIn('Environment', 'Folder'));
+        await press(rowIn('Changes', 'Folder'));
         await settle();
 
         expect(menuLabels()).toEqual(['Open in Files', 'Open in Terminal', 'Copy path', 'Open in…']);
@@ -753,7 +749,7 @@ describe('the rows of the environment', () => {
         await start();
         await openChat(FIXTURE_WORKSPACE_CHAT_ID);
         await open();
-        await rightClick(rowIn('Environment', 'Folder'));
+        await rightClick(rowIn('Changes', 'Folder'));
         await settle();
 
         expect(menuLabels()).toEqual(['Open in Files', 'Open in Terminal', 'Copy path', 'Open in…']);
@@ -763,8 +759,8 @@ describe('the rows of the environment', () => {
         await start({ tweak: worktreeNotMade });
         await open();
 
-        expect(rowIn('Environment', 'Folder')).toBeNull();
-        expect(text('Environment')).toContain('~/car-rental');
+        expect(rowIn('Changes', 'Folder')).toBeNull();
+        expect(text('Changes')).toContain('~/car-rental');
     });
 
     it('opens the menu of a worktree on a press on the branch: a new chat in it, the branch to copy or to open on GitHub, and Remove worktree…', async () => {
@@ -1079,7 +1075,7 @@ describe('the last run in the changes group', () => {
 
     it('opens the last run in Changes and closes the popover', async () => {
         await openLastRun();
-        expect(lines('Changes')[1]).toContain('clowdy/ab12cd34');
+        expect(lines('Changes')[2]).toContain('clowdy/ab12cd34');
         expect(rowIn('Changes', 'Last run')!.getAttribute('aria-expanded')).toBeNull();
         await press(rowIn('Changes', 'Last run')!);
 
@@ -1307,7 +1303,7 @@ describe('the git of a shut popover', () => {
         expect(popover()).not.toBeNull();
         await vi.waitFor(() => expect(text('Changes')).not.toContain('clowdy/ab12cd34'));
         expect(text('Changes')).toContain('main');
-        expect(text('Environment')).not.toContain('Worktree');
+        expect(text('Changes')).not.toContain('Worktree');
         await vi.waitFor(() => expect(counts).toEqual({ facts: 1, histories: 1 }));
     });
 

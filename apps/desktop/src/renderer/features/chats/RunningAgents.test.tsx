@@ -7,6 +7,7 @@ import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData'
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { RunningAgents } from './RunningAgents';
+import { ComposerBannerVariantContext } from './summaryContext';
 
 import type { BackgroundItem, Chat, Run } from '@clowdy/protocol';
 import type { KeyValueStorage } from '../../stores/storage';
@@ -887,5 +888,88 @@ describe('RunningAgents, a command that can be stopped alone', () => {
         put({ ...runs().get('r-orch-5')!, status: 'cancelled' });
         await draw('c-5');
         expect(container.innerHTML).toBe('');
+    });
+});
+
+describe('the summary agents', () => {
+    const renderSummary = (chatId: string) =>
+        act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <ComposerBannerVariantContext value="popover">
+                        <RunningAgents chat={store.selectedProject!.chats.get(chatId)!} />
+                    </ComposerBannerVariantContext>
+                </RootStoreProvider>
+            );
+        });
+
+    it('shows finished and failed agents without Stop or a ticking duration, while active work can be stopped and opened', async () => {
+        const now = Date.now();
+        put({ ...runs().get('r-na-03')!, status: 'succeeded', startedAt: now - 10000, finishedAt: now - 5000 });
+        put({ ...runs().get('r-na-02')!, status: 'failed', canStopAlone: true });
+        await renderSummary('c-1');
+        expect(container.textContent).toContain('Done');
+        expect(container.textContent).toContain('Failed');
+        expect(container.textContent).toContain('5s');
+        vi.useFakeTimers();
+        vi.setSystemTime(now + 60000);
+        await renderSummary('c-1');
+        expect(container.textContent).toContain('5s');
+        vi.useRealTimers();
+        expect([...container.querySelectorAll('button')].filter(button => button.textContent === 'Stop')).toHaveLength(
+            0
+        );
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!.click()
+        );
+        expect(ui().runId).toBe('r-na-03');
+        put({ ...runs().get('r-na-02')!, status: 'running' });
+        await renderSummary('c-1');
+        const command = vi.spyOn(store, 'command');
+        await act(async () =>
+            [...container.querySelectorAll('button')].find(button => button.textContent === 'Stop')!.click()
+        );
+        expect(command).toHaveBeenCalledWith({ type: 'run.cancel', runId: 'r-na-02' });
+    });
+
+    it.each(['succeeded', 'failed', 'cancelled'] as const)('keeps a %s thread navigable without Stop', async status => {
+        put({ ...runs().get('r-orch-6a')!, status });
+        await renderSummary('c-6');
+        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
+        expect(row.parentElement?.querySelectorAll('button')).toHaveLength(1);
+        await act(async () => row.click());
+        await vi.waitFor(() => expect(ui().chatId).toBe('c-6a'));
+    });
+
+    it('shows idle direct threads, excludes archived branches and leaves the composer active-only', async () => {
+        const project = store.selectedProject!;
+        const thread = project.chats.get('c-6a')!;
+        project.chats.set('idle-thread', {
+            ...thread,
+            id: 'idle-thread',
+            title: 'Idle thread',
+            parentChatId: 'c-1',
+            orchestratorRunId: undefined,
+        });
+        project.chats.set('archived-thread', {
+            ...thread,
+            id: 'archived-thread',
+            title: 'Archived thread',
+            parentChatId: 'c-1',
+            archivedAt: Date.now(),
+        });
+        put({ ...runs().get('r-na-03')!, archivedAt: Date.now() });
+        put({ ...runs().get('r-na-02')!, parentRunId: 'r-na-03' });
+        await renderSummary('c-1');
+        expect(container.textContent).toContain('Idle thread');
+        expect(container.textContent).toContain('Idle');
+        expect(container.textContent).not.toContain('Archived thread');
+        expect(container.textContent).not.toContain('Find where the price is computed');
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label^="Open Idle thread"]')!.click()
+        );
+        await vi.waitFor(() => expect(ui().chatId).toBe('idle-thread'));
+        await draw('c-1');
+        expect(container.textContent).not.toContain('Idle thread');
     });
 });

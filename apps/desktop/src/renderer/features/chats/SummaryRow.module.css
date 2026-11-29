@@ -53,6 +53,10 @@
     isolation: isolate;
 }
 
+.row[data-has-action] {
+    padding-inline-end: calc(var(--spacing-xs) + (var(--spacing-30) - var(--spacing-24)) / 2);
+}
+
 /* The press target is the row but for its buttons: it carries the icon, the text and the numbers, and the hover plate is drawn under the whole row, 4px inside the popover. */
 .press {
     /* Not the button's own `position: relative` and shrink-wrapped width: the plate under the row is placed against the row, and the target runs its width. */

@@ -44,7 +44,7 @@ const BLOCKS: Record<SummaryBlock, string> = {
 };
 /** What each block is in the popover: the work and the tasks are groups of their own, the last run is a row of the changes group. */
 const IN_POPOVER: Record<SummaryBlock, string> = {
-    agents: '[aria-label="Work in progress"]',
+    agents: '[aria-label="Agents and background work"]',
     changes: 'button[aria-label^="Last run"]',
     tasks: '[aria-label="Chat tasks"]',
 };
@@ -92,7 +92,8 @@ const empty = (...blocks: SummaryBlock[]) =>
 
             if (blocks.includes('agents')) {
                 for (const run of [...project.runs.values()]) {
-                    if (run.id !== 'r-orch-1') project.runs.set(run.id, { ...run, status: 'succeeded' });
+                    if (run.id !== 'r-orch-1')
+                        project.runs.set(run.id, { ...run, status: 'succeeded', archivedAt: Date.now() });
                 }
             }
             if (blocks.includes('changes')) lastRun.changed = false;
@@ -170,7 +171,7 @@ describe('the status blocks of a chat', () => {
         expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false]);
         expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([true, true, true]);
         expect(container.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
-        expect(popover()!.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
+        expect(popover()!.querySelectorAll(IN_POPOVER.agents)).toHaveLength(1);
         // Shut, the popover holds nothing, so a block above the box is not drawn twice.
         await press(button()!);
 
@@ -185,8 +186,8 @@ describe('the status blocks of a chat', () => {
 
         expect(found.map(element => SUMMARY_BLOCKS.find(block => element.matches(IN_POPOVER[block])))).toEqual([
             'changes',
-            'agents',
             'tasks',
+            'agents',
         ]);
         // The last run is a row of the changes group, not a plate of its own.
         expect(popover()!.querySelector(IN_POPOVER.changes)!.closest('[aria-label="Changes"]')).not.toBeNull();
@@ -294,7 +295,7 @@ describe('the summary popover', () => {
         expect(button()).not.toBeNull();
         expect(popover()).not.toBeNull();
         expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, false, false]);
-        expect(popover()!.querySelector('[aria-label="Environment"]')).not.toBeNull();
+        expect(popover()!.querySelector('[aria-label="Changes"]')).not.toBeNull();
     });
 
     it('takes the focus when it opens and gives it back to its button when Escape shuts it', async () => {
@@ -329,20 +330,16 @@ describe('the summary popover', () => {
         // c-1 stands on its default branch with nothing of its own, so it has no pull request group.
         expect(
             [...popover()!.querySelectorAll('[role="group"]')].map(block => block.getAttribute('aria-label'))
-        ).toEqual(['Environment', 'Context', 'Changes']);
+        ).toEqual(['Changes', 'Context']);
     });
 
     it('puts the status blocks after the blocks of the place', async () => {
         await draw('c-1');
         await press(button()!);
 
-        const blocks = [
-            '[aria-label="Environment"]',
-            '[aria-label="Context"]',
-            '[aria-label="Changes"]',
-            IN_POPOVER.agents,
-            IN_POPOVER.tasks,
-        ].map(selector => popover()!.querySelector(selector));
+        const blocks = ['[aria-label="Changes"]', IN_POPOVER.tasks, IN_POPOVER.agents, '[aria-label="Context"]'].map(
+            selector => popover()!.querySelector(selector)
+        );
 
         expect(blocks.every(block => block !== null)).toBe(true);
         // Each block comes after the one before it in the popover.
@@ -403,7 +400,7 @@ describe('the summary button', () => {
         await press(button()!);
 
         expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, false, false]);
-        expect(popover()!.querySelector('[aria-label="Environment"]')).not.toBeNull();
+        expect(popover()!.querySelector('[aria-label="Changes"]')).not.toBeNull();
     });
 
     it('is drawn once any one block has something to show, each by itself', async () => {

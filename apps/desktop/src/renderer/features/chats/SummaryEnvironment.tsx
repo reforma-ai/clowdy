@@ -2,6 +2,7 @@ import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Copy, Folder, NewChat, Version, WorktreeFolder } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
@@ -17,7 +18,7 @@ import { ExtraMenuSection } from '../openWith/OpenWithMenu';
 import { placePath } from '../sidePanel/currentPlace';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './SummaryBlocks.module.css';
-import { SummaryGroup, type SummaryMenuControls, SummaryRow } from './SummaryRow';
+import { type SummaryMenuControls, SummaryRow } from './SummaryRow';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
 /** What the branch row says of the HEAD: the branch's name, or where a detached or unborn HEAD stands. */
@@ -169,13 +170,16 @@ export function BranchRow({
                 )
             }
         >
+            <Text variant="xs" color="secondary">
+                Branch{' '}
+            </Text>
             <span title={name}>{name}</span>
         </SummaryRow>
     );
 }
 
 /** The folder the chat works in and where it is: its name, and its path cut at its start. A press opens the menu of a path (`PathMenu`), the same as elsewhere. */
-function FolderRow({ git, pending }: { git: SummaryGit; pending: boolean }) {
+export function FolderRow({ git, pending }: { git: SummaryGit; pending: boolean }) {
     const project = useProjectState();
     const { place } = git;
     // A worktree that is not made yet has no path to show: the folder is what the chat stands in until its first turn.
@@ -205,15 +209,5 @@ function FolderRow({ git, pending }: { git: SummaryGit; pending: boolean }) {
                 <PathText className={styles.path} path={tildePath(path, homeFolder.path)} emphasizeName={false} />
             </span>
         </SummaryRow>
-    );
-}
-
-/** The folder and path the chat works in, with the folder actions. */
-export function SummaryEnvironment({ git }: { git: SummaryGit }) {
-    const state = summaryGitState(git);
-    return (
-        <SummaryGroup title="Environment">
-            <FolderRow git={git} pending={state.kind === 'pending'} />
-        </SummaryGroup>
     );
 }

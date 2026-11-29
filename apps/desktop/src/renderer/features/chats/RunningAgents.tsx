@@ -1,15 +1,17 @@
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Robot2, Terminal } from '@clowdy/icons/14';
-import { shownRunStatus } from '@clowdy/protocol';
+import { isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
 import { use, useState } from 'react';
 
 import { formatDuration } from '../../shared';
+import { RUN_STATUS_VIEW } from '../../shared/runStatus';
 import { useNow } from '../../shared/useNow';
 import { useProjectState, useProjectUi, useRootStore, useRunStream } from '../../stores';
 import { ChatIcon } from '../agents/ChatIcon';
 import { openChat } from './archiveChat';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerRows, ComposerBannerStatus } from './ComposerBanner';
+import { isRunActive } from './chatRun';
 import { perform } from './commands';
 import {
     agentRowLabel,
@@ -17,7 +19,7 @@ import {
     canStopAlone,
     drawnRows,
     type StripRow,
-    type ThreadAtWork,
+    summaryWork,
     workInProgress,
 } from './runningAgentRows';
 import { SummaryGroup, SummaryStack } from './SummaryRow';
@@ -47,19 +49,23 @@ const callsText = (calls: number) => `${calls} ${calls === 1 ? 'call' : 'calls'}
 function AgentRow({ run, now }: { run: Run; now: number }) {
     const ui = useProjectUi();
     const closeSummary = useCloseSummary();
-    const calls = useToolCalls(run.origin === 'native' ? run.id : undefined);
+    const calls = useToolCalls(run.origin === 'native' && isRunActive(run) ? run.id : undefined);
     const { stop, isStopping } = useStopRun(run);
     const waiting = shownRunStatus(run) === 'waiting_user';
     const metrics: string[] = [];
 
     // Native runs are created for one invocation, so their first start is also the current start.
-    const elapsed = elapsedSince(run.origin === 'native' ? run.startedAt : run.activeSince, now);
+    const elapsed = elapsedSince(
+        run.origin === 'native' ? run.startedAt : run.activeSince,
+        !isTerminalRunStatus(run.status) ? now : (run.finishedAt ?? 0)
+    );
     if (elapsed) metrics.push(elapsed);
     if (calls) metrics.push(callsText(calls));
-    const detail = waiting ? 'Waiting for you' : undefined;
+    const summary = use(ComposerBannerVariantContext) === 'popover';
+    const detail = summary ? RUN_STATUS_VIEW[shownRunStatus(run)].label : waiting ? 'Waiting for you' : undefined;
     const progress = metrics.join(', ');
     const name = agentRowLabel(run);
-    const stoppable = canStopAlone(run);
+    const stoppable = isRunActive(run) && canStopAlone(run);
 
     return (
         <ComposerBannerStatus
@@ -95,15 +101,19 @@ function threadStatus(run: Run): string | undefined {
     }
 }
 
-function ThreadRow({ chat, run, now }: ThreadAtWork & { now: number }) {
+function ThreadRow({ chat, run, now }: { chat: Chat; run: Run | undefined; now: number }) {
     const closeSummary = useCloseSummary();
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
-    const detail = threadStatus(run);
-    const calls = useToolCalls(run.id);
+    const summary = use(ComposerBannerVariantContext) === 'popover';
+    const detail = summary ? (run ? RUN_STATUS_VIEW[shownRunStatus(run)].label : 'Idle') : run && threadStatus(run);
+    const calls = useToolCalls(isRunActive(run) ? run.id : undefined);
     const { stop, isStopping } = useStopRun(run);
-    const progress = [elapsedSince(run.activeSince, now), calls === undefined ? undefined : `${callsText(calls)} total`]
+    const progress = [
+        elapsedSince(run?.activeSince, run && !isTerminalRunStatus(run.status) ? now : (run?.finishedAt ?? 0)),
+        calls === undefined ? undefined : `${callsText(calls)} total`,
+    ]
         .filter(Boolean)
         .join(', ');
 
@@ -113,8 +123,8 @@ function ThreadRow({ chat, run, now }: ThreadAtWork & { now: number }) {
             icon={<ChatIcon chat={chat} run={run} showStatus={false} />}
             progress={progress}
             detail={detail}
-            action="Stop"
-            onAction={stop}
+            action={isRunActive(run) ? 'Stop' : undefined}
+            onAction={isRunActive(run) ? stop : undefined}
             isActionPending={isStopping}
             onPress={() => {
                 void openChat(root, project, ui, chat.id);
@@ -187,35 +197,37 @@ export function RunningAgents({ chat }: { chat: Chat }) {
     const ui = useProjectUi();
     const now = useNow(1000);
     const [commandsExpanded, setCommandsExpanded] = useState(false);
+    const variant = use(ComposerBannerVariantContext);
     const { rows, orchestrator, background } = workInProgress(project, chat);
+    const summary = summaryWork(project, chat);
     const folded = ui.agentsFolded(chat.id) && rows.length > 0;
     // A fold hides what goes on, not what waits for the person.
     const drawn = drawnRows(rows, folded);
 
-    if (rows.length === 0 && background.length === 0) return null;
+    if (variant === 'composer' && rows.length === 0 && background.length === 0) return null;
 
     const backgroundCount = new Set(background.map(item => item.id)).size;
 
     // In the summary popover the work is two groups of the summary's own format, with their rows listed: the folds are the plate's above the message box.
-    if (use(ComposerBannerVariantContext) === 'popover')
+    if (variant === 'popover')
         return (
-            <SummaryStack label="Work in progress">
-                {rows.length > 0 && (
-                    <SummaryGroup title="Agents" summary={`${rows.length} running`}>
-                        <ComposerBannerRows>
-                            {rows.map(row => (
-                                <Row key={row.id} row={row} now={now} />
-                            ))}
-                        </ComposerBannerRows>
+            <SummaryStack label="Agents and background work">
+                {summary.rows.length > 0 && (
+                    <SummaryGroup title="Agents" summary={`${summary.rows.length}`}>
+                        {summary.rows.map(row =>
+                            row.kind === 'agent' ? (
+                                <AgentRow key={row.id} run={row.run} now={now} />
+                            ) : (
+                                <ThreadRow key={row.id} chat={row.chat} run={row.run} now={now} />
+                            )
+                        )}
                     </SummaryGroup>
                 )}
-                {background.length > 0 && orchestrator && (
-                    <SummaryGroup title="Background work" summary={`${backgroundCount} running`}>
-                        <ComposerBannerRows>
-                            {background.map(item => (
-                                <BackgroundItemRow key={item.id} runId={orchestrator.id} item={item} />
-                            ))}
-                        </ComposerBannerRows>
+                {summary.background.length > 0 && summary.orchestrator && (
+                    <SummaryGroup title="Background work" summary={`${summary.background.length} running`}>
+                        {summary.background.map(item => (
+                            <BackgroundItemRow key={item.id} runId={summary.orchestrator!.id} item={item} />
+                        ))}
                     </SummaryGroup>
                 )}
             </SummaryStack>

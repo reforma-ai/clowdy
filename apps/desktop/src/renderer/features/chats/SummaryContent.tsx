@@ -5,10 +5,8 @@ import { restingItems } from './LastRunBanner';
 import { useLastRunPlate } from './LastRunPlate';
 import { chatProgress } from './progress';
 import { RunningAgents } from './RunningAgents';
-import { workInProgress } from './runningAgentRows';
-import { SummaryContext } from './SummaryBlocks';
+import { summaryWork } from './runningAgentRows';
 import { SummaryChanges } from './SummaryChanges';
-import { SummaryEnvironment } from './SummaryEnvironment';
 import { TasksBanner } from './TasksBanner';
 import { useSummaryGit } from './useSummaryGit';
 
@@ -21,7 +19,7 @@ import type { RunStream } from '../../stores';
  */
 function useBlocksToShow(chat: Chat, run: Run | undefined, stream: RunStream | undefined) {
     const project = useProjectState();
-    const work = workInProgress(project, chat);
+    const work = summaryWork(project, chat);
     const progress = chatProgress(project.tasksOfChat(chat.id), project.statuses);
     const lastRun = useLastRunPlate(chat, run, restingItems(run, stream));
     const shown: Record<SummaryBlock, boolean> = {
@@ -53,11 +51,9 @@ export function SummaryContent({
 
     return (
         <div className={styles.blocks}>
-            <SummaryEnvironment git={git} />
             <SummaryChanges chat={chat} git={git} lastRun={lastRun} />
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
             {blocks.includes('agents') && <RunningAgents chat={chat} />}
-            <SummaryContext chat={chat} run={run} />
         </div>
     );
 }
