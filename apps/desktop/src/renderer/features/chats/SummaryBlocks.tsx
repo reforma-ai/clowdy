@@ -37,7 +37,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
             summary={
                 <Button
                     size="xs"
-                    variant="ghost"
+                    variant="filling"
                     color="secondary"
                     aria-label="Compact context"
                     tooltip={compacts.hint}
