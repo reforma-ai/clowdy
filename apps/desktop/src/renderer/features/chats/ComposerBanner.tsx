@@ -32,7 +32,7 @@ export function ComposerBannerRows({ children }: { children: ReactNode }) {
     return <div className={styles.agentRows}>{children}</div>;
 }
 
-/** The scroll area and list shared by the file and task disclosures. */
+/** The list shared by the file and task disclosures. The summary supplies its own scroll area. */
 export function ComposerBannerList({
     label,
     onAction,
@@ -44,6 +44,22 @@ export function ComposerBannerList({
     children: ReactNode;
     onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
 }) {
+    const variant = use(ComposerBannerVariantContext);
+    const list = (
+        <div onDragStartCapture={onDragStart}>
+            <GridList aria-label={label} size="sm" className={styles.list} onAction={key => onAction(String(key))}>
+                {children}
+            </GridList>
+        </div>
+    );
+
+    if (variant === 'popover')
+        return (
+            <CollapsibleContent asChild>
+                <div className={styles.listRows}>{list}</div>
+            </CollapsibleContent>
+        );
+
     return (
         <CollapsibleContent asChild>
             <Scrollable
@@ -51,16 +67,7 @@ export function ComposerBannerList({
                 containerClass={styles.listScroll}
                 contentClass={styles.listRows}
             >
-                <div onDragStartCapture={onDragStart}>
-                    <GridList
-                        aria-label={label}
-                        size="sm"
-                        className={styles.list}
-                        onAction={key => onAction(String(key))}
-                    >
-                        {children}
-                    </GridList>
-                </div>
+                {list}
             </Scrollable>
         </CollapsibleContent>
     );
