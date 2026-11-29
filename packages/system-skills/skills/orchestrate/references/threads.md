@@ -27,7 +27,7 @@ Owns: <paths>. Do not edit anything else; put changes needed elsewhere in your r
 Contract with other agents: <endpoint, types, format>.
 Done when: <checkable result>. Run: <build, test commands>.
 Where: work in <cwd>. Documents: <relevant paths>; coordinate shared files. Commit: <no | yes, your own paths>.
-Report: end your turn with the verdict first, then the commands you ran and what they showed, then what is left.
+Report: end your turn with how it went (Done, Partly done, Failed or Blocked) and one plain line, then what you ran and what it showed, then what is left.
 ```
 
 A thread cannot ask the person: settle the forks it may meet before you write the brief and list them under Decisions already made. What it still cannot decide it reports to you, as blocked or under Left.
