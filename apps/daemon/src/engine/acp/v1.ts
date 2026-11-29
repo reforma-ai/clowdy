@@ -1,5 +1,5 @@
 import { Readable, Writable } from 'node:stream';
-import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable';
+import { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
 
 import { EngineFailure, errorMessage } from '../../errors';
 import { stderrOf } from '../process';
@@ -189,10 +189,14 @@ export class V1Layer implements ProtocolLayer {
                 };
             })
             .onRequest(methods.client.elicitation.create, async ({ params, signal }) => {
-                const answer = await host.pickQuestion(params, signal);
-                return answer === undefined
-                    ? { action: 'cancel' }
-                    : { action: 'accept', content: { clowdy_answer: answer } };
+                try {
+                    const answer = await host.pickQuestion(params, signal);
+                    return answer === undefined
+                        ? { action: 'cancel' }
+                        : { action: 'accept', content: { clowdy_answer: answer } };
+                } catch (error) {
+                    throw RequestError.internalError(undefined, errorMessage(error));
+                }
             });
 
         const input = toWebReadable(proc.child.stdout as Readable);

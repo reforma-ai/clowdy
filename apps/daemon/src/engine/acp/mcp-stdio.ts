@@ -138,9 +138,21 @@ export async function runMcpBridge(io: McpBridgeIo): Promise<void> {
                                         },
                                     ],
                                 });
-                            } else {
+                            } else if (answer.result?.action === 'cancel' || answer.result?.action === 'decline') {
                                 reply(id, {
                                     content: [{ type: 'text', text: 'The question was cancelled' }],
+                                    isError: true,
+                                });
+                            } else {
+                                const detail =
+                                    typeof answer.error === 'object' &&
+                                    answer.error !== null &&
+                                    'message' in answer.error &&
+                                    typeof answer.error.message === 'string'
+                                        ? `: ${answer.error.message}`
+                                        : '';
+                                reply(id, {
+                                    content: [{ type: 'text', text: `Could not show the question${detail}` }],
                                     isError: true,
                                 });
                             }

@@ -56,6 +56,53 @@ function pipe(access: ReturnType<ToolBridge['register']>) {
 }
 
 describe('the MCP server an agent starts', () => {
+    test('reports an elicitation error as a failure rather than a cancelled question', async () => {
+        const access = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
+        const mcp = pipe(access);
+        mcp.send({ id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: {} } });
+        await until(() => mcp.received().length === 1, 'elicitation request');
+        mcp.send({
+            id: (mcp.received()[0] as any).id,
+            error: { code: -32603, message: 'Question service unavailable' },
+        });
+        await until(() => mcp.received().length === 2, 'tool failure');
+        expect(mcp.received()[1].result).toMatchObject({
+            isError: true,
+            content: [{ type: 'text', text: expect.stringContaining('Question service unavailable') }],
+        });
+        await mcp.finish();
+        access.dispose();
+    });
+
+    test('reports a declined question as cancelled', async () => {
+        const access = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
+        const mcp = pipe(access);
+        mcp.send({ id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: {} } });
+        await until(() => mcp.received().length === 1, 'elicitation request');
+        mcp.send({ id: (mcp.received()[0] as any).id, result: { action: 'decline' } });
+        await until(() => mcp.received().length === 2, 'tool answer');
+        expect(mcp.received()[1].result).toMatchObject({
+            isError: true,
+            content: [{ type: 'text', text: 'The question was cancelled' }],
+        });
+        await mcp.finish();
+        access.dispose();
+    });
+
+    test('reports an accepted question without an answer as a failure', async () => {
+        const access = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
+        const mcp = pipe(access);
+        mcp.send({ id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: {} } });
+        await until(() => mcp.received().length === 1, 'elicitation request');
+        mcp.send({ id: (mcp.received()[0] as any).id, result: { action: 'accept', content: {} } });
+        await until(() => mcp.received().length === 2, 'tool answer');
+        expect(mcp.received()[1].result).toMatchObject({
+            isError: true,
+            content: [{ type: 'text', text: expect.stringContaining('Could not show the question') }],
+        });
+        await mcp.finish();
+        access.dispose();
+    });
     test('forwards a question as an elicitation and returns the answer', async () => {
         const access = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
         const mcp = pipe(access);

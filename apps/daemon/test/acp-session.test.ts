@@ -81,6 +81,19 @@ test('verified close waits for a process whose spawn is still in flight', async 
 });
 
 eachProtocol('a turn on an ACP agent', protocol => {
+    test('reports a question creation failure to the agent as an error', async () => {
+        const { session } = use().start('question', {
+            tools: [
+                tool('ask_user', async () => {
+                    throw new Error('Question service unavailable');
+                }),
+            ],
+        });
+        const events = await collect(session);
+        await session.close();
+        expect(textOf(events)).toContain('question error:');
+        expect(textOf(events)).toContain('Question service unavailable');
+    });
     test('streams the message and ends with done carrying its text', async () => {
         const { session } = use().start('say hello world');
         const events = await collect(session);
