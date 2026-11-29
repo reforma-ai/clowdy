@@ -4,6 +4,53 @@ import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
 
+describe('path resolution', () => {
+    it('sends the written path and place to the configured daemon with authentication', async () => {
+        let request: { url: string; authorization: string | null } | undefined;
+        const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            request = { url: String(input), authorization: new Headers(init?.headers).get('authorization') };
+            return new Response(JSON.stringify({ path: '/remote/a b', kind: 'file', relative: null }));
+        }) as typeof fetch;
+        const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 'secret', fetch: fetchImpl });
+
+        expect(await transport.resolvePath('prj 1', { folderId: 'fld 1', workspaceId: 'wks 1' }, '../a b')).toEqual({
+            path: '/remote/a b',
+            kind: 'file',
+            relative: null,
+        });
+        expect(request).toEqual({
+            url: 'http://127.0.0.1:4310/v1/projects/prj%201/path/resolve?folderId=fld+1&workspaceId=wks+1&path=..%2Fa+b',
+            authorization: 'Bearer secret',
+        });
+    });
+
+    it('keeps transport failure distinct from a missing path', async () => {
+        const transport = new HttpTransport({
+            url: 'http://127.0.0.1:4310',
+            token: 't',
+            fetch: (async () => new Response('', { status: 503 })) as typeof fetch,
+        });
+
+        await expect(transport.resolvePath('prj', { folderId: 'fld' }, 'a')).rejects.toMatchObject({ status: 503 });
+    });
+
+    it('resolves a home path in the fixture tree and distinguishes missing files', async () => {
+        const transport = new FixtureTransport();
+        const place = { folderId: 'fld_car_rental' };
+
+        expect(await transport.resolvePath(FIXTURE_PROJECT_ID, place, '~/car-rental/src/booking/price.ts')).toEqual({
+            path: '/Users/dev/car-rental/src/booking/price.ts',
+            kind: 'file',
+            relative: 'src/booking/price.ts',
+        });
+        expect(await transport.resolvePath(FIXTURE_PROJECT_ID, place, 'missing.ts')).toEqual({
+            path: '/Users/dev/car-rental/missing.ts',
+            kind: null,
+            relative: null,
+        });
+    });
+});
+
 describe('HttpTransport.getProjectFiles', () => {
     it("asks for the project's files with the words typed and the limit, when there is one", async () => {
         const urls: string[] = [];

@@ -4,16 +4,13 @@ import { For } from '@clowdy/components/For';
 import { Menu, MenuHeader, MenuItem, MenuSection } from '@clowdy/components/List';
 import { Popover, PopoverScroll, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
-import { toast } from '@clowdy/components/Toast';
+import { useEffect, useState } from 'react';
 
 import { openInFiles } from '../../features/files/openInFiles';
-import { useKindOnDisk } from '../../features/files/useKindOnDisk';
 import {
     AbsentMenu,
-    absolutePath,
     actionItem,
     chosenPrograms,
-    type FolderGit,
     OpenInSubmenu,
     type OpenTarget,
     OpenWithMenu,
@@ -22,13 +19,14 @@ import {
     useFolderGit,
     useOpenApps,
 } from '../../features/openWith';
-import { currentPlace, isSamePlace, placeOf, placePath } from '../../features/sidePanel/currentPlace';
+import { currentPlace, placeOf } from '../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { findChipFiles, useFoundFiles } from './chipFind';
 import { chipLabelFromPath, isDirectoryPath, normalizeChipPath } from './chipPath';
-import { isAbsolute, resolveChipTarget } from './chipTarget';
 
 import type { PressEvent } from 'react-aria-components';
+import type { Place } from '../../features/sidePanel/currentPlace';
+import type { RootStore } from '../../stores';
 
 /** How many of the files a written path could mean are listed to choose from. */
 const MATCHES_SHOWN = 10;
@@ -41,67 +39,86 @@ export interface FileChipProps {
     className?: string;
 }
 
-/**
- * The menu of a path that is in a folder of the project: the same as everywhere (`OpenWithMenu`), with the git facts of its folder read when it opens. A path
- * written with no trailing slash is taken for a file until the disk says it is a folder (the terminal, `Open in Finder` and the `/tree/` page of GitHub follow).
- * When the disk says the path is not there, nothing in that menu could work on it, so it gives way to `MissingMenu`.
- */
-function TargetMenu({ target, onClose }: { target: OpenTarget; onClose: () => void }) {
-    const git = useFolderGit(target.projectId, target.folder.id, target.workspace);
-    const kind = useKindOnDisk(target.projectId, target, target.relative);
+type Resolution = Awaited<ReturnType<RootStore['transport']['resolvePath']>>;
 
-    if (kind === null) return <MissingMenu target={target} git={git} onClose={onClose} />;
+async function resolve(root: RootStore, projectId: OpenTarget['projectId'], place: Place, path: string) {
+    return root.transport.resolvePath(projectId, { folderId: place.folder.id, workspaceId: place.workspace?.id }, path);
+}
 
+/** Search only a bare name, whose intended location is ambiguous. */
+const searchable = (path: string) =>
+    path !== '' && path !== '.' && path !== '..' && !/[\\/]/.test(path) && path !== '~';
+
+function ResolvedMenu({
+    path,
+    kind,
+    place,
+    onClose,
+}: {
+    path: string;
+    kind: OpenTarget['kind'];
+    place: Place;
+    onClose: () => void;
+}) {
+    const root = useRootStore();
+    const project = useProjectState();
+    const [read, setRead] = useState<{ path: string; result?: Resolution; error?: true }>();
+    useEffect(() => {
+        let active = true;
+        resolve(root, project.id, place, path).then(
+            result => {
+                if (active) setRead({ path, result });
+            },
+            () => {
+                if (active) setRead({ path, error: true });
+            }
+        );
+        return () => {
+            active = false;
+        };
+    }, [root, project.id, place.folder.id, place.workspace?.id, path]);
+    const result = read?.path === path ? read.result : undefined;
+    const target: OpenTarget = {
+        projectId: project.id,
+        ...place,
+        path: result?.path ?? path,
+        relative: result?.relative ?? (searchable(path) ? path : ''),
+        kind: result?.kind ?? kind,
+    };
+    if (result?.kind && result.relative !== null) return <ExistingMenu target={target} onClose={onClose} />;
+    if (result?.kind) return <OutsideMenu path={result.path} kind={result.kind} onClose={onClose} />;
+    if (result && searchable(path) && kind === 'file') return <MissingMenu target={target} onClose={onClose} />;
     return (
-        <OpenWithMenu
-            target={kind ? { ...target, kind } : target}
-            git={git}
+        <AbsentMenu
+            target={target}
+            isLooking={!read || read.path !== path}
+            unavailable={read?.error}
             onClose={onClose}
-            aria-label="File actions"
         />
     );
 }
 
-/**
- * The menu of a path that is not on the disk. A message often names a file by its name alone (`FileChip.tsx`), which is not in the folder's root though the file is in the
- * project, so the files that end with the written path are looked for (`useFoundFiles`): one of them is the file, and it gets the menu of any file (`OpenWithMenu`); several are
- * listed to choose from (`MatchesMenu`); none, or a place the window is not on, leaves `AbsentMenu`.
- */
-function MissingMenu({
-    target,
-    git,
-    onClose,
-}: {
-    target: OpenTarget;
-    git: FolderGit | undefined;
-    onClose: () => void;
-}) {
-    const project = useProjectState();
-    const ui = useProjectUi();
-    const isHere = isSamePlace(currentPlace(project, ui), placeOf(target));
-    const found = useFoundFiles(target, isHere);
+function ExistingMenu({ target, onClose }: { target: OpenTarget; onClose: () => void }) {
+    const git = useFolderGit(target.projectId, target.folder.id, target.workspace);
+    return <OpenWithMenu target={target} git={git} onClose={onClose} aria-label="File actions" />;
+}
 
+function MissingMenu({ target, onClose }: { target: OpenTarget; onClose: () => void }) {
+    const found = useFoundFiles(target, true);
     if (found?.length === 1) {
-        const relative = found[0]!;
-
-        return (
-            <OpenWithMenu
-                target={{ ...target, path: absolutePath(placePath(target), relative), relative, kind: 'file' }}
-                git={git}
-                onClose={onClose}
-                aria-label="File actions"
-            />
-        );
+        return <ResolvedMenu path={found[0]!} kind="file" place={placeOf(target)} onClose={onClose} />;
     }
-
     if (found && found.length > 1) return <MatchesMenu target={target} found={found} onClose={onClose} />;
-
-    return <AbsentMenu target={target} isLooking={found === undefined} unavailable={!isHere} onClose={onClose} />;
+    return (
+        <AbsentMenu target={target} isLooking={found === undefined} unavailable={found === null} onClose={onClose} />
+    );
 }
 
 /** The files that a written path could mean, one row each, the first few of them; pressing a row opens that file in the Files tab. */
 function MatchesMenu({ target, found, onClose }: { target: OpenTarget; found: string[]; onClose: () => void }) {
     const root = useRootStore();
+    const [selected, setSelected] = useState<string>();
+    if (selected) return <ResolvedMenu path={selected} kind="file" place={placeOf(target)} onClose={onClose} />;
 
     return (
         <PopoverScroll>
@@ -109,9 +126,18 @@ function MatchesMenu({ target, found, onClose }: { target: OpenTarget; found: st
                 aria-label="File actions"
                 size="sm"
                 onAction={key => {
-                    onClose();
-                    void openInFiles(root, target.projectId, placeOf(target), String(key)).then(
-                        opened => !opened && toast.error({ message: 'Couldn’t open this path' })
+                    const selected = String(key);
+                    void resolve(root, target.projectId, placeOf(target), selected).then(
+                        async result => {
+                            if (
+                                result.kind &&
+                                result.relative !== null &&
+                                (await openInFiles(root, target.projectId, placeOf(target), result.relative))
+                            )
+                                onClose();
+                            else setSelected(selected);
+                        },
+                        () => setSelected(selected)
                     );
                 }}
             >
@@ -130,18 +156,12 @@ function MatchesMenu({ target, found, onClose }: { target: OpenTarget; found: st
     );
 }
 
-/**
- * The menu of a path that is in no folder of the project: what does not need a folder. The copy of the path as it was written, and for a full path (a drive letter or a leading
- * slash or `~/`) what leaves the app, as `Open in…` has it everywhere: the editor, the file manager (it shows a file), the terminal program (a folder only). The desktop app opens a path
- * that is on the disk wherever it is, and says so with a toast when it is not. A path written from the project's folder that climbs out of it (`../a`) is not a place on the disk
- * to open, so it has the copy only.
- */
+/** Actions for an existing path outside the current tree. */
 function OutsideMenu({ path, kind, onClose }: { path: string; kind: OpenTarget['kind']; onClose: () => void }) {
     const apps = useOpenApps();
-    const canOpen = isAbsolute(path) || path === '~' || path.startsWith('~/');
     const actions = openActions({
         target: { path, relative: '', kind },
-        programs: canOpen ? chosenPrograms(apps) : {},
+        programs: chosenPrograms(apps),
         effects: openEffects,
     });
     const run = (key: string) => {
@@ -159,28 +179,16 @@ function OutsideMenu({ path, kind, onClose }: { path: string; kind: OpenTarget['
     );
 }
 
-/**
- * A file or folder named in a message: its icon and name, the whole path on hover. A press opens it in the Files tab of the side panel; a right-click, a click with
- * ⌘ or Ctrl held, and a long touch (`installLongPressContextMenu`) open the menu of the path (`OpenWithMenu`: Open in Files, the editor, the file manager, GitHub, the copies of the path). A press
- * that has nothing to open (the file is not on the disk, the path is in a folder the window is not on, or in none of the project's) opens the same menu where the
- * pointer is, so there is always something to do with it. A file that is not at the written path is looked for in the folder (`findChipFiles`): when one file ends with the path
- * (a bare `FileChip.tsx`) the press opens it, when several do the menu lists them (`MatchesMenu`), when none does the menu says so and has only the copies of the path. A path
- * in no folder of the project has the copy and `Open in…` (`OutsideMenu`), since the file is still there to show in the file manager.
- */
+/** Resolves a chat path in its owning environment before opening it or offering actions. */
 export function FileChip({ path, lines, className }: FileChipProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
     const contextMenu = useContextMenu();
     const clean = normalizeChipPath(path);
+    const written = path.trim();
     const label = lines ? `${chipLabelFromPath(clean)} (${lines})` : chipLabelFromPath(clean);
     const current = currentPlace(project, ui);
-    const target = resolveChipTarget(
-        { path: clean, kind: isDirectoryPath(path) ? 'directory' : 'file' },
-        project.id,
-        project.project.folders,
-        current
-    );
 
     const open = async (event: PressEvent) => {
         // Where the menu opens if there is nothing to open: at the pointer, or under the chip for a press from the keyboard or a screen reader (which have no
@@ -198,23 +206,30 @@ export function FileChip({ path, lines, className }: FileChipProps) {
             return;
         }
 
-        // The tab shows the place the window works in (the folder, or the open chat's worktree): a path in another folder of the project, or in the folder's own checkout
-        // while the chat works in a worktree, is not there to open.
-        const isHere = target !== undefined && isSamePlace(target, current);
-        const opened = isHere && (await openInFiles(root, project.id, current, target.relative));
-
-        if (!opened) {
-            // A file that is not where the message wrote it may be deeper in the folder (a bare name): one such file is the one meant and is opened, several are the menu's to list.
-            const found =
-                isHere && target.kind === 'file'
-                    ? await findChipFiles(root, project.id, current, target.relative).catch(() => [])
-                    : [];
-
-            if (found.length === 1 && (await openInFiles(root, project.id, current, found[0]!))) return;
-
-            if (isHere && found.length < 2) toast.error({ message: 'Couldn’t open this path' });
-            contextMenu.openAt(x, y);
+        try {
+            const result = await resolve(root, project.id, current, written);
+            if (
+                result.kind &&
+                result.relative !== null &&
+                (await openInFiles(root, project.id, current, result.relative))
+            )
+                return;
+            if (!result.kind && searchable(written) && !isDirectoryPath(path)) {
+                const found = await findChipFiles(root, project.id, current, written);
+                if (found.length === 1) {
+                    const match = await resolve(root, project.id, current, found[0]!);
+                    if (
+                        match.kind &&
+                        match.relative !== null &&
+                        (await openInFiles(root, project.id, current, match.relative))
+                    )
+                        return;
+                }
+            }
+        } catch {
+            // The menu reports an unknown result instead of claiming the path is absent.
         }
+        contextMenu.openAt(x, y);
     };
 
     return (
@@ -231,15 +246,13 @@ export function FileChip({ path, lines, className }: FileChipProps) {
             </Chip>
             <Show when={contextMenu.isOpen}>
                 <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
-                    {target ? (
-                        <TargetMenu target={target} onClose={contextMenu.close} />
-                    ) : (
-                        <OutsideMenu
-                            path={clean}
-                            kind={isDirectoryPath(path) ? 'directory' : 'file'}
-                            onClose={contextMenu.close}
-                        />
-                    )}
+                    <ResolvedMenu
+                        key={`${current.folder.id}/${current.workspace?.id ?? ''}/${written}`}
+                        path={written}
+                        kind={isDirectoryPath(path) ? 'directory' : 'file'}
+                        place={current}
+                        onClose={contextMenu.close}
+                    />
                 </Popover>
             </Show>
         </>

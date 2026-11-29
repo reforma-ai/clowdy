@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { invalid } from '../errors';
+import { resolveWrittenPath } from '../fs/resolve-path';
 import { MAX_BATCH } from '../fs/service';
 import { declaredLength, readJson } from './body';
 import { json } from './responses';
@@ -64,6 +65,22 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
     };
 
     return [
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/path\/resolve$/,
+            handle: async (_request, url, [id]) => {
+                const { folderId, workspaceId } = target(url);
+                const written = url.searchParams.get('path');
+
+                if (written === null) throw invalid('The path is not given');
+
+                const { place } = placed(id, folderId, workspaceId);
+
+                return Response.json(await resolveWrittenPath(place.path, written), {
+                    headers: { 'cache-control': 'no-store' },
+                });
+            },
+        },
         {
             method: 'GET',
             pattern: new RegExp(`${PREFIX}list$`),

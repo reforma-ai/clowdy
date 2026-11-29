@@ -55,6 +55,17 @@ import type { FolderId, WorkspaceId } from './domain';
 
 export type FsKind = 'file' | 'directory';
 
+/** Result of authenticated GET /v1/projects/:id/path/resolve?folderId=&workspaceId=&path=.
+ * The daemon resolves the written path against the named place on its own host, expanding its own home.
+ * `kind` is null only for ENOENT or ENOTDIR; other errors fail the request. `relative` is the
+ * slash-separated real path inside the current place, or null when missing or outside it. No contents are read.
+ */
+export interface ResolvedPath {
+    path: string;
+    kind: FsKind | null;
+    relative: string | null;
+}
+
 /** One item of a listing. */
 export interface FsEntry {
     path: string;

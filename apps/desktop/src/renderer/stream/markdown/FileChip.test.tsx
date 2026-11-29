@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
-import { kindOnDisk, openInFiles } from '../../features/files/openInFiles';
+import { openInFiles } from '../../features/files/openInFiles';
+import { remoteEnvironments } from '../../features/remote/remoteStore';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { FileChip } from './FileChip';
 
@@ -16,7 +17,6 @@ vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 // A path is a file on the disk unless a test says the disk has nothing there.
 vi.mock('../../features/files/openInFiles', () => ({
     openInFiles: vi.fn(async () => true),
-    kindOnDisk: vi.fn(async () => 'file'),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -78,8 +78,6 @@ beforeEach(async () => {
     writeText.mockClear();
     vi.mocked(openInFiles).mockClear();
     vi.mocked(openInFiles).mockResolvedValue(true);
-    vi.mocked(kindOnDisk).mockReset();
-    vi.mocked(kindOnDisk).mockResolvedValue('file');
     toasts.success.mockClear();
     toasts.error.mockClear();
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -96,6 +94,7 @@ afterEach(() => {
     container.remove();
     store.dispose();
     window.desktop = undefined;
+    remoteEnvironments.state = undefined;
 });
 
 describe('FileChip', () => {
@@ -129,42 +128,75 @@ describe('FileChip', () => {
     });
 
     it('opens an absolute path that is in a folder of the project the same way, by its place in the folder', async () => {
-        await draw('/Users/dev/car-rental/src/a.ts');
+        await draw('/Users/dev/car-rental/src/booking/price.ts');
         await press();
 
-        expect(openInFiles).toHaveBeenCalledExactlyOnceWith(store, FIXTURE_PROJECT_ID, { folder: FOLDER }, 'src/a.ts');
+        expect(openInFiles).toHaveBeenCalledExactlyOnceWith(
+            store,
+            FIXTURE_PROJECT_ID,
+            { folder: FOLDER },
+            'src/booking/price.ts'
+        );
+    });
+
+    it('opens a home-prefixed path inside the current tree', async () => {
+        await draw('~/car-rental/src/booking/price.ts');
+        await press();
+
+        expect(openInFiles).toHaveBeenCalledExactlyOnceWith(
+            store,
+            FIXTURE_PROJECT_ID,
+            { folder: FOLDER },
+            'src/booking/price.ts'
+        );
+    });
+
+    it('does not claim a path is missing when resolution fails', async () => {
+        vi.spyOn(store.transport, 'resolvePath').mockRejectedValue(new Error('permission denied'));
+        await draw('/protected/file');
+        await press();
+        await settle();
+
+        expect(document.body.querySelector('[role="menu"] header')?.textContent).toBe('Not available in this view');
+        expect(items()).toEqual(['Copy path']);
+        expect(openInFiles).not.toHaveBeenCalled();
     });
 
     it('opens the menu of the path where the pointer is when the file is there but cannot be opened', async () => {
         vi.mocked(openInFiles).mockResolvedValue(false);
-        await draw('src/unreadable.ts');
+        await draw('src/booking/price.ts');
         await press();
         await settle();
 
         expect(items()).toEqual(MENU);
-        expect(toasts.error).toHaveBeenCalledWith({ message: 'Couldn’t open this path' });
     });
 
     it('says the file does not exist, with the copies of its path and nothing else, when the disk has nothing there', async () => {
         vi.mocked(openInFiles).mockResolvedValue(false);
-        vi.mocked(kindOnDisk).mockResolvedValue(undefined);
         await draw('src/gone.ts');
         await press();
         await settle();
 
         expect(document.body.querySelector('[role="menu"] header')?.textContent).toBe("This file doesn't exist");
-        expect(items()).toEqual(['Copy path', 'Copy relative path']);
+        expect(items()).toEqual(['Copy path']);
 
-        await act(async () => item('Copy relative path').click());
+        await act(async () => item('Copy path').click());
 
-        expect(writeText).toHaveBeenCalledExactlyOnceWith('src/gone.ts');
+        expect(writeText).toHaveBeenCalledExactlyOnceWith('/Users/dev/car-rental/src/gone.ts');
     });
 
     describe('a file that is not where the message wrote it', () => {
         const OPENED = 'apps/web/src/Price.tsx';
         const match = (path: string) => ({ folderId: FOLDER.id, path });
-        const search = (...paths: string[]) =>
-            vi.spyOn(store.transport, 'getProjectFiles').mockResolvedValue(paths.map(match));
+        const search = (...paths: string[]) => {
+            const resolve = store.transport.resolvePath.bind(store.transport);
+            vi.spyOn(store.transport, 'resolvePath').mockImplementation((project, place, path) =>
+                paths.includes(path)
+                    ? Promise.resolve({ path: `${FOLDER.path}/${path}`, kind: 'file', relative: path })
+                    : resolve(project, place, path)
+            );
+            return vi.spyOn(store.transport, 'getProjectFiles').mockResolvedValue(paths.map(match));
+        };
         // Only the file the search found is on the disk: the written path is not.
         const gone = (...found: string[]) =>
             vi
@@ -174,7 +206,6 @@ describe('FileChip', () => {
         it('opens the one file that ends with a bare name on a press, with no menu and no toast', async () => {
             const find = search(OPENED);
             gone(OPENED);
-            vi.mocked(kindOnDisk).mockResolvedValue(undefined);
             await draw('Price.tsx');
             await press();
             await settle();
@@ -185,11 +216,42 @@ describe('FileChip', () => {
             expect(toasts.error).not.toHaveBeenCalled();
         });
 
+        it('offers an external action when a matching symlink resolves outside the tree', async () => {
+            const openPath = vi.fn(async () => undefined);
+            window.desktop = {
+                getOpenApps: async () => ({
+                    editors: [],
+                    terminals: [],
+                    fileManagers: [{ id: 'finder', name: 'Finder' }],
+                }),
+                openPath,
+            } as unknown as typeof window.desktop;
+            vi.spyOn(store.transport, 'getProjectFiles').mockResolvedValue([match('link/Price.tsx')]);
+            const resolve = store.transport.resolvePath.bind(store.transport);
+            vi.spyOn(store.transport, 'resolvePath').mockImplementation((project, place, path) =>
+                path === 'link/Price.tsx'
+                    ? Promise.resolve({ path: `${FOLDER.path}/link/Price.tsx`, kind: 'file', relative: null })
+                    : resolve(project, place, path)
+            );
+
+            await draw('Price.tsx');
+            await press();
+            await settle();
+            expect(openInFiles).not.toHaveBeenCalled();
+            await pressRow(item('Open in…'));
+            await pressRow(item('Show in Finder'));
+
+            expect(openPath).toHaveBeenCalledExactlyOnceWith(`${FOLDER.path}/link/Price.tsx`, {
+                kind: 'fileManager',
+                id: 'finder',
+            });
+            expect(openInFiles).not.toHaveBeenCalled();
+        });
+
         it('matches by whole names of folders and lets the case of the name go', async () => {
             search('apps/web/src/Price.tsx', 'apps/web/src/MyPrice.tsx', 'apps/web/src/price.tsx.bak', 'Price.tsx');
             gone('apps/web/src/Price.tsx');
-            vi.mocked(kindOnDisk).mockResolvedValue(undefined);
-            await draw('src/price.tsx');
+            await draw('price.tsx');
             await press();
             await settle();
 
@@ -199,7 +261,6 @@ describe('FileChip', () => {
         it('lists the files on a press when several end with the name, and opens the one that is pressed', async () => {
             search('src/a/index.ts', 'src/b/index.ts');
             gone('src/a/index.ts', 'src/b/index.ts');
-            vi.mocked(kindOnDisk).mockResolvedValue(undefined);
             await draw('index.ts');
             await press();
             await settle();
@@ -222,7 +283,6 @@ describe('FileChip', () => {
             const many = Array.from({ length: 14 }, (_, index) => `pkg${index}/index.ts`);
 
             search(...many);
-            vi.mocked(kindOnDisk).mockResolvedValue(undefined);
             await draw('index.ts');
             await rightClick();
             await settle();
@@ -232,9 +292,6 @@ describe('FileChip', () => {
 
         it('gives the menu of a file to the one file found, on a right-click, with its own path to copy', async () => {
             search(OPENED);
-            vi.mocked(kindOnDisk).mockImplementation(async (_root, _project, _place, relative) =>
-                relative === OPENED ? 'file' : undefined
-            );
             await draw('Price.tsx');
             await rightClick();
             await settle();
@@ -255,7 +312,6 @@ describe('FileChip', () => {
                     answer = resolve as typeof answer;
                 })
             );
-            vi.mocked(kindOnDisk).mockResolvedValue(undefined);
             await draw('Gone.tsx');
             await rightClick();
             await settle();
@@ -269,23 +325,20 @@ describe('FileChip', () => {
             expect(items()).toEqual(['Copy path', 'Copy relative path']);
         });
 
-        it('says there is no such file when the search fails', async () => {
+        it('reports an unavailable search without claiming the file is absent', async () => {
             vi.spyOn(store.transport, 'getProjectFiles').mockRejectedValue(new Error('no daemon'));
             vi.mocked(openInFiles).mockResolvedValue(false);
-            vi.mocked(kindOnDisk).mockResolvedValue(undefined);
             await draw('Gone.tsx');
             await press();
             await settle();
 
-            expect(toasts.error).toHaveBeenCalledWith({ message: 'Couldn’t open this path' });
-            expect(document.body.querySelector('[role="menu"] header')?.textContent).toBe("This file doesn't exist");
+            expect(document.body.querySelector('[role="menu"] header')?.textContent).toBe('Not available in this view');
         });
 
         it('does not look for a folder, nor in another folder of the project', async () => {
             const find = search(OPENED);
 
             vi.mocked(openInFiles).mockResolvedValue(false);
-            vi.mocked(kindOnDisk).mockResolvedValue(undefined);
             await draw('markdown/');
             await press();
             await settle();
@@ -299,29 +352,22 @@ describe('FileChip', () => {
                 { folderId: 'fld_other', path: 'src/Price.tsx' },
             ]);
             vi.mocked(openInFiles).mockResolvedValue(false);
-            vi.mocked(kindOnDisk).mockResolvedValue(undefined);
             await draw('Price.tsx');
             await press();
             await settle();
 
-            expect(openInFiles).toHaveBeenCalledExactlyOnceWith(
-                store,
-                FIXTURE_PROJECT_ID,
-                { folder: FOLDER },
-                'Price.tsx'
-            );
+            expect(openInFiles).not.toHaveBeenCalled();
             expect(document.body.querySelector('[role="menu"] header')?.textContent).toBe("This file doesn't exist");
         });
     });
 
-    it("says it of a folder too, and keeps no relative copy for the project's own folder", async () => {
-        vi.mocked(kindOnDisk).mockResolvedValue(undefined);
+    it('says a missing folder does not exist', async () => {
         await draw('src/missing/');
         await rightClick();
         await settle();
 
         expect(document.body.querySelector('[role="menu"] header')?.textContent).toBe("This folder doesn't exist");
-        expect(items()).toEqual(['Copy path', 'Copy relative path']);
+        expect(items()).toEqual(['Copy path']);
     });
 
     it('opens the menu on a right-click: Files, GitHub on the branch that is checked out, and the two copies', async () => {
@@ -345,7 +391,6 @@ describe('FileChip', () => {
     });
 
     it('has Open in Terminal for a folder, and not for a file', async () => {
-        vi.mocked(kindOnDisk).mockResolvedValue('directory');
         await draw('src/booking/');
         await rightClick();
         await settle();
@@ -432,19 +477,10 @@ describe('FileChip', () => {
 
     it('takes a path with no trailing slash for the folder it is on the disk: the page of GitHub is its tree', async () => {
         const open = vi.spyOn(window, 'open').mockReturnValue(null);
-
-        vi.mocked(kindOnDisk).mockResolvedValue('directory');
         await draw('src/booking');
         await rightClick();
         await settle();
         await openGitHub();
-
-        expect(kindOnDisk).toHaveBeenCalledExactlyOnceWith(
-            store,
-            FIXTURE_PROJECT_ID,
-            { folder: FOLDER },
-            'src/booking'
-        );
         expect(open).toHaveBeenCalledExactlyOnceWith(
             'https://github.com/acme/car-rental/tree/main/src/booking',
             '_blank',
@@ -492,6 +528,16 @@ describe('FileChip', () => {
                 }),
                 openPath,
             } as unknown as typeof window.desktop;
+            const resolved = path.startsWith('~/')
+                ? `/Users/dev/${path.slice(2)}`
+                : path.startsWith('../')
+                  ? `/Users/dev/${path.slice(3)}`
+                  : path.replace(/\/$/, '');
+            vi.spyOn(store.transport, 'resolvePath').mockResolvedValue({
+                path: resolved,
+                kind: path.endsWith('/') ? 'directory' : 'file',
+                relative: null,
+            });
             await draw(path);
             await press();
             await settle();
@@ -526,7 +572,7 @@ describe('FileChip', () => {
             await pressRow(item('Open in…'));
             await pressRow(item('Show in Finder'));
 
-            expect(openPath).toHaveBeenCalledExactlyOnceWith('~/.agents/.skill-lock.json', {
+            expect(openPath).toHaveBeenCalledExactlyOnceWith('/Users/dev/.agents/.skill-lock.json', {
                 kind: 'fileManager',
                 id: 'finder',
             });
@@ -541,10 +587,27 @@ describe('FileChip', () => {
             expect(submenu()).toEqual(['Open in Cursor', 'Open in Finder', 'Open in Ghostty']);
         });
 
-        it('has only the copy for a path written from the folder that climbs out of it', async () => {
+        it('offers external actions for a path written from the folder that climbs out of it', async () => {
             await drawWithApps('../elsewhere/a.png');
+            await pressRow(item('Open in…'));
+            await pressRow(item('Show in Finder'));
 
-            expect(items()).toEqual(['Copy path']);
+            expect(openPath).toHaveBeenCalledExactlyOnceWith('/Users/dev/elsewhere/a.png', {
+                kind: 'fileManager',
+                id: 'finder',
+            });
+        });
+
+        it('does not offer local programs for an existing remote path', async () => {
+            remoteEnvironments.apply({ activeId: 'remote', environments: [], status: { state: 'idle' } });
+            await drawWithApps('~/.agents/.skill-lock.json');
+
+            expect(openInFiles).not.toHaveBeenCalled();
+            expect(openPath).not.toHaveBeenCalled();
+            expect(items()).toContain('Copy path');
+            expect(items()).not.toContain('Open in…');
+            expect(submenu()).not.toContain('Show in Finder');
+            expect(submenu()).not.toContain('Open in Cursor');
         });
     });
 });

@@ -81,6 +81,7 @@ const unconfigured: Transport = {
     getArchivedTasks: noDaemon,
     getDocsTree: noDaemon,
     getProjectFiles: noDaemon,
+    resolvePath: noDaemon,
     fileSystem: noFiles,
     uploadAttachment: noDaemon,
     getAttachment: noDaemon,

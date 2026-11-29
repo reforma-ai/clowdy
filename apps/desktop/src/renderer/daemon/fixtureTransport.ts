@@ -56,6 +56,7 @@ import {
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
+    type ResolvedPath,
     type StreamTarget,
     type Transport,
     TransportError,
@@ -1516,6 +1517,39 @@ export class FixtureTransport implements Transport {
             .filter(file => words.every(word => file.searched.toLowerCase().includes(word)))
             .slice(0, limit)
             .map(({ folderId, path }) => ({ folderId, path }));
+    }
+
+    async resolvePath(projectId: ProjectId, place: PlaceRef, path: string): Promise<ResolvedPath> {
+        const project = this.#project(projectId);
+        const folder = project.folders.find(candidate => candidate.id === place.folderId);
+
+        if (!folder) throw new TransportError(`Folder ${place.folderId} does not exist`, 404);
+
+        const workspace =
+            place.workspaceId === undefined ? undefined : this.#workspaceOf(project, place.workspaceId, place.folderId);
+        const root = this.#rootOf(folder, workspace).replace(/\/+$/, '');
+        const written = path === '~' ? '/Users/dev' : path.startsWith('~/') ? `/Users/dev/${path.slice(2)}` : path;
+        const absolute = written.startsWith('/') ? written : `${root}/${written}`;
+        const parts: string[] = [];
+
+        for (const part of absolute.split('/')) {
+            if (part === '..') parts.pop();
+            else if (part && part !== '.') parts.push(part);
+        }
+
+        const resolved = `/${parts.join('/')}`;
+
+        // The fixture models only its project trees, so it cannot decide whether another path exists.
+        if (resolved !== root && !resolved.startsWith(`${root}/`))
+            throw new TransportError('Path is outside the fixture filesystem', 503);
+
+        const relative = resolved === root ? '' : resolved.slice(root.length + 1);
+        if (!relative) return { path: resolved, kind: 'directory', relative };
+
+        const entries = await this.fileSystem(projectId, place.folderId, place.workspaceId).list('');
+        const entry = entries.find(candidate => candidate.path === relative);
+
+        return entry ? { path: resolved, kind: entry.kind, relative } : { path: resolved, kind: null, relative: null };
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {

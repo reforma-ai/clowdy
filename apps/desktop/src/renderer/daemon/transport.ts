@@ -101,6 +101,13 @@ export interface PlaceRef {
     workspaceId?: WorkspaceId;
 }
 
+/** Metadata about a written path, resolved in the daemon's environment. */
+export interface ResolvedPath {
+    path: string;
+    kind: 'file' | 'directory' | null;
+    relative: string | null;
+}
+
 /** The only way the UI talks to a daemon. */
 export interface Transport {
     getRootSnapshot: () => Promise<RootSnapshot>;
@@ -343,6 +350,7 @@ export interface Transport {
         limit?: number,
         workspaceId?: WorkspaceId
     ) => Promise<ProjectFileMatch[]>;
+    resolvePath: (projectId: ProjectId, place: PlaceRef, path: string) => Promise<ResolvedPath>;
     /**
      * One folder of the project as a file system, for the file manager to browse and edit; the daemon checks every path against the folder. Nothing is asked until the file system is used.
      * With a `workspaceId` (a worktree of that folder, made) it is the worktree's files, not the folder's own checkout's.

@@ -10,6 +10,7 @@ import {
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
+    type ResolvedPath,
     type StreamTarget,
     type Transport,
     TransportError,
@@ -481,6 +482,10 @@ export class HttpTransport implements Transport {
         if (workspaceId !== undefined) params.set('workspaceId', workspaceId);
 
         return this.#get(`${ROUTES.projectFiles(projectId)}?${params}`);
+    }
+
+    resolvePath(projectId: ProjectId, place: PlaceRef, path: string): Promise<ResolvedPath> {
+        return this.#get(`/v1/projects/${encodeURIComponent(projectId)}/path/resolve?${placeQuery(place, { path })}`);
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {
