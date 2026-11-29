@@ -1,272 +1,157 @@
-import { Chip } from '@clowdy/components/Chip';
-import { GridList } from '@clowdy/components/List';
-import { PathText } from '@clowdy/components/PathText';
+import { Menu, MenuItem } from '@clowdy/components/List';
+import { PopoverScroll } from '@clowdy/components/Popover';
 import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
-import { Commit, Folder, Version, WorktreeFolder } from '@clowdy/icons/14';
+import { Copy, Merge } from '@clowdy/icons/14';
 
-import { tildePath } from '../../shared/displayPath';
-import { homeFolder } from '../../shared/homeFolder';
-import { useAgentModels, useProjectState, useRootStore } from '../../stores';
-import { changesSummary } from '../changes/changesStage';
-import {
-    accessHint,
-    accessHintTitle,
-    additionsWords,
-    aheadBehindWords,
-    deletionsWords,
-    filesWords,
-    hasBranchFiles,
-} from '../changes/gitSummary';
-import { PullRequestChip } from '../changes/PullRequestChip';
-import { placePath } from '../sidePanel/currentPlace';
-import { ComposerBanner, ComposerBannerStatus, useCloseSummary } from './ComposerBanner';
+import { useAgentModels, useAgents } from '../../stores';
+import { accessHint, accessHintTitle, PULL_REQUEST_STATE_LABEL } from '../changes/gitSummary';
+import { hasChecks, PullRequestChecks, PullRequestMark, pullRequestLabel } from '../changes/PullRequestChip';
+import { openEffects } from '../openWith';
+import { Ring } from './ContextRing';
+import { compactState } from './compactState';
 import { contextFill } from './contextUsage';
+import { copyWithConfirmation } from './copyWithConfirmation';
 import { modelRow } from './modelSelection';
 import styles from './SummaryBlocks.module.css';
-import { type SummaryGit, summaryGitState } from './useSummaryGit';
+import { useOpenChanges } from './SummaryChanges';
+import { SummaryGroup, SummaryNote, SummaryRow } from './SummaryRow';
+import { useCloseSummary } from './summaryContext';
+import { useCompact } from './useCompact';
+import { type SummaryGit, type SummaryPullRequest, summaryGitState } from './useSummaryGit';
 
 import type { Chat, Run } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
-
-/** What a block says while the place cannot tell it yet, with the words each block has for it. */
-interface Words {
-    /** The worktree is not made yet (the chat's first turn makes it). */
-    pending: string;
-    reading: string;
-    unreadable: string;
-}
-
-const NOT_A_REPOSITORY = 'Not a git repository';
-
-/** The title of a block, with a muted word at its end (the space's name, the model). */
-function BlockTitle({ children, summary }: { children: ReactNode; summary?: string }) {
-    return (
-        <div className={styles.title}>
-            <Text variant="xs" weight="medium" className={styles.titleText}>
-                {children}
-            </Text>
-            {summary && (
-                <Text variant="xs" color="secondary" className={styles.titleSummary} title={summary}>
-                    {summary}
-                </Text>
-            )}
-        </div>
-    );
-}
-
-/** A row that only says something, muted, such as why a block has nothing to list. */
-function Note({ children, icon, title }: { children: ReactNode; icon?: ReactNode; title?: string }) {
-    return (
-        <ComposerBannerStatus icon={icon}>
-            <span className={styles.note} title={title}>
-                {children}
-            </span>
-        </ComposerBannerStatus>
-    );
-}
-
-/** The note a block shows for a place that is not ready to be read, a read that has not ended, a read that failed with no kept answer, or a place that is no repository. */
-function stateNote(git: SummaryGit, words: Words): ReactNode {
-    const state = summaryGitState(git);
-
-    if (state.kind === 'pending') return <Note>{words.pending}</Note>;
-
-    if (state.kind === 'reading') return <Note>{words.reading}</Note>;
-
-    if (state.kind === 'unreadable') return <Note>{words.unreadable}</Note>;
-
-    if (state.kind === 'none') return <Note>{NOT_A_REPOSITORY}</Note>;
-
-    return null;
-}
+import type { SummaryWords } from './summaryNotes';
 
 /**
- * Where the chat works: the folder with its path (home as `~`), the branch with a Worktree badge when the chat works in a worktree of the folder, and how far the branch is from its
- * base, in the words of the Changes tab. The space's name is at the end of the title.
- */
-export function SummaryEnvironment({ git }: { git: SummaryGit }) {
-    const project = useProjectState();
-    const { place } = git;
-    const state = summaryGitState(git);
-    // A worktree that is not made yet has no path to show: the folder is what the chat stands in until its first turn.
-    const path = state.kind === 'pending' ? place.folder.path : placePath(place);
-    const words: Words = {
-        pending: 'Worktree not made yet',
-        reading: 'Reading the branch',
-        unreadable: "Couldn't read the branch",
-    };
-    let branch: ReactNode;
-
-    if (state.kind === 'pending') {
-        branch = (
-            <ComposerBannerStatus icon={<WorktreeFolder />} detail={place.workspace?.branch}>
-                {words.pending}
-            </ComposerBannerStatus>
-        );
-    } else if (state.kind === 'repository') {
-        const { head } = state.status;
-        const name =
-            head.kind === 'branch'
-                ? head.name
-                : head.kind === 'detached'
-                  ? `Detached at ${head.commit.slice(0, 7)}`
-                  : `${head.name}, no commits yet`;
-
-        branch = (
-            <ComposerBannerStatus
-                icon={<Version />}
-                detail={
-                    place.workspace && (
-                        <Chip size="xs" icon={<WorktreeFolder />}>
-                            Worktree
-                        </Chip>
-                    )
-                }
-            >
-                <span title={name}>{name}</span>
-            </ComposerBannerStatus>
-        );
-    } else {
-        branch = stateNote(git, words);
-    }
-
-    const base = state.kind === 'repository' ? aheadBehindWords(git.facts?.base) : undefined;
-
-    return (
-        <ComposerBanner role="group" aria-label="Environment">
-            <BlockTitle summary={project.project.name}>Environment</BlockTitle>
-            <ComposerBannerStatus icon={place.workspace && state.kind !== 'pending' ? <WorktreeFolder /> : <Folder />}>
-                <span className={styles.where}>
-                    <span className={styles.folder} title={git.folderName}>
-                        {git.folderName}
-                    </span>
-                    <PathText className={styles.path} path={tildePath(path, homeFolder.path)} emphasizeName={false} />
-                </span>
-            </ComposerBannerStatus>
-            {branch}
-            {base && <ComposerBannerStatus icon={<Commit />}>{base}</ComposerBannerStatus>}
-        </ComposerBanner>
-    );
-}
-
-/**
- * How full the model's window is: the percent and the size at the end of a line and a small bar under it, the same numbers the ring in the message box shows (`contextFill`), with
- * the chat's model at the end of the title. A chat whose orchestrator has not reported its window says so.
+ * How full the model's window is: the percent and the size in a row, the same numbers the ring in the message box shows (`contextFill`), a small bar under them and the chat's model at
+ * the end of the heading. A press compacts the context as the ring does, with the ring's availability (`compactState`): while the agent cannot, the row is off and says why in a line under it,
+ * and while a compact waits in the chat's queue it says so. A chat whose orchestrator has not reported its window says so.
  */
 export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined }) {
+    const { agents } = useAgents();
     const engine = chat.engine ?? run?.engine;
     const modelId = chat.model ?? run?.model;
     const list = useAgentModels(engine);
     const models = list?.models?.state === 'ok' ? list.models.models : [];
     const model = modelId ? (modelRow(models, modelId)?.name ?? modelId) : undefined;
     const fill = run?.context ? contextFill(run.context) : undefined;
+    const compacts = compactState(chat, run, agents);
+    const { compact, isPending } = useCompact(chat.id);
 
     return (
-        <ComposerBanner role="group" aria-label="Context">
-            <BlockTitle summary={model}>Context</BlockTitle>
+        <SummaryGroup title="Context" summary={model}>
             {fill ? (
-                <div className={styles.context}>
-                    <div className={styles.readout}>
-                        <Text variant="xs">{fill.label}</Text>
-                        <Text variant="xs" color="secondary">{`${fill.used} / ${fill.size}`}</Text>
-                    </div>
-                    <Meter
-                        className={styles.meter}
-                        aria-label="Context used"
-                        value={fill.percent}
-                        valueLabel={fill.label}
-                        tone={fill.tone === 'normal' ? 'primary' : fill.tone}
-                    />
-                </div>
-            ) : (
-                <Note>No reading yet</Note>
-            )}
-        </ComposerBanner>
-    );
-}
-
-/**
- * What the chat's place has changed: the files not committed and what is committed on the branch against its base, the counts of the Changes tab. A press on either opens the Changes
- * tab (`onOpen`), which the popover follows by shutting.
- */
-export function SummaryChanges({ git, onOpen }: { git: SummaryGit; onOpen: () => void }) {
-    const state = summaryGitState(git);
-    const words: Words = {
-        pending: 'No changes until the worktree is made',
-        reading: 'Reading the changes',
-        unreadable: "Couldn't read the changes",
-    };
-    const { facts } = git;
-    const rows: ReactNode[] = [];
-
-    if (state.kind === 'repository' && facts) {
-        // The rail's own line, so a tree too big to list reads `1000+ uncommitted files` here as there.
-        const line = changesSummary(state.status, undefined)?.uncommittedLine ?? 'Everything is committed';
-        const { branch } = facts;
-
-        rows.push(
-            <ComposerBannerStatus
-                key="uncommitted"
-                icon={<Folder />}
-                onPress={onOpen}
-                pressLabel={`Open Changes, ${line}`}
-            >
-                {line}
-            </ComposerBannerStatus>
-        );
-
-        if (branch?.baseState === 'ready') {
-            const committed = hasBranchFiles(branch) ? `${filesWords(branch.files)} on the branch` : null;
-
-            rows.push(
-                <ComposerBannerStatus
-                    key="branch"
-                    icon={<Commit />}
-                    onPress={onOpen}
-                    pressLabel={`Open Changes, ${committed ?? 'nothing is committed on the branch yet'}`}
-                    detail={
-                        hasBranchFiles(branch) && (
-                            <span className={styles.counts}>
-                                <Text variant="xs" color="success">
-                                    {additionsWords(branch)}
+                <SummaryRow
+                    icon={<Ring fill={fill} />}
+                    detail={`${fill.used} / ${fill.size}`}
+                    pressLabel={`${compacts.queued ? 'Compact context queued' : 'Compact context'}, ${fill.label}`}
+                    tooltip={compacts.hint}
+                    isDisabled={!compacts.available || compacts.queued || isPending}
+                    onPress={() => void compact()}
+                    footer={
+                        <div className={styles.context}>
+                            <Meter
+                                className={styles.meter}
+                                aria-label="Context used"
+                                value={fill.percent}
+                                valueLabel={fill.label}
+                                tone={fill.tone === 'normal' ? 'primary' : fill.tone}
+                            />
+                            {compacts.reason && (
+                                <Text variant="xs" className={styles.note}>
+                                    {compacts.reason}
                                 </Text>
-                                <Text variant="xs" color="danger">
-                                    {deletionsWords(branch)}
-                                </Text>
-                            </span>
-                        )
+                            )}
+                        </div>
                     }
                 >
-                    {committed ?? 'Nothing is committed on the branch yet'}
-                </ComposerBannerStatus>
-            );
-        } else if (branch) {
-            rows.push(
-                <Note key="base" icon={<Commit />}>
-                    There is no base branch to compare with yet
-                </Note>
-            );
-        }
-    }
+                    {fill.label}
+                </SummaryRow>
+            ) : (
+                <SummaryNote>No reading yet</SummaryNote>
+            )}
+        </SummaryGroup>
+    );
+}
+
+/** The menu of a pull request: the copy of its link, which the menus of the Changes tab's rows do not have yet. */
+function PullRequestMenu({ pr, done }: { pr: SummaryPullRequest; done: () => void }) {
+    return (
+        <PopoverScroll>
+            <Menu
+                aria-label={`Actions for pull request ${pr.number}`}
+                size="sm"
+                onAction={() => {
+                    done();
+                    copyWithConfirmation(pr.url, 'Link copied');
+                }}
+            >
+                <MenuItem id="copyLink" icon={<Copy aria-hidden="true" />} textValue="Copy link">
+                    Copy link
+                </MenuItem>
+            </Menu>
+        </PopoverScroll>
+    );
+}
+
+/** One pull request, the Changes tab's data in a row of the summary: the state mark, the title, its number and its checks. A press opens it on GitHub; the menu has the copy of its link. */
+function PullRequestRow({ pr }: { pr: SummaryPullRequest }) {
+    const closeSummary = useCloseSummary();
+    const state = PULL_REQUEST_STATE_LABEL[pr.state];
 
     return (
-        <ComposerBanner role="group" aria-label="Changes">
-            <BlockTitle>Changes</BlockTitle>
-            {rows.length > 0 ? rows : stateNote(git, words)}
-        </ComposerBanner>
+        <SummaryRow
+            icon={<PullRequestMark pr={pr} />}
+            detail={
+                <span className={styles.counts}>
+                    {`PR #${pr.number}`}
+                    {hasChecks(pr) && <PullRequestChecks pr={pr} />}
+                </span>
+            }
+            pressLabel={pullRequestLabel(pr)}
+            onPress={() => {
+                openEffects.openUrl(pr.url);
+                closeSummary();
+            }}
+            menu={{
+                label: `More for pull request ${pr.number}, ${state}`,
+                render: ({ done }) => <PullRequestMenu pr={pr} done={done} />,
+            }}
+        >
+            <span title={pr.title} className={pr.stale ? styles.stale : undefined}>
+                {pr.title || `PR #${pr.number}`}
+            </span>
+        </SummaryRow>
     );
 }
 
 /**
- * The pull requests of the chat's branch, the Changes tab's rows (`PullRequestChip`): the open and draft ones, else the newest merged one. A press opens one on GitHub and shuts the
- * popover. Without one, the block says why in words: no repository, the worktree is not made, `gh` is missing or signed out (as the tab says it), nothing could be read, or there is none.
+ * Whether the branch has commits of its own: work that is not in the branch it is meant for (`GitBase.ahead`), and it is not that branch itself (the default branch of a folder's own
+ * checkout, which has no base but its own remote copy). These are the rail's facts, the ones its `ahead` stage and its dot read. A branch with no commits of its own has no pull request to
+ * make, so its group says nothing of one.
+ */
+export function hasOwnCommits(git: SummaryGit): boolean {
+    const state = summaryGitState(git);
+
+    if (state.kind !== 'repository' || git.branch === undefined) return false;
+
+    const { base } = state.status;
+
+    return base.state === 'ready' && base.ahead > 0 && base.name !== git.branch && base.name !== `origin/${git.branch}`;
+}
+
+/**
+ * The pull requests of the chat's branch, the Changes tab's rows (the open and draft ones, else the newest merged one). A press opens one on GitHub and shuts the popover; its menu copies
+ * its link. The group is not there while the branch has no pull request and no commits of its own (the default branch gets no `No pull request` line). A branch with commits and no
+ * pull request says so in a row whose press opens the Changes tab, where the pull request is created; it says what Changes says when `gh` is missing or signed out, when nothing could be read,
+ * and while the branch's history is read.
  */
 export function SummaryPullRequests({ git }: { git: SummaryGit }) {
-    const closeSummary = useCloseSummary();
-    const state = summaryGitState(git);
+    const openChanges = useOpenChanges();
     const { facts, pullRequests } = git;
-    const words: Words = {
+    const words: SummaryWords = {
         pending: 'No pull request until the worktree is made',
         reading: 'Reading pull requests',
         unreadable: "Couldn't read pull requests",
@@ -274,49 +159,35 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     let content: ReactNode;
 
     if (pullRequests.length > 0) {
-        content = (
-            <GridList size="sm" aria-label="Pull requests" className={styles.pullRequests} onAction={closeSummary}>
-                {pullRequests.map(pr => (
-                    <PullRequestChip key={pr.url} pr={pr} stale={pr.stale} />
-                ))}
-            </GridList>
-        );
-    } else if (state.kind !== 'repository' || !facts) {
-        content = stateNote(git, words);
+        content = pullRequests.map(pr => <PullRequestRow key={pr.url} pr={pr} />);
+    } else if (!hasOwnCommits(git) || !facts) {
+        return null;
     } else {
         const hint = accessHint(facts.access, facts.repo);
         const { pullRequest } = facts;
 
         content = hint ? (
-            <Note title={accessHintTitle(facts.access, facts.repo)}>{hint}</Note>
+            <SummaryNote icon={<Merge />} title={accessHintTitle(facts.access, facts.repo)}>
+                {hint}
+            </SummaryNote>
         ) : !pullRequest.settled || git.pullRequestsReading ? (
-            <Note>{words.reading}</Note>
+            <SummaryNote icon={<Merge />}>{words.reading}</SummaryNote>
         ) : pullRequest.error !== undefined && pullRequest.value === undefined ? (
-            <Note>{words.unreadable}</Note>
+            <SummaryNote icon={<Merge />}>{words.unreadable}</SummaryNote>
         ) : (
-            <Note>{git.branch ? 'No pull request' : 'No pull request while no branch is checked out'}</Note>
+            <SummaryRow
+                icon={<Merge />}
+                pressLabel="No pull request, open Changes to create one"
+                onPress={() => openChanges()}
+            >
+                No pull request
+            </SummaryRow>
         );
     }
 
     return (
-        <ComposerBanner role="group" aria-label="Pull requests of the branch">
-            <BlockTitle>Pull requests</BlockTitle>
+        <SummaryGroup title="Pull requests" label="Pull requests of the branch">
             {content}
-        </ComposerBanner>
+        </SummaryGroup>
     );
-}
-
-/**
- * Pressing Changes in the summary: the Changes tab of the side panel, the panel opened if it is shut. The tab always shows the place the window works in (`currentPlace`), which is
- * this chat's, so the place a worktree card put in the panel for Files and the terminal (`sidePanelPlace`) is left as the person set it.
- */
-export function useOpenChanges(): () => void {
-    const root = useRootStore();
-    const project = useProjectState();
-    const closeSummary = useCloseSummary();
-
-    return () => {
-        root.ui.forProject(project.id).openSidePanelTab('changes');
-        closeSummary();
-    };
 }

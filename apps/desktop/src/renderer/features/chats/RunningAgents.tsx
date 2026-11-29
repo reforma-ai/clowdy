@@ -2,7 +2,7 @@ import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Robot2, Terminal } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
-import { useState } from 'react';
+import { use, useState } from 'react';
 
 import { formatDuration } from '../../shared';
 import { useNow } from '../../shared/useNow';
@@ -20,6 +20,8 @@ import {
     type ThreadAtWork,
     workInProgress,
 } from './runningAgentRows';
+import { SummaryGroup, SummaryStack } from './SummaryRow';
+import { ComposerBannerVariantContext } from './summaryContext';
 import { useStopRun } from './useStopRun';
 
 import type { BackgroundItem, Chat, ChatId, Run, RunId } from '@clowdy/protocol';
@@ -183,6 +185,34 @@ export function RunningAgents({ chat }: { chat: Chat }) {
     const drawn = drawnRows(rows, folded);
 
     if (rows.length === 0 && background.length === 0) return null;
+
+    // In the summary popover the work is two groups of the summary's own format, with their rows listed: the folds are the plate's above the message box.
+    if (use(ComposerBannerVariantContext) === 'popover')
+        return (
+            <SummaryStack label="Work in progress">
+                {rows.length > 0 && (
+                    <SummaryGroup title="Agents" summary={`${rows.length} running`}>
+                        <ComposerBannerRows>
+                            {rows.map(row => (
+                                <Row key={row.id} row={row} now={now} />
+                            ))}
+                        </ComposerBannerRows>
+                    </SummaryGroup>
+                )}
+                {background.length > 0 && orchestrator && (
+                    <SummaryGroup
+                        title="Background work"
+                        summary={`${new Set(background.map(item => item.id)).size} running`}
+                    >
+                        <ComposerBannerRows>
+                            {background.map(item => (
+                                <BackgroundItemRow key={item.id} runId={orchestrator.id} item={item} />
+                            ))}
+                        </ComposerBannerRows>
+                    </SummaryGroup>
+                )}
+            </SummaryStack>
+        );
 
     return (
         <ComposerBanner role="group" aria-label="Work in progress">

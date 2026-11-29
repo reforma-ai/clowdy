@@ -23,7 +23,9 @@ vi.mock('./LastRunPlate', () => ({
     useLastRunPlate: (_chat: unknown, _run: unknown, items: unknown) => {
         lastRun.items.push(items);
 
-        return items !== undefined && lastRun.changed ? { changes: {}, place: {}, scope: 'scope' } : undefined;
+        return items !== undefined && lastRun.changed
+            ? { changes: { fileCount: 2, files: [], additions: 3, deletions: 1 }, place: {}, scope: 'scope' }
+            : undefined;
     },
 }));
 
@@ -38,6 +40,12 @@ const View = observer(ChatView);
 const BLOCKS: Record<SummaryBlock, string> = {
     agents: '[aria-label="Work in progress"]',
     changes: '[data-testid="changes-banner"]',
+    tasks: '[aria-label="Chat tasks"]',
+};
+/** What each block is in the popover: the work and the tasks are groups of their own, the last run is a row of the changes group. */
+const IN_POPOVER: Record<SummaryBlock, string> = {
+    agents: '[aria-label="Work in progress"]',
+    changes: 'button[aria-label^="Last run"]',
     tasks: '[aria-label="Chat tasks"]',
 };
 
@@ -65,7 +73,7 @@ const show = (block: SummaryBlock, shown: boolean) => act(() => composerBannerPr
 const above = (block: SummaryBlock) => container.querySelector(BLOCKS[block]) !== null;
 const button = () => container.querySelector<HTMLButtonElement>('button[aria-label="Chat summary"]');
 const popover = () => document.body.querySelector<HTMLElement>('[data-placement]');
-const inPopover = (block: SummaryBlock) => popover()?.querySelector(BLOCKS[block]) != null;
+const inPopover = (block: SummaryBlock) => popover()?.querySelector(IN_POPOVER[block]) != null;
 const press = (target: Element) =>
     act(async () => {
         const options = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
@@ -169,22 +177,35 @@ describe('the status blocks of a chat', () => {
         expect(document.body.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
     });
 
-    it('go to the popover in the order of the box, the same components as above it', async () => {
+    it('go to the popover with the last run among the changes, then the work and the tasks', async () => {
         await draw('c-1');
         await press(button()!);
 
-        const found = [...popover()!.querySelectorAll(Object.values(BLOCKS).join(','))];
+        const found = [...popover()!.querySelectorAll(Object.values(IN_POPOVER).join(','))];
 
-        expect(found.map(element => SUMMARY_BLOCKS.find(block => element.matches(BLOCKS[block])))).toEqual(
-            SUMMARY_BLOCKS
-        );
+        expect(found.map(element => SUMMARY_BLOCKS.find(block => element.matches(IN_POPOVER[block])))).toEqual([
+            'changes',
+            'agents',
+            'tasks',
+        ]);
+        // The last run is a row of the changes group, not a plate of its own.
+        expect(popover()!.querySelector(IN_POPOVER.changes)!.closest('[aria-label="Changes"]')).not.toBeNull();
     });
 
-    it('are drawn in the popover as plates without the frame they have above the box', async () => {
+    it('are drawn in the popover in the format of its groups and rows, and as plates above the box', async () => {
         await draw('c-1');
         await press(button()!);
 
-        expect(popover()!.querySelector(BLOCKS.agents)!.getAttribute('data-variant')).toBe('popover');
+        const work = popover()!.querySelector(IN_POPOVER.agents)!;
+        const tasks = popover()!.querySelector(IN_POPOVER.tasks)!;
+
+        expect(work.getAttribute('data-variant')).toBeNull();
+        expect(tasks.getAttribute('data-variant')).toBeNull();
+        expect([...work.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label'))).toEqual([
+            'Agents',
+        ]);
+        expect(tasks.textContent).toContain('Tasks');
+        expect(container.querySelector(BLOCKS.agents)!.getAttribute('data-variant')).toBe('composer');
         expect(container.querySelector(BLOCKS.tasks)!.getAttribute('data-variant')).toBe('composer');
     });
 
@@ -235,14 +256,16 @@ describe('the summary popover', () => {
         expect(popover()).toBeNull();
     });
 
-    it('shuts when a row in it opens a task, and stays open for the press that only unfolds a block', async () => {
+    it('shuts when a row in it opens a task, and stays open for the press that only unfolds a row', async () => {
         await open();
 
-        await press(popover()!.querySelector(`${BLOCKS.tasks} button`)!);
-
+        // The tasks are listed in their group; the last run's row only unfolds.
         const row = popover()!.querySelector('[data-reference-task]');
 
         expect(row).not.toBeNull();
+
+        await press(popover()!.querySelector(IN_POPOVER.changes)!);
+
         expect(popover()).not.toBeNull();
 
         await press(row!);
@@ -290,9 +313,10 @@ describe('the summary popover', () => {
         await press(button()!);
 
         expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, false, false]);
+        // c-1 stands on its default branch with nothing of its own, so it has no pull request group.
         expect(
             [...popover()!.querySelectorAll('[role="group"]')].map(block => block.getAttribute('aria-label'))
-        ).toEqual(['Environment', 'Context', 'Changes', 'Pull requests of the branch']);
+        ).toEqual(['Environment', 'Context', 'Changes']);
     });
 
     it('puts the status blocks after the blocks of the place', async () => {
@@ -303,8 +327,8 @@ describe('the summary popover', () => {
             '[aria-label="Environment"]',
             '[aria-label="Context"]',
             '[aria-label="Changes"]',
-            '[aria-label="Pull requests of the branch"]',
-            ...SUMMARY_BLOCKS.map(block => BLOCKS[block]),
+            IN_POPOVER.agents,
+            IN_POPOVER.tasks,
         ].map(selector => popover()!.querySelector(selector));
 
         expect(blocks.every(block => block !== null)).toBe(true);

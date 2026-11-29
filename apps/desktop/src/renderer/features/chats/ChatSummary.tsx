@@ -2,8 +2,8 @@ import { Button } from '@clowdy/components/Button';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Summary } from '@clowdy/icons/14';
 
-import { ComposerBannerVariantContext } from './ComposerBanner';
 import { SummaryContent } from './SummaryContent';
+import { ComposerBannerVariantContext } from './summaryContext';
 
 import type { Chat, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';

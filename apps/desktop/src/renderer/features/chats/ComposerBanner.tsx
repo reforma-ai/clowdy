@@ -1,32 +1,20 @@
 import { Button } from '@clowdy/components/Button';
 import { CollapsibleContent } from '@clowdy/components/Collapsible';
 import { GridList } from '@clowdy/components/List';
-import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { ChevronDown } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { createContext, use } from 'react';
+import { use } from 'react';
 
 import styles from './ComposerBanner.module.css';
+import { SummaryRow } from './SummaryRow';
+import { ComposerBannerVariantContext } from './summaryContext';
 
 import type { ButtonProps } from '@clowdy/components/Button';
 import type { DragEvent, HTMLAttributes, ReactNode } from 'react';
 
-/**
- * Where the plates are drawn: above the message box, on a surface of their own tucked under the box's corners, or in the summary popover, where the popover is the
- * surface and a plate has no frame, margin or fill of its own.
- */
-export type ComposerBannerVariant = 'composer' | 'popover';
-
-export const ComposerBannerVariantContext = createContext<ComposerBannerVariant>('composer');
-
-/** Shuts the summary popover a plate stands in, for a press that opens something else beside it; above the message box there is nothing to shut. */
-export function useCloseSummary(): () => void {
-    const overlay = use(OverlayTriggerStateContext);
-
-    return () => overlay?.close();
-}
+export { type ComposerBannerVariant, ComposerBannerVariantContext, useCloseSummary } from './summaryContext';
 
 /** The plate above the message box that status rows sit on (Reforma's `ComposerBanner`, dense form): one tight line per row, no rules between. */
 export function ComposerBanner({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
@@ -110,6 +98,31 @@ export function ComposerBannerStatus({
     onPress,
     pressLabel,
 }: ComposerBannerStatusProps) {
+    // In the summary popover a status row is a row of the summary's own format: the same data, drawn as the other groups are.
+    if (use(ComposerBannerVariantContext) === 'popover')
+        return (
+            <SummaryRow
+                icon={icon}
+                detail={
+                    detail && progress ? (
+                        <>
+                            {detail}, {progress}
+                        </>
+                    ) : (
+                        (detail ?? progress)
+                    )
+                }
+                pressLabel={pressLabel}
+                onPress={onPress}
+                action={action}
+                actionLabel={actionLabel}
+                onAction={onAction}
+                isActionPending={isActionPending}
+            >
+                {children}
+            </SummaryRow>
+        );
+
     const message = (
         <>
             {icon && (
