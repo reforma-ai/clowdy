@@ -5,6 +5,8 @@ import {
     RemoteConnection,
     resolveHost,
 } from './connection';
+import { installServer } from './install';
+import { probeInstallTarget } from './installProbe';
 import { type DaemonSource, daemonSource, type WindowDaemon, windowsMustReload } from './source';
 import { RemoteError } from './ssh';
 import { type EnvironmentStore } from './store';
@@ -12,6 +14,7 @@ import { confirmHostKey, type KnownHosts } from './trust';
 import { connectionKey, isRemoteId, parseFingerprint, parseRemoteId, RemoteInputError } from './validate';
 
 import type { RemoteEnvironment, RemoteState, RemoteStatus } from '../../shared/remote';
+import type { PackageSource } from './packages';
 
 /** What the IPC handlers call. Every payload is `unknown`: it comes from a page, and is checked here. */
 export interface RemoteActions {
@@ -21,6 +24,8 @@ export interface RemoteActions {
     connect: (id: unknown) => Promise<void>;
     disconnect: () => Promise<void>;
     trust: (id: unknown, fingerprint: unknown) => Promise<void>;
+    install: (id: unknown, operationId?: unknown) => Promise<void>;
+    checkInstall: (id: unknown) => Promise<void>;
 }
 
 export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
@@ -52,6 +57,18 @@ export class RemoteService implements RemoteActions {
     #status: RemoteStatus = IDLE;
     #queue: Promise<unknown> = Promise.resolve();
     #disposed = false;
+    #packageSource?: PackageSource;
+    #installAbort?: AbortController;
+    #installPending = false;
+    #installations = new Map<string, 'pending' | 'failed' | 'succeeded'>();
+    #checkAbort?: AbortController;
+    #pendingCheck?: { id: string; promise: Promise<void> };
+    #disconnectGeneration = 0;
+    #installingId?: string;
+
+    setPackageSource(source: PackageSource): void {
+        this.#packageSource = source;
+    }
 
     constructor(deps: RemoteServiceDeps) {
         this.#deps = deps;
@@ -61,6 +78,8 @@ export class RemoteService implements RemoteActions {
         environments: this.#deps.store.list(),
         activeId: this.#deps.store.activeId,
         status: this.#status,
+        ...(this.#installingId !== undefined && { installingId: this.#installingId }),
+        ...(this.#installations.size > 0 && { installations: Object.fromEntries(this.#installations) }),
     });
 
     /** The tunnel's address while the app uses a remote daemon, also while it is being restored; none for this machine's own daemon. */
@@ -82,6 +101,10 @@ export class RemoteService implements RemoteActions {
     /** Ends every `ssh` this service started, without waiting, and starts none after: for the app's exit. */
     dispose(): void {
         this.#disposed = true;
+        this.#disconnectGeneration++;
+        this.#pendingCheck = undefined;
+        this.#checkAbort?.abort();
+        this.#installAbort?.abort();
         this.#connection?.dispose();
     }
 
@@ -111,8 +134,9 @@ export class RemoteService implements RemoteActions {
         return this.launch(timeoutMs);
     }
 
-    save = (input: unknown): Promise<RemoteEnvironment> =>
-        this.#serial(async () => {
+    save = (input: unknown): Promise<RemoteEnvironment> => {
+        this.#pendingCheck = undefined;
+        return this.#serial(async () => {
             const { store, known } = this.#deps;
             const id = typeof input === 'object' && input !== null ? (input as { id?: unknown }).id : undefined;
             const before = isRemoteId(id) ? store.get(id) : undefined;
@@ -129,9 +153,11 @@ export class RemoteService implements RemoteActions {
 
             return saved;
         });
+    };
 
     remove = async (id: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
+        this.#pendingCheck = undefined;
 
         return this.#serial(async () => {
             const { store, known } = this.#deps;
@@ -146,14 +172,150 @@ export class RemoteService implements RemoteActions {
 
     connect = async (id: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
+        if (this.#installPending) throw new RemoteInputError('Disconnect to cancel the installation first');
+        this.#pendingCheck = undefined;
 
         return this.#serial(async () => void (await this.#activate(environmentId, { reload: true })));
+    };
+
+    install = async (id: unknown, operationId?: unknown): Promise<void> => {
+        if (operationId !== undefined && (typeof operationId !== 'string' || !/^[a-f0-9-]{36}$/i.test(operationId)))
+            throw new RemoteInputError('Invalid installation request');
+        const environmentId = parseRemoteId(id);
+        if (typeof operationId === 'string' && this.#installations.has(operationId))
+            throw new RemoteInputError('Installation request already exists');
+        const busy = this.#installPending;
+        if (!busy) {
+            this.#installPending = true;
+            this.#installingId = environmentId;
+        }
+        if (typeof operationId === 'string') {
+            if (this.#installations.size >= 64) {
+                const oldest = [...this.#installations].find(([, outcome]) => outcome !== 'pending')?.[0];
+                if (oldest) this.#installations.delete(oldest);
+            }
+            this.#installations.set(operationId, busy ? 'failed' : 'pending');
+        }
+        this.#emit();
+        if (busy) throw new RemoteInputError('An installation is already in progress');
+        this.#pendingCheck = undefined;
+        const generation = this.#disconnectGeneration;
+        try {
+            return await this.#serial(async () => {
+                if (generation !== this.#disconnectGeneration) throw new RemoteInputError('Installation was cancelled');
+                const environment = this.#deps.store.get(environmentId);
+                if (
+                    !environment ||
+                    this.#deps.store.activeId !== environmentId ||
+                    this.#status.state !== 'failed' ||
+                    this.#status.failure !== 'no-daemon'
+                ) {
+                    throw new RemoteInputError('Connect to the server and verify its host key before installing');
+                }
+                if (!this.#packageSource) throw new Error('Server packages are unavailable in this build');
+                if (this.#disposed) throw new Error('The app is closing');
+                const abort = new AbortController();
+                this.#installAbort = abort;
+                this.#emit();
+                try {
+                    await installServer(
+                        environment,
+                        this.#deps.runner,
+                        this.#deps.paths,
+                        this.#deps.known,
+                        this.#packageSource,
+                        abort.signal
+                    );
+                    abort.signal.throwIfAborted();
+                    const before = this.#windows();
+                    this.#installingId = undefined;
+                    const status = await this.#activate(environmentId, { reload: false });
+                    if (status.state !== 'connected')
+                        throw new Error(
+                            'Installation finished, but the server did not connect. Check the server and try again'
+                        );
+                    if (typeof operationId === 'string') this.#installations.set(operationId, 'succeeded');
+                    this.#emit();
+                    if (windowsMustReload(before, this.#windows())) this.#deps.reloadWindows();
+                } catch (error) {
+                    if (
+                        !abort.signal.aborted &&
+                        this.#status.state === 'failed' &&
+                        this.#status.failure === 'no-daemon'
+                    ) {
+                        this.#status = {
+                            ...this.#status,
+                            message: error instanceof Error ? error.message : 'Installation failed',
+                        };
+                        this.#emit();
+                    }
+                    throw error;
+                } finally {
+                    this.#installAbort = undefined;
+                    this.#installingId = undefined;
+                    this.#emit();
+                }
+            });
+        } catch (error) {
+            if (typeof operationId === 'string') this.#installations.set(operationId, 'failed');
+            this.#emit();
+            throw error;
+        } finally {
+            this.#installPending = false;
+            if (this.#installingId !== undefined) {
+                this.#installingId = undefined;
+                this.#emit();
+            }
+        }
+    };
+
+    checkInstall = async (id: unknown): Promise<void> => {
+        const environmentId = parseRemoteId(id);
+        const generation = this.#disconnectGeneration;
+        if (this.#pendingCheck?.id === environmentId) return this.#pendingCheck.promise;
+        const promise = this.#serial(async () => {
+            if (this.#disposed || generation !== this.#disconnectGeneration)
+                throw new RemoteInputError('Installation check was cancelled');
+            const environment = this.#deps.store.get(environmentId);
+            if (
+                !environment ||
+                this.#deps.store.activeId !== environmentId ||
+                this.#status.state !== 'failed' ||
+                this.#status.failure !== 'no-daemon'
+            ) {
+                throw new RemoteInputError('Connect to the server and verify its host key first');
+            }
+            const abort = new AbortController();
+            this.#checkAbort = abort;
+            try {
+                await probeInstallTarget(
+                    environment,
+                    this.#deps.runner,
+                    this.#deps.paths,
+                    this.#deps.known,
+                    abort.signal
+                );
+                abort.signal.throwIfAborted();
+            } finally {
+                this.#checkAbort = undefined;
+            }
+        });
+        this.#pendingCheck = { id: environmentId, promise };
+        try {
+            await promise;
+        } finally {
+            if (this.#pendingCheck?.promise === promise) this.#pendingCheck = undefined;
+        }
     };
 
     disconnect = (): Promise<void> => {
         // A connection still being made stops now; the change itself waits its turn.
         const before = this.#windows();
 
+        this.#disconnectGeneration++;
+        this.#pendingCheck = undefined;
+        this.#checkAbort?.abort();
+        this.#installAbort?.abort();
         this.#connection?.dispose();
 
         return this.#serial(() => this.#leave(before));
@@ -162,6 +324,7 @@ export class RemoteService implements RemoteActions {
     trust = async (id: unknown, fingerprint: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
         const confirmed = parseFingerprint(fingerprint);
+        this.#pendingCheck = undefined;
 
         return this.#serial(async () => {
             const { store, runner, paths, known } = this.#deps;

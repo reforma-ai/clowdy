@@ -251,6 +251,15 @@ function start(): void {
             bundle = await ota.choose();
         }
 
+        remote.setPackageSource({
+            repo: release.repo,
+            shellVersion: app.getVersion(),
+            bundleVersion: bundle.version,
+            protocol: PROTOCOL_VERSION,
+            publicKey: release.otaPublicKey,
+            fetch: (url, init) => net.fetch(url, init),
+        });
+
         // macOS shows it after the shell version: "Version 0.2.0 (Bundle 1234)".
         if (bundle.version) app.setAboutPanelOptions({ version: `Bundle ${bundle.version}` });
 

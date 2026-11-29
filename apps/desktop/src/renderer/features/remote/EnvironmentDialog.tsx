@@ -4,6 +4,7 @@ import { Input } from '@clowdy/components/Input';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { useState } from 'react';
 
 import styles from './EnvironmentDialog.module.css';
@@ -106,42 +107,56 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
         setIsPending(true);
         setFailure('');
 
+        let saved: RemoteEnvironment;
         try {
-            await bridge.save(inputOf(fields, environment?.id));
-            modal.cancel();
+            saved = await bridge.save(inputOf(fields, environment?.id));
         } catch (error) {
             // The main process checks the fields again and may refuse what this form let through: its words are the answer.
             setFailure(reasonOf(error));
             setIsPending(false);
+            return;
+        }
+        modal.cancel();
+        if (!environment) {
+            try {
+                await bridge.connect(saved.id);
+            } catch (error) {
+                toast.error({ message: reasonOf(error) });
+            }
         }
     };
 
     return (
         <DialogLayout
-            title={environment ? 'Edit environment' : 'Add environment'}
-            description="A Linux server you reach over SSH, where Clowdy runs"
+            title={environment ? 'Edit environment' : 'Add remote server'}
+            description="Connect to a Linux server over SSH with a key that needs no prompt"
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="primary" fullWidth isPending={isPending}>
-                    {environment ? 'Save' : 'Add environment'}
+                    {environment ? 'Save' : 'Connect'}
                 </Button>
             }
         >
             <Field
                 label="Name"
-                description="What you call it, such as Build server"
+                description="Optional, defaults to the host"
                 placeholder="Build server"
                 autoFocus
                 {...field('name')}
             />
             <Field
                 label="Host"
-                description="A host name, an address or an alias from your ~/.ssh/config"
-                placeholder="build.example.com"
+                description="A host name, user@host or an alias from your ~/.ssh/config"
+                placeholder="deploy@build.example.com"
                 {...field('host')}
             />
             <div className={styles.pair}>
-                <Field label="User" description="Empty uses SSH's own choice" placeholder="deploy" {...field('user')} />
+                <Field
+                    label="User"
+                    description="Optional if included in the host"
+                    placeholder="deploy"
+                    {...field('user')}
+                />
                 <Field
                     label="Port"
                     description="Empty uses 22"

@@ -11,6 +11,21 @@ const ENVIRONMENT = {
 };
 
 describe('parseRemoteState', () => {
+    test('keeps an installation in progress when a window reloads', () => {
+        const state = {
+            environments: [ENVIRONMENT],
+            activeId: ENVIRONMENT.id,
+            status: { state: 'failed', failure: 'no-daemon', message: '' },
+            installingId: ENVIRONMENT.id,
+        };
+        expect(parseRemoteState(state)).toEqual(state);
+        expect(parseRemoteState({ ...state, installingId: 5 })).toBeUndefined();
+    });
+    test('keeps installation outcomes and rejects an unknown outcome', () => {
+        const state = { environments: [], activeId: null, status: { state: 'idle' }, installations: { op: 'failed' } };
+        expect(parseRemoteState(state)).toEqual(state);
+        expect(parseRemoteState({ ...state, installations: { op: 'other' } })).toBeUndefined();
+    });
     test.each([
         { state: 'idle' },
         { state: 'connecting' },

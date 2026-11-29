@@ -228,6 +228,16 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
 
         return remote.trust(id, fingerprint);
     });
+
+    ipcMain.handle(REMOTE_CHANNELS.checkInstall, (event, id: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return remote.checkInstall(id);
+    });
+
+    ipcMain.handle(REMOTE_CHANNELS.install, (event, id: unknown, operationId: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return remote.install(id, operationId);
+    });
 }
 
 /** How long a search may run before the page gives up on a result that never arrives. */

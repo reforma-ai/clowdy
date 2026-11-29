@@ -45,6 +45,8 @@ function actions(): { [K in keyof RemoteActions]: ReturnType<typeof vi.fn> } {
         connect: vi.fn(async () => undefined),
         disconnect: vi.fn(async () => undefined),
         trust: vi.fn(async () => undefined),
+        install: vi.fn(async () => undefined),
+        checkInstall: vi.fn(async () => undefined),
     };
 }
 
@@ -61,6 +63,8 @@ const CHANNELS = [
     REMOTE_CHANNELS.connect,
     REMOTE_CHANNELS.disconnect,
     REMOTE_CHANNELS.trust,
+    REMOTE_CHANNELS.install,
+    REMOTE_CHANNELS.checkInstall,
 ] as const;
 
 describe('the remote channels', () => {
@@ -100,6 +104,7 @@ describe('the remote channels', () => {
         await handlers.get(REMOTE_CHANNELS.remove)!(fromApp(), 'env_a');
         await handlers.get(REMOTE_CHANNELS.connect)!(fromApp(), { not: 'an id' });
         await handlers.get(REMOTE_CHANNELS.trust)!(fromApp(), 'env_a', 'SHA256:x');
+        await handlers.get(REMOTE_CHANNELS.install)!(fromApp(), 'env_a', 'operation-id');
         await handlers.get(REMOTE_CHANNELS.disconnect)!(fromApp());
         handlers.get(REMOTE_CHANNELS.state)!(fromApp());
 
@@ -107,6 +112,7 @@ describe('the remote channels', () => {
         expect(remote.remove).toHaveBeenCalledWith('env_a');
         expect(remote.connect).toHaveBeenCalledWith({ not: 'an id' });
         expect(remote.trust).toHaveBeenCalledWith('env_a', 'SHA256:x');
+        expect(remote.install).toHaveBeenCalledWith('env_a', 'operation-id');
         expect(remote.disconnect).toHaveBeenCalledTimes(1);
         expect(remote.state).toHaveBeenCalledTimes(1);
     });

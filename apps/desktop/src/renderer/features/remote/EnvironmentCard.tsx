@@ -4,7 +4,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import { Cloud, EditPen, Laptop, Trash } from '@clowdy/icons/14';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import styles from './EnvironmentCard.module.css';
 import { openEnvironmentDialog } from './EnvironmentDialog';
@@ -104,19 +104,64 @@ export interface EnvironmentCardProps {
     /** The status of this environment: the connection's while it is the active one, idle otherwise. */
     status: RemoteStatus;
     isActive: boolean;
+    isInstalling?: boolean;
+    isInstallationRunning?: boolean;
 }
 
 /** One remote environment: its name, address and badge, the buttons that connect, disconnect, edit and remove it, and under them what the person needs to know about its status. */
-export function EnvironmentCard({ bridge, environment, status, isActive }: EnvironmentCardProps) {
+export function EnvironmentCard({
+    bridge,
+    environment,
+    status,
+    isActive,
+    isInstalling = false,
+    isInstallationRunning = false,
+}: EnvironmentCardProps) {
     const { running, call } = useBridgeCall();
+    const [installChecked, setInstallChecked] = useState(false);
+    const [checkingInstall, setCheckingInstall] = useState(false);
+    const [checkError, setCheckError] = useState('');
+    const [checkAttempt, setCheckAttempt] = useState(0);
+    const bridgeRef = useRef(bridge);
+    bridgeRef.current = bridge;
     const waiting = status.state === 'needs-trust';
+    const needsInstallCheck = isActive && status.state === 'failed' && status.failure === 'no-daemon';
+    useEffect(() => {
+        if (!needsInstallCheck || isInstalling) return;
+        let current = true;
+        setInstallChecked(false);
+        setCheckError('');
+        setCheckingInstall(true);
+        void bridgeRef.current
+            .checkInstall(environment.id)
+            .then(
+                () => {
+                    if (current) setInstallChecked(true);
+                },
+                error => {
+                    if (current) setCheckError(reasonOf(error));
+                }
+            )
+            .finally(() => {
+                if (current) setCheckingInstall(false);
+            });
+        return () => {
+            current = false;
+        };
+    }, [environment.id, needsInstallCheck, isInstalling, checkAttempt]);
     // A changed host key is never accepted by trying again: the way is to remove the environment and add it again, which the notice says.
     const canRetry = status.state === 'failed' && status.failure !== 'host-key-changed';
 
     return (
         <SettingsLayout.Card as="section" aria-label={environment.name} divided>
             <SettingsLayout.Row
-                title={<CardTitle icon={<Cloud />} name={environment.name} badge={statusView(status)} />}
+                title={
+                    <CardTitle
+                        icon={<Cloud />}
+                        name={environment.name}
+                        badge={isInstalling ? { label: 'Installing', tone: 'accent' } : statusView(status)}
+                    />
+                }
                 description={<span className={styles.address}>{addressOf(environment)}</span>}
             >
                 <div className={styles.actions}>
@@ -126,6 +171,7 @@ export function EnvironmentCard({ bridge, environment, status, isActive }: Envir
                             color="secondary"
                             size="sm"
                             isPending={running === 'connect'}
+                            isDisabled={isInstallationRunning}
                             onPress={() => void call('connect', () => bridge.connect(environment.id))}
                         >
                             Connect
@@ -137,9 +183,39 @@ export function EnvironmentCard({ bridge, environment, status, isActive }: Envir
                             color="secondary"
                             size="sm"
                             isPending={running === 'connect'}
-                            onPress={() => void call('connect', () => bridge.connect(environment.id))}
+                            isDisabled={isInstalling}
+                            onPress={() =>
+                                void call('connect', async () => {
+                                    setInstallChecked(false);
+                                    setCheckError('');
+                                    await bridge.connect(environment.id);
+                                    setCheckAttempt(attempt => attempt + 1);
+                                })
+                            }
                         >
                             Try again
+                        </Button>
+                    )}
+                    {needsInstallCheck && (
+                        <Button
+                            variant="filling"
+                            color="primary"
+                            size="sm"
+                            isPending={isInstalling || running === 'install' || checkingInstall}
+                            isDisabled={running !== undefined && running !== 'install'}
+                            onPress={() =>
+                                void (installChecked
+                                    ? call('install', () => bridge.install(environment.id))
+                                    : setCheckAttempt(attempt => attempt + 1))
+                            }
+                        >
+                            {isInstalling || running === 'install'
+                                ? 'Installing…'
+                                : checkingInstall
+                                  ? 'Checking…'
+                                  : installChecked
+                                    ? 'Install server'
+                                    : 'Check again'}
                         </Button>
                     )}
                     {isActive && !waiting && (
@@ -173,13 +249,24 @@ export function EnvironmentCard({ bridge, environment, status, isActive }: Envir
                         iconOnly
                         aria-label={`Remove ${environment.name}`}
                         tooltip="Remove"
+                        isDisabled={isInstalling}
                         onPress={() => removeEnvironment(bridge, environment, isActive)}
                     >
                         <Trash />
                     </Button>
                 </div>
             </SettingsLayout.Row>
-            {status.state !== 'idle' && status.state !== 'connecting' && (
+            {needsInstallCheck && !isInstalling && checkError && (
+                <SettingsLayout.Block>
+                    <span role="alert">{checkError}</span>
+                </SettingsLayout.Block>
+            )}
+            {isInstalling && status.state !== 'failed' && (
+                <SettingsLayout.Block>
+                    <span role="status">Installing server…</span>
+                </SettingsLayout.Block>
+            )}
+            {!isInstalling && status.state !== 'idle' && status.state !== 'connecting' && (
                 <SettingsLayout.Block>
                     <EnvironmentNotice
                         environment={environment}

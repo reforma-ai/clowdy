@@ -53,6 +53,10 @@ export interface RemoteState {
     activeId: string | null;
     /** The status of the active environment; `{ state: 'idle' }` when none is active. */
     status: RemoteStatus;
+    /** The environment whose installation is still running, also after a window reload. */
+    installingId?: string;
+    /** Recent installation requests, including requests waiting for the service queue. */
+    installations?: Record<string, 'pending' | 'failed' | 'succeeded'>;
 }
 
 /** `window.desktop.remote`. Every method that changes the active environment ends with the window reloaded against the new daemon. */
@@ -68,6 +72,9 @@ export interface RemoteBridge {
     disconnect: () => Promise<void>;
     /** Trusts the host key of the environment whose status is `needs-trust`, when `fingerprint` is the one shown; then connects. */
     trust: (id: string, fingerprint: string) => Promise<void>;
+    /** Install only on a trusted, saved environment after checking for an existing server. */
+    install: (id: string, operationId?: string) => Promise<void>;
+    checkInstall: (id: string) => Promise<void>;
     /** The state changed. Returns a function that stops listening. */
     onChange: (listener: (state: RemoteState) => void) => () => void;
 }
@@ -79,6 +86,8 @@ export const REMOTE_CHANNELS = {
     connect: 'desktop:remote-connect',
     disconnect: 'desktop:remote-disconnect',
     trust: 'desktop:remote-trust',
+    install: 'desktop:remote-install',
+    checkInstall: 'desktop:remote-check-install',
     /** Main to renderer: the `RemoteState` changed. */
     changed: 'desktop:remote-changed',
 } as const;
