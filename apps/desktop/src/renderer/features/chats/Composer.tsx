@@ -789,7 +789,7 @@ export function Composer({
                             <AutopilotToggle
                                 mode={target?.mode ?? draftMode}
                                 // While the orchestrator works the mode still changes, from its next message on.
-                                hint={running ? 'Applies from the next message' : undefined}
+                                appliesLater={running}
                                 // A chat made by a first message that failed keeps the mode it was made with.
                                 isDisabled={!chat && made !== undefined}
                                 onChange={picked => {

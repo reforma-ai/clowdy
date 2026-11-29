@@ -14,9 +14,11 @@ let root: Root;
 
 const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!;
 
-const draw = (mode: ChatMode, onChange = vi.fn(), isDisabled = false, hint?: string) =>
+const draw = (mode: ChatMode, onChange = vi.fn(), isDisabled = false, appliesLater = false) =>
     act(async () =>
-        root.render(<AutopilotToggle mode={mode} onChange={onChange} isDisabled={isDisabled} hint={hint} />)
+        root.render(
+            <AutopilotToggle mode={mode} onChange={onChange} isDisabled={isDisabled} appliesLater={appliesLater} />
+        )
     );
 
 beforeEach(() => {
@@ -72,20 +74,23 @@ describe('AutopilotToggle', () => {
         expect(onChange).not.toHaveBeenCalled();
     });
 
-    it('says what it does only when it has a hint, reached with the keyboard', async () => {
-        await draw('autopilot');
-        await act(async () => {
-            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-            toggle().focus();
-        });
-        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    it('explains what On and Off do when it is reached with the keyboard, and when a change applies only while the orchestrator works', async () => {
+        const reach = () =>
+            act(async () => {
+                toggle().blur();
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+                toggle().focus();
+            });
+        const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent;
 
-        await draw('autopilot', vi.fn(), false, 'Applies from the next message');
-        await act(async () => {
-            toggle().blur();
-            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-            toggle().focus();
-        });
-        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Applies from the next message');
+        await draw('default');
+        await reach();
+        expect(tooltip()).toBe(
+            'On: decides on its own and reports what it choseOff: settles decisions with you, then builds as agreed'
+        );
+
+        await draw('default', vi.fn(), false, true);
+        await reach();
+        expect(tooltip()).toContain('A change applies from the next message');
     });
 });
