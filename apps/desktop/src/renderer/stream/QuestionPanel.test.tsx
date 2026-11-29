@@ -43,6 +43,8 @@ const question = (fields: Partial<Question> = {}): Question => ({
 const draw = (fields?: Partial<Question>, onAnswer?: (answer: string) => void | Promise<void>, bounded?: boolean) =>
     act(async () => root.render(<QuestionPanel question={question(fields)} onAnswer={onAnswer} bounded={bounded} />));
 const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+/** The block of the person's own answer, which is no row of the list. */
+const own = () => container.querySelector<HTMLElement>('[data-own-answer]') as HTMLElement;
 const row = (label: string) => rows().find(candidate => candidate.textContent?.includes(label));
 const send = () => container.querySelector<HTMLButtonElement>('button[aria-label="Next"]');
 const skip = () =>
@@ -68,8 +70,8 @@ describe('QuestionPanel', () => {
         expect(rows().map(candidate => candidate.textContent)).toEqual([
             expect.stringMatching(/^1Admins onlyNobody gains access to personal data$/),
             '2Everyone who sees orders',
-            '',
         ]);
+        expect(own().querySelector('textarea')).not.toBeNull();
         expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
         expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
         // The agent's pick is marked with a check, and only that row.
@@ -136,7 +138,7 @@ describe('QuestionPanel', () => {
             await draw(undefined, vi.fn());
 
             expect(field().value).toBe('Only the owner of the shop');
-            expect(rows().at(-1)?.getAttribute('aria-selected')).toBe('true');
+            expect(own().dataset.selected).toBe('true');
             expect(send()?.disabled).toBe(false);
         });
 
@@ -182,57 +184,36 @@ describe('QuestionPanel', () => {
         });
     });
 
-    describe('the row of the own answer when it, and not the field, holds the focus', () => {
-        const ownRow = () => rows().at(-1) as HTMLElement;
-        const typeOn = (target: Element, key: string, init: KeyboardEventInit = {}) =>
-            act(async () => {
-                target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
-            });
-
-        it('keeps a typed character from the list, which would jump to an option, and sends it to the field of the picked row', async () => {
-            const focused = vi.fn();
-            const reachedList = vi.fn();
-
+    describe('the block of the own answer', () => {
+        it('is picked, and has the caret, when the block is pressed beside the field', async () => {
             await draw(undefined, vi.fn());
-            field().addEventListener('focus', focused);
-            // The list reads the key below the window in the event's path.
-            document.addEventListener('keydown', reachedList);
-            await act(async () => ownRow().focus());
-            await typeOn(ownRow(), 'E');
-            document.removeEventListener('keydown', reachedList);
 
-            expect(reachedList).not.toHaveBeenCalled();
-            expect(focused).toHaveBeenCalled();
-            expect(ownRow().getAttribute('aria-selected')).toBe('true');
-        });
-
-        it('leaves a character typed on an option row to the list, and a shortcut on the row to the app', async () => {
-            await draw(undefined, vi.fn());
-            await act(async () => row('Admins only')?.focus());
-            await typeOn(row('Admins only') as HTMLElement, 'E');
-
-            expect(document.activeElement).not.toBe(field());
-
-            await act(async () => ownRow().focus());
-            await typeOn(ownRow(), 'c', { metaKey: true });
-            await typeOn(ownRow(), 'Shift');
-
-            expect(document.activeElement).toBe(ownRow());
-        });
-
-        it('puts the caret in the field when the row is pressed, also when it is picked already and the list picks nothing', async () => {
-            await draw(undefined, vi.fn());
-            await act(async () => field().focus());
-            await act(async () => field().blur());
-
-            expect(ownRow().getAttribute('aria-selected')).toBe('true');
-            expect(document.activeElement).not.toBe(field());
+            expect(own().dataset.selected).toBeUndefined();
 
             await act(async () => {
-                ownRow().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+                own().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
             });
 
+            expect(own().dataset.selected).toBe('true');
             expect(document.activeElement).toBe(field());
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+        });
+
+        it('is picked when the caret goes into the field, and the list picks nothing then', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => field().focus());
+
+            expect(own().dataset.selected).toBe('true');
+            expect(rows().map(candidate => candidate.getAttribute('aria-selected'))).toEqual(['false', 'false']);
+        });
+
+        it('gives the pick back to an option when one is pressed', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => field().focus());
+            await act(async () => row('Everyone')?.click());
+
+            expect(own().dataset.selected).toBeUndefined();
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('true');
         });
     });
 
@@ -256,7 +237,7 @@ describe('QuestionPanel', () => {
 
         await draw({ options: [], recommended: undefined }, onAnswer);
 
-        expect(rows()).toHaveLength(1);
+        expect(rows()).toHaveLength(0);
         expect(send()?.disabled).toBe(true);
 
         await typeInField('Our own plan');
