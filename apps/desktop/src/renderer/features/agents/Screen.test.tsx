@@ -541,7 +541,8 @@ describe('the new-chat row', () => {
         await draw(() => ui().openChat('c-3'));
         await draw(() => ui().openDraftId(draft));
         expect(container.querySelector('[contenteditable="true"]')).toBeNull();
-        expect(container.textContent).toContain('Sending message');
+        expect(container.textContent).not.toContain('Sending message');
+        await vi.waitFor(() => expect(container.querySelector('[aria-label^="Where it runs"]')).not.toBeNull());
         await act(async () => release());
         await draw();
         expect(ui().draft).toBe(false);

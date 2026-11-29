@@ -24,6 +24,9 @@ export interface ChipTriggerProps {
     tooltip?: ReactNode;
     /** In the warning colour: what the pill names is gone, or cannot be had (a branch the daemon would not switch to). */
     missing?: boolean;
+    /** Off, with `disabledReason` as the tooltip. The pill still says what it names. */
+    isDisabled?: boolean;
+    disabledReason?: string;
     /** What the pill opens is open, for a list that is not in a trigger's context (a `PickerPopover` drawn beside the pill). Inside a trigger the pill reads it from there. */
     isOpen?: boolean;
     /** The pill's own element, which a list drawn beside it is anchored to. */
@@ -46,6 +49,8 @@ export function ChipTrigger({
     'aria-label': ariaLabel,
     tooltip,
     missing = false,
+    isDisabled = false,
+    disabledReason,
     isOpen,
     ref,
     onPress,
@@ -66,7 +71,9 @@ export function ChipTrigger({
             data-missing={missing || undefined}
             data-detail={detail ? true : undefined}
             aria-label={ariaLabel}
-            tooltip={tooltip}
+            tooltip={isDisabled ? undefined : tooltip}
+            isDisabled={isDisabled}
+            disabledReason={isDisabled ? disabledReason : undefined}
             onPress={onPress}
         >
             {icon}

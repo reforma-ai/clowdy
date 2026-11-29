@@ -15,6 +15,10 @@ export interface DraftFolderSelectProps {
     selectedId: FolderId;
     /** The folders that are gone from the disk: listed with the others, and not to be picked. */
     missing: ReadonlySet<FolderId>;
+    /** The first message has already chosen the folder: the pill stays and does not open. */
+    disabled?: boolean;
+    /** Why the pill is off, shown while `disabled`. */
+    disabledReason?: string;
     onPick: (folder: ProjectFolder) => void;
 }
 
@@ -23,16 +27,33 @@ export interface DraftFolderSelectProps {
  * name, and a list of the project's folders by name, the chosen one ticked. It is only for a chat that is not made yet: once the first message is sent the page
  * is gone, and the chat draws the folder in the same place read only (`ChatFolder`). More controls of the start (a branch, where it runs) join it in the same row.
  */
-export function DraftFolderSelect({ folders, selectedId, missing, onPick }: DraftFolderSelectProps) {
+export function DraftFolderSelect({
+    folders,
+    selectedId,
+    missing,
+    disabled = false,
+    disabledReason,
+    onPick,
+}: DraftFolderSelectProps) {
     const names = folderNames(folders);
     const selected = Math.max(
         0,
         folders.findIndex(folder => folder.id === selectedId)
     );
+    const trigger = (
+        <FolderTrigger
+            name={names[selected] ?? folders[selected]?.path ?? ''}
+            missing={missing.has(selectedId)}
+            isDisabled={disabled}
+            disabledReason={disabledReason}
+        />
+    );
+
+    if (disabled) return trigger;
 
     return (
         <MenuTrigger>
-            <FolderTrigger name={names[selected] ?? folders[selected]?.path ?? ''} missing={missing.has(selectedId)} />
+            {trigger}
             <Popover placement="bottom start" spacing="xs" width={240}>
                 <Menu
                     aria-label="Folders"
@@ -77,10 +98,14 @@ export function FolderTrigger({
     name,
     tooltip,
     missing = false,
+    isDisabled = false,
+    disabledReason,
 }: {
     name: string;
     tooltip?: string;
     missing?: boolean;
+    isDisabled?: boolean;
+    disabledReason?: string;
 }) {
     return (
         <ChipTrigger
@@ -90,6 +115,8 @@ export function FolderTrigger({
             aria-label={`Folder: ${name}`}
             tooltip={tooltip}
             missing={missing}
+            isDisabled={isDisabled}
+            disabledReason={disabledReason}
         />
     );
 }

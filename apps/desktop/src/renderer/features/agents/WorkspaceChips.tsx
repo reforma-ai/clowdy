@@ -147,6 +147,10 @@ interface WorkspaceChipProps extends FolderChoices {
     main?: MainBranchControls;
     onChoose: (choice: ChatWorkspaceChoice | null) => void;
     onManage: () => void;
+    /** The first message has already chosen the place: the pill stays and does not open. */
+    disabled?: boolean;
+    /** Why the pill is off, shown while `disabled`. */
+    disabledReason?: string;
 }
 
 /**
@@ -177,6 +181,8 @@ function WorkspaceChip({
     selectedFolderId,
     missing,
     restoreRef,
+    disabled = false,
+    disabledReason,
 }: WorkspaceChipProps) {
     const [isMenuOpen, setIsMenuOpen] = useState(false);
     // The row of a new worktree while the list of its base branches is open beside the menu.
@@ -187,6 +193,14 @@ function WorkspaceChip({
     // element it opened from, which has gone with the old pill: the pill that is there now takes it, as the keyboard's person left it.
     const pill = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
     const wasOpen = useRef(false);
+
+    useEffect(() => {
+        if (!disabled) return;
+
+        setIsMenuOpen(false);
+        setListAnchor(null);
+        setBranchAnchor(null);
+    }, [disabled]);
 
     useEffect(() => {
         if (isMenuOpen) {
@@ -328,8 +342,10 @@ function WorkspaceChip({
     return (
         <>
             <MenuTrigger
-                isOpen={isMenuOpen}
+                isOpen={isMenuOpen && !disabled}
                 onOpenChange={isOpen => {
+                    if (disabled) return;
+
                     setIsMenuOpen(isOpen);
 
                     // The lists are the menu's children: they go with it, and are not there when the menu comes back.
@@ -357,6 +373,8 @@ function WorkspaceChip({
                     aria-label={trigger.ariaLabel}
                     tooltip={'tooltip' in trigger ? trigger.tooltip : undefined}
                     missing={missing.has(selectedFolderId) || ('missing' in trigger && trigger.missing)}
+                    isDisabled={disabled}
+                    disabledReason={disabledReason}
                 />
                 <Popover
                     placement="bottom start"
@@ -581,6 +599,10 @@ export interface WorkspaceChipsProps extends FolderChoices {
     onChoose: (choice: ChatWorkspaceChoice | null) => void;
     /** Opens the dialog of the project's worktrees, on this chat's folder; the menu's last row calls it. */
     onManage: () => void;
+    /** The first message has already chosen the place: the pill stays and does not open. */
+    disabled?: boolean;
+    /** Why the pill is off, shown while `disabled`. */
+    disabledReason?: string;
 }
 
 /**
@@ -602,6 +624,8 @@ export function WorkspaceChips({
     main,
     onChoose,
     onManage,
+    disabled = false,
+    disabledReason,
     folders,
     selectedFolderId,
     missing,
@@ -639,6 +663,8 @@ export function WorkspaceChips({
                 main={main}
                 onChoose={onChoose}
                 onManage={onManage}
+                disabled={disabled}
+                disabledReason={disabledReason}
             />
         );
 
