@@ -318,14 +318,14 @@ describe('runs on an ACP agent, through the real runtime', () => {
         h.ok('skills.setEnabled', { name: 'clowdy:orchestrate', enabled: false });
         const first = say('info');
         await waitFor(() => h.run(first).status === 'succeeded', 'disabled session', 15_000);
-        const disabled = JSON.parse(texts(first)[1]) as { systemPrompt: string };
+        const disabled = JSON.parse(texts(first).at(-1)!) as { systemPrompt: string };
         expect(disabled.systemPrompt).not.toContain('clowdy:orchestrate');
 
         h.ok('skills.setEnabled', { name: 'clowdy:orchestrate', enabled: true });
         const { chat } = h.ok('chat.create', { projectId: project.id });
         const second = h.ok('chat.send', { chatId: chat.id, text: 'info' }).runId;
         await waitFor(() => h.run(second).status === 'succeeded', 'enabled session', 15_000);
-        const enabled = JSON.parse(texts(second)[1]) as { systemPrompt: string };
+        const enabled = JSON.parse(texts(second).at(-1)!) as { systemPrompt: string };
         expect(enabled.systemPrompt).toContain('<skill name="clowdy:orchestrate">');
     });
 

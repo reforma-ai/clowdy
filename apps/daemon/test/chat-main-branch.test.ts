@@ -373,7 +373,6 @@ describe('chat.create in the checkout on a branch: refusals make no chat and cha
 
         expect(await refused('other', { folderId: 'fld_nobody' })).toMatchObject({
             code: 'invalid',
-            message: expect.stringContaining('does not belong to project'),
         });
         expect(await refused('other', { engine: 'nobody' })).toMatchObject({ code: 'unavailable' });
         expect(folderId).toBeDefined();

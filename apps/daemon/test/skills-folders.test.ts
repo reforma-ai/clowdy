@@ -409,7 +409,9 @@ describe('materializing the system skills', () => {
             if (!disabled.includes('orchestrate')) {
                 const entry = readFileSync(join(dir, 'skills', 'orchestrate', 'SKILL.md'), 'utf8');
                 expect(entry).toContain("Run the project's checks once to learn the baseline");
-                expect(entry).toContain('Notes and findings on a task are left as comments on it');
+                expect(entry).toContain(
+                    'leave consequential decisions, reasons, evidence and remaining gaps as concise comments'
+                );
             }
         }
     );
