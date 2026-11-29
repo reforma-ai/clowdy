@@ -1,3 +1,4 @@
+import { Chip } from '@clowdy/components/Chip';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Robot2, Terminal } from '@clowdy/icons/14';
@@ -9,6 +10,7 @@ import { RUN_STATUS_VIEW } from '../../shared/runStatus';
 import { useNow } from '../../shared/useNow';
 import { useProjectState, useProjectUi, useRootStore, useRunStream } from '../../stores';
 import { ChatIcon } from '../agents/ChatIcon';
+import { StatusIcon } from '../tasks/status';
 import { openChat } from './archiveChat';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerRows, ComposerBannerStatus } from './ComposerBanner';
 import { isRunActive } from './chatRun';
@@ -46,6 +48,36 @@ function useToolCalls(runId: RunId | undefined): number | undefined {
 
 const callsText = (calls: number) => `${calls} ${calls === 1 ? 'call' : 'calls'}`;
 
+/** The summary uses the same status pills as tasks, without repeating Working beside the live metrics. */
+function summaryStatus(run: Run | undefined, progress: string) {
+    const status = run && shownRunStatus(run);
+    const label = status ? RUN_STATUS_VIEW[status].label : 'Idle';
+
+    if (status === 'succeeded')
+        return {
+            label,
+            detail: (
+                <Chip shape="pill" tone="success" icon={<StatusIcon category="done" />}>
+                    Done
+                </Chip>
+            ),
+            progress: undefined,
+        };
+
+    if (status === 'running')
+        return {
+            label,
+            detail: undefined,
+            progress: (
+                <Chip shape="pill" tone="accent" icon={<StatusIcon category="active" />}>
+                    {progress || undefined}
+                </Chip>
+            ),
+        };
+
+    return { label, detail: label, progress };
+}
+
 function AgentRow({ run, now }: { run: Run; now: number }) {
     const ui = useProjectUi();
     const closeSummary = useCloseSummary();
@@ -62,8 +94,10 @@ function AgentRow({ run, now }: { run: Run; now: number }) {
     if (elapsed) metrics.push(elapsed);
     if (calls) metrics.push(callsText(calls));
     const summary = use(ComposerBannerVariantContext) === 'popover';
-    const detail = summary ? RUN_STATUS_VIEW[shownRunStatus(run)].label : waiting ? 'Waiting for you' : undefined;
     const progress = metrics.join(', ');
+    const badge = summary ? summaryStatus(run, progress) : undefined;
+    const detail = badge ? badge.detail : waiting ? 'Waiting for you' : undefined;
+    const detailLabel = badge ? badge.label : waiting ? 'Waiting for you' : undefined;
     const name = agentRowLabel(run);
     const stoppable = isRunActive(run) && canStopAlone(run);
 
@@ -71,7 +105,7 @@ function AgentRow({ run, now }: { run: Run; now: number }) {
         <ComposerBannerStatus
             icon={<Robot2 />}
             detail={detail}
-            progress={progress}
+            progress={badge ? badge.progress : progress}
             action={stoppable ? 'Stop' : undefined}
             onAction={stoppable ? stop : undefined}
             isActionPending={isStopping}
@@ -79,7 +113,7 @@ function AgentRow({ run, now }: { run: Run; now: number }) {
                 ui.openRun(run.id);
                 closeSummary();
             }}
-            pressLabel={`Open ${name}${detail ? `. ${detail}` : ''}${progress ? `. ${progress}` : ''}`}
+            pressLabel={`Open ${name}${detailLabel ? `. ${detailLabel}` : ''}${progress ? `. ${progress}` : ''}`}
         >
             {name}
         </ComposerBannerStatus>
@@ -107,7 +141,6 @@ function ThreadRow({ chat, run, now }: { chat: Chat; run: Run | undefined; now: 
     const project = useProjectState();
     const ui = useProjectUi();
     const summary = use(ComposerBannerVariantContext) === 'popover';
-    const detail = summary ? (run ? RUN_STATUS_VIEW[shownRunStatus(run)].label : 'Idle') : run && threadStatus(run);
     const calls = useToolCalls(isRunActive(run) ? run.id : undefined);
     const { stop, isStopping } = useStopRun(run);
     const progress = [
@@ -116,12 +149,15 @@ function ThreadRow({ chat, run, now }: { chat: Chat; run: Run | undefined; now: 
     ]
         .filter(Boolean)
         .join(', ');
+    const badge = summary ? summaryStatus(run, progress) : undefined;
+    const detail = badge ? badge.detail : run && threadStatus(run);
+    const detailLabel = badge ? badge.label : detail;
 
     return (
         <ComposerBannerStatus
             // The thread's own mark, the provider's, as the chat list draws it; the strip says its state in words.
             icon={<ChatIcon chat={chat} run={run} showStatus={false} />}
-            progress={progress}
+            progress={badge ? badge.progress : progress}
             detail={detail}
             action={isRunActive(run) ? 'Stop' : undefined}
             onAction={isRunActive(run) ? stop : undefined}
@@ -130,7 +166,7 @@ function ThreadRow({ chat, run, now }: { chat: Chat; run: Run | undefined; now: 
                 void openChat(root, project, ui, chat.id);
                 closeSummary();
             }}
-            pressLabel={`Open ${chat.title}${detail ? `. ${detail}` : ''}${progress ? `. ${progress}` : ''}`}
+            pressLabel={`Open ${chat.title}${detailLabel ? `. ${detailLabel}` : ''}${progress ? `. ${progress}` : ''}`}
         >
             {chat.title}
         </ComposerBannerStatus>

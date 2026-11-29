@@ -910,11 +910,14 @@ describe('the summary agents', () => {
         await renderSummary('c-1');
         expect(container.textContent).toContain('Done');
         expect(container.textContent).toContain('Failed');
-        expect(container.textContent).toContain('5s');
+        const finished = () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!;
+        expect(finished().querySelector('[data-tone="success"]')?.textContent).toBe('Done');
+        expect(finished().getAttribute('aria-label')).toContain('5s');
         vi.useFakeTimers();
         vi.setSystemTime(now + 60000);
         await renderSummary('c-1');
-        expect(container.textContent).toContain('5s');
+        expect(finished().getAttribute('aria-label')).toContain('5s');
         vi.useRealTimers();
         expect([...container.querySelectorAll('button')].filter(button => button.textContent === 'Stop')).toHaveLength(
             0
@@ -925,6 +928,10 @@ describe('the summary agents', () => {
         expect(ui().runId).toBe('r-na-03');
         put({ ...runs().get('r-na-02')!, status: 'running' });
         await renderSummary('c-1');
+        const active = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Find where the price"]')!;
+        expect(active.querySelector('[data-tone="accent"]')).not.toBeNull();
+        expect(active.textContent).not.toContain('Working');
+        expect(active.getAttribute('aria-label')).toContain('Working');
         const command = vi.spyOn(store, 'command');
         await act(async () =>
             [...container.querySelectorAll('button')].find(button => button.textContent === 'Stop')!.click()
