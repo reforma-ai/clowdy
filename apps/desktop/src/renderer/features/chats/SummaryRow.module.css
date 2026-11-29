@@ -21,7 +21,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-sm);
-    min-height: var(--spacing-30);
+    min-height: var(--spacing-24);
     margin: var(--spacing-xxs) var(--spacing-xs);
     padding-inline: var(--spacing-md);
 }
