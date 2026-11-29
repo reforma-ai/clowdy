@@ -327,6 +327,20 @@ export class FileTree {
     }
 
     /**
+     * Lists every folder above `path`, shallowest first, so a file below the first listing has a row. A folder the first
+     * listing already holds, or one listed before, is a no-op. The path itself is not listed: a file is not a folder.
+     */
+    async loadAbove(path: string): Promise<void> {
+        const parts = normalizePath(path).split('/').filter(Boolean);
+
+        parts.pop();
+
+        for (let index = 1; index <= parts.length; index++) {
+            await this.load(parts.slice(0, index).join('/'));
+        }
+    }
+
+    /**
      * Lists one folder the root window did not include. A folder already inside that window is a no-op.
      * Opening it is what a resync will list again.
      */
