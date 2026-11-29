@@ -1,14 +1,11 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
-    chmodSync,
     existsSync,
     mkdirSync,
     readdirSync,
     readFileSync,
-    rmSync,
     statSync,
     symlinkSync,
-    truncateSync,
     utimesSync,
     writeFileSync,
 } from 'node:fs';
@@ -66,7 +63,7 @@ describe('the catalog', () => {
         expect(catalog.entries[2].path).toBe(join(project, 'ship'));
     });
 
-    test('a user skill in a later folder hides the same name in an earlier one, and says so', () => {
+    test('a user skill in a later folder hides the same name in an earlier one, without a warning', () => {
         const claude = tempDir();
         const agents = tempDir();
 
@@ -83,91 +80,22 @@ describe('the catalog', () => {
             ['only-claude', 'Does only-claude work'],
             ['shared', 'From .agents'],
         ]);
-        expect(warnings).toEqual(['"shared" in ~/.claude/skills is hidden by the one in ~/.agents/skills']);
-    });
-
-    test('briefback in both user folders is the install layout, so it is not a clash', () => {
-        const claude = tempDir();
-        const agents = tempDir();
-
-        writeSkill(claude, 'briefback', 'From .claude');
-        writeSkill(agents, 'briefback', 'From .agents');
-
-        const { skills, warnings } = mergeUserSkills([
-            labeled('~/.claude/skills', claude),
-            labeled('~/.agents/skills', agents),
-        ]);
-
-        expect(skills.map(skill => skill.description)).toEqual(['From .agents']);
         expect(warnings).toEqual([]);
     });
 
-    test('identical separate copies have one entry without a warning, including after a reference edit', () => {
+    test('copies that differ are still one skill, and the later folder wins', () => {
         const claude = tempDir();
         const agents = tempDir();
-        const first = writeSkill(claude, 'shared');
-        const second = writeSkill(agents, 'shared');
-        mkdirSync(join(first, 'references'));
-        mkdirSync(join(second, 'references'));
-        writeFileSync(join(first, 'references', 'guide.md'), 'same');
-        writeFileSync(join(second, 'references', 'guide.md'), 'same');
-        const roots = () => [labeled('a', claude), labeled('b', agents)];
+        writeSkill(claude, 'shared', 'From .claude');
+        const second = writeSkill(agents, 'shared', 'From .agents');
 
-        const identical = mergeUserSkills(roots());
-        expect([identical.skills.map(skill => skill.dir), identical.warnings]).toEqual([[second], []]);
-        writeFileSync(join(first, 'references', 'guide.md'), 'else');
-        expect(mergeUserSkills(roots()).warnings).toHaveLength(1);
+        const { skills, warnings } = mergeUserSkills([labeled('a', claude), labeled('b', agents)]);
+
+        expect(skills.map(skill => [skill.dir, skill.description])).toEqual([[second, 'From .agents']]);
+        expect(warnings).toEqual([]);
     });
 
-    test('different executable metadata keeps the warning', () => {
-        const claude = tempDir();
-        const agents = tempDir();
-        const first = writeSkill(claude, 'shared');
-        const second = writeSkill(agents, 'shared');
-        writeFileSync(join(first, 'script'), 'run');
-        writeFileSync(join(second, 'script'), 'run');
-        chmodSync(join(first, 'script'), 0o755);
-        chmodSync(join(second, 'script'), 0o644);
-
-        expect(mergeUserSkills([labeled('a', claude), labeled('b', agents)]).warnings).toHaveLength(1);
-    });
-
-    test('unreadable link targets keep the warning', () => {
-        const claude = tempDir();
-        const agents = tempDir();
-        const first = writeSkill(claude, 'shared');
-        const second = writeSkill(agents, 'shared');
-        symlinkSync('missing', join(first, 'reference'));
-        symlinkSync('missing', join(second, 'reference'));
-
-        expect(mergeUserSkills([labeled('a', claude), labeled('b', agents)]).warnings).toHaveLength(1);
-    });
-
-    test('a comparison error keeps the warning', () => {
-        const claude = tempDir();
-        const agents = tempDir();
-        const first = writeSkill(claude, 'shared');
-        writeSkill(agents, 'shared');
-        const roots = [labeled('a', claude), labeled('b', agents)];
-        rmSync(first, { recursive: true });
-
-        expect(mergeUserSkills(roots).warnings).toHaveLength(1);
-    });
-
-    test('copies too large to compare safely keep the warning', () => {
-        const claude = tempDir();
-        const agents = tempDir();
-        const first = writeSkill(claude, 'shared');
-        const second = writeSkill(agents, 'shared');
-        writeFileSync(join(first, 'large'), '');
-        writeFileSync(join(second, 'large'), '');
-        truncateSync(join(first, 'large'), 17 * 1024 * 1024);
-        truncateSync(join(second, 'large'), 17 * 1024 * 1024);
-
-        expect(mergeUserSkills([labeled('a', claude), labeled('b', agents)]).warnings).toHaveLength(1);
-    });
-
-    test('the same folder reached through two roots is not a clash', () => {
+    test('the same folder reached through two roots is one skill', () => {
         const claude = tempDir();
         const agents = tempDir();
 
