@@ -5,6 +5,7 @@ import {
     failureAdvice,
     fingerprintCommand,
     hostKeyFile,
+    installCommandOf,
     loginOf,
     statusView,
     thisComputerName,
@@ -38,6 +39,28 @@ describe('loginOf', () => {
     it('is user@host without the port, or the host alone', () => {
         expect(loginOf(environment)).toBe('deploy@build.example.com');
         expect(loginOf({ host: 'lab' })).toBe('lab');
+    });
+});
+
+describe('installCommandOf', () => {
+    it('is the login alone for a host on the default port with the default key', () => {
+        expect(installCommandOf(environment)).toBe('./clowdy server install deploy@build.example.com');
+        expect(installCommandOf({ host: 'lab', port: 22 })).toBe('./clowdy server install lab');
+    });
+
+    it('adds the port and the identity file the environment connects with', () => {
+        expect(
+            installCommandOf({ host: '127.0.0.1', user: 'clowdy', port: 2722, identityFile: '/keys/id_ed25519' })
+        ).toBe('./clowdy server install clowdy@127.0.0.1 --port 2722 --identity /keys/id_ed25519');
+    });
+
+    it('quotes an identity file path that has a space or a quote in it', () => {
+        expect(installCommandOf({ host: 'lab', identityFile: '/my keys/id' })).toBe(
+            "./clowdy server install lab --identity '/my keys/id'"
+        );
+        expect(installCommandOf({ host: 'lab', identityFile: "/it's/id" })).toBe(
+            "./clowdy server install lab --identity '/it'\\''s/id'"
+        );
     });
 });
 

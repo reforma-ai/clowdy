@@ -28,6 +28,28 @@ export function loginOf({ host, user }: Pick<RemoteEnvironment, 'host' | 'user'>
     return `${user ? `${user}@` : ''}${host}`;
 }
 
+/** What a shell takes as one word as it is: anything else is put in single quotes. */
+const SHELL_SAFE = /^[A-Za-z0-9_@%+=:,./~-]+$/;
+
+function shellWord(text: string): string {
+    return SHELL_SAFE.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
+}
+
+/** The `./clowdy server install` command for an environment: its login, and its port and identity file when it has them, so it reaches the host the way the app does. */
+export function installCommandOf({
+    host,
+    user,
+    port,
+    identityFile,
+}: Pick<RemoteEnvironment, 'host' | 'user' | 'port' | 'identityFile'>): string {
+    const options = [
+        port !== undefined && port !== 22 ? `--port ${port}` : '',
+        identityFile ? `--identity ${shellWord(identityFile)}` : '',
+    ].filter(Boolean);
+
+    return ['./clowdy server install', loginOf({ host, user }), ...options].join(' ');
+}
+
 export interface StatusView {
     /** The badge: what state the connection is in, in a word or two. */
     label: string;
@@ -103,7 +125,7 @@ export function failureAdvice(failure: RemoteFailure, environment: RemoteEnviron
             return {
                 title: 'The server and the app are different versions',
                 body: 'Update whichever is older, so both run the same version. To update the server, install it again from a Clowdy checkout. To update this app, see Settings > About.',
-                command: `./clowdy server install ${loginOf(environment)}`,
+                command: installCommandOf(environment),
             };
         case 'unknown':
             return {
