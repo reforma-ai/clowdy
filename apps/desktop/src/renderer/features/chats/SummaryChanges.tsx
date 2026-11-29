@@ -1,6 +1,6 @@
 import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { AttentionCircle, Commit, Folder, Oclock, Upload } from '@clowdy/icons/14';
+import { AttentionCircle, Commit, Oclock, Page, Upload } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { changesSummary } from '../changes/changesStage';
@@ -117,30 +117,21 @@ export function SummaryChanges({
         const line = summary?.uncommittedLine;
         const { branch } = facts;
 
-        if (line)
-            rows.push(
-                <SummaryRow
-                    key="uncommitted"
-                    icon={<Folder />}
-                    pressLabel={`Open Changes, ${line}`}
-                    onPress={() => openChanges('uncommitted')}
-                >
-                    {line}
-                </SummaryRow>
-            );
-
         if (branch?.baseState === 'ready') {
             const ahead = state.status.base.state === 'ready' ? state.status.base.ahead : undefined;
             const committed =
                 hasBranchFiles(branch) || (ahead !== undefined && ahead > 0)
-                    ? `${filesWords(branch.files)} on the branch${ahead !== undefined ? ` (${ahead} ${ahead === 1 ? 'commit' : 'commits'})` : ''}`
+                    ? `${ahead !== undefined ? `${ahead} ${ahead === 1 ? 'commit' : 'commits'}, ` : ''}${filesWords(branch.files)}`
                     : null;
 
             rows.push(
                 <SummaryRow
                     key="branch"
                     icon={<Commit />}
-                    pressLabel={`Open Changes, ${committed ?? LIST_TEXT.nothingOnBranch}`}
+                    detail={
+                        committed && <Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />
+                    }
+                    pressLabel={`Open Changes, ${committed ?? LIST_TEXT.nothingOnBranch}${committed ? `, ${additionsWords(branch)} ${deletionsWords(branch)}` : ''}`}
                     onPress={() => openChanges('branch')}
                 >
                     {committed ?? LIST_TEXT.nothingOnBranch}
@@ -157,6 +148,18 @@ export function SummaryChanges({
                 </SummaryRow>
             );
         }
+
+        if (line)
+            rows.push(
+                <SummaryRow
+                    key="uncommitted"
+                    icon={<Page />}
+                    pressLabel={`Open Changes, ${line}`}
+                    onPress={() => openChanges('uncommitted')}
+                >
+                    {line}
+                </SummaryRow>
+            );
 
         // The lines of the rail's tooltip about commits: the stage's own while it is about commits or a stopped merge, and the sync button's.
         if (summary?.stageLine && summary.stage === 'problem')
@@ -208,23 +211,6 @@ export function SummaryChanges({
                     <FolderRow git={git} pending={state.kind === 'pending'} />
                     {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
                     {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
-                    {state.kind === 'repository' &&
-                        facts?.branch?.baseState === 'ready' &&
-                        hasBranchFiles(facts.branch) && (
-                            <SummaryRow
-                                icon={<Commit />}
-                                detail={
-                                    <Counts
-                                        additions={additionsWords(facts.branch)}
-                                        deletions={deletionsWords(facts.branch)}
-                                    />
-                                }
-                                pressLabel={`Open Changes, branch totals ${additionsWords(facts.branch)} ${deletionsWords(facts.branch)}`}
-                                onPress={() => openChanges('branch')}
-                            >
-                                Changes
-                            </SummaryRow>
-                        )}
                     {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
                     <SummaryPullRequests git={git} />
                 </GridList>

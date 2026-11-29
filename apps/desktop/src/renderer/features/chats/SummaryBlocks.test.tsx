@@ -368,7 +368,7 @@ describe('the changes block', () => {
         await open();
 
         expect(text('Workspace')).toContain('3 uncommitted files');
-        expect(text('Workspace')).toMatch(/\d+ files on the branch/);
+        expect(text('Workspace')).toMatch(/\d+ commits?, \d+ files?/);
         expect(text('Workspace')).toMatch(/\+\d+/);
         expect(text('Workspace')).toMatch(/−\d+/);
 
@@ -420,7 +420,7 @@ describe('the changes block', () => {
                 }),
         });
         await open();
-        expect(text('Workspace')).toContain('0 files on the branch (2 commits)');
+        expect(text('Workspace')).toContain('2 commits, 0 files');
     });
 
     it('says a tree too big to list has more files than it counts, as the rail does', async () => {
@@ -948,7 +948,7 @@ describe('the rows of the changes group', () => {
         await open();
         await press(
             [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
-                /files on the branch/.test(row.textContent ?? '')
+                /\d+ commits?, \d+ files?/.test(row.textContent ?? '')
             )!
         );
 
@@ -960,10 +960,12 @@ describe('the rows of the changes group', () => {
         await start({ wrap: crowded, tweak: noPullRequest });
         await open();
 
-        expect(text('Workspace')).toMatch(/\d+ files on the branch \(30 commits\)/);
-        const totals = rowIn('Workspace', 'Open Changes, branch totals');
+        expect(text('Workspace')).toMatch(/30 commits, \d+ files/);
+        const totals = rowIn('Workspace', 'Open Changes, 30 commits');
         expect(totals.getAttribute('aria-label')).toContain('+102');
         expect(totals.getAttribute('aria-label')).toContain('−5');
+        const rows = [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')];
+        expect(rows[rows.indexOf(totals) + 1].getAttribute('aria-label')).toBe('Open Changes, 3+ uncommitted files');
         await press(totals);
         expect(model().scope).toBe('branch');
         await open();
@@ -972,7 +974,7 @@ describe('the rows of the changes group', () => {
 
         await press(
             [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
-                /files on the branch/.test(row.textContent ?? '')
+                /\d+ commits?, \d+ files?/.test(row.textContent ?? '')
             )!
         );
         expect(model().scope).toBe('branch');
@@ -999,7 +1001,7 @@ describe('the rows of the changes group', () => {
         await open();
         await press(
             [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
-                /files on the branch/.test(row.textContent ?? '')
+                /\d+ commits?, \d+ files?/.test(row.textContent ?? '')
             )!
         );
         await open();
@@ -1030,7 +1032,7 @@ describe('the rows of the changes group', () => {
                 .map(row => row.textContent ?? '')
                 .filter(
                     line =>
-                        !/files on the branch|^Last run|^Changes|^Nothing is committed|^Everything is committed/.test(
+                        !/\d+ commits?, \d+ files?|^Last run|^Changes|^Nothing is committed|^Everything is committed/.test(
                             line
                         )
                 );
@@ -1054,8 +1056,8 @@ describe('the rows of the changes group', () => {
         await vi.waitFor(() => expect(railLines()).toContain('9 commits to push'));
 
         expect(railLines()).toEqual(['30 commits not in origin/main', '9 commits to push', '3+ uncommitted files']);
-        expect(text('Workspace')).toMatch(/\d+ files on the branch \(30 commits\)/);
-        const totals = rowIn('Workspace', 'Open Changes, branch totals');
+        expect(text('Workspace')).toMatch(/30 commits, \d+ files/);
+        const totals = rowIn('Workspace', 'Open Changes, 30 commits');
         expect(totals.getAttribute('aria-label')).toContain('+102');
         expect(totals.getAttribute('aria-label')).toContain('−5');
         await press(totals);
