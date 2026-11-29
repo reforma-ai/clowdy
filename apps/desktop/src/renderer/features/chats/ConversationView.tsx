@@ -225,9 +225,7 @@ export function ConversationView({
                 }}
             >
                 <div ref={overlayContent}>
-                    <div ref={bannerStack} className={styles.stack}>
-                        {banners}
-                    </div>
+                    <div ref={bannerStack}>{banners}</div>
                     {bottom}
                 </div>
             </ContentColumn>

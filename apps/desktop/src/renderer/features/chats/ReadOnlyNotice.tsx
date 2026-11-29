@@ -40,7 +40,7 @@ export function ReadOnlyNotice({ chat, run, message }: ReadOnlyNoticeProps) {
     };
 
     return (
-        <section className={styles.notice} data-composer-card="" aria-label="This chat is read only">
+        <section className={styles.notice} aria-label="This chat is read only">
             <span aria-hidden className={styles.icon}>
                 <Info />
             </span>

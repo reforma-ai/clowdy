@@ -36,10 +36,3 @@
     overscroll-behavior-y: contain;
     padding: 0 var(--spacing-xxl) var(--spacing-xs);
 }
-
-/* The plates and the box share this column. While a plate is showing, the box drops its top corners so the two meet on one edge. */
-.stack:not(:empty) + [data-composer-card],
-.stack:not(:empty) + * > [data-composer-card] {
-    border-top-left-radius: 0;
-    border-top-right-radius: 0;
-}

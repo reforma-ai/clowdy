@@ -1,10 +1,11 @@
 @reference '@clowdy/styles/rulesets';
 
-/* The width of the message box. The box squares its top corners while a plate is showing, so the two share one edge. */
+/* Tucked under the message box's rounded corners, so the box reads as standing on it. */
 .root {
     display: flex;
     flex-direction: column;
     min-width: 0;
+    margin: 0 var(--spacing-lg);
     padding-block: var(--spacing-2);
     border-top-left-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
     border-top-right-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
