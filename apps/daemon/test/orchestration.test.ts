@@ -116,7 +116,7 @@ describe('task.start', () => {
             'This chat is bound to REP-1; read it with `clowdy task get REP-1`, do the work, and finish with a short report.',
         ].join('\n\n');
 
-        expect(engine.turns[0].prompt).toBe(`Follow clowdy:orchestrate. Mode: autopilot\n\n${message}`);
+        expect(engine.turns[0].prompt).toBe(`Follow clowdy:orchestrate.\n\n${message}`);
         expect(
             h.store.db
                 .query('SELECT body FROM stream_items WHERE run_id = ?')
@@ -143,7 +143,6 @@ describe('task.start', () => {
         expect((h.store.db.query('SELECT mode FROM chats WHERE id = ?').get(chatId) as { mode: string }).mode).toBe(
             'default'
         );
-        expect(engine.turns[0].prompt.startsWith('Follow clowdy:orchestrate. Mode: default\n\n')).toBe(true);
         expect(engine.turns[0].tools.map(tool => tool.name)).toContain('ask_user');
         expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('default');
         expect(h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
@@ -237,29 +236,21 @@ describe('the prompts of a run', () => {
         position: 1,
     };
 
-    test('the first message names the entry skill and the mode, then the content', () => {
-        expect(firstMessage('autopilot', 'Add dark mode')).toBe(
-            'Follow clowdy:orchestrate. Mode: autopilot\n\nAdd dark mode'
-        );
-        expect(firstMessage('default', 'Add dark mode')).toBe(
-            'Follow clowdy:orchestrate. Mode: default\n\nAdd dark mode'
-        );
+    test('the first message names the entry skill and no mode, then the content', () => {
+        expect(firstMessage('Add dark mode')).toBe('Follow clowdy:orchestrate.\n\nAdd dark mode');
     });
 
-    test('the first message of a thread names no mode', () => {
-        expect(firstMessage(undefined, 'Add dark mode')).toBe('Follow clowdy:orchestrate.\n\nAdd dark mode');
-    });
-
-    test('the system prompt points to the skill, states the mode and the project facts, and stays short', () => {
+    test('the system prompt points to the skill, says whether to ask the person and states the project facts, and stays short', () => {
         const prompt = systemPrompt('default', project);
 
         expect(prompt).toContain('You are the orchestrator of a Clowdy chat. Follow clowdy:orchestrate');
-        expect(prompt).toContain('Mode: default.');
+        expect(prompt).toContain('Ask the user about significant unresolved product or scope decisions with ask_user;');
+        expect(prompt).not.toContain('Mode:');
         // Any folder can be a project's, so none is called a repository.
         expect(prompt).toContain('Space: Car Rental, folder at /work/cars, task keys CAR-<number>.');
         expect(prompt).not.toContain('repository');
         expect(prompt.length).toBeLessThan(900);
-        expect(systemPrompt('autopilot', project)).toContain('Mode: autopilot.');
+        expect(systemPrompt('autopilot', project)).toContain('Decide within the user’s request');
     });
 
     test('both modes retain their instructions when the orchestrator skill is disabled', () => {
@@ -435,13 +426,13 @@ describe('the prompts of a run', () => {
         );
     });
 
-    test("every turn of a run is told its system prompt, with the chat's mode", async () => {
+    test("every turn of a run is told its system prompt, with what the chat's mode says about asking", async () => {
         const { h, engine, project: opened } = await setup();
         const { chat } = h.ok('chat.create', { projectId: opened.id, mode: 'default' });
 
         h.ok('chat.send', { chatId: chat.id, text: 'Hello' });
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect(engine.turns[0].systemPrompt).toContain('Mode: default.');
+        expect(engine.turns[0].systemPrompt).toContain('Ask the user about significant unresolved product');
         expect(engine.turns[0].systemPrompt).toContain(`folder at ${opened.path}`);
         // A project of one folder has no other folder to hand the agent.
         expect(engine.turns[0].additionalDirectories).toEqual([]);

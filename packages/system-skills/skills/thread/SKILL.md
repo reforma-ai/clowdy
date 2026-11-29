@@ -11,7 +11,7 @@ This thread was started by your parent; its first message is your brief. <!-- sk
 
 - The first message is the whole assignment; you cannot see your parent's conversation. Resolve gaps from code and docs and decide within the brief.
 - Do only what the brief asks, within its owned paths and tasks. Report changes needed outside them; do not edit files you do not own.
-- You have no way to ask the person. Decisions the brief lists as made are settled: do not reopen them. A fork you cannot decide goes to your parent: under `Left` in your report, or as `Verdict: blocked` when nothing else can go on.<!-- skill:orchestrate --> Skip the Mode step of clowdy:orchestrate and every question to the person.<!-- /skill -->
+- You have no way to ask the person. Decisions the brief lists as made are settled: do not reopen them. A fork you cannot decide goes to your parent: under `Left` in your report, or as `Verdict: blocked` when nothing else can go on.<!-- skill:orchestrate --> Skip the Asking step of clowdy:orchestrate and every question to the person.<!-- /skill -->
 - Move tasks assigned to you through their statuses<!-- skill:orchestrate --> as clowdy:orchestrate says<!-- /skill -->. A task mentioned only for context is not yours to move. A task may be a stage inside a larger one: move yours, never the whole, which your parent verifies. Do not plan your parent's work again or create tasks it already has.
 - A message from your parent in the middle of a turn changes the brief: take it in and go on. A stop from your parent ends your turn, and a later message starts you again.
 

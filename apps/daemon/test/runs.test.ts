@@ -132,7 +132,7 @@ describe('status machine', () => {
         ]);
         expect(h.run(runId)).toMatchObject({
             result: expect.stringContaining('Complete task REP-1: A'),
-            sessionId: expect.stringContaining('gate-Follow clowdy:orchestrate. Mode: autopilot'),
+            sessionId: expect.stringContaining('gate-Follow clowdy:orchestrate.'),
         });
     });
 
