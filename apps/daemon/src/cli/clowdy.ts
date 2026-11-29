@@ -44,6 +44,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy task list --parent CLW-3                     # the open tasks inside CLW-3; --under lists every task below it, --roots the top level',
         'clowdy task list --status done --updated-since 7d   # closed work, when you need it',
         'clowdy task list --query "csv export"               # a text query searches closed tasks too: check before you create a duplicate',
+        'clowdy task list --label blocked                    # the tasks that carry the label, here the ones that wait for the person (a label is a name, in any case)',
         'clowdy task list --archived                         # the archive: closed work that was put away, whatever its status (--query searches it)',
         'clowdy task list --cursor <nextCursor>              # the next page of a long answer',
     ],
@@ -56,6 +57,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'EOF',
         'clowdy task create "Wire the button" --parent CLW-3                 # a task inside CLW-3, such as a stage of an epic',
         'clowdy task create "Sync the cache" --references .briefback/cache/plan.md,.briefback/cache/research/   # the files and folders it works from, listed on the task',
+        'clowdy task create "Pick a payment vendor" --labels Blocked,design   # a name no label has yet makes one; Blocked marks a task that waits for the person',
     ],
     task_update: [
         'clowdy task update CLW-3 --status review',
@@ -64,6 +66,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy task update CLW-7 --clear-parent     # makes it a top-level task again',
         'clowdy task update CLW-3 --add-references .briefback/cache/plan.md   # a file or folder the task points at; the person opens it from the task',
         'clowdy task update CLW-3 --remove-references .briefback/cache/plan.md',
+        'clowdy task update CLW-3 --add-labels Blocked --remove-labels design   # Blocked: not finished, and it waits for a decision or input only the person can give',
     ],
     task_comment: [
         'clowdy task comment CLW-3 "The cache key ignores the locale: fixed in the next commit"   # a note on the task, in Markdown',
