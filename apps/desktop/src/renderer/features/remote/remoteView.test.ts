@@ -11,6 +11,7 @@ import {
     setupTargetOf,
     statusView,
     thisComputerName,
+    unreachableTextOf,
 } from './remoteView';
 
 import type { RemoteEnvironment, RemoteFailure, RemoteStatus } from '../../../shared/remote';
@@ -91,6 +92,59 @@ describe('setupTargetOf', () => {
         expect(setupTargetOf([environment, lab], statuses({}))).toBe(environment);
         expect(setupTargetOf([environment], statuses({ env_1: connected }))).toBeUndefined();
         expect(setupTargetOf([], statuses({}))).toBeUndefined();
+    });
+});
+
+describe('unreachableTextOf', () => {
+    it('says the connection is being made, with nothing to do but wait', () => {
+        expect(unreachableTextOf(environment, { state: 'connecting' })).toEqual({
+            title: 'Connecting to Build server',
+            action: 'wait',
+        });
+    });
+
+    it('asks to trust the host key of the server, on the Environments page', () => {
+        const text = unreachableTextOf(environment, {
+            state: 'needs-trust',
+            keyType: 'ssh-ed25519',
+            fingerprint: 'SHA256:x',
+        });
+
+        expect(text?.title).toBe('Trust the host key of Build server to connect');
+        expect(text?.body).toContain('Open the environments');
+        expect(text?.action).toBe('trust');
+    });
+
+    it('gives a failure its own words, the main process message and its next step, as the notices do', () => {
+        const text = unreachableTextOf(environment, {
+            state: 'failed',
+            failure: 'no-daemon',
+            message: 'no daemon.json',
+        });
+
+        expect(text).toMatchObject({
+            title: 'No Clowdy server is running there',
+            command: '~/.local/bin/clowdy-server status',
+            detail: 'no daemon.json',
+            action: 'retry',
+        });
+        expect(text?.body).toBe(failureAdvice('no-daemon', environment).body);
+    });
+
+    it('never offers to try a changed host key again', () => {
+        expect(
+            unreachableTextOf(environment, { state: 'failed', failure: 'host-key-changed', message: '' })
+        ).toMatchObject({ title: "The server's identity changed", action: 'none', detail: undefined });
+    });
+
+    it('has nothing to add for a connection that is up, being brought back, or idle', () => {
+        for (const status of [
+            { state: 'connected', serverVersion: '0.1.0', protocol: 4 },
+            { state: 'reconnecting', since: 1, reason: 'dropped' },
+            { state: 'idle' },
+        ] as const) {
+            expect(unreachableTextOf(environment, status)).toBeUndefined();
+        }
     });
 });
 

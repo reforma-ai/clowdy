@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EnvironmentsPage } from './EnvironmentsPage';
 import { remoteEnvironments } from './remoteStore';
+import { REOPEN_SETTINGS_KEY } from './reopenSettings';
 import { BUILD, buttonNamed, LAB, type MockBridge, mockBridge, press, settle, stateOf, watching } from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
@@ -50,6 +51,7 @@ beforeEach(() => {
     root = createRoot(container);
     confirm.mockReset();
     toasts.error.mockReset();
+    window.sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -336,6 +338,54 @@ describe('Environments page', () => {
         await press(buttonNamed(card('Build server'), 'Connect'));
 
         expect(toasts.error).toHaveBeenCalledWith({ message: 'No such environment' });
+    });
+
+    describe('the reload a change of environment causes', () => {
+        const noted = () => window.sessionStorage.getItem(REOPEN_SETTINGS_KEY) !== null;
+
+        it('is announced by Connect, Disconnect, Trust and connect, Cancel and Remove, so Settings comes back once', async () => {
+            const waiting = { state: 'needs-trust', keyType: 'ssh-ed25519', fingerprint: FINGERPRINT } as const;
+
+            await draw(stateOf(null));
+            await press(buttonNamed(card('Build server'), 'Connect'));
+            expect(noted()).toBe(true);
+
+            window.sessionStorage.clear();
+            stop();
+            await draw(stateOf('env_build', waiting));
+            await press(buttonNamed(card('Build server'), 'Trust and connect'));
+            expect(noted()).toBe(true);
+
+            window.sessionStorage.clear();
+            await press(buttonNamed(card('Build server'), 'Cancel'));
+            expect(noted()).toBe(true);
+
+            window.sessionStorage.clear();
+            stop();
+            await draw(stateOf('env_build', { state: 'connected', serverVersion: '0.1.0', protocol: 4 }));
+            await press(buttonNamed(card('Build server'), 'Disconnect'));
+            expect(noted()).toBe(true);
+
+            window.sessionStorage.clear();
+            await press(buttonNamed(card('This Mac'), 'Connect'));
+            expect(noted()).toBe(true);
+
+            window.sessionStorage.clear();
+            await press(buttonNamed(card('Home lab'), 'Remove Home lab'));
+            expect(noted()).toBe(false);
+            await (confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions).onConfirm();
+            expect(noted()).toBe(true);
+        });
+
+        it('is not announced when the main process refuses the change', async () => {
+            const bridge = mockBridge(stateOf(null));
+
+            bridge.connect.mockRejectedValue(new Error('No such environment'));
+            await draw(stateOf(null), bridge);
+            await press(buttonNamed(card('Build server'), 'Connect'));
+
+            expect(noted()).toBe(false);
+        });
     });
 
     it('ends no sentence of a single phrase with a period', async () => {

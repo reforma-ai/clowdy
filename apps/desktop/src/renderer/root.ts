@@ -3,6 +3,7 @@ import { toast } from '@clowdy/components/Toast';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
 import { remoteEnvironments } from './features/remote/remoteStore';
+import { takeReopen } from './features/remote/reopenSettings';
 import { type Notice, RootStore } from './stores/RootStore';
 import { initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
@@ -51,6 +52,9 @@ export const root = new RootStore(transport, {
     notify: showNotice,
     initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
 });
+
+// A change of environment from Settings > Environments reloaded the window, which shut Settings: it comes back once, so the person sees what became of the change.
+if (takeReopen() === 'environments') root.ui.openSettings('environments');
 
 void root.load();
 

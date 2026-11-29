@@ -9,6 +9,7 @@ import { openEnvironmentDialog } from './EnvironmentDialog';
 import styles from './EnvironmentsPage.module.css';
 import { remoteEnvironments } from './remoteStore';
 import { installCommandOf, STATUS_COMMAND, setupTargetOf } from './remoteView';
+import { reopeningSettings } from './reopenSettings';
 
 import type { RemoteEnvironment } from '../../../shared/remote';
 
@@ -116,15 +117,18 @@ export function EnvironmentsPage() {
         );
     }
 
+    // What changes the active environment reloads the window and shuts Settings; the note it writes first brings this page back once.
+    const reopening = reopeningSettings(bridge);
+
     return (
         <SettingsLayout.Page description={DESCRIPTION}>
             <SettingsLayout.Section title="Environments" description="The window works on one environment at a time">
                 <div className={styles.list}>
-                    <LocalCard bridge={bridge} isActive={state.activeId === null} />
+                    <LocalCard bridge={reopening} isActive={state.activeId === null} />
                     {environments.map(environment => (
                         <EnvironmentCard
                             key={environment.id}
-                            bridge={bridge}
+                            bridge={reopening}
                             environment={environment}
                             status={remoteEnvironments.statusOf(environment.id)}
                             isActive={state.activeId === environment.id}

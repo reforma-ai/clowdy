@@ -158,6 +158,49 @@ export function failureAdvice(failure: RemoteFailure, environment: RemoteEnviron
     }
 }
 
+export interface UnreachableText {
+    /** The heading: what the window is waiting for, or what failed. */
+    title: string;
+    /** What it means and what to do, when there is more to say than the heading. */
+    body?: string;
+    /** A command to run, in a field that copies. */
+    command?: string;
+    /** The main process's own words for a failure. */
+    detail?: string;
+    /** The way forward: connecting waits, trusting happens on the Environments page, and a failure may be tried again (a changed host key never is). */
+    action: 'wait' | 'trust' | 'retry' | 'none';
+}
+
+/**
+ * What the page that has no daemon says while the window's remote environment is not connected: the daemon of this computer is never given to such a window, so the page is told
+ * where the connection stands. Nothing for a connection that is up or being brought back, whose server simply did not answer.
+ */
+export function unreachableTextOf(environment: RemoteEnvironment, status: RemoteStatus): UnreachableText | undefined {
+    switch (status.state) {
+        case 'connecting':
+            return { title: `Connecting to ${environment.name}`, action: 'wait' };
+        case 'needs-trust':
+            return {
+                title: `Trust the host key of ${environment.name} to connect`,
+                body: 'The first connection to a server waits for you to compare its fingerprint with the one the server shows. Open the environments to do it.',
+                action: 'trust',
+            };
+        case 'failed': {
+            const advice = failureAdvice(status.failure, environment);
+
+            return {
+                title: advice.title,
+                body: advice.body,
+                command: advice.command,
+                detail: status.message || undefined,
+                action: status.failure === 'host-key-changed' ? 'none' : 'retry',
+            };
+        }
+        default:
+            return undefined;
+    }
+}
+
 /** The file of the server's public host key for a key type SSH reports, which the person compares the fingerprint with (`ssh-keygen -lf <file>` on the server). */
 export function hostKeyFile(keyType: string): string {
     const kind = /^ssh-ed25519\b/.test(keyType)
