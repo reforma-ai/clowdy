@@ -172,6 +172,8 @@ export interface ComposerProps {
     onSendMessage?: () => void;
     /** The box is out of the way while a question of the orchestrator waits: it is answered in the stream. It is only hidden, not taken apart: the words, the files and the queue are all there when the question is answered. */
     hidden?: boolean;
+    /** Context is already visible in the persistent summary column. */
+    hideContextRing?: boolean;
     ref?: Ref<ComposerHandle>;
 }
 
@@ -193,6 +195,7 @@ export function Composer({
     controls,
     onSendMessage,
     hidden,
+    hideContextRing = false,
     ref,
 }: ComposerProps) {
     const root = useRootStore();
@@ -738,7 +741,7 @@ export function Composer({
                                 {/* The model and the context belong to the chat, not to a message that is sent again: an edit frame has neither. */}
                                 {!editMode && (
                                     <>
-                                        <ContextRing chat={chat} run={run} />
+                                        {!hideContextRing && <ContextRing chat={chat} run={run} />}
 
                                         {model.noProvider ? (
                                             <Unavailable label="Model" hint={NO_PROVIDER_HINT}>

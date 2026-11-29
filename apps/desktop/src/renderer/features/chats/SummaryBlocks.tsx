@@ -5,16 +5,17 @@ import { PopoverScroll } from '@clowdy/components/Popover';
 import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { CollapseAll, Copy, Merge } from '@clowdy/icons/14';
+import { Collapse, Copy, Merge } from '@clowdy/icons/14';
 
 import { useAgents } from '../../stores';
 import { accessHint, accessHintTitle, PULL_REQUEST_STATE_LABEL } from '../changes/gitSummary';
 import { hasChecks, PullRequestChecks, PullRequestMark, pullRequestLabel } from '../changes/PullRequestChip';
 import { openEffects } from '../openWith';
+import { ChangesItem, ChangesNote } from './ChangesItem';
 import { compactState } from './compactState';
 import { contextFill } from './contextUsage';
 import styles from './SummaryBlocks.module.css';
-import { SummaryGroup, SummaryNote, SummaryRow } from './SummaryRow';
+import { SummaryGroup, SummaryRow } from './SummaryRow';
 import { useCloseSummary } from './summaryContext';
 import { useCompact } from './useCompact';
 import { type SummaryGit, type SummaryPullRequest, summaryGitState } from './useSummaryGit';
@@ -46,7 +47,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                     isPending={isPending}
                     onPress={() => void compact()}
                 >
-                    <CollapseAll />
+                    <Collapse />
                 </Button>
             }
         >
@@ -101,7 +102,7 @@ function PullRequestRow({ pr }: { pr: SummaryPullRequest }) {
     const state = PULL_REQUEST_STATE_LABEL[pr.state];
 
     return (
-        <SummaryRow
+        <ChangesItem
             icon={<PullRequestMark pr={pr} />}
             detail={
                 <span className={styles.counts}>
@@ -122,7 +123,7 @@ function PullRequestRow({ pr }: { pr: SummaryPullRequest }) {
             <span title={pr.title} className={pr.stale ? styles.stale : undefined}>
                 {pr.title || `PR #${pr.number}`}
             </span>
-        </SummaryRow>
+        </ChangesItem>
     );
 }
 
@@ -156,13 +157,13 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
         const { pullRequest } = facts;
 
         content = hint ? (
-            <SummaryNote icon={<Merge />} title={accessHintTitle(facts.access, facts.repo)}>
+            <ChangesNote icon={<Merge />} title={accessHintTitle(facts.access, facts.repo)}>
                 {hint}
-            </SummaryNote>
+            </ChangesNote>
         ) : !pullRequest.settled || git.pullRequestsReading ? (
-            <SummaryNote icon={<Merge />}>{words.reading}</SummaryNote>
+            <ChangesNote icon={<Merge />}>{words.reading}</ChangesNote>
         ) : (pullRequest.error !== undefined && pullRequest.value === undefined) || git.pullRequestsError ? (
-            <SummaryNote icon={<Merge />}>{words.unreadable}</SummaryNote>
+            <ChangesNote icon={<Merge />}>{words.unreadable}</ChangesNote>
         ) : null;
     }
 

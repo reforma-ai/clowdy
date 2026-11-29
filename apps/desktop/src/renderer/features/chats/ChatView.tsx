@@ -184,6 +184,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                                 chat={chat}
                                 run={run}
                                 controls={controls}
+                                hideContextRing={summaryColumn && !!run?.context && run.context.size > 0}
                                 suppressSuggestions={edit.session !== undefined}
                                 onSendMessage={followLatest}
                                 hidden={asked !== undefined}

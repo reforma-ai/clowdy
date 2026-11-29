@@ -1,3 +1,4 @@
+import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { AttentionCircle, Commit, Folder, Oclock, Upload } from '@clowdy/icons/14';
 
@@ -6,11 +7,12 @@ import { changesSummary } from '../changes/changesStage';
 import { additionsWords, deletionsWords, filesWords, hasBranchFiles } from '../changes/gitSummary';
 import { baseStateWords, LIST_TEXT } from '../changes/listState';
 import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChanges';
+import { ChangesNote as SummaryNote, ChangesItem as SummaryRow } from './ChangesItem';
 import { plateTotals } from './lastRunRows';
 import { SummaryPullRequests } from './SummaryBlocks';
 import styles from './SummaryBlocks.module.css';
 import { BranchRow, FolderRow } from './SummaryEnvironment';
-import { SummaryGroup, SummaryNote, SummaryRow } from './SummaryRow';
+import { SummaryGroup } from './SummaryRow';
 import { useCloseSummary } from './summaryContext';
 import { type SummaryWords, stateNote } from './summaryNotes';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
@@ -183,19 +185,50 @@ export function SummaryChanges({
     }
 
     return (
-        <SummaryGroup
-            title="Changes"
-            summary={
-                state.kind === 'repository' && facts?.branch?.baseState === 'ready' && hasBranchFiles(facts.branch) ? (
-                    <Counts additions={additionsWords(facts.branch)} deletions={deletionsWords(facts.branch)} />
-                ) : undefined
-            }
-        >
-            <FolderRow git={git} pending={state.kind === 'pending'} />
-            {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
-            {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
-            {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
-            <SummaryPullRequests git={git} />
+        <SummaryGroup title="Workspace">
+            <div
+                onKeyDown={event => {
+                    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+                    const row = (event.target as Element).closest('[role="row"]');
+                    if (!row || !event.currentTarget.contains(row)) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const rect = row.getBoundingClientRect();
+                    row.dispatchEvent(
+                        new MouseEvent('contextmenu', {
+                            bubbles: true,
+                            cancelable: true,
+                            clientX: rect.left,
+                            clientY: rect.bottom,
+                        })
+                    );
+                }}
+            >
+                <GridList aria-label="Changes in this chat" size="sm">
+                    <FolderRow git={git} pending={state.kind === 'pending'} />
+                    {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
+                    {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
+                    {state.kind === 'repository' &&
+                        facts?.branch?.baseState === 'ready' &&
+                        hasBranchFiles(facts.branch) && (
+                            <SummaryRow
+                                icon={<Commit />}
+                                detail={
+                                    <Counts
+                                        additions={additionsWords(facts.branch)}
+                                        deletions={deletionsWords(facts.branch)}
+                                    />
+                                }
+                                pressLabel={`Open Changes, branch totals ${additionsWords(facts.branch)} ${deletionsWords(facts.branch)}`}
+                                onPress={() => openChanges('branch')}
+                            >
+                                Changes
+                            </SummaryRow>
+                        )}
+                    {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
+                    <SummaryPullRequests git={git} />
+                </GridList>
+            </div>
         </SummaryGroup>
     );
 }

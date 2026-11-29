@@ -17,9 +17,11 @@ import { branchLink, openEffects, PathMenu, placeTarget, useFolderGit } from '..
 import { ExtraMenuSection } from '../openWith/OpenWithMenu';
 import { placePath } from '../sidePanel/currentPlace';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
+import { ChangesItem as SummaryRow } from './ChangesItem';
 import styles from './SummaryBlocks.module.css';
-import { type SummaryMenuControls, SummaryRow } from './SummaryRow';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
+
+import type { SummaryMenuControls } from './SummaryRow';
 
 /** What the branch row says of the HEAD: the branch's name, or where a detached or unborn HEAD stands. */
 function headName(head: Extract<ReturnType<typeof summaryGitState>, { kind: 'repository' }>['status']['head']): string {
@@ -125,7 +127,7 @@ export function BranchRow({
     const branch = head.kind === 'branch' ? head.name : undefined;
     // The folder's own checkout can be switched to another branch; a worktree has its own branch, which is its reason to exist.
     const canSwitch = place.workspace === undefined && head.kind !== 'unborn';
-    const pressRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
+    const pressRef = useRef<HTMLDivElement | null>(null);
     const [picking, setPicking] = useState(false);
     // Stable, as the picker reads its branches again whenever it is handed another function.
     const closePicker = useCallback(() => setPicking(false), []);

@@ -1,4 +1,4 @@
-import { SummaryNote } from './SummaryRow';
+import { ChangesNote as SummaryNote } from './ChangesItem';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
 import type { ReactNode } from 'react';

@@ -1,0 +1,21 @@
+.label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.detail {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.note {
+    color: var(--color-secondary-muted-text);
+}
+
+@media (hover: none) {
+    .controls[data-show] {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}

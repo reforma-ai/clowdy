@@ -45,7 +45,7 @@ const BLOCKS: Record<SummaryBlock, string> = {
 /** What each block is in the popover: the work and the tasks are groups of their own, the last run is a row of the changes group. */
 const IN_POPOVER: Record<SummaryBlock, string> = {
     agents: '[aria-label="Agents and background work"]',
-    changes: 'button[aria-label^="Last run"]',
+    changes: '[role="row"][aria-label^="Last run"]',
     tasks: '[aria-label="Chat tasks"]',
 };
 
@@ -190,7 +190,7 @@ describe('the status blocks of a chat', () => {
             'agents',
         ]);
         // The last run is a row of the changes group, not a plate of its own.
-        expect(popover()!.querySelector(IN_POPOVER.changes)!.closest('[aria-label="Changes"]')).not.toBeNull();
+        expect(popover()!.querySelector(IN_POPOVER.changes)!.closest('[aria-label="Workspace"]')).not.toBeNull();
     });
 
     it('are drawn in the popover in the format of its groups and rows, and as plates above the box', async () => {
@@ -295,7 +295,7 @@ describe('the summary popover', () => {
         expect(button()).not.toBeNull();
         expect(popover()).not.toBeNull();
         expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, false, false]);
-        expect(popover()!.querySelector('[aria-label="Changes"]')).not.toBeNull();
+        expect(popover()!.querySelector('[aria-label="Workspace"]')).not.toBeNull();
     });
 
     it('takes the focus when it opens and gives it back to its button when Escape shuts it', async () => {
@@ -330,14 +330,14 @@ describe('the summary popover', () => {
         // c-1 stands on its default branch with nothing of its own, so it has no pull request group.
         expect(
             [...popover()!.querySelectorAll('[role="group"]')].map(block => block.getAttribute('aria-label'))
-        ).toEqual(['Changes', 'Context']);
+        ).toEqual(['Workspace', 'Context']);
     });
 
     it('puts the status blocks after the blocks of the place', async () => {
         await draw('c-1');
         await press(button()!);
 
-        const blocks = ['[aria-label="Changes"]', IN_POPOVER.tasks, IN_POPOVER.agents, '[aria-label="Context"]'].map(
+        const blocks = ['[aria-label="Workspace"]', IN_POPOVER.tasks, IN_POPOVER.agents, '[aria-label="Context"]'].map(
             selector => popover()!.querySelector(selector)
         );
 
@@ -400,7 +400,7 @@ describe('the summary button', () => {
         await press(button()!);
 
         expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, false, false]);
-        expect(popover()!.querySelector('[aria-label="Changes"]')).not.toBeNull();
+        expect(popover()!.querySelector('[aria-label="Workspace"]')).not.toBeNull();
     });
 
     it('is drawn once any one block has something to show, each by itself', async () => {

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -402,6 +403,60 @@ describe.each([
     });
 });
 
+describe('the composer context reading', () => {
+    it.each([true, false])(
+        'follows the persistent column with compaction support %s and preserves the draft',
+        async canCompact => {
+            await changeUi(() =>
+                runInAction(() => {
+                    store.agents = store.agents.map(agent => ({ ...agent, canCompact }));
+                    const runs = store.selectedProject!.runs;
+                    runs.set('r-orch-1', { ...runs.get('r-orch-1')!, context: { used: 100, size: 1000 } });
+                })
+            );
+            page.width = WIDE;
+            await chatPage(CHAT_ID);
+            const original = field();
+            await act(async () => editor().commands.setContent('Draft stays here'));
+            expect(column()?.querySelector('[aria-label="Context"]')).not.toBeNull();
+            expect(container.querySelector('[data-context-ring]')).toBeNull();
+            await resize(NARROW);
+            expect(container.querySelector('[data-context-ring]')).not.toBeNull();
+            await press(button()!);
+            expect(popover()?.querySelector('[aria-label="Context"]')).not.toBeNull();
+            expect(container.querySelector('[data-context-ring]')).not.toBeNull();
+            await press(button()!);
+            await resize(WIDE);
+            expect(container.querySelector('[data-context-ring]')).toBeNull();
+            await changeUi(() => summaryColumnPreferences.setEnabled(false));
+            expect(container.querySelector('[data-context-ring]')).not.toBeNull();
+            expect(field()).toBe(original);
+            expect(editor().getText()).toBe('Draft stays here');
+        }
+    );
+
+    it('keeps the ring when the column cannot calculate context', async () => {
+        await changeUi(() =>
+            runInAction(() => {
+                const runs = store.selectedProject!.runs;
+                runs.set('r-orch-1', { ...runs.get('r-orch-1')!, context: { used: 0, size: 0 } });
+            })
+        );
+        page.width = WIDE;
+        await chatPage(CHAT_ID);
+        expect(column()?.querySelector('[aria-label="Context"]')).toBeNull();
+        expect(container.querySelector('[data-context-ring]')).not.toBeNull();
+        await changeUi(() =>
+            runInAction(() => {
+                const runs = store.selectedProject!.runs;
+                runs.set('r-orch-1', { ...runs.get('r-orch-1')!, context: undefined });
+            })
+        );
+        expect(column()?.querySelector('[aria-label="Context"]')).toBeNull();
+        expect(container.querySelector('[data-context-ring]')).toBeNull();
+    });
+});
+
 describe('the column', () => {
     it('is an aside named Chat summary beside the conversation, with the width and the gap the room counted, and its own scroll', async () => {
         page.width = WIDE;
@@ -431,7 +486,7 @@ describe('the column', () => {
 
         const groups = [...column()!.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label'));
 
-        expect(groups).toEqual(expect.arrayContaining(['Changes']));
+        expect(groups).toEqual(expect.arrayContaining(['Workspace']));
 
         // The popover of the same chat, with the column gone, holds the same groups.
         await resize(NARROW);
@@ -457,7 +512,7 @@ describe('the column', () => {
         await vi.waitFor(() => expect(column()!.textContent).toContain('3 uncommitted files'));
 
         const row = column()!.querySelector<HTMLButtonElement>(
-            'button[aria-label^="Open Changes, 3 uncommitted files"]'
+            '[role="row"][aria-label^="Open Changes, 3 uncommitted files"]'
         )!;
 
         // A row that opens the Changes tab: the panel opens, so the column gives way to the panel, and the header's button is back.
