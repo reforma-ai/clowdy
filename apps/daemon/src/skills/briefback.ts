@@ -217,6 +217,72 @@ function installedIdentity(roots: readonly string[]): Identity | undefined {
     return identity;
 }
 
+/** A CLI lock is a claim, so both installed copies must match its tree. */
+function cliIdentity(roots: readonly string[], overrideLock?: string): Identity | undefined {
+    if (roots.length !== 2) return undefined;
+    if (!overrideLock) {
+        const expected = [join(homedir(), '.claude', 'skills'), join(homedir(), '.agents', 'skills')];
+        if (roots.some((root, index) => resolve(root) !== resolve(expected[index]!))) return undefined;
+        if (process.env.XDG_STATE_HOME && !isAbsolute(process.env.XDG_STATE_HOME)) return undefined;
+    }
+    const lock =
+        overrideLock ??
+        (process.env.XDG_STATE_HOME
+            ? join(process.env.XDG_STATE_HOME, 'skills', '.skill-lock.json')
+            : join(homedir(), '.agents', '.skill-lock.json'));
+    const stat = maybeStat(lock);
+    if (!stat?.isFile() || stat.size > 10 * 1024 * 1024) return undefined;
+    const parsed = JSON.parse(readFileSync(lock, 'utf8'));
+    const entry = parsed?.skills?.briefback;
+    if (
+        parsed?.version !== 3 ||
+        !entry ||
+        entry.sourceType !== 'github' ||
+        ![
+            'reforma-ai/briefback',
+            'https://github.com/reforma-ai/briefback',
+            'https://github.com/reforma-ai/briefback.git',
+        ].includes(entry.source) ||
+        (entry.sourceUrl !== undefined &&
+            entry.sourceUrl !== 'https://github.com/reforma-ai/briefback.git' &&
+            entry.sourceUrl !== 'https://github.com/reforma-ai/briefback') ||
+        entry.skillPath !== 'skills/briefback/SKILL.md' ||
+        typeof entry.commit !== 'string' ||
+        !TREE_ID.test(entry.commit) ||
+        typeof entry.skillFolderHash !== 'string' ||
+        !TREE_ID.test(entry.skillFolderHash)
+    )
+        return undefined;
+    const canonical = join(roots[1]!, 'briefback');
+    if (!maybeStat(canonical)?.isDirectory()) return undefined;
+    const claude = join(roots[0]!, 'briefback');
+    const claudeStat = maybeStat(claude);
+    if (
+        !claudeStat ||
+        (!claudeStat.isDirectory() &&
+            !(claudeStat.isSymbolicLink() && realpathSync(claude) === realpathSync(canonical)))
+    )
+        return undefined;
+    for (const path of [canonical, claude]) {
+        const directory = realpathSync(path);
+        sourceFiles(directory);
+        if (gitTree(directory) !== entry.skillFolderHash) return undefined;
+    }
+    return { tree: entry.skillFolderHash, commit: entry.commit };
+}
+
+async function treeAtCommit(commit: string): Promise<string | undefined> {
+    const response = await fetch(`${API_URL}/contents/skills?ref=${commit}`, {
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Clowdy' },
+        signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return undefined;
+    const entries: unknown = await response.json();
+    if (!Array.isArray(entries)) return undefined;
+    const entry = entries.find(item => item?.path === 'skills/briefback' && item.type === 'dir');
+    return typeof entry?.sha === 'string' && TREE_ID.test(entry.sha) ? entry.sha : undefined;
+}
+
 /** Compare with the recorded commit first; a different tree alone could be a rollback. */
 async function upstreamTree(commit: string): Promise<Upstream | undefined> {
     try {
@@ -267,14 +333,21 @@ async function upstreamTree(commit: string): Promise<Upstream | undefined> {
 export async function checkBriefbackUpdate(
     roots: readonly string[],
     fingerprint: string,
-    options: { upstream?: (commit: string) => Promise<Upstream | undefined> } = {}
+    options: {
+        upstream?: (commit: string) => Promise<Upstream | undefined>;
+        lockPath?: string;
+        recordedTree?: (commit: string) => Promise<string | undefined>;
+    } = {}
 ): Promise<'up-to-date' | 'update-available' | 'unknown'> {
     try {
         if (briefbackStatus(roots).fingerprint !== fingerprint) return 'unknown';
-        const identity = installedIdentity(roots);
+        const clowdyIdentity = installedIdentity(roots);
+        const identity = clowdyIdentity ?? cliIdentity(roots, options.lockPath);
         if (!identity) return 'unknown';
+        if (!clowdyIdentity && (await (options.recordedTree ?? treeAtCommit)(identity.commit)) !== identity.tree)
+            return 'unknown';
         const remote = await (options.upstream ?? upstreamTree)(identity.commit);
-        const after = installedIdentity(roots);
+        const after = clowdyIdentity ? installedIdentity(roots) : cliIdentity(roots, options.lockPath);
         if (
             !remote ||
             !TREE_ID.test(remote.tree) ||
@@ -465,21 +538,7 @@ async function install(
                 sourceFiles(stagedSource);
                 if (gitTree(stagedSource) !== entry.skillFolderHash)
                     throw new Error('Briefback source and lock do not match');
-                const response = await fetch(`${API_URL}/contents/skills?ref=${entry.commit}`, {
-                    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Clowdy' },
-                    signal: AbortSignal.timeout(8000),
-                });
-                if (!response.ok) throw new Error('Could not verify Briefback source');
-                const entries: unknown = await response.json();
-                if (
-                    !Array.isArray(entries) ||
-                    !entries.some(
-                        item =>
-                            item.path === 'skills/briefback' &&
-                            item.type === 'dir' &&
-                            item.sha === entry.skillFolderHash
-                    )
-                )
+                if ((await treeAtCommit(entry.commit)) !== entry.skillFolderHash)
                     throw new Error('Briefback commit and lock do not match');
             }
             if (!options.runCli) {
