@@ -478,3 +478,65 @@ describe('symlinked Briefback installations', () => {
         expect(briefbackStatus(roots).copies[0]).toEqual({ exists: true, installed: false });
     });
 });
+
+test('rejects a changed lock and retains the linked copy during CLI installation', async () => {
+    const { source } = setup();
+    const home = mkdtempSync(join(tmpdir(), 'briefback-home-'));
+    dirs.push(home);
+    const oldHome = process.env.HOME;
+    const oldState = process.env.XDG_STATE_HOME;
+    process.env.HOME = home;
+    process.env.XDG_STATE_HOME = join(home, 'state');
+    try {
+        const roots = [join(home, '.claude', 'skills'), join(home, '.agents', 'skills')];
+        const lock = join(home, 'state', 'skills', '.skill-lock.json');
+        mkdirSync(join(home, 'state', 'skills'), { recursive: true });
+        mkdirSync(join(roots[1]!, 'briefback'), { recursive: true });
+        mkdirSync(roots[0]!, { recursive: true });
+        writeFileSync(join(roots[1]!, 'briefback', 'SKILL.md'), 'old copy');
+        symlinkSync(join(roots[1]!, 'briefback'), join(roots[0]!, 'briefback'));
+        writeFileSync(lock, JSON.stringify({ version: 3, skills: { other: { source: 'other' } } }));
+        const runCli = async (staging: string) => {
+            const dest = join(staging, '.agents', 'skills', 'briefback');
+            mkdirSync(join(dest, 'references'), { recursive: true });
+            writeFileSync(join(dest, 'SKILL.md'), readFileSync(join(source, 'SKILL.md')));
+            writeFileSync(join(dest, 'references', 'review.md'), 'Review');
+            mkdirSync(join(staging, 'state', 'skills'), { recursive: true });
+            writeFileSync(
+                join(staging, 'state', 'skills', '.skill-lock.json'),
+                JSON.stringify({
+                    version: 3,
+                    skills: {
+                        briefback: {
+                            source: 'reforma-ai/briefback',
+                            commit: 'a'.repeat(40),
+                            skillFolderHash: 'b'.repeat(40),
+                        },
+                    },
+                })
+            );
+        };
+        await expect(
+            installBriefback(roots, briefbackStatus(roots).fingerprint, {
+                testHome: home,
+                async runCli(staging) {
+                    await runCli(staging);
+                    writeFileSync(lock, JSON.stringify({ version: 3, skills: { other: { source: 'changed' } } }));
+                },
+            })
+        ).rejects.toMatchObject({ code: 'conflict' });
+        expect(readFileSync(join(roots[1]!, 'briefback', 'SKILL.md'), 'utf8')).toBe('old copy');
+        expect(JSON.parse(readFileSync(lock, 'utf8')).skills.other.source).toBe('changed');
+        await installBriefback(roots, briefbackStatus(roots).fingerprint, { runCli, testHome: home });
+        expect(lstatSync(join(roots[0]!, 'briefback')).isSymbolicLink()).toBe(true);
+        expect(JSON.parse(readFileSync(lock, 'utf8')).skills).toMatchObject({
+            other: { source: 'changed' },
+            briefback: { source: 'reforma-ai/briefback' },
+        });
+    } finally {
+        if (oldHome === undefined) delete process.env.HOME;
+        else process.env.HOME = oldHome;
+        if (oldState === undefined) delete process.env.XDG_STATE_HOME;
+        else process.env.XDG_STATE_HOME = oldState;
+    }
+});
