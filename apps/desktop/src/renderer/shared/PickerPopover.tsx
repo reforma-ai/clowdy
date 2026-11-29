@@ -21,6 +21,8 @@ export interface PickerOption {
     stacked?: boolean;
     /** A marker at the row's end, before the check of the current option. */
     trailing?: ReactNode;
+    /** A control at the row's very end, after the check of the current option, so it stands where it does whether the row is current or not: put it in `RowControls`. */
+    action?: ReactNode;
     /** The row is shown dimmed and is not picked: the arrows pass it by, and Enter and a press leave it. Say why in `description`. */
     isDisabled?: boolean;
     /** The heading of the group the option is under (`Local`, `Remote`): options that name one are listed in groups, in the order the first of each appeared. Options with none are listed as they come. */
@@ -185,12 +187,13 @@ export function PickerList({
                                             : undefined
                                     }
                                     endAffix={
-                                        option.trailing || current.has(option.id) ? (
+                                        option.trailing || option.action || current.has(option.id) ? (
                                             <>
                                                 {option.trailing}
                                                 {current.has(option.id) && (
                                                     <Check className={styles.current} aria-label="Current" />
                                                 )}
+                                                {option.action}
                                             </>
                                         ) : undefined
                                     }

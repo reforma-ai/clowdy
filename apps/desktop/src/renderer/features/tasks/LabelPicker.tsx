@@ -35,7 +35,7 @@ function labelOptions(
         id: label.id,
         label: label.name,
         icon: <LabelDot color={label.color} />,
-        trailing: (
+        action: (
             <RowControls>
                 <RowActionButton icon={<Edit />} label={`Edit label ${label.name}`} onPress={() => onEdit(label.id)} />
             </RowControls>
