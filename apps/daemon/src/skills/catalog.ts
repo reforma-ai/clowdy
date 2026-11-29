@@ -1,3 +1,4 @@
+import { equalSkillFolders } from './equal';
 import { SYSTEM_PLUGIN_NAME } from './materialize';
 
 import type { SkillCatalog, SkillEngine, SkillEntry } from '@clowdy/protocol';
@@ -35,7 +36,7 @@ export function mergeUserSkills(roots: readonly LabeledScan[]): { skills: Scanne
         for (const skill of scan.skills) {
             const hidden = byName.get(skill.folder);
 
-            if (hidden && hidden.skill.real !== skill.real) {
+            if (hidden && hidden.skill.real !== skill.real && !equalSkillFolders(hidden.skill.real, skill.real)) {
                 warnings.push(`"${skill.folder}" in ${hidden.label} is hidden by the one in ${label}`);
             }
 
