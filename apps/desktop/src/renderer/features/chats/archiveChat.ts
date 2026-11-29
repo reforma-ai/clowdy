@@ -1,4 +1,4 @@
-import { ancestorChats, ancestorRuns, chatOfRun } from '../agents/agentTree';
+import { ancestorChats, ancestorRuns, chatOfRun, visibleChats } from '../agents/agentTree';
 import { perform } from './commands';
 
 import type { Chat, ChatId, Run, RunId } from '@clowdy/protocol';
@@ -9,9 +9,20 @@ import type { ProjectState, ProjectUi, RootStore } from '../../stores';
  * The chat that is open goes out of sight with it, so the page moves on to the first chat that is still listed.
  */
 export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, isOpen: boolean): Promise<void> {
+    const navigationVersion = ui.navigationVersion;
     const result = await perform(root, { type: 'chat.setArchived', chatId: chat.id, archived: true });
 
-    if (result.ok && isOpen) ui.openChat(null);
+    if (result.ok && isOpen && ui.navigationVersion === navigationVersion) {
+        const project = root.projectState(chat.projectId);
+        const remaining = project
+            ? [...project.chats.values()].filter(
+                  candidate =>
+                      candidate.id !== chat.id &&
+                      !ancestorChats(project.chats, candidate.id).some(ancestor => ancestor.id === chat.id)
+              )
+            : [];
+        ui.openChat(visibleChats(remaining, ui.chatOrder)[0]?.id ?? null);
+    }
 }
 
 /** Brings the chat out of the archive, into the list: only the chat itself, its threads stay put away. False when the daemon refused (the person has been told). */
