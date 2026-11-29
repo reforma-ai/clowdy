@@ -58,6 +58,20 @@ describe('describeTool', () => {
         expect(describeTool('Bash', { command: 'make test', description: 'make test' }).verb).toBe('');
     });
 
+    it('uses a title when a command has no useful description', () => {
+        expect(describeTool('Bash', { title: 'List files in workflows' })).toEqual({
+            icon: 'terminal',
+            verb: 'List files in workflows',
+            target: undefined,
+        });
+        expect(describeTool('Bash', { command: 'ls', title: 'List files\nMore details' }).verb).toBe('List files');
+        expect(describeTool('Bash', { command: 'ls', title: 'ls' }).verb).toBe('');
+        expect(describeTool('Bash', { command: 'ls', description: '  ', title: 'List files' }).verb).toBe('List files');
+        expect(describeTool('Bash', { command: 'ls', description: 'Show files', title: 'List files' }).verb).toBe(
+            'Show files'
+        );
+    });
+
     it('reads the step that makes a worktree as Preparing workspace while it runs and Prepared workspace once it is over', () => {
         const input = { path: '/work/api', branch: 'clowdy/ab12cd34', base: 'origin/main' };
 

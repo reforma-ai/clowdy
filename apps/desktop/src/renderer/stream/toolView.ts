@@ -91,11 +91,15 @@ const MOVE_TOOLS = ['move', 'movefile', 'rename', 'renamefile'];
 
 const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** What the agent says a command does, for any tool that takes such a field (Claude Code's `Bash` has `description`): one line, and not the command again. */
+/** What the agent says a command does: one line, and not the command again. */
 function commandTitle(input: unknown, command?: string): string {
-    const description = firstString(input, ['description'])?.split('\n')[0]?.trim();
+    for (const key of ['description', 'title']) {
+        const title = firstString(input, [key])?.split('\n')[0]?.trim();
 
-    return description && description !== command?.trim() ? description : '';
+        if (title && title !== command?.trim()) return title;
+    }
+
+    return '';
 }
 
 /**
