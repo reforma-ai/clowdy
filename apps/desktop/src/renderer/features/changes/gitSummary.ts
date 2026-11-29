@@ -1,5 +1,5 @@
 import type { TextColor } from '@clowdy/components/Text';
-import type { GitBase, GitChangeKind, GitHubAccess, GitHubRepo, GitPullRequestState } from '@clowdy/protocol';
+import type { GitChangeKind, GitHubAccess, GitHubRepo, GitPullRequestState } from '@clowdy/protocol';
 import type { BranchSummary } from './gitFacts';
 
 /** How a pull request's state is worded. */
@@ -9,21 +9,6 @@ export const PULL_REQUEST_STATE_LABEL: Record<GitPullRequestState, string> = {
     merged: 'Merged',
     closed: 'Closed',
 };
-
-/** How far the branch is from its base, in words: `3 ahead, 1 behind origin/main`, `2 ahead of origin/main`, `1 behind origin/main`, `Even with origin/main`. Nothing when there is no base to compare with. */
-export function aheadBehindWords(base: GitBase | undefined): string | undefined {
-    if (base?.state !== 'ready') return undefined;
-
-    const { ahead, behind, name } = base;
-
-    if (ahead > 0 && behind > 0) return `${ahead} ahead, ${behind} behind ${name}`;
-
-    if (ahead > 0) return `${ahead} ahead of ${name}`;
-
-    if (behind > 0) return `${behind} behind ${name}`;
-
-    return `Even with ${name}`;
-}
 
 /** What a changed file is called and drawn as: the letter of its status in the colour that status has in the lists of a tool such as this, and its name for a tooltip and a screen reader. */
 export const CHANGE_KIND_VIEW: Record<GitChangeKind, { glyph: string; label: string; color: TextColor }> = {

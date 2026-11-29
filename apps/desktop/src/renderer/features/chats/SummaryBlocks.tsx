@@ -1,7 +1,9 @@
+import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { PopoverScroll } from '@clowdy/components/Popover';
 import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { Copy, Merge } from '@clowdy/icons/14';
 
 import { useAgentModels, useAgents } from '../../stores';
@@ -11,10 +13,9 @@ import { openEffects } from '../openWith';
 import { Ring } from './ContextRing';
 import { compactState } from './compactState';
 import { contextFill } from './contextUsage';
-import { copyWithConfirmation } from './copyWithConfirmation';
 import { modelRow } from './modelSelection';
 import styles from './SummaryBlocks.module.css';
-import { useOpenChanges } from './SummaryChanges';
+import { useOpenChangesTab } from './SummaryChanges';
 import { SummaryGroup, SummaryNote, SummaryRow } from './SummaryRow';
 import { useCloseSummary } from './summaryContext';
 import { useCompact } from './useCompact';
@@ -22,7 +23,6 @@ import { type SummaryGit, type SummaryPullRequest, summaryGitState } from './use
 
 import type { Chat, Run } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
-import type { SummaryWords } from './summaryNotes';
 
 /**
  * How full the model's window is: the percent and the size in a row, the same numbers the ring in the message box shows (`contextFill`), a small bar under them and the chat's model at
@@ -59,9 +59,9 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                                 valueLabel={fill.label}
                                 tone={fill.tone === 'normal' ? 'primary' : fill.tone}
                             />
-                            {compacts.reason && (
+                            {(compacts.reason ?? (compacts.queued ? compacts.hint : undefined)) && (
                                 <Text variant="xs" className={styles.note}>
-                                    {compacts.reason}
+                                    {compacts.reason ?? compacts.hint}
                                 </Text>
                             )}
                         </div>
@@ -85,7 +85,7 @@ function PullRequestMenu({ pr, done }: { pr: SummaryPullRequest; done: () => voi
                 size="sm"
                 onAction={() => {
                     done();
-                    copyWithConfirmation(pr.url, 'Link copied');
+                    copyWithFeedback(pr.url, () => toast.success({ message: 'Link copied' }));
                 }}
             >
                 <MenuItem id="copyLink" icon={<Copy aria-hidden="true" />} textValue="Copy link">
@@ -149,13 +149,9 @@ export function hasOwnCommits(git: SummaryGit): boolean {
  * and while the branch's history is read.
  */
 export function SummaryPullRequests({ git }: { git: SummaryGit }) {
-    const openChanges = useOpenChanges();
+    const openChanges = useOpenChangesTab();
     const { facts, pullRequests } = git;
-    const words: SummaryWords = {
-        pending: 'No pull request until the worktree is made',
-        reading: 'Reading pull requests',
-        unreadable: "Couldn't read pull requests",
-    };
+    const words = { reading: 'Reading pull requests', unreadable: "Couldn't read pull requests" };
     let content: ReactNode;
 
     if (pullRequests.length > 0) {

@@ -8,7 +8,7 @@ import { useState } from 'react';
 import styles from './SummaryRow.module.css';
 import { useCloseSummary } from './summaryContext';
 
-import type { ReactNode, Ref } from 'react';
+import type { MouseEvent, ReactNode, Ref } from 'react';
 
 /**
  * A group of the chat summary: a heading with an optional summary at its right, and its rows under it. Every group of the popover is this one, so the blocks read as one
@@ -144,6 +144,10 @@ export function SummaryRow({
             closeSummary();
         },
     };
+    // A right click inside a menu or the picker of this row bubbles to it through React's tree, though they are drawn elsewhere: only a click on the row itself opens its menu.
+    const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+        if (event.currentTarget.contains(event.target as Node)) contextMenu.areaProps.onContextMenu(event);
+    };
     const content = (
         <>
             {icon && (
@@ -193,7 +197,7 @@ export function SummaryRow({
             data-has-menu={hasMoreButton ? true : undefined}
             data-has-action={action ? true : undefined}
             data-open={isMenuOpen || contextMenu.isOpen || undefined}
-            {...(menu ? contextMenu.areaProps : undefined)}
+            onContextMenu={menu ? onContextMenu : undefined}
         >
             {opensOnPress && menu ? (
                 <MenuTrigger isOpen={isMenuOpen} onOpenChange={setIsMenuOpen}>

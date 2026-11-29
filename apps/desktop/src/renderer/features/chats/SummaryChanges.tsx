@@ -49,21 +49,33 @@ function Counts({ additions, deletions }: { additions: string; deletions: string
     );
 }
 
-/**
- * Pressing a row of the Changes group: the Changes tab of the side panel, the panel opened if it is shut, on the scope the row is about (the tab keeps its own when there is none),
- * and the popover shuts. The tab always shows the place the window works in (`currentPlace`), which is this chat's, so the place a worktree card put in the panel for Files and the
- * terminal (`sidePanelPlace`) is left as the person set it. No git command runs from here: the Sync button of the tab keeps push, pull and update.
- */
-export function useOpenChanges(git?: SummaryGit): (scope?: GitScope) => void {
+/** Pressing a row that only points at the Changes tab: the tab opens, the panel opened if it is shut, as the person left it, and the popover shuts. */
+export function useOpenChangesTab(): () => void {
     const root = useRootStore();
     const project = useProjectState();
     const closeSummary = useCloseSummary();
 
-    return scope => {
-        if (scope !== undefined && git) openScopeInChanges(root, project.id, git.place, scope);
-        else root.ui.forProject(project.id).openSidePanelTab('changes');
-
+    return () => {
+        root.ui.forProject(project.id).openSidePanelTab('changes');
         closeSummary();
+    };
+}
+
+/**
+ * Pressing a row of the Changes group: the Changes tab of the side panel on the scope the row is about, the panel opened if it is shut, and the popover shuts (`scope` is none for a line
+ * that has no scope of its own: the tab stays as it was). The tab always shows the place the window works in (`currentPlace`), which is this chat's, so the place a worktree card put in
+ * the panel for Files and the terminal (`sidePanelPlace`) is left as the person set it. No git command runs from here: the Sync button of the tab keeps push, pull and update.
+ */
+export function useOpenChanges(git: SummaryGit): (scope?: GitScope) => void {
+    const root = useRootStore();
+    const project = useProjectState();
+    const openTab = useOpenChangesTab();
+
+    return scope => {
+        if (scope === undefined) return openTab();
+
+        openScopeInChanges(root, project.id, git.place, scope);
+        openTab();
     };
 }
 

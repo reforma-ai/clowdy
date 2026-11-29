@@ -790,6 +790,37 @@ describe('the rows of the environment', () => {
         expect(menuLabels()).toEqual([]);
     });
 
+    it('opens one menu only: a right click inside an open menu does not open another', async () => {
+        await start();
+        await open();
+        await press(rowIn('Environment', 'Branch'));
+        await settle();
+        expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(1);
+
+        await rightClick(item('Copy branch name'));
+        await settle();
+
+        expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(1);
+    });
+
+    it('has no branch menu for the unborn HEAD of a folder own checkout, which has nothing to offer', async () => {
+        await start({
+            chat: CHECKOUT_CHAT_ID,
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitStatus: async (...args) => {
+                        const status = await base.getGitStatus(...args);
+
+                        return status.isRepository ? { ...status, head: { kind: 'unborn', name: 'main' } } : status;
+                    },
+                }),
+        });
+        await open();
+
+        expect(text('Environment')).toContain('main, no commits yet');
+        expect(rowIn('Environment', 'Branch')).toBeNull();
+    });
+
     it('opens the same menu on a right click on the branch', async () => {
         await start();
         await open();
@@ -1072,7 +1103,7 @@ describe('the last run in the changes group', () => {
         expect(menuLabels()).toEqual(['Copy path', 'Copy relative path']);
     });
 
-    it('is not there for a chat whose last run changed nothing, or while the run works', async () => {
+    it('is not there for a chat whose last run changed nothing', async () => {
         await start({ chat: 'c-12', tweak: withLastRun });
         await open();
 
@@ -1108,6 +1139,40 @@ describe('the context row', () => {
         expect(command).toHaveBeenCalledWith({ type: 'chat.compact', chatId: FIXTURE_WORKSPACE_CHAT_ID });
         // Compacting opens nothing else: the popover stays.
         expect(popover()).not.toBeNull();
+    });
+
+    it('is off and says the summary is queued while a compact waits in the chat queue, as the ring does', async () => {
+        await start({
+            tweak: data => {
+                compacts(true)(data);
+                placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).queue = [
+                    {
+                        id: 'q-1',
+                        mode: 'queue',
+                        command: 'compact',
+                        text: 'Compact the conversation',
+                        content: '/compact',
+                        createdAt: 0,
+                    },
+                ];
+            },
+        });
+        await store.refreshAgents();
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+
+        const command = vi.spyOn(store, 'command');
+
+        await open();
+
+        const row = rowIn('Context', 'Compact context queued')!;
+
+        expect(row).not.toBeNull();
+        expect(row.getAttribute('aria-label')).toBe('Compact context queued, 46% full');
+        expect(text('Context')).toContain('Summary queued');
+
+        await press(row);
+
+        expect(command).not.toHaveBeenCalled();
     });
 
     it('is off, with the reason in a line under it and not hidden, for an agent that cannot compact', async () => {

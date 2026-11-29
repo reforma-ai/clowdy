@@ -274,6 +274,19 @@ describe('the summary popover', () => {
         expect(button()!.getAttribute('aria-expanded')).toBe('false');
     });
 
+    it('shuts when a row in it opens a sub-agent run', async () => {
+        await open();
+
+        const row = popover()!.querySelector<HTMLElement>(`${IN_POPOVER.agents} button[aria-label^="Open "]`);
+
+        expect(row).not.toBeNull();
+
+        await press(row!);
+
+        expect(popover()).toBeNull();
+        expect(button()!.getAttribute('aria-expanded')).toBe('false');
+    });
+
     it('stays open, with the blocks it always holds, when the last status block has nothing left to show', async () => {
         await open();
         await emptyOut();

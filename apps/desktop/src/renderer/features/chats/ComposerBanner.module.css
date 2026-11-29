@@ -230,12 +230,3 @@
     border-radius: 0;
     corner-shape: square;
 }
-
-/* In the summary popover the popover is the surface: a plate has no fill, corners or margin of its own, and the plates are kept apart by their column. */
-.root[data-variant='popover'] {
-    margin: 0;
-    padding-block: 0;
-    border-radius: 0;
-    corner-shape: square;
-    background-color: transparent;
-}

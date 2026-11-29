@@ -1,10 +1,12 @@
 import { Chip } from '@clowdy/components/Chip';
+import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
+import { toast } from '@clowdy/components/Toast';
 import { Copy, Folder, NewChat, Version, WorktreeFolder } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
@@ -15,7 +17,6 @@ import { branchLink, openEffects, PathMenu, placeTarget, useFolderGit } from '..
 import { ExtraMenuSection } from '../openWith/OpenWithMenu';
 import { placePath } from '../sidePanel/currentPlace';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
-import { copyWithConfirmation } from './copyWithConfirmation';
 import styles from './SummaryBlocks.module.css';
 import { SummaryGroup, type SummaryMenuControls, SummaryNote, SummaryRow } from './SummaryRow';
 import { type SummaryWords, stateNote } from './summaryNotes';
@@ -84,7 +85,8 @@ function BranchMenu({
         controls.done();
 
         if (key === 'newChat') openNewChatIn(project, ui, place.folder, workspace);
-        else if (key === 'copyBranch' && branch) copyWithConfirmation(branch, 'Branch name copied');
+        else if (key === 'copyBranch' && branch)
+            copyWithFeedback(branch, () => toast.success({ message: 'Branch name copied' }));
         else if (key === 'github' && link) openEffects.openUrl(link);
         else extras.find(extra => extra.id === key)?.run();
     };
@@ -134,6 +136,10 @@ function BranchRow({
     const canSwitch = place.workspace === undefined && head.kind !== 'unborn';
     const pressRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
     const [picking, setPicking] = useState(false);
+    // Stable, as the picker reads its branches again whenever it is handed another function.
+    const closePicker = useCallback(() => setPicking(false), []);
+    // An unborn HEAD in the folder's own checkout has nothing to offer: its row only says so.
+    const hasMenu = place.workspace !== undefined || canSwitch || branch !== undefined;
 
     return (
         <SummaryRow
@@ -147,19 +153,23 @@ function BranchRow({
             }
             pressLabel={`Branch ${name}${place.workspace ? ', worktree' : ''}`}
             pressRef={pressRef}
-            menu={{
-                label: `More for branch ${name}`,
-                opensOnPress: true,
-                render: controls => (
-                    <BranchMenu
-                        git={git}
-                        branch={branch}
-                        canSwitch={canSwitch}
-                        controls={controls}
-                        onSwitch={() => setPicking(true)}
-                    />
-                ),
-            }}
+            menu={
+                hasMenu
+                    ? {
+                          label: `More for branch ${name}`,
+                          opensOnPress: true,
+                          render: controls => (
+                              <BranchMenu
+                                  git={git}
+                                  branch={branch}
+                                  canSwitch={canSwitch}
+                                  controls={controls}
+                                  onSwitch={() => setPicking(true)}
+                              />
+                          ),
+                      }
+                    : undefined
+            }
             after={
                 picking &&
                 git.facts && (
@@ -171,7 +181,7 @@ function BranchRow({
                         spacing="xs"
                         width={288}
                     >
-                        <BranchPicker facts={git.facts} label={name} embeddedClose={() => setPicking(false)} />
+                        <BranchPicker facts={git.facts} label={name} embeddedClose={closePicker} />
                     </Popover>
                 )
             }

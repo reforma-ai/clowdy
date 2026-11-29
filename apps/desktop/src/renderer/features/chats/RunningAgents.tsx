@@ -21,7 +21,7 @@ import {
     workInProgress,
 } from './runningAgentRows';
 import { SummaryGroup, SummaryStack } from './SummaryRow';
-import { ComposerBannerVariantContext } from './summaryContext';
+import { ComposerBannerVariantContext, useCloseSummary } from './summaryContext';
 import { useStopRun } from './useStopRun';
 
 import type { BackgroundItem, Chat, ChatId, Run, RunId } from '@clowdy/protocol';
@@ -46,6 +46,7 @@ const callsText = (calls: number) => `${calls} ${calls === 1 ? 'call' : 'calls'}
 
 function AgentRow({ run, now }: { run: Run; now: number }) {
     const ui = useProjectUi();
+    const closeSummary = useCloseSummary();
     const calls = useToolCalls(run.origin === 'native' ? run.id : undefined);
     const { stop, isStopping } = useStopRun(run);
     const waiting = shownRunStatus(run) === 'waiting_user';
@@ -68,7 +69,10 @@ function AgentRow({ run, now }: { run: Run; now: number }) {
             action={stoppable ? 'Stop' : undefined}
             onAction={stoppable ? stop : undefined}
             isActionPending={isStopping}
-            onPress={() => ui.openRun(run.id)}
+            onPress={() => {
+                ui.openRun(run.id);
+                closeSummary();
+            }}
             pressLabel={`Open ${name}${detail ? `. ${detail}` : ''}${progress ? `. ${progress}` : ''}`}
         >
             {name}
@@ -92,6 +96,7 @@ function threadStatus(run: Run): string | undefined {
 }
 
 function ThreadRow({ chat, run, now }: ThreadAtWork & { now: number }) {
+    const closeSummary = useCloseSummary();
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -111,7 +116,10 @@ function ThreadRow({ chat, run, now }: ThreadAtWork & { now: number }) {
             action="Stop"
             onAction={stop}
             isActionPending={isStopping}
-            onPress={() => void openChat(root, project, ui, chat.id)}
+            onPress={() => {
+                void openChat(root, project, ui, chat.id);
+                closeSummary();
+            }}
             pressLabel={`Open ${chat.title}${detail ? `. ${detail}` : ''}${progress ? `. ${progress}` : ''}`}
         >
             {chat.title}
@@ -186,6 +194,8 @@ export function RunningAgents({ chat }: { chat: Chat }) {
 
     if (rows.length === 0 && background.length === 0) return null;
 
+    const backgroundCount = new Set(background.map(item => item.id)).size;
+
     // In the summary popover the work is two groups of the summary's own format, with their rows listed: the folds are the plate's above the message box.
     if (use(ComposerBannerVariantContext) === 'popover')
         return (
@@ -200,10 +210,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
                     </SummaryGroup>
                 )}
                 {background.length > 0 && orchestrator && (
-                    <SummaryGroup
-                        title="Background work"
-                        summary={`${new Set(background.map(item => item.id)).size} running`}
-                    >
+                    <SummaryGroup title="Background work" summary={`${backgroundCount} running`}>
                         <ComposerBannerRows>
                             {background.map(item => (
                                 <BackgroundItemRow key={item.id} runId={orchestrator.id} item={item} />
@@ -229,12 +236,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
                     <ComposerBannerHeader
                         expanded={commandsExpanded}
                         onPress={() => setCommandsExpanded(open => !open)}
-                        summary={
-                            <Text
-                                variant="xs"
-                                color="secondary"
-                            >{`${new Set(background.map(item => item.id)).size} running`}</Text>
-                        }
+                        summary={<Text variant="xs" color="secondary">{`${backgroundCount} running`}</Text>}
                     >
                         Background work
                     </ComposerBannerHeader>
