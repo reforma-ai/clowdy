@@ -43,6 +43,7 @@ import {
     releaseAssets,
     uploadAssets,
 } from './github';
+import { buildServers, signServers } from './publish-ota-server';
 import { newestShell, shellTag } from './release-shell';
 
 import type { BundleInfo } from '../src/main/bundle';
@@ -186,25 +187,6 @@ function signingKeys(): { privateKey: string; publicKey: string } | undefined {
     return { privateKey, publicKey };
 }
 
-/** Builds and signs the bundle into `outdir`: `bundle-<version>.tar.gz` and `manifest.json`. */
-async function buildSigned(
-    outdir: string,
-    keys: { privateKey: string; publicKey: string }
-): Promise<{ manifest: BundleManifest; archive: string; manifestFile: string }> {
-    // Imported here: it runs Bun's bundler, which a Node test never needs.
-    const { buildOtaBundle } = await import('./bundle');
-    const { manifest, archive } = await buildOtaBundle(outdir);
-    const signed = JSON.stringify(signManifest(manifest, keys.privateKey));
-
-    openManifest(signed, keys.publicKey);
-
-    const manifestFile = path.join(outdir, MANIFEST_FILE);
-
-    await writeFile(manifestFile, signed);
-
-    return { manifest, archive, manifestFile };
-}
-
 /** Validate the complete artifact as the shell will consume it before publishing any installer. */
 export async function verifyBootstrap(dir: string, publicKey: string, shellVersion: string): Promise<string> {
     const manifest = openManifest(await readFile(path.join(dir, MANIFEST_FILE), 'utf8'), publicKey);
@@ -248,15 +230,17 @@ export async function verifyBootstrap(dir: string, publicKey: string, shellVersi
 }
 
 async function prepareBootstrap(outdir: string): Promise<void> {
+    if (process.env.CLOWDY_OTA_SIGNING_KEY) throw new Error('Build must run without the signing key');
     await mkdir(outdir, { recursive: true });
     const { buildOtaBundle } = await import('./bundle');
     const { manifest } = await buildOtaBundle(outdir);
     await writeFile(path.join(outdir, '.bootstrap-unsigned.json'), JSON.stringify(manifest));
+    await buildServers(outdir, manifest.version, manifest.protocol);
 }
 
-async function signBootstrap(outdir: string): Promise<void> {
-    if (!process.env.CLOWDY_OTA_PUBLIC_KEY) throw new Error('CLOWDY_OTA_PUBLIC_KEY is required');
-    const keys = signingKeys();
+async function signBootstrap(outdir: string, testKeys?: { privateKey: string; publicKey: string }): Promise<void> {
+    if (!testKeys && !process.env.CLOWDY_OTA_PUBLIC_KEY) throw new Error('CLOWDY_OTA_PUBLIC_KEY is required');
+    const keys = testKeys ?? signingKeys();
     if (!keys) throw new Error('CLOWDY_OTA_SIGNING_KEY is required');
     const manifest = parseManifest(await readFile(path.join(outdir, '.bootstrap-unsigned.json'), 'utf8'));
     await writeFile(path.join(outdir, MANIFEST_FILE), JSON.stringify(signManifest(manifest, keys.privateKey)));
@@ -264,26 +248,14 @@ async function signBootstrap(outdir: string): Promise<void> {
         version: string;
     };
     await verifyBootstrap(outdir, keys.publicKey, version);
+    await signServers(outdir, manifest.version, manifest.protocol, keys.privateKey, keys.publicKey);
     console.log(`Verified bootstrap ${manifest.version}`);
 }
 
-async function publish(): Promise<void> {
-    const keys = signingKeys();
-
-    if (!keys) {
-        console.log('::notice title=No OTA bundle::CLOWDY_OTA_SIGNING_KEY is not set, so nothing is published');
-
-        return;
-    }
-
-    // Shells bake the variable in; built without it, none could check this bundle.
-    if (!process.env.CLOWDY_OTA_PUBLIC_KEY) {
-        console.log(
-            '::notice title=No OTA bundle::CLOWDY_OTA_PUBLIC_KEY is not set, so no shell could check a bundle and nothing is published'
-        );
-
-        return;
-    }
+async function publish(outdir: string): Promise<void> {
+    const publicKey = process.env.CLOWDY_OTA_PUBLIC_KEY;
+    if (!publicKey) throw new Error('CLOWDY_OTA_PUBLIC_KEY is required');
+    if (process.env.CLOWDY_OTA_SIGNING_KEY) throw new Error('Publishing must run without the signing key');
 
     const { bundleInfo } = await import('./bundle');
     const bundle = await bundleInfo();
@@ -302,66 +274,64 @@ async function publish(): Promise<void> {
 
     console.log(result.reason);
 
-    const outdir = await mkdtemp(path.join(tmpdir(), 'clowdy-ota-'));
+    const archiveName = await verifyBootstrap(outdir, publicKey, bundle.minShell);
+    const manifest = openManifest(await readFile(path.join(outdir, MANIFEST_FILE), 'utf8'), publicKey);
+    if (manifest.version !== bundle.version || manifest.protocol !== bundle.protocol)
+        throw new Error('Prepared bundle does not match this commit');
+    const archive = path.join(outdir, archiveName);
+    const manifestFile = path.join(outdir, MANIFEST_FILE);
+    const { openServers } = await import('./publish-ota-server');
+    const serverFiles = await openServers(outdir, publicKey, manifest.version, manifest.protocol);
+    const target = process.env.GITHUB_SHA ?? (await git(['rev-parse', 'HEAD'])).stdout.trim();
 
-    try {
-        const { archive, manifestFile } = await buildSigned(outdir, keys);
-        const target = process.env.GITHUB_SHA ?? (await git(['rev-parse', 'HEAD'])).stdout.trim();
+    if ((await releaseAssets(OTA_TAG)) === undefined) {
+        await createPrerelease({
+            tag: OTA_TAG,
+            title: 'OTA bundles',
+            notes: 'Renderer and daemon updates the app installs by itself. Download the app from the release marked Latest.',
+            target,
+        });
+    }
 
-        if ((await releaseAssets(OTA_TAG)) === undefined) {
-            await createPrerelease({
-                tag: OTA_TAG,
-                title: 'OTA bundles',
-                notes: 'Renderer and daemon updates the app installs by itself. Download the app from the release marked Latest.',
-                target,
-            });
-        }
-
-        // Never replace an archive: a client may already hold a manifest naming it.
-        // A retry may reuse an identical archive left by an interrupted publish.
-        if (((await releaseAssets(OTA_TAG)) ?? []).includes(path.basename(archive))) {
+    // One server release per bundle avoids exhausting a single release's asset limit.
+    const serverTag = `server-${manifest.version}`;
+    if ((await releaseAssets(serverTag)) === undefined) {
+        await createPrerelease({
+            tag: serverTag,
+            title: `Server bundle ${manifest.version}`,
+            notes: 'Linux server packages for this desktop bundle.',
+            target,
+        });
+    }
+    // Retain versioned assets forever. A retry may reuse only byte-identical files.
+    for (const [tag, file] of [[OTA_TAG, archive] as const, ...serverFiles.map(file => [serverTag, file] as const)]) {
+        if (((await releaseAssets(tag)) ?? []).includes(path.basename(file))) {
             const existing = await mkdtemp(path.join(tmpdir(), 'clowdy-ota-existing-'));
             try {
-                await downloadAssetTo(OTA_TAG, path.basename(archive), existing);
-                if (
-                    sha256(await readFile(path.join(existing, path.basename(archive)))) !==
-                    sha256(await readFile(archive))
-                ) {
-                    throw new Error(`Archive ${path.basename(archive)} already exists with different contents`);
+                await downloadAssetTo(tag, path.basename(file), existing);
+                if (sha256(await readFile(path.join(existing, path.basename(file)))) !== sha256(await readFile(file))) {
+                    throw new Error(`Asset ${path.basename(file)} already exists with different contents`);
                 }
             } finally {
                 await rm(existing, { recursive: true, force: true });
             }
-        } else await uploadAssets(OTA_TAG, [archive]);
-        await uploadAssets(OTA_TAG, [manifestFile], true);
-
-        console.log(`Published bundle ${bundle.version}`);
-    } finally {
-        await rm(outdir, { recursive: true, force: true });
+        } else await uploadAssets(tag, [file]);
     }
+    await uploadAssets(OTA_TAG, [manifestFile], true);
+
+    console.log(`Published bundle ${bundle.version}`);
 }
 
-/** A local build: signed with `CLOWDY_OTA_SIGNING_KEY`, or with a throwaway key whose public half it prints. */
+/** A local build with a throwaway key generated only after building. */
 async function dryRun(outdir: string): Promise<void> {
-    let keys = signingKeys();
-
-    if (!keys) {
-        const pair = generateKeyPairSync('ed25519');
-
-        keys = {
-            privateKey: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-            publicKey: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
-        };
-        console.log(`Signed with a throwaway key. Its public half:\n${keys.publicKey}`);
-    }
-
-    await mkdir(outdir, { recursive: true });
-
-    const { manifest, archive } = await buildSigned(outdir, keys);
-
-    console.log(
-        `Bundle ${manifest.version} (minShell ${manifest.minShell}): ${archive}, ${Object.keys(manifest.files).length} files`
-    );
+    await prepareBootstrap(outdir);
+    const pair = generateKeyPairSync('ed25519');
+    const keys = {
+        privateKey: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+        publicKey: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    };
+    await signBootstrap(outdir, keys);
+    await writeFile(path.join(outdir, 'test-public-key.pem'), keys.publicKey);
 }
 
 if (import.meta.main) {
@@ -370,10 +340,10 @@ if (import.meta.main) {
     if (flag === '--prepare-bootstrap' && dir) await prepareBootstrap(path.resolve(dir));
     else if (flag === '--sign-bootstrap' && dir) await signBootstrap(path.resolve(dir));
     else if (flag === '--dry-run' && dir) await dryRun(path.resolve(dir));
-    else if (flag === undefined) await publish();
+    else if (flag === '--publish-prepared' && dir) await publish(path.resolve(dir));
     else {
         console.error(
-            'Usage: bun scripts/publish-ota.ts [--dry-run <dir> | --prepare-bootstrap <dir> | --sign-bootstrap <dir>]'
+            'Usage: bun scripts/publish-ota.ts [--dry-run <dir> | --prepare-bootstrap <dir> | --sign-bootstrap <dir> | --publish-prepared <dir>]'
         );
         process.exit(1);
     }

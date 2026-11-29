@@ -64,6 +64,8 @@ Without working Apple secrets the `macos` job warns "Unsigned macOS build" and s
 
 Every push to `main` that touches `apps/desktop`, `apps/daemon`, `packages`, the root `package.json`, or `bun.lock` runs **Release OTA bundle**. It builds the bundle and publishes `bundle-<number>.tar.gz` and `manifest.json` to the prerelease tagged `ota`. Leave that release and its archives alone: clients may still be downloading an archive named by an earlier manifest. Do not mark it Latest.
 
+Each published bundle also has Linux x64 and arm64 server archives and a signed `server-manifest-<number>.json`. OTA server packages live in the prerelease `server-<number>`; bootstrap packages live in their shell release. Keep these assets available for clients using older bundles. The existing OTA signing key signs the server manifest, and the build runs before the private key is supplied.
+
 A run that publishes nothing says why in a notice at the top of its summary:
 
 | Notice starts with | What to do |

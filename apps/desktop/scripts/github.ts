@@ -15,17 +15,40 @@ export interface Release {
 }
 
 async function gh(args: string[]): Promise<string> {
-    const repo = process.env.GITHUB_REPOSITORY ? ['--repo', process.env.GITHUB_REPOSITORY] : [];
-    const { stdout } = await run('gh', [...args, ...repo]);
+    const repository = process.env.GITHUB_REPOSITORY;
+    const repo = repository && args[0] !== 'api' ? ['--repo', repository] : [];
+    const env = repository && args[0] === 'api' ? { ...process.env, GH_REPO: repository } : process.env;
+    const { stdout } = await run('gh', [...args, ...repo], { env });
 
     return stdout;
 }
 
-/** Every release, drafts included when the token can push (the newest 200, far more than the repository keeps). */
+/** Read every page, including drafts and prereleases, without letting server releases hide older shells. */
+export async function collectReleasePages(fetchPage: (page: number) => Promise<Release[]>): Promise<Release[]> {
+    const releases: Release[] = [];
+    for (let page = 1; ; page++) {
+        const items = await fetchPage(page);
+        releases.push(...items);
+        if (items.length < 100) return releases;
+    }
+}
+
 export async function listReleases(): Promise<Release[]> {
-    return JSON.parse(
-        await gh(['release', 'list', '--limit', '200', '--json', 'tagName,isDraft,isPrerelease'])
-    ) as Release[];
+    return collectReleasePages(async page => {
+        const raw = JSON.parse(
+            await gh([
+                'api',
+                `repos/{owner}/{repo}/releases?per_page=100&page=${page}`,
+                '--jq',
+                '[.[] | {tag_name, draft, prerelease}]',
+            ])
+        ) as Array<{
+            tag_name: string;
+            draft: boolean;
+            prerelease: boolean;
+        }>;
+        return raw.map(item => ({ tagName: item.tag_name, isDraft: item.draft, isPrerelease: item.prerelease }));
+    });
 }
 
 export interface CreateRelease {
