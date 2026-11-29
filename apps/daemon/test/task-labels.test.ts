@@ -60,6 +60,14 @@ describe('the Blocked label', () => {
         expect(listLabels(h.store.db, h.personal.id).map(label => label.name)).toEqual([BLOCKED_LABEL]);
     });
 
+    test('making a project publishes only the project, since the snapshot carries its labels', () => {
+        const cursor = h.store.headCursor();
+        const project = h.openRepo('second');
+
+        expect(h.events(cursor).map(event => event.data.type)).toEqual(['project.upserted']);
+        expect(projectSnapshot(h.store, project.id).labels.map(label => label.name)).toEqual([BLOCKED_LABEL]);
+    });
+
     test('the person can recolor it, and cannot rename or delete it', () => {
         const { label, labels } = setup();
         const blocked = label(BLOCKED_LABEL);

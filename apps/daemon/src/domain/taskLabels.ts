@@ -109,12 +109,16 @@ export function createLabel(store: Store, input: NewLabel): TaskLabel {
     });
 }
 
-/** Makes the project's `Blocked` label (`BLOCKED_LABEL`) when it has none: what a project made now starts with. */
-export function ensureBlockedLabel(store: Store, projectId: string): TaskLabel {
-    return (
-        labelNamed(store, projectId, BLOCKED_LABEL) ??
-        createLabel(store, { projectId, name: BLOCKED_LABEL, color: BLOCKED_LABEL_COLOR })
-    );
+/**
+ * Gives a project that is being made its `Blocked` label (`BLOCKED_LABEL`). No event: the project is announced by `project.upserted` in the same write, and a client
+ * reads its labels with its snapshot, as it reads its statuses, which `insertProject` writes the same way.
+ */
+export function addBlockedLabel(store: Store, projectId: string): TaskLabel {
+    const label: TaskLabel = { id: newId('lbl'), projectId, name: BLOCKED_LABEL, color: BLOCKED_LABEL_COLOR };
+
+    insertLabel(store.db, label);
+
+    return label;
 }
 
 export function updateLabel(store: Store, labelId: string, patch: { name?: string; color?: string }): TaskLabel {

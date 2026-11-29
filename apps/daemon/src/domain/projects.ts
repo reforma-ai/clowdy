@@ -24,7 +24,7 @@ import { folderHead } from '../git/state';
 import { newId } from '../ids';
 import { mergeFolderSettings } from './folderSettings';
 import { git, gitLine } from './git';
-import { ensureBlockedLabel } from './taskLabels';
+import { addBlockedLabel } from './taskLabels';
 
 import type {
     Project,
@@ -117,7 +117,7 @@ function insertProject(store: Store, input: { name: string; folders: readonly st
         DEFAULT_STATUSES.forEach((status, position) =>
             insertStatus(store.db, project.id, { id: newId('sts'), ...status }, position)
         );
-        ensureBlockedLabel(store, project.id);
+        addBlockedLabel(store, project.id);
         publishProject(store, project);
 
         return project;
