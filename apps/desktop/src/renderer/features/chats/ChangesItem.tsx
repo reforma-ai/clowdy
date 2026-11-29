@@ -83,8 +83,18 @@ export function ChangesItem({
         if (!open) return;
         const dismiss = (event: PointerEvent) => {
             const target = event.target as Element;
-            const overlay = target.closest('[data-modal-clickout-layer]');
-            if (rowRef.current?.contains(target) || (overlay && !overlay.contains(rowRef.current))) return;
+            if (rowRef.current?.contains(target)) return;
+            const menuOverlay = menuRef.current?.closest('[data-modal-clickout-layer]');
+            if (menuOverlay && !menuOverlay.contains(rowRef.current) && menuOverlay.contains(target)) return;
+            const menus: Element[] = menuRef.current ? [menuRef.current] : [];
+            for (const current of menus) {
+                if (current.contains(target)) return;
+                for (const trigger of current.querySelectorAll('[aria-controls]')) {
+                    const controlled = document.getElementById(trigger.getAttribute('aria-controls')!);
+                    if (controlled?.closest('[data-modal-clickout-layer]')?.contains(target)) return;
+                    if (controlled && !menus.includes(controlled)) menus.push(controlled);
+                }
+            }
             close();
         };
         document.addEventListener('pointerdown', dismiss, true);
@@ -109,7 +119,7 @@ export function ChangesItem({
             onAction={
                 menu
                     ? () => {
-                          pinned.current = true;
+                          if (!open || keyboardOpen.current) pinned.current = true;
                           setOpen(true);
                           if (keyboardOpen.current) {
                               keyboardOpen.current = false;

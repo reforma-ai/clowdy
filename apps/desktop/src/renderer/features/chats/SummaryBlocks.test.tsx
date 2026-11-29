@@ -145,6 +145,24 @@ const press = (target: Element) =>
         target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
         (target as HTMLElement).click();
     });
+const pointerPress = async (target: Element, pointerType = 'mouse') => {
+    const options = { bubbles: true, pointerType, button: 0, isPrimary: true };
+    await act(async () => {
+        target.dispatchEvent(new PointerEvent('pointerdown', options));
+    });
+    await act(async () => {
+        target.dispatchEvent(new MouseEvent('mousedown', options));
+    });
+    await act(async () => {
+        target.dispatchEvent(new PointerEvent('pointerup', options));
+    });
+    await act(async () => {
+        target.dispatchEvent(new MouseEvent('mouseup', options));
+    });
+    await act(async () => {
+        (target as HTMLElement).click();
+    });
+};
 const button = () => container.querySelector<HTMLButtonElement>('button[aria-label="Chat summary"]')!;
 const popover = () => document.body.querySelector<HTMLElement>('[data-placement]');
 const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Chat summary"]');
@@ -171,7 +189,7 @@ const item = (label: string) => menuItems().find(entry => entry.textContent === 
 const openChangesRow = async (row: Element) => {
     await press(row);
     await settle();
-    await press(item('Open in Changes'));
+    await pointerPress(item('Open in Changes'));
 };
 const rightClick = (target: Element) =>
     act(async () => {
@@ -673,7 +691,7 @@ describe('the pull requests block', () => {
         expect(row.getAttribute('aria-expanded')).toBe('true');
         expect(menuLabels()).toEqual(['Open on GitHub', 'Copy link']);
 
-        await press(item('Copy link'));
+        await pointerPress(item('Copy link'));
 
         expect(writeText).toHaveBeenCalledWith('https://github.com/acme/car-rental/pull/128');
         expect(popover()).toBeNull();
@@ -877,7 +895,7 @@ describe('the rows of the environment', () => {
         expect(menuLabels()).toEqual([]);
     });
 
-    it('keeps a hover-open menu open on a row press until an action is chosen', async () => {
+    it('dismisses a hover-open menu after a row press and pointer departure', async () => {
         await start();
         await open();
         const row = rowIn('Workspace', 'Open Changes, 3 uncommitted files');
@@ -885,12 +903,44 @@ describe('the rows of the environment', () => {
             row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
         });
         await settle();
-        expect(row.getAttribute('aria-expanded')).toBe('true');
-        await press(row);
+        await pointerPress(row);
         expect(row.getAttribute('aria-expanded')).toBe('true');
         expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelOpen).toBe(false);
-        await press(item('Open in Changes'));
+        await act(async () => {
+            row.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
+        });
+        await vi.waitFor(() => expect(row.getAttribute('aria-expanded')).toBe('false'));
+        expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelOpen).toBe(false);
+    });
+
+    it('keeps a menu opened by touch available for an action', async () => {
+        await start();
+        await open();
+        const row = rowIn('Workspace', 'Open Changes, 3 uncommitted files');
+        await pointerPress(row, 'touch');
+        expect(row.getAttribute('aria-expanded')).toBe('true');
+        await pointerPress(item('Open in Changes'), 'touch');
         expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('changes');
+    });
+
+    it('dismisses a pinned menu when pressing an action in another row menu', async () => {
+        await start();
+        await open();
+        const folder = rowIn('Workspace', 'Folder');
+        await press(folder);
+        const row = rowIn('Workspace', 'Open Changes, 3 uncommitted files');
+        await act(async () => {
+            row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        });
+        await settle();
+        const action = item('Open in Changes');
+        await act(async () => {
+            action.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+        });
+        expect(folder.getAttribute('aria-expanded')).toBe('false');
+        expect(row.getAttribute('aria-expanded')).toBe('true');
     });
 
     it('opens the branch menu with the keyboard context-menu shortcut', async () => {
