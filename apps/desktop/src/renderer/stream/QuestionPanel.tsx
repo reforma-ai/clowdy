@@ -9,7 +9,7 @@ import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
 import { Edit } from '@clowdy/icons/12';
 import { CircleCheck } from '@clowdy/icons/14';
 import { SendBold } from '@clowdy/icons/16';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Focusable } from 'react-aria-components';
 
 import styles from './QuestionPanel.module.css';
@@ -111,8 +111,53 @@ export function QuestionPanel({ question, onAnswer, bounded }: QuestionPanelProp
         setSelected(CUSTOM_ID);
     };
 
+    // The row of the person's own words holds the focus when it was reached without a press on the field: with an arrow key, or with a press on its number or its
+    // edge while it is already picked (the list picks nothing then, so the field is not focused). A character typed there starts the answer: the list would take
+    // it for type-ahead and jump to the option with that first letter. The key is kept from the list, and the field takes the focus before the character is inserted.
+    // The rows are drawn after this panel mounts, so the listeners are the window's and look for the row (`data-field`) in the panel by the event's target.
+    const panel = useRef<HTMLFormElement>(null);
+
+    useEffect(() => {
+        const rowOf = (target: EventTarget | null) => {
+            const row = target instanceof Element ? target.closest('[data-field]') : null;
+
+            return row && panel.current?.contains(row) ? row : null;
+        };
+        // Space is the list's own key for picking the row, which then focuses the field.
+        const startAnswer = (event: KeyboardEvent) => {
+            if (
+                !event.target ||
+                event.target !== rowOf(event.target) ||
+                event.key.length !== 1 ||
+                event.key === ' ' ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.altKey
+            )
+                return;
+
+            event.stopPropagation();
+            setSelected(CUSTOM_ID);
+            fieldRef.current?.focus({ preventScroll: true });
+        };
+        const pressRow = (event: MouseEvent) => {
+            if (rowOf(event.target) && !(event.target as Element).closest('textarea'))
+                fieldRef.current?.focus({ preventScroll: true });
+        };
+
+        // The window's capture phase comes before the list's own, which is where the type-ahead reads the key and where a press on a row ends its click.
+        window.addEventListener('keydown', startAnswer, true);
+        window.addEventListener('click', pressRow, true);
+
+        return () => {
+            window.removeEventListener('keydown', startAnswer, true);
+            window.removeEventListener('click', pressRow, true);
+        };
+    }, []);
+
     return (
         <form
+            ref={panel}
             className={styles.panel}
             onSubmit={event => {
                 event.preventDefault();

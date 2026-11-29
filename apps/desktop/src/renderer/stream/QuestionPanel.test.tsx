@@ -119,6 +119,60 @@ describe('QuestionPanel', () => {
         expect(send()?.disabled).toBe(false);
     });
 
+    describe('the row of the own answer when it, and not the field, holds the focus', () => {
+        const ownRow = () => rows().at(-1) as HTMLElement;
+        const typeOn = (target: Element, key: string, init: KeyboardEventInit = {}) =>
+            act(async () => {
+                target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+            });
+
+        it('keeps a typed character from the list, which would jump to an option, and sends it to the field of the picked row', async () => {
+            const focused = vi.fn();
+            const reachedList = vi.fn();
+
+            await draw(undefined, vi.fn());
+            field().addEventListener('focus', focused);
+            // The list reads the key below the window in the event's path.
+            document.addEventListener('keydown', reachedList);
+            await act(async () => ownRow().focus());
+            await typeOn(ownRow(), 'E');
+            document.removeEventListener('keydown', reachedList);
+
+            expect(reachedList).not.toHaveBeenCalled();
+            expect(focused).toHaveBeenCalled();
+            expect(ownRow().getAttribute('aria-selected')).toBe('true');
+        });
+
+        it('leaves a character typed on an option row to the list, and a shortcut on the row to the app', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => row('Admins only')?.focus());
+            await typeOn(row('Admins only') as HTMLElement, 'E');
+
+            expect(document.activeElement).not.toBe(field());
+
+            await act(async () => ownRow().focus());
+            await typeOn(ownRow(), 'c', { metaKey: true });
+            await typeOn(ownRow(), 'Shift');
+
+            expect(document.activeElement).toBe(ownRow());
+        });
+
+        it('puts the caret in the field when the row is pressed, also when it is picked already and the list picks nothing', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => field().focus());
+            await act(async () => field().blur());
+
+            expect(ownRow().getAttribute('aria-selected')).toBe('true');
+            expect(document.activeElement).not.toBe(field());
+
+            await act(async () => {
+                ownRow().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            });
+
+            expect(document.activeElement).toBe(field());
+        });
+    });
+
     it('sends on Enter in the field, and starts a new line on Shift+Enter', async () => {
         const onAnswer = vi.fn();
 
