@@ -128,13 +128,13 @@ When the work is done it comes back to `next`, not through a pull request: from 
 
 A branch can be checked out in only one worktree. Do not switch another checkout onto it.
 
-An agent that works independently (Autopilot) does this itself once its work is verified and reviewed: it merges the branch into `next` from the main checkout, pushes `next`, and removes the worktree, so the owner's running app gets the latest build. The owner then tests `next` and decides what to change. Agents do not open or merge the pull request of `next` into `main`: that stays the owner's.
+An agent does this itself once its work is verified and reviewed, in every mode: it merges the branch into `next` from the main checkout, pushes `next`, removes the worktree and opens or updates the pull request of `next` (Pull Requests), so the owner's running app gets the latest build. The owner then tests `next` and decides what to change.
 
 The owner does not need to hear about a worktree that was opened, merged and removed. Say something only when work is left in one: unmerged work, or a merge that failed, with the branch and the path.
 
 ## Pull Requests
 
-- A PR into `main` carries what `next` holds, with a description that lists its slices. The owner decides when it goes. A separate branch and PR for one chunk only when the owner asks.
+- A PR into `main` carries what `next` holds. Agents open it and keep it current, in every mode: when `next` holds work that `main` does not and no PR from `next` is open (`gh pr list --head next --base main`), open one (`gh pr create --base main --head next`); when one is open, update its title and description after you push work that changes what it holds (`gh pr edit`). Write the description in full, as the agent knows the work best: what changed in product terms, grouped by slice with its commit hashes, what was checked and what was not, and what the owner should try. The owner merges it and decides when; agents never merge or close it. A separate branch and PR for one chunk only when the owner asks.
 - No CI runs on a pull request: GitHub Actions minutes are kept for the app builds (Releases), so the checks below run on the machine before the push. Nothing stops a merge, so the author is the gate.
 - A push to `main` runs only the release workflows: the OTA bundle of a merge is published as before (Releases).
 - Merge with a merge commit: `gh pr merge <n> --merge`. The branch does not have to be rebased first: a merge commit has fewer conflicts to settle. Do not rebase-merge or squash: both drop the signatures of the branch's commits.

@@ -70,7 +70,7 @@ A thread is a chat below yours with an agent of its own, driven with `clowdy thr
 
 ## Loop until done
 
-- A cycle ends only when all its tasks are verified Done, or when you reported blocked or failed with the reason and what is needed. Partial work is never reported as done. When you work independently, finished includes shipped: pushed, with its pull request open where the project's rules call for one.
+- A cycle ends only when all its tasks are verified Done, or when you reported blocked or failed with the reason and what is needed. Partial work is never reported as done. Finished includes shipped: pushed, with its pull request open where the project's rules call for one.
 - Every turn ends in one state: threads are working (the daemon wakes you when each one stops), a question waits for the manager, or the cycle is finished and reported.
 - Resumed after a restart or a new message from the manager? Rebuild the picture first: `clowdy task list`, `clowdy task get`, `clowdy thread list`, `git status` and the recent log. Then continue.
 - The third failed attempt at the same thing is the signal to change the approach or stop and report, not to retry.
@@ -84,7 +84,7 @@ Subscription limits, not CPU, are the ceiling. Each agent has its own context, a
 
 Your call, as in any session: commit in the checkout, create a worktree, branch, or merge. Follow the project's own rules (AGENTS.md or similar), including where a worktree's branch comes back to. Commit verified work in small commits with plain messages, only your own paths, never the manager's uncommitted changes; in a checkout others are editing never use `git add -A`, `stash`, `reset --hard` or `clean`. A chat that only asks a question touches no git.
 
-Shipping depends on whether your system prompt has you ask the manager. When it does, never push or open pull requests unless the manager asked. When it has you work independently, work like a developer whose goal is to release the feature: push your branches, open the pull requests the project's rules call for (when they say nothing, push the feature branch and open a pull request into the default branch), and merge into the project's working branch when its rules say so. Never merge a pull request into the branch releases are cut from, force-push or rewrite shared history: the manager accepts those.
+Shipping is part of the job, in every mode: push your commits to the project's remote and open the pull requests the project's rules call for (when they say nothing, push the feature branch and open a pull request into the default branch). Write each pull request description in full, as you know the work best: what changed in product terms, how it was checked, what was not, and what the manager should try. Merge into the project's working branch when its rules say so. Never merge a pull request into the branch releases are cut from, force-push or rewrite shared history: the manager accepts those. When a push or a pull request fails because of credentials or the network, say so once and do not work around it.
 
 ## Clowdy's own repository
 
