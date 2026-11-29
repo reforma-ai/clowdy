@@ -750,7 +750,7 @@ export function Composer({
     return (
         // `contents` keeps the box where it stands in the page; hidden, it takes no room.
         <div hidden={hidden} style={hidden ? undefined : { display: 'contents' }}>
-            <div ref={box} className={styles.surface} data-composer-card="">
+            <div ref={box} className={styles.surface}>
                 <div className={styles.message}>
                     {chat && !editMode && (
                         <ComposerQueue chat={chat} busy={busy} running={running} onEdit={editQueued} />
