@@ -6,85 +6,8 @@
     color: var(--color-secondary-muted-text);
 }
 
-@property --border-angle {
-    syntax: '<angle>';
-    inherits: false;
-    initial-value: 0deg;
-}
-
-@keyframes border-angle-spin {
-    to {
-        --border-angle: 360deg;
-    }
-}
-
-/*
- * The card: a plate with a slow soft-colored ring running around it, and a glow once the text has focus. Its padding is the inset of the plates inside it (the
- * queue, the quoted message, the files): 6px, which is where their rounded corners run level with the card's own. The text and the buttons sit one more step in,
- * by the margins of `.field` and `.row`.
- */
 .surface {
-    @ruleset typography-text-md;
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: 100%;
-    padding: var(--spacing-6);
-    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    --composer-border-coral: rgba(250, 136, 84, 0.16);
-    --composer-border-blue: rgba(91, 141, 239, 0.28);
-    --composer-border-pink: rgba(255, 161, 231, 0.26);
-    background-color: var(--color-chat-composer);
-    transition: box-shadow var(--transition-duration) var(--ease-in-out);
-    line-height: var(--spacing-20);
-    /* The model picker's pill drops the model's level when the card is narrow (a container query on this card). The width is the parent's, never the content's. */
-    container-type: inline-size;
-}
-
-:global(.dark) .surface {
-    --composer-border-coral: rgba(250, 136, 84, 0.15);
-    --composer-border-blue: rgba(91, 141, 239, 0.2);
-    --composer-border-pink: rgba(255, 161, 231, 0.18);
-}
-
-.surface:focus-within {
-    box-shadow: 0 0 var(--spacing-20) var(--spacing-1) var(--color-chat-shadow);
-}
-
-.surface::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    corner-shape: inherit;
-    padding: 1px;
-    pointer-events: none;
-    background-image: conic-gradient(
-        from var(--border-angle),
-        var(--composer-border-coral),
-        var(--composer-border-blue) 50%,
-        var(--composer-border-pink),
-        var(--composer-border-coral)
-    );
-    animation: border-angle-spin 6s linear infinite;
-    -webkit-mask:
-        linear-gradient(#000 0 0) content-box,
-        linear-gradient(#000 0 0);
-    mask:
-        linear-gradient(#000 0 0) content-box,
-        linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-}
-
-/* The box of a sub-agent, which nobody can write to: the ring stands still and the glow of a focus is not drawn. */
-.surface[data-disabled]::before {
-    animation: none;
-}
-
-.surface[data-disabled]:focus-within {
-    box-shadow: none;
+    composes: surface from '../../stream/ComposerSurface.module.css';
 }
 
 /* The message part of the card: the queue, the field and the row. Hidden while a question takes the card, without being taken apart. */

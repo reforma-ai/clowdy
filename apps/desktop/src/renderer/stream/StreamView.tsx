@@ -75,6 +75,8 @@ export interface StreamViewProps {
     composerInset?: number;
     /** Distance from the stream's bottom to the top of the message box, excluding the banners above it. */
     composerSurfaceInset?: number;
+    /** An open question occupies the end of the stream. */
+    questionOpen?: boolean;
     /** The run is going, or waits for the person: its latest turn stays open. Once it is over, that turn folds its work too. */
     active?: boolean;
     /**
@@ -127,6 +129,7 @@ export function StreamView({
     scrollMemory,
     composerInset = 0,
     composerSurfaceInset = composerInset,
+    questionOpen = false,
     active = false,
     working,
     waitingNotice,
@@ -235,6 +238,7 @@ export function StreamView({
             <div
                 className={styles.root}
                 data-composer-overlay={inset > 0 || undefined}
+                data-question-open={questionOpen || undefined}
                 style={
                     {
                         '--composer-inset': `${inset}px`,

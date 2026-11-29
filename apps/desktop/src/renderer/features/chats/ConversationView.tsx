@@ -200,6 +200,7 @@ export function ConversationView({
                             {...streamProps}
                             idleNoticeAfter={cacheTtl}
                             ref={ref}
+                            questionOpen={ownAnswer !== undefined}
                             composerInset={composerInset}
                             composerSurfaceInset={composerSurfaceInset}
                             items={items}

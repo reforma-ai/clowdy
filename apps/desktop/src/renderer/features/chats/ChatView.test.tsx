@@ -2209,7 +2209,7 @@ describe('a chat whose orchestrator waits for an answer', () => {
         expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'run.answer', answer: 'Skipped' }));
     });
 
-    it('draws the own answer as a small message box, with the attach button', async () => {
+    it('shows the attach button only while the own answer is selected', async () => {
         await start();
         await draw('c-3');
 
@@ -2217,7 +2217,11 @@ describe('a chat whose orchestrator waits for an answer', () => {
 
         expect(own?.querySelector('[contenteditable="true"]')).not.toBeNull();
         expect(own?.querySelector('textarea')).toBeNull();
+        expect(own?.querySelector('button[aria-label="Attach files"]')).toBeNull();
+        await act(async () => own?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus());
         expect(own?.querySelector('button[aria-label="Attach files"]')).not.toBeNull();
+        await act(async () => form()?.querySelector<HTMLElement>('[role="row"]')?.click());
+        expect(own?.querySelector('button[aria-label="Attach files"]')).toBeNull();
     });
 
     it('keeps the words of the draft while the question is open', async () => {

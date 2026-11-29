@@ -55,6 +55,29 @@
     height: calc(var(--composer-inset) + 48px + var(--spacing-xxl));
 }
 
+/* Keep the question visible at the bottom; its clearance still keeps it above the banners. */
+.root[data-question-open][data-composer-overlay] .scroll {
+    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--spacing-xxl)), linear-gradient(#000, #000);
+}
+
+/* An unanswered question is the input at the end of the conversation. */
+.root[data-question-open] .content {
+    min-height: 100%;
+    padding-block-end: var(--spacing-xs);
+}
+
+.root[data-question-open] .content > :first-child {
+    margin-block-start: auto;
+}
+
+.root[data-question-open][data-composer-overlay] .content {
+    padding-block-end: 0;
+}
+
+.root[data-question-open] .clearance {
+    height: calc(var(--composer-inset) + var(--spacing-xs));
+}
+
 /* Scroll to the latest message: there while the stream is not at its end. */
 .toLatest {
     position: absolute;

@@ -100,18 +100,20 @@ export function AnswerField({ draftKey, chatId, folders, place, field, attach, c
                 }
             />
 
-            <Button
-                className={styles.attach}
-                variant="filling"
-                color="secondary"
-                size="xs"
-                iconOnly
-                aria-label="Attach files"
-                tooltip="Attach files"
-                onPress={() => picker.current?.click()}
-            >
-                <Clip />
-            </Button>
+            {controls.selected && (
+                <Button
+                    className={styles.attach}
+                    variant="filling"
+                    color="secondary"
+                    size="xs"
+                    iconOnly
+                    aria-label="Attach files"
+                    tooltip="Attach files"
+                    onPress={() => picker.current?.click()}
+                >
+                    <Clip />
+                </Button>
+            )}
             <input
                 ref={picker}
                 type="file"

@@ -60,7 +60,7 @@ function WithRecommendedMark({ label }: { label: string }) {
 /**
  * The form under the words of a question the run waits on (default mode): the options as numbered rows with what each one means, the recommended one
  * preselected, a block with the field for another answer (a message box when the chat gives one, a plain field otherwise), Skip at the start of the line under
- * them and the send button at its end. It has no frame: `QuestionCard` draws it in the stream under the question, as a part of the conversation.
+ * them and the send button at its end. `QuestionCard` draws it in the stream under the question.
  *
  * The field is not a row of the list: the list's own keys (type-ahead, Space, arrows) and its way of giving the focus back to a row would fight with typing.
  */
@@ -240,7 +240,11 @@ export function QuestionPanel({ question, onAnswer, own: provided }: QuestionPan
                         <Edit />
                     </Text>
                     <div className={styles.ownBody}>
-                        {own.render({ onFocus: () => select(CUSTOM_ID), onSubmit: () => void submit() })}
+                        {own.render({
+                            selected: selected === CUSTOM_ID,
+                            onFocus: () => select(CUSTOM_ID),
+                            onSubmit: () => void submit(),
+                        })}
                     </div>
                 </div>
             </div>

@@ -1,6 +1,8 @@
 @reference '@clowdy/styles/rulesets';
 
 .panel {
+    composes: surface from './ComposerSurface.module.css';
+
     display: flex;
     flex-direction: column;
     gap: var(--spacing-md);

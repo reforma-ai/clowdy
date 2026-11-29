@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 
 /** What the panel gives the field of the person's own words, to tell it what the panel does with it. */
 export interface OwnAnswerControls {
+    /** The person chose their own answer. */
+    selected: boolean;
     /** The caret went into the field: its row is the one picked. */
     onFocus: () => void;
     /** The person asked to send what is in the field (Enter). */
