@@ -3,9 +3,12 @@ import { commandSchema } from '@clowdy/protocol';
 import { makeAutoObservable, observableRef } from 'mobx';
 
 import { samePath } from '../features/agents/workspaceChoice';
-import { browserStorage, type KeyValueStorage, readStored, writeStored } from './storage';
+import { saveDraftStorage } from '../features/chats/draftStorage';
+import { registerNewChatFiles } from '../features/chats/newChatFileStore';
+import { browserStorage, type KeyValueStorage, readStored } from './storage';
 
 import type { Attachment, Chat, ChatWorkspaceChoice, Command, FolderId, ProjectId } from '@clowdy/protocol';
+import type { DraftFile } from '../features/chats/composerFiles';
 import type { ReplyMessage } from '../stream/MessageActions';
 
 export interface NewChatDraft {
@@ -17,6 +20,8 @@ export interface NewChatDraft {
     readonly firstMessage?: Omit<Extract<Command, { type: 'chat.send' }>, 'type' | 'requestId' | 'chatId'>;
     readonly operation?: Extract<Command, { type: 'chat.create' | 'chat.send' }>;
     readonly attachments?: readonly Attachment[];
+    readonly hasFiles?: boolean;
+    readonly files?: readonly DraftFile[];
     readonly reply?: ReplyMessage;
     readonly engine?: string;
     readonly model?: string;
@@ -100,7 +105,10 @@ function restore(value: unknown): NewChatDraft[] {
                     item.operation === undefined &&
                     item.firstMessage === undefined &&
                     item.reply === undefined &&
-                    (!Array.isArray(item.attachments) || item.attachments.length === 0)) ||
+                    (!Array.isArray(item.attachments) || item.attachments.length === 0) &&
+                    item.hasFiles !== true &&
+                    (!Array.isArray(item.files) || item.files.length === 0)) ||
+                (item.hasFiles !== undefined && typeof item.hasFiles !== 'boolean') ||
                 (item.createdChat !== undefined &&
                     (!isObject(item.createdChat) || typeof item.createdChat.id !== 'string')) ||
                 (item.reply !== undefined &&
@@ -148,6 +156,8 @@ function restore(value: unknown): NewChatDraft[] {
                 operation,
                 firstMessage,
                 attachments,
+                hasFiles,
+                files,
                 reply,
                 engine,
                 model,
@@ -162,6 +172,8 @@ function restore(value: unknown): NewChatDraft[] {
                 ...(operation && { operation }),
                 ...(firstMessage && { firstMessage }),
                 ...(attachments && { attachments }),
+                ...(hasFiles && { hasFiles }),
+                ...(files && { files }),
                 ...(reply && { reply }),
                 ...(engine && { engine }),
                 ...(model && { model }),
@@ -179,7 +191,19 @@ export class NewChatDrafts {
     constructor(projectId: ProjectId, storage: KeyValueStorage | undefined = browserStorage()) {
         this.#storage = storage;
         this.#key = `new-chat-drafts:${projectId}`;
-        this.drafts = restore(readStored(storage, this.#key));
+        const raw = readStored(storage, this.#key);
+        const migrated = Array.isArray(raw)
+            ? raw.map(item => {
+                  if (!isObject(item) || typeof item.id !== 'string' || Array.isArray(item.files)) return item;
+                  const legacy = readStored(storage, `clowdy:composer-files:@new-chat:${projectId}:${item.id}`);
+                  return Array.isArray(legacy) ? { ...item, files: legacy, hasFiles: legacy.length > 0 } : item;
+              })
+            : raw;
+        this.drafts = restore(migrated);
+        registerNewChatFiles(projectId, {
+            read: id => this.get(id)?.files ?? [],
+            write: (id, files) => this.updateFiles(id, files),
+        });
         makeAutoObservable(this, { drafts: observableRef });
     }
 
@@ -257,6 +281,8 @@ export class NewChatDrafts {
                         draft.operation ||
                         draft.firstMessage ||
                         draft.attachments?.length ||
+                        draft.files?.length ||
+                        draft.hasFiles ||
                         draft.reply
                 )
             );
@@ -271,6 +297,35 @@ export class NewChatDrafts {
 
     updateAttachments(id: string, attachments: readonly Attachment[]): void {
         this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, attachments } : draft));
+        this.persist();
+    }
+
+    updateFiles(id: string, files: readonly DraftFile[]): boolean {
+        if (!this.get(id)) return false;
+        const serial = files.map(({ key, name, mediaType, size, attachment }) => ({
+            key,
+            name,
+            mediaType,
+            size,
+            status: attachment ? ('ready' as const) : ('error' as const),
+            attachment,
+        }));
+        this.drafts = this.drafts.map(draft =>
+            draft.id === id
+                ? {
+                      ...draft,
+                      files: serial,
+                      hasFiles: serial.length > 0,
+                      attachments: draft.operation || draft.firstMessage ? draft.attachments : undefined,
+                  }
+                : draft
+        );
+        return this.persist();
+    }
+
+    updateHasFiles(id: string, hasFiles: boolean): void {
+        if (this.get(id)?.hasFiles === hasFiles) return;
+        this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, hasFiles } : draft));
         this.persist();
     }
 
@@ -308,6 +363,8 @@ export class NewChatDrafts {
                         draft.operation ||
                         draft.firstMessage ||
                         draft.attachments?.length ||
+                        draft.files?.length ||
+                        draft.hasFiles ||
                         draft.reply
                 )
             );
@@ -320,13 +377,16 @@ export class NewChatDrafts {
         }
     }
 
-    remove(id: string): void {
+    remove(id: string): boolean {
+        const previous = this.drafts;
         this.drafts = this.drafts.filter(draft => draft.id !== id);
-        this.persist();
+        if (this.persist()) return true;
+        this.drafts = previous;
+        return false;
     }
 
-    private persist(): void {
-        writeStored(
+    private persist(): boolean {
+        return saveDraftStorage(
             this.#storage,
             this.#key,
             this.drafts.filter(
@@ -335,6 +395,8 @@ export class NewChatDrafts {
                     draft.operation ||
                     draft.firstMessage ||
                     draft.attachments?.length ||
+                    draft.files?.length ||
+                    draft.hasFiles ||
                     draft.reply
             )
         );

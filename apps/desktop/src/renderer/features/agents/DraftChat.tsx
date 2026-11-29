@@ -115,8 +115,6 @@ export function DraftChat({
                 reply
             );
         },
-        setAttachments: (attachments: readonly import('@clowdy/protocol').Attachment[]) =>
-            ui.newChatDrafts.updateAttachments(id, attachments),
         clearRefused: () => ui.newChatDrafts.clearRefused(id),
         setReply: (reply?: import('../../stream/MessageActions').ReplyMessage) =>
             ui.newChatDrafts.updateReply(id, reply),
@@ -183,8 +181,9 @@ export function DraftChat({
                                 onStarted: (chatId, key) => {
                                     const id = key?.slice(`@new-chat:${project.id}:`.length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
-                                    if (id) ui.newChatDrafts.remove(id);
+                                    if (id && !ui.newChatDrafts.remove(id)) return false;
                                     if (selected) ui.openChat(chatId);
+                                    return true;
                                 },
                                 defaults,
                                 onModelPick: choice => {

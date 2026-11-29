@@ -1,5 +1,11 @@
 @reference '@clowdy/styles/rulesets';
 
+.fileError {
+    @ruleset typography-text-sm;
+    margin: var(--spacing-6);
+    color: var(--color-secondary-muted-text);
+}
+
 @property --border-angle {
     syntax: '<angle>';
     inherits: false;

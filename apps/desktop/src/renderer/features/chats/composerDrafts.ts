@@ -2,6 +2,7 @@ import { type ComposerDoc, docToPlainText, emptyComposerDoc, plainTextToDoc } fr
 import { useSyncExternalStore } from 'react';
 
 import { serializeMention } from './composerMentions';
+import { existingState, updateExisting } from './existingChatJournal';
 
 import type { ChatId, ProjectId } from '@clowdy/protocol';
 
@@ -28,6 +29,41 @@ export function editDraftKey(chatId: ChatId, itemId: string): string {
 
 /** What was typed and not sent, so that moving to another chat and back does not lose it. Keyed by a chat's id, `newChatDraftKey` or `editDraftKey`. */
 const drafts = new Map<string, ComposerDoc>();
+// New chats have their own persistent journal; edit and question sessions are temporary.
+const persistent = (key: string) => !key.startsWith('@') && !key.includes(':');
+
+function isDoc(value: unknown): value is ComposerDoc {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const root = value as Record<string, unknown>;
+    if (root.type !== 'doc') return false;
+    const nodes: unknown[] = [value];
+    while (nodes.length) {
+        const node = nodes.pop();
+        if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
+        const item = node as Record<string, unknown>;
+        if (typeof item.type !== 'string' || (item.text !== undefined && typeof item.text !== 'string')) return false;
+        if (item.attrs !== undefined && (!item.attrs || typeof item.attrs !== 'object' || Array.isArray(item.attrs)))
+            return false;
+        if (
+            item.marks !== undefined &&
+            (!Array.isArray(item.marks) ||
+                !item.marks.every(
+                    mark =>
+                        mark &&
+                        typeof mark === 'object' &&
+                        typeof mark.type === 'string' &&
+                        (mark.attrs === undefined ||
+                            (mark.attrs && typeof mark.attrs === 'object' && !Array.isArray(mark.attrs)))
+                ))
+        )
+            return false;
+        if (item.content !== undefined) {
+            if (!Array.isArray(item.content)) return false;
+            nodes.push(...item.content);
+        }
+    }
+    return true;
+}
 const listeners = new Set<() => void>();
 let revision = 0;
 
@@ -46,19 +82,35 @@ export function useDraftRevision() {
 }
 
 export function draftOf(key: string): ComposerDoc {
-    return drafts.get(key) ?? emptyComposerDoc();
+    const cached = drafts.get(key);
+    if (cached) return cached;
+    const stored = persistent(key) ? existingState(key).doc : undefined;
+    if (isDoc(stored)) {
+        drafts.set(key, stored);
+        return stored;
+    }
+    return emptyComposerDoc();
 }
 
 export function saveDraft(key: string, doc: ComposerDoc): void {
     const wasDirty = messageOf(draftOf(key)) !== '';
     drafts.set(key, doc);
+    if (persistent(key)) {
+        updateExisting(key, { doc });
+    }
     if (wasDirty !== (messageOf(doc) !== '')) changed();
+}
+
+export function syncDraft(key: string, doc: ComposerDoc): void {
+    drafts.set(key, doc);
+    changed();
 }
 
 /** Forgets a draft: an edit session that has ended leaves nothing behind. */
 export function dropDraft(key: string): void {
     const wasDirty = messageOf(draftOf(key)) !== '';
-    drafts.delete(key);
+    drafts.set(key, emptyComposerDoc());
+    if (persistent(key)) updateExisting(key, { doc: emptyComposerDoc() });
     if (wasDirty) changed();
 }
 

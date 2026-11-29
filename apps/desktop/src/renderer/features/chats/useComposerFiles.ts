@@ -1,6 +1,8 @@
 import { toast } from '@clowdy/components/Toast';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
+import { TransportError } from '../../daemon/transport';
+import { isPicture } from '../../shared/pictures';
 import { useRootStore } from '../../stores';
 import { admitFiles, draftFileOf, filesOf, patchFile, releaseFiles, setFiles, useDraftFiles } from './composerFiles';
 
@@ -10,24 +12,57 @@ import type { ProjectId } from '@clowdy/protocol';
  * The files of one message box: picking, uploading at once, trying again, taking one off. The uploads outlive the component
  * (the person may go to another chat meanwhile), so they write to the stored draft, not to state.
  */
-export function useComposerFiles(key: string, projectId: ProjectId | undefined) {
+export function useComposerFiles(
+    key: string,
+    projectId: ProjectId | undefined,
+    setHasFiles?: (value: boolean) => void,
+    resolveKey?: () => string
+) {
     const { transport } = useRootStore();
     const files = useDraftFiles(key);
+    const checked = useRef(new Set<string>());
+
+    useEffect(() => {
+        if (!projectId) return;
+        for (const file of files) {
+            if (!file.attachment || file.source || file.preview || file.status !== 'ready') continue;
+            const checkKey = `${key}:${file.key}`;
+            if (checked.current.has(checkKey)) continue;
+            checked.current.add(checkKey);
+            void transport
+                .getAttachment(projectId, file.attachment.id)
+                .then(blob => {
+                    if (!isPicture(file.mediaType)) return;
+                    const preview = URL.createObjectURL(blob);
+                    if (!patchFile(key, file.key, { preview })) URL.revokeObjectURL(preview);
+                })
+                .catch(error => {
+                    if (error instanceof TransportError && error.status === 404) {
+                        patchFile(key, file.key, {
+                            status: 'error',
+                            error: 'File unavailable; remove and attach it again',
+                        });
+                    } else {
+                        toast.error({ message: `Could not check ${file.name}; try again when the connection returns` });
+                    }
+                });
+        }
+    }, [files, key, projectId, transport]);
 
     const upload = useCallback(
-        async (fileKey: string, source: File) => {
+        async (fileKey: string, source: File, targetKey = key) => {
             if (!projectId) return;
 
             try {
                 const attachment = await transport.uploadAttachment(projectId, source);
 
                 // Taken off while it was going up: nobody will send it, so the daemon need not keep it.
-                if (!patchFile(key, fileKey, { status: 'ready', error: undefined, attachment }))
+                if (!patchFile(targetKey, fileKey, { status: 'ready', error: undefined, attachment }))
                     void transport.deleteAttachment(projectId, attachment.id).catch(() => undefined);
             } catch (error) {
                 const reason = error instanceof Error ? error.message : 'The file could not be uploaded';
 
-                if (patchFile(key, fileKey, { status: 'error', error: reason }))
+                if (patchFile(targetKey, fileKey, { status: 'error', error: reason }))
                     toast.error({ title: `${source.name} was not uploaded`, message: reason });
             }
         },
@@ -36,7 +71,8 @@ export function useComposerFiles(key: string, projectId: ProjectId | undefined) 
 
     const add = useCallback(
         (incoming: readonly File[]) => {
-            const { accepted, refusals } = admitFiles(filesOf(key), incoming);
+            const targetKey = resolveKey?.() ?? key;
+            const { accepted, refusals } = admitFiles(filesOf(targetKey), incoming);
 
             for (const message of refusals) toast.warning({ title: 'File not attached', message });
 
@@ -44,11 +80,16 @@ export function useComposerFiles(key: string, projectId: ProjectId | undefined) 
 
             if (added.length === 0) return;
 
-            setFiles(key, [...filesOf(key), ...added]);
-
-            for (const file of added) void upload(file.key, file.source!);
+            const saved = setFiles(targetKey, [...filesOf(targetKey), ...added]);
+            setHasFiles?.(true);
+            if (!saved) {
+                for (const file of added)
+                    patchFile(targetKey, file.key, { status: 'error', error: 'Could not save the attachment' });
+                return;
+            }
+            for (const file of added) void upload(file.key, file.source!, targetKey);
         },
-        [key, upload]
+        [key, upload, setHasFiles, resolveKey]
     );
 
     const remove = useCallback(
@@ -57,17 +98,18 @@ export function useComposerFiles(key: string, projectId: ProjectId | undefined) 
 
             if (!gone) return;
 
-            setFiles(
+            const saved = setFiles(
                 key,
                 filesOf(key).filter(file => file.key !== fileKey)
             );
+            setHasFiles?.(filesOf(key).length > 0);
             releaseFiles([gone]);
 
             // A file of a message that was sent stays with that message, which is still there until an edit goes through.
-            if (gone.attachment && !gone.sent && projectId)
+            if (saved && gone.attachment && !gone.sent && projectId)
                 void transport.deleteAttachment(projectId, gone.attachment.id).catch(() => undefined);
         },
-        [key, projectId, transport]
+        [key, projectId, transport, setHasFiles]
     );
 
     const retry = useCallback(
@@ -76,10 +118,42 @@ export function useComposerFiles(key: string, projectId: ProjectId | undefined) 
 
             if (!file?.source) return;
 
-            patchFile(key, fileKey, { status: 'uploading', error: undefined });
+            const next = filesOf(key).map(candidate =>
+                candidate.key === fileKey
+                    ? { ...candidate, status: 'uploading' as const, error: undefined, attachment: undefined }
+                    : candidate
+            );
+            if (!setFiles(key, next)) {
+                patchFile(key, fileKey, { status: 'error', error: 'Could not save the attachment' });
+                return;
+            }
             void upload(fileKey, file.source);
         },
         [key, upload]
+    );
+
+    const validate = useCallback(
+        async (held: readonly import('./composerFiles').DraftFile[]) => {
+            if (!projectId) return held.length === 0;
+            for (const file of held) {
+                if (!file.attachment) return false;
+                try {
+                    await transport.getAttachment(projectId, file.attachment.id);
+                } catch (error) {
+                    if (error instanceof TransportError && error.status === 404) {
+                        patchFile(key, file.key, {
+                            status: 'error',
+                            error: 'File unavailable; remove and attach it again',
+                        });
+                    } else {
+                        toast.error({ message: `Could not check ${file.name}; try again when the connection returns` });
+                    }
+                    return false;
+                }
+            }
+            return true;
+        },
+        [key, projectId, transport]
     );
 
     return {
@@ -87,6 +161,7 @@ export function useComposerFiles(key: string, projectId: ProjectId | undefined) 
         add,
         remove,
         retry,
+        validate,
         /** Something is still going up: the message waits for it. */
         uploading: files.some(file => file.status === 'uploading'),
         /** Something did not go up: the person takes it off or tries again before sending. */

@@ -2,6 +2,7 @@ import { docToPlainText, emptyComposerDoc, plainTextToDoc } from '@clowdy/compon
 import { autorun } from 'mobx';
 import { describe, expect, it } from 'vitest';
 
+import { setFiles } from '../features/chats/composerFiles';
 import { NewChatDrafts } from './NewChatDrafts';
 
 import type { KeyValueStorage } from './storage';
@@ -90,6 +91,118 @@ describe('NewChatDrafts', () => {
         const firstMessage = { text: '', attachmentIds: ['file-1'], mode: 'steer' as const };
         expect(drafts.updateOperation(draft.id, create, undefined, firstMessage)).toBe(true);
         expect(new NewChatDrafts('p', storage).get(draft.id)).toMatchObject({ operation: create, firstMessage });
+    });
+
+    it('stores attachment-only drafts and removal in the same project record', () => {
+        const storage = memory();
+        const drafts = new NewChatDrafts('files-project', storage);
+        const draft = drafts.createOrOpen(null, null);
+        const file = { key: 'one', name: 'a.txt', mediaType: 'text/plain', size: 1, status: 'uploading' as const };
+        expect(setFiles(`@new-chat:files-project:${draft.id}`, [file])).toBe(true);
+        expect(new NewChatDrafts('files-project', storage).get(draft.id)).toMatchObject({
+            files: [{ key: 'one', name: 'a.txt' }],
+            hasFiles: true,
+        });
+        expect(setFiles(`@new-chat:files-project:${draft.id}`, [])).toBe(true);
+        expect(new NewChatDrafts('files-project', storage).get(draft.id)).toBeUndefined();
+    });
+
+    it('migrates legacy files even if the old presence flag was never written', () => {
+        const storage = memory();
+        storage.setItem(
+            'new-chat-drafts:migrate',
+            JSON.stringify([{ id: 'old', folderId: null, workspace: null, doc: emptyComposerDoc() }])
+        );
+        storage.setItem(
+            'clowdy:composer-files:@new-chat:migrate:old',
+            JSON.stringify([{ key: 'a', name: 'a.txt', mediaType: 'text/plain', size: 1 }])
+        );
+        const draft = new NewChatDrafts('migrate', storage);
+        expect(draft.get('old')?.files).toMatchObject([{ key: 'a' }]);
+        draft.updateDoc('old', text('Keep'));
+        storage.data.delete('clowdy:composer-files:@new-chat:migrate:old');
+        expect(new NewChatDrafts('migrate', storage).get('old')).toMatchObject({
+            doc: text('Keep'),
+            files: [{ key: 'a' }],
+        });
+    });
+
+    it('migrates independent drafts without restoring a removed file into another draft', () => {
+        const storage = memory();
+        storage.setItem(
+            'new-chat-drafts:migrate-two',
+            JSON.stringify([
+                { id: 'first', folderId: null, workspace: null, doc: text('First') },
+                { id: 'second', folderId: 'folder', workspace: null, doc: text('Second') },
+            ])
+        );
+        storage.setItem(
+            'clowdy:composer-files:@new-chat:migrate-two:first',
+            JSON.stringify([{ key: 'a', name: 'a.txt', mediaType: 'text/plain', size: 1 }])
+        );
+        storage.setItem(
+            'clowdy:composer-files:@new-chat:migrate-two:second',
+            JSON.stringify([{ key: 'b', name: 'b.txt', mediaType: 'text/plain', size: 1 }])
+        );
+        const drafts = new NewChatDrafts('migrate-two', storage);
+        expect(drafts.updateFiles('first', [])).toBe(true);
+        const reloaded = new NewChatDrafts('migrate-two', storage);
+        expect([reloaded.get('first')?.files, reloaded.get('second')?.files]).toEqual([
+            [],
+            [{ key: 'b', name: 'b.txt', mediaType: 'text/plain', size: 1 }],
+        ]);
+    });
+
+    it('keeps the document and files with each pending first-message transition after reload', () => {
+        const storage = memory();
+        const drafts = new NewChatDrafts('transitions', storage);
+        const draft = drafts.createOrOpen(null, null);
+        const attachment = { id: 'a-1', name: 'a.txt', mediaType: 'text/plain', size: 1 };
+        drafts.updateDoc(draft.id, text('First'));
+        drafts.updateFiles(draft.id, [{ key: 'a', ...attachment, status: 'ready', attachment }]);
+        const first = { text: 'First', attachmentIds: ['a-1'] };
+        const create = { type: 'chat.create' as const, projectId: 'transitions', requestId: 'create-1' };
+        expect(drafts.updateOperation(draft.id, create, undefined, first, [attachment])).toBe(true);
+        expect(new NewChatDrafts('transitions', storage).get(draft.id)).toMatchObject({
+            doc: text('First'),
+            files: [{ attachment }],
+            operation: create,
+            firstMessage: first,
+        });
+        const chat = {
+            id: 'chat',
+            projectId: 'transitions',
+            title: 'Chat',
+            mode: 'autopilot' as const,
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        expect(drafts.updateOperation(draft.id, undefined, chat)).toBe(true);
+        const send = { type: 'chat.send' as const, chatId: 'chat', requestId: 'send-request-1', ...first };
+        expect(drafts.updateOperation(draft.id, send)).toBe(true);
+        expect(new NewChatDrafts('transitions', storage).get(draft.id)).toMatchObject({
+            doc: text('First'),
+            files: [{ attachment }],
+            operation: send,
+            firstMessage: first,
+            createdChat: chat,
+        });
+    });
+
+    it('retains the durable draft when file removal or final cleanup cannot be written', () => {
+        const storage = memory();
+        const drafts = new NewChatDrafts('failed-write', storage);
+        const draft = drafts.createOrOpen(null, null);
+        const file = { key: 'a', name: 'a.txt', mediaType: 'text/plain', size: 1, status: 'uploading' as const };
+        expect(drafts.updateFiles(draft.id, [file])).toBe(true);
+        const save = storage.setItem;
+        storage.setItem = () => {
+            throw new Error('quota');
+        };
+        expect(drafts.updateFiles(draft.id, [])).toBe(false);
+        expect(drafts.remove(draft.id)).toBe(false);
+        storage.setItem = save;
+        expect(new NewChatDrafts('failed-write', storage).get(draft.id)).toMatchObject({ files: [{ key: 'a' }] });
     });
 
     it('refuses to journal an operation when storage fails', () => {
