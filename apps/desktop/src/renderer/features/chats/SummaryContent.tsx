@@ -34,10 +34,10 @@ function useBlocksToShow(chat: Chat, run: Run | undefined, stream: RunStream | u
 }
 
 /**
- * What the popover holds, drawn only while it is open, in one format (`SummaryGroup` and `SummaryRow`): the place's environment, the context window, one group of everything the place has
+ * What the summary holds, in the popover while it is open and in the column while it stands, in one format (`SummaryGroup` and `SummaryRow`): the place's environment, the context window, one group of everything the place has
  * changed (the last run's among it) and the pull requests of the branch, then the work in progress and the tasks of the chat while they have something to show (the same data the plates
  * above the message box have, which the person may switch off there in Settings > Chat, and which the popover holds all the same).
- * The git groups are the only readers of the place's git, so nothing is read while the popover is shut, and a reopened one draws the last answer the facts kept at once.
+ * The git groups are the only readers of the place's git, so nothing is read while neither the popover nor the column is drawn, and a reopened one draws the last answer the facts kept at once.
  */
 export function SummaryContent({
     chat,

@@ -22,14 +22,16 @@ export interface ConversationHeaderProps {
     /** The chat's orchestrator and its stream, as the chat's page reads them, for the summary button at the end of the line. */
     run?: Run;
     stream?: RunStream;
+    /** The summary stands as a column beside the chat (`ChatSummaryColumn`), which is the summary, so the button that opens it as a popover is not drawn. */
+    summaryInColumn?: boolean;
 }
 
 /**
  * The header over every conversation, made of the chats' own titles, in the column of the messages (not at the page's edge) and in the type of a heading of a card (`heading-5`), with no border. A chat shows its title; a thread the path down to it (`Chat › Thread`); a native sub-agent the path of
  * its chat and then its own name, with the sub-agents it runs inside between them. Every part but the last opens that page; the last is the page itself. A long path folds its
- * middle into `…`, which opens it out, and titles truncate. It has no status of the run: the stream, the box and the list's dots say it. A sub-agent's own part is what it was asked to do (`runLabel`), so there is no line for it under the path. Stop, the model and the mode are in the message box, not here. A chat's or thread's page (not a sub-agent's) has the summary button at the end of the line (`ChatSummary`), always drawn.
+ * middle into `…`, which opens it out, and titles truncate. It has no status of the run: the stream, the box and the list's dots say it. A sub-agent's own part is what it was asked to do (`runLabel`), so there is no line for it under the path. Stop, the model and the mode are in the message box, not here. A chat's or thread's page (not a sub-agent's) has the summary button at the end of the line (`ChatSummary`), drawn unless the summary stands as a column beside the chat (`summaryInColumn`).
  */
-export function ConversationHeader({ chat, subagent, run, stream }: ConversationHeaderProps) {
+export function ConversationHeader({ chat, subagent, run, stream, summaryInColumn = false }: ConversationHeaderProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -103,7 +105,7 @@ export function ConversationHeader({ chat, subagent, run, stream }: Conversation
                             })}
                         </Breadcrumb>
                     </div>
-                    {chat && !subagent && <ChatSummary chat={chat} run={run} stream={stream} />}
+                    {chat && !subagent && !summaryInColumn && <ChatSummary chat={chat} run={run} stream={stream} />}
                 </div>
             </ContentColumn>
         </header>

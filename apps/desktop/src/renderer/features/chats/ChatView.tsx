@@ -13,6 +13,7 @@ import {
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
+import { ChatSummaryColumn } from './ChatSummaryColumn';
 import styles from './ChatView.module.css';
 import { Composer, type ComposerHandle } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
@@ -33,6 +34,7 @@ import { useEditMessage } from './useEditMessage';
 import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
 import { useStreamLinks } from './useStreamLinks';
+import { useSummaryColumn } from './useSummaryColumn';
 
 import type { Chat, StreamItem } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -43,6 +45,9 @@ import type { ReactNode } from 'react';
  * any other, with the same header over its stream (`ConversationHeader`) that names the path down to it. `controls` are what the line under the message box holds at its
  * start (where the chat works, read only), the line the new-chat page drew with controls that change; the composer adds the mode at the end of that line, so a chat
  * that can be written to always has the line, and a read only one has it only when the caller has `controls`.
+ *
+ * With the side panel shut and room beside the chat, the summary stands as a column to the right of the conversation (`useSummaryColumn`, `ChatSummaryColumn`) and the header has no button for it. The
+ * conversation stays where it is in the tree whether the column is there or not, so showing it rebuilds nothing: the draft in the box and the stream's place are kept.
  *
  * The page reads the stream's items only while the run rests (its question, the failure to compact, the edited message by id), so a streamed chunk draws the
  * stream again and not the composer or the banners; what it hands the stream is kept stable for the same reason.
@@ -63,6 +68,8 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const { fork, forking } = useFork(chat);
     const composer = useRef<ComposerHandle>(null);
     const streamView = useRef<StreamViewHandle>(null);
+    const page = useRef<HTMLDivElement>(null);
+    const summaryColumn = useSummaryColumn(page);
     const stream = useChatStream(chat);
     const run = chat.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const handOff = useHandoff(chat, run);
@@ -152,58 +159,62 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     );
 
     return (
-        <ChatDropZone
-            disabled={!writable}
-            onFiles={files => composer.current?.addFiles(files)}
-            onPasteFiles={files => composer.current?.pasteFiles(files)}
-        >
-            <ConversationView
-                ref={streamView}
-                run={run}
-                stream={stream}
-                links={links}
-                top={<ConversationHeader chat={chat} run={run} stream={stream} />}
-                scrollMemory={scrollMemory}
-                messageActions={messageActions}
-                editing={editing}
-                forkedFrom={origin}
-                emptyState={EMPTY_CHAT}
-                errorAction={errorAction}
-                dockedQuestionId={asked?.questionId}
-                banners={
-                    <>
-                        {composerBannerPreferences.isShownAbove('agents') && <RunningAgents chat={chat} />}
-                        {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
-                        {composerBannerPreferences.isShownAbove('changes') && (
-                            <LastRunBanner chat={chat} run={run} stream={stream} />
-                        )}
-                        {composerBannerPreferences.isShownAbove('tasks') && progress && (
-                            <TasksBanner key={chat.id} progress={progress} />
-                        )}
-                    </>
-                }
-                bottom={
-                    // The composer draws the line under its box itself, with the mode at the end of it; a chat that is read only has no mode to show.
-                    writable ? (
-                        <Composer
-                            ref={composer}
-                            chat={chat}
-                            run={run}
-                            controls={controls}
-                            suppressSuggestions={edit.session !== undefined}
-                            onSendMessage={followLatest}
-                            question={question}
-                        />
-                    ) : (
+        <div ref={page} className={styles.page}>
+            <ChatDropZone
+                disabled={!writable}
+                onFiles={files => composer.current?.addFiles(files)}
+                onPasteFiles={files => composer.current?.pasteFiles(files)}
+            >
+                <ConversationView
+                    ref={streamView}
+                    run={run}
+                    stream={stream}
+                    links={links}
+                    top={<ConversationHeader chat={chat} run={run} stream={stream} summaryInColumn={summaryColumn} />}
+                    scrollMemory={scrollMemory}
+                    messageActions={messageActions}
+                    editing={editing}
+                    forkedFrom={origin}
+                    emptyState={EMPTY_CHAT}
+                    errorAction={errorAction}
+                    dockedQuestionId={asked?.questionId}
+                    banners={
                         <>
-                            <ReadOnlyNotice chat={chat} run={run} message={writability.message} />
-
-                            {controls && <ChatControls>{controls}</ChatControls>}
+                            {composerBannerPreferences.isShownAbove('agents') && <RunningAgents chat={chat} />}
+                            {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
+                            {composerBannerPreferences.isShownAbove('changes') && (
+                                <LastRunBanner chat={chat} run={run} stream={stream} />
+                            )}
+                            {composerBannerPreferences.isShownAbove('tasks') && progress && (
+                                <TasksBanner key={chat.id} progress={progress} />
+                            )}
                         </>
-                    )
-                }
-            />
-        </ChatDropZone>
+                    }
+                    bottom={
+                        // The composer draws the line under its box itself, with the mode at the end of it; a chat that is read only has no mode to show.
+                        writable ? (
+                            <Composer
+                                ref={composer}
+                                chat={chat}
+                                run={run}
+                                controls={controls}
+                                suppressSuggestions={edit.session !== undefined}
+                                onSendMessage={followLatest}
+                                question={question}
+                            />
+                        ) : (
+                            <>
+                                <ReadOnlyNotice chat={chat} run={run} message={writability.message} />
+
+                                {controls && <ChatControls>{controls}</ChatControls>}
+                            </>
+                        )
+                    }
+                />
+            </ChatDropZone>
+
+            {summaryColumn && <ChatSummaryColumn chat={chat} run={run} stream={stream} />}
+        </div>
     );
 }
 
