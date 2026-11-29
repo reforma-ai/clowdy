@@ -124,8 +124,9 @@
     background-color: transparent;
 }
 
-/* The same line as the options' labels, so the first line of the field sits level with its number and a longer answer is set like the rows above it. */
+/* The same line as the options' labels, so the first line of the field sits level with its number and a longer answer is set like the rows above it. It is two lines tall at the least, as much as a label with its caption under it (`gap` of `.body`), so this row is as tall as the others and its height does not depend on what is typed. */
 .field {
+    min-height: calc(var(--ask-option-line) * 2 + var(--spacing-xxs));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     line-height: var(--ask-option-line);

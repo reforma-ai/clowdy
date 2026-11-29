@@ -204,7 +204,7 @@ export function QuestionPanel({ question, onAnswer, bounded }: QuestionPanelProp
                             variant="inline"
                             size="md"
                             autoResize
-                            rows={1}
+                            rows={2}
                             className={styles.body}
                             textareaClassName={styles.field}
                             aria-label="Your own answer"
