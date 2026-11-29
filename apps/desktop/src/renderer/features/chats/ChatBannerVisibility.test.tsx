@@ -330,16 +330,19 @@ describe('the summary popover', () => {
         // c-1 stands on its default branch with nothing of its own, so it has no pull request group.
         expect(
             [...popover()!.querySelectorAll('[role="group"]')].map(block => block.getAttribute('aria-label'))
-        ).toEqual(['Workspace', 'Context']);
+        ).toEqual(['Workspace', 'Context usage']);
     });
 
     it('puts the status blocks after the blocks of the place', async () => {
         await draw('c-1');
         await press(button()!);
 
-        const blocks = ['[aria-label="Workspace"]', IN_POPOVER.tasks, IN_POPOVER.agents, '[aria-label="Context"]'].map(
-            selector => popover()!.querySelector(selector)
-        );
+        const blocks = [
+            '[aria-label="Workspace"]',
+            IN_POPOVER.tasks,
+            IN_POPOVER.agents,
+            '[aria-label="Context usage"]',
+        ].map(selector => popover()!.querySelector(selector));
 
         expect(blocks.every(block => block !== null)).toBe(true);
         // Each block comes after the one before it in the popover.
