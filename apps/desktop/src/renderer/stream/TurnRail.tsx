@@ -67,8 +67,8 @@ function tickIdAt(root: HTMLElement, y: number): string | null {
 }
 
 /**
- * The turns of a stream, as a short column of ticks on its right.
- * Hidden below {@link TURN_RAIL_MIN} messages. Past 420px the column scrolls, faded at the edges, with no thumb.
+ * The turns of a stream, as a short column of ticks on its right, centred in the part the composer does not cover.
+ * Hidden below {@link TURN_RAIL_MIN} messages. Past twenty ticks the column scrolls, faded at the edges, with no thumb.
  */
 export function TurnRail({ marks, scroller }: TurnRailProps) {
     const shown = marks.length >= TURN_RAIL_MIN;

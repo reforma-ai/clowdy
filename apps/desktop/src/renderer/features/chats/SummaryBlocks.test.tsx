@@ -774,6 +774,23 @@ describe('the rows of the environment', () => {
         expect(popover()).toBeNull();
     });
 
+    it('keeps the folder GitHub action on reopening while its new read is pending', async () => {
+        vi.spyOn(openEffects, 'copy').mockImplementation(() => undefined);
+        await start();
+        await open();
+        await press(rowIn('Workspace', 'Folder'));
+        await settle();
+        await press(item('Copy path'));
+        vi.spyOn(store.transport, 'getProjectsInfo').mockReturnValue(new Promise(() => undefined));
+
+        await open();
+        await press(rowIn('Workspace', 'Folder'));
+        await press(item('Open in…'));
+        expect(menuLabels()).toContain('Open in GitHub');
+        await press(item('Open in GitHub'));
+        expect(opened).toEqual(['https://github.com/acme/car-rental']);
+    });
+
     it('opens the same menu on a right click on the folder', async () => {
         await start();
         await openChat(FIXTURE_WORKSPACE_CHAT_ID);
@@ -839,6 +856,22 @@ describe('the rows of the environment', () => {
             expect.objectContaining({ path: FIXTURE_WORKTREE_PATH, projectId: FIXTURE_PROJECT_ID })
         );
         expect(popover()).toBeNull();
+    });
+
+    it('keeps the GitHub branch action on reopening while its new read is pending', async () => {
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn() }, configurable: true });
+        await start();
+        await open();
+        await press(rowIn('Workspace', 'Branch'));
+        await settle();
+        await press(item('Copy branch name'));
+        vi.spyOn(store.transport, 'getProjectsInfo').mockReturnValue(new Promise(() => undefined));
+
+        await open();
+        await press(rowIn('Workspace', 'Branch'));
+        expect(menuLabels()).toContain('Open branch on GitHub');
+        await press(item('Open branch on GitHub'));
+        expect(opened).toEqual(['https://github.com/acme/car-rental/tree/clowdy/ab12cd34']);
     });
 
     it('offers Switch branch… in the menu of the folder own checkout, and no worktree item', async () => {
