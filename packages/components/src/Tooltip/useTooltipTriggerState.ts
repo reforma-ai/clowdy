@@ -27,12 +27,15 @@ export interface ClowdyTooltipTriggerStateProps extends TooltipTriggerProps {
  * `warmUp={true}`: shared warmup/cooldown like React Stately (toolbars).
  */
 export function useTooltipTriggerState(props: ClowdyTooltipTriggerStateProps = {}): TooltipTriggerState {
-    const { delay = 500, closeDelay = 150, warmUp = false } = props;
+    const { delay = 500, closeDelay = 150, warmUp = false, isDisabled = false } = props;
     const { isOpen, open, close } = useOverlayTriggerState(props);
     const id = useMemo(() => `${++tooltipId}`, []);
     const closeTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
     const openTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
     const closeCallback = useRef(close);
+    const disabled = useRef(isDisabled);
+
+    disabled.current = isDisabled;
 
     const hideTooltip = (immediate?: boolean) => {
         if (openTimeout.current) {
@@ -93,6 +96,9 @@ export function useTooltipTriggerState(props: ClowdyTooltipTriggerStateProps = {
     };
 
     const showTooltip = () => {
+        // A show that was scheduled before the tip was shut must not open it after.
+        if (disabled.current) return;
+
         if (openTimeout.current) {
             clearTimeout(openTimeout.current);
             openTimeout.current = null;
@@ -166,6 +172,11 @@ export function useTooltipTriggerState(props: ClowdyTooltipTriggerStateProps = {
     useEffect(() => {
         closeCallback.current = close;
     }, [close]);
+
+    // A tip that is told to stay shut (a menu opened over its button) closes at once, including one already on screen.
+    useEffect(() => {
+        if (isDisabled && isOpen) hideTooltip(true);
+    }, [isDisabled, isOpen]);
 
     useEffect(() => {
         return () => {

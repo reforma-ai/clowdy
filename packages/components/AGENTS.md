@@ -32,7 +32,7 @@ Layout and text
 - `Slot`, `AsChild`, `Pressable` — slot plumbing and React Aria's press wrapper.
 
 Actions
-- `Button` — `variant` filled|filling|ghost|bordered|transparent|inline, `color`, `size` xs|sm|md|lg|unset, `iconOnly`, `rounded`, `tooltip`, `disabledReason` (shown while disabled), `isPending` + `spinnerPlacement`, `href`.
+- `Button` — `variant` filled|filling|ghost|bordered|transparent|inline, `color`, `size` xs|sm|md|lg|unset, `iconOnly`, `rounded`, `tooltip`, `tooltipDisabled` (keeps the tip shut without rebuilding the button), `disabledReason` (shown while disabled), `isPending` + `spinnerPlacement`, `href`.
 - `SplitButton` — main action plus a menu of related ones (`menu`, `menuLabel`, `wrap`, `fullWidth`).
 - `ConfirmButton` — arms on press, then Confirm + cancel.
 - `CopyButton` — copies `value`; `copyText`, `copyWithFeedback`, `useCopyFeedback`.

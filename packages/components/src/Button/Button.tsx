@@ -37,6 +37,11 @@ export interface ButtonProps extends RACButtonProps {
     children?: ReactNode;
     tooltip?: string | ReactNode;
     tooltipPlacement?: 'top' | 'bottom' | 'left' | 'right';
+    /**
+     * Keeps the tooltip from opening, and closes it if it is open. The button stays the same element, so a trigger that
+     * also opens a menu can hide the tip while the menu is open without the button being built again.
+     */
+    tooltipDisabled?: boolean;
     /** Extra px between the tooltip and the button, past the default gap. */
     tooltipOffset?: number;
     /**
@@ -66,6 +71,7 @@ export function Button(props: ButtonProps) {
         tooltip,
         tooltipPlacement,
         tooltipOffset,
+        tooltipDisabled,
         disabledReason,
         isPressed,
         truncate,
@@ -146,7 +152,7 @@ export function Button(props: ButtonProps) {
         );
 
         return tooltip != null ? (
-            <Tooltip content={tooltip} placement={tooltipPlacement} offset={tooltipOffset}>
+            <Tooltip content={tooltip} placement={tooltipPlacement} offset={tooltipOffset} isDisabled={tooltipDisabled}>
                 {link}
             </Tooltip>
         ) : (
@@ -195,7 +201,7 @@ export function Button(props: ButtonProps) {
     }
 
     return tooltip != null ? (
-        <Tooltip content={tooltip} placement={tooltipPlacement} offset={tooltipOffset}>
+        <Tooltip content={tooltip} placement={tooltipPlacement} offset={tooltipOffset} isDisabled={tooltipDisabled}>
             {racButton}
         </Tooltip>
     ) : (
