@@ -121,14 +121,14 @@ export function QuestionPanel({ question, onAnswer, bounded }: QuestionPanelProp
         >
             <div className={styles.scroll} data-bounded={bounded || undefined}>
                 <div className={styles.head}>
-                    <Text variant="md" weight="medium" wrap="anywhere" whitespace="pre-line">
+                    <Text variant="lg" weight="medium" wrap="anywhere" whitespace="pre-line">
                         {title}
                     </Text>
                     <Show when={paragraphs.length > 0}>
                         <div className={styles.facts}>
                             <For each={paragraphs}>
                                 {paragraph => (
-                                    <Text key={paragraph} variant="sm" color="secondary" whitespace="pre-line">
+                                    <Text key={paragraph} variant="md" color="secondary" whitespace="pre-line">
                                         {paragraph}
                                     </Text>
                                 )}
@@ -140,6 +140,7 @@ export function QuestionPanel({ question, onAnswer, bounded }: QuestionPanelProp
                 <GridList
                     className={styles.options}
                     aria-label={title}
+                    size="md"
                     selectionMode="single"
                     disallowEmptySelection
                     selectedKeys={[selected]}
@@ -178,7 +179,7 @@ export function QuestionPanel({ question, onAnswer, bounded }: QuestionPanelProp
                                     </span>
                                     <Show when={option.consequence}>
                                         {consequence => (
-                                            <Text variant="sm" color="secondary">
+                                            <Text variant="md" color="secondary">
                                                 {consequence}
                                             </Text>
                                         )}
@@ -201,7 +202,7 @@ export function QuestionPanel({ question, onAnswer, bounded }: QuestionPanelProp
                         <Textarea
                             slot="label"
                             variant="inline"
-                            size="sm"
+                            size="md"
                             autoResize
                             rows={1}
                             className={styles.body}

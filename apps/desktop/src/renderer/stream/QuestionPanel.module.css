@@ -39,17 +39,20 @@
 /* The rows stand one step in from the card's inset, as the message box's buttons do: their plates, the rule and the buttons under them share the edges the box's own row has. */
 .options {
     /* The number's square, and the line of the words beside it: the words are set on their own line, with a pad above that centers the first one on the number. */
-    --ask-option-mark: var(--leading-lg);
-    --ask-option-line: var(--leading-sm);
+    --ask-option-mark: var(--leading-xl);
+    --ask-option-line: var(--leading-md);
+    --clowdy-listbox-gap: var(--spacing-xs);
 
     width: auto;
     min-width: 0;
     margin-inline: var(--spacing-sm);
 }
 
-/* The same step on every side, so the number sits as far from the left edge of its plate as from the top. */
+/* The same step on every side, so the number sits as far from the left edge of its plate as from the top and the bottom. A row is as tall as what is in it: the list's minimum height would leave the extra under a one line row's number. */
 .option {
-    --clowdy-listbox-item-padding: var(--spacing-xs);
+    --clowdy-listbox-item-padding: var(--spacing-sm);
+
+    min-height: 0;
 }
 
 .number {
@@ -63,7 +66,7 @@
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-secondary-muted-light);
     color: var(--color-secondary-muted-content);
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     font-weight: 400;
 }
 
@@ -77,7 +80,7 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 1px;
+    gap: var(--spacing-xxs);
     min-width: 0;
     width: 100%;
     padding-top: calc((var(--ask-option-mark) - var(--ask-option-line)) / 2);
@@ -104,7 +107,7 @@
 
 /* The 1px edge is always there, so turning it visible does not move the row. It takes its pixel out of the padding, so the number and the words stand where they do in the rows above, and the field has no edge of its own inside. */
 .option[data-field] {
-    --clowdy-listbox-item-padding: calc(var(--spacing-xs) - 1px);
+    --clowdy-listbox-item-padding: calc(var(--spacing-sm) - 1px);
 
     border: 1px solid transparent;
 }
