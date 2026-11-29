@@ -21,6 +21,7 @@
     flex: none;
     max-height: 50%;
     overflow-y: auto;
+    margin-block-start: var(--spacing-xs);
     padding-block-start: var(--spacing-sm);
     border-block-start: 1px solid var(--color-surface-border);
 }
