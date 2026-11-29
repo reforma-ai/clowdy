@@ -34,5 +34,5 @@
     max-height: 100%;
     overflow-y: auto;
     overscroll-behavior-y: contain;
-    padding: 0 var(--spacing-xxl) var(--spacing-xs);
+    padding: 0 var(--spacing-lg) var(--spacing-xs);
 }
