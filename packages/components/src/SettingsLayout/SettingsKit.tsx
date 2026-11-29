@@ -19,6 +19,8 @@ export interface SettingsSectionProps {
     title: string;
     /** A small count or chip after the title. */
     aside?: ReactNode;
+    /** A control aligned with the title and description. */
+    action?: ReactNode;
     /** What the group is, under the heading. */
     description?: ReactNode;
     /** Usually a `SettingsLayout.Card`. */
@@ -26,23 +28,26 @@ export interface SettingsSectionProps {
 }
 
 /** A group of settings: an `h2` that names the section, a line on what it is, and the card that holds them. */
-function Section({ title, aside, description, children }: SettingsSectionProps) {
+function Section({ title, aside, action, description, children }: SettingsSectionProps) {
     const titleId = useId();
 
     return (
         <section className={styles.section} aria-labelledby={titleId}>
-            <div className={styles.caption}>
-                <div className={styles.heading}>
-                    <Text as="h2" id={titleId} variant="heading-5" className={styles.title}>
-                        {title}
-                    </Text>
-                    {aside}
+            <div className={styles.sectionHeader}>
+                <div className={styles.caption}>
+                    <div className={styles.heading}>
+                        <Text as="h2" id={titleId} variant="heading-5" className={styles.title}>
+                            {title}
+                        </Text>
+                        {aside}
+                    </div>
+                    {description && (
+                        <Text variant="sm" color="secondary">
+                            {description}
+                        </Text>
+                    )}
                 </div>
-                {description && (
-                    <Text variant="sm" color="secondary">
-                        {description}
-                    </Text>
-                )}
+                {action && <div className={styles.sectionAction}>{action}</div>}
             </div>
             {children}
         </section>
