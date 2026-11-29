@@ -146,8 +146,8 @@ export function systemPrompt(
         // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent.
         !chat?.parent &&
             (mode === 'default'
-                ? 'Ask the user about significant unresolved product or scope decisions with ask_user; decide routine matters yourself.'
-                : 'Decide within the user’s request and continue independently; report significant choices and stop when the user’s input is necessary.'),
+                ? 'Ask the user about significant unresolved product or scope decisions with ask_user; if it is unavailable or fails, ask in chat. Decide routine matters yourself.'
+                : 'Do not ask the user. Decide within the user’s request and continue independently; consult a sub-agent as an advisor when useful, including for a grill. Report your choices and reasons; stop when only the user can provide what is needed.'),
         projectFacts(project, cwd, chat?.workspace?.folder),
         terminalsDir &&
             `The app's terminal logs for this space are in ${terminalsDir}, one plain file per shell. Read one when the person mentions the terminal.`,

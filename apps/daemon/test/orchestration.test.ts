@@ -245,12 +245,15 @@ describe('the prompts of a run', () => {
 
         expect(prompt).toContain('You are the orchestrator of a Clowdy chat. Follow clowdy:orchestrate');
         expect(prompt).toContain('Ask the user about significant unresolved product or scope decisions with ask_user;');
+        expect(prompt).toContain('if it is unavailable or fails, ask in chat');
         expect(prompt).not.toContain('Mode:');
         // Any folder can be a project's, so none is called a repository.
         expect(prompt).toContain('Space: Car Rental, folder at /work/cars, task keys CAR-<number>.');
         expect(prompt).not.toContain('repository');
         expect(prompt.length).toBeLessThan(900);
         expect(systemPrompt('autopilot', project)).toContain('Decide within the user’s request');
+        expect(systemPrompt('autopilot', project)).toContain('Do not ask the user');
+        expect(systemPrompt('autopilot', project)).toContain('sub-agent as an advisor');
     });
 
     test('both modes retain their instructions when the orchestrator skill is disabled', () => {
@@ -259,7 +262,10 @@ describe('the prompts of a run', () => {
         const handsOff = systemPrompt('autopilot', project, undefined, undefined, undefined, noSkills);
 
         expect(handsOn).toContain('Ask the user about significant unresolved product or scope decisions with ask_user');
+        expect(handsOn).toContain('if it is unavailable or fails, ask in chat');
         expect(handsOff).toContain('continue independently');
+        expect(handsOff).toContain('Do not ask the user');
+        expect(handsOff).toContain('sub-agent as an advisor');
         expect(handsOn).not.toContain('Follow clowdy:orchestrate');
         expect(handsOff).not.toContain('Follow clowdy:orchestrate');
     });
