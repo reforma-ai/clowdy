@@ -16,6 +16,7 @@ type Session = {
 };
 
 type RootSlot = {
+    root: HTMLElement;
     sessions: Set<Session>;
     listener: (event: WheelEvent) => void;
 };
@@ -31,9 +32,12 @@ function sessionAt(node: Node, slot: RootSlot): Session | undefined {
     let element: Element | null = node instanceof Element ? node : node.parentElement;
 
     while (element) {
-        const session = byElement.get(element);
+        if (element instanceof HTMLElement) {
+            const session = byElement.get(element);
 
-        if (session && slot.sessions.has(session)) return session;
+            if (session && slot.sessions.has(session)) return session;
+        }
+
         if (element === slot.root) break;
         element = element.parentElement;
     }
@@ -73,7 +77,7 @@ function attach(session: Session) {
     let slot = roots.get(session.root);
 
     if (!slot) {
-        const created: RootSlot = { sessions: new Set(), listener: () => undefined };
+        const created: RootSlot = { root: session.root, sessions: new Set(), listener: () => undefined };
 
         created.listener = event => onRootWheel(created, event);
         session.root.addEventListener('wheel', created.listener, { capture: true, passive: false });
