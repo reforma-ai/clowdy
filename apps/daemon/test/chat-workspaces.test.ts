@@ -2243,7 +2243,7 @@ describe('what a turn works in', () => {
             `Worktree: you work in a git worktree of ${repo}, at ${path}, on the branch ${branch}.`
         );
         expect(engine.turns[0].systemPrompt).toContain(
-            `The main checkout at ${repo} is the person's and other agents' place`
+            `The main checkout at ${repo} is the user's and other agents' place`
         );
         // The project's own rules may bring the branch back to the main checkout (GITFLOW does): the prompt defers to them.
         expect(engine.turns[0].systemPrompt).toContain(

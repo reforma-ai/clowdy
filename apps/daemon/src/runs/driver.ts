@@ -811,7 +811,7 @@ export class RunDriver {
         const session = engine.start({
             ...surroundings,
             ...(run.sessionId?.startsWith('clowdy-promoted:') && {
-                systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved from a thread to an independent root chat. Instructions in the earlier conversation to report or ask its former parent no longer apply. Continue with the person in this chat.`,
+                systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved from a thread to an independent root chat. Instructions in the earlier conversation to report or ask its former parent no longer apply. Continue with the user in this chat.`,
             }),
             prompt,
             promptSuggestions:

@@ -14,7 +14,7 @@ const KEPT_FIRST = 2;
 
 const INTRO = [
     'Your earlier session in this conversation could not be opened again, so this session starts empty.',
-    'Below is what Clowdy kept of the conversation: what the person wrote, what you answered, and the tools you used (their inputs and results are shortened or left out).',
+    'Below is what Clowdy kept of the conversation: what the user wrote, what you answered, and the tools you used (their inputs and results are shortened or left out).',
     'Take it as the story so far. It tells you what you were working on, but the files and the tasks may have moved on since, so look before you rely on a detail.',
 ].join(' ');
 
@@ -51,7 +51,7 @@ function entryOf(item: StreamItem): string | undefined {
         case 'user': {
             const files = body.attachments?.map(file => file.name).join(', ');
 
-            return `Person: ${[clip(body.text), files && `[files: ${files}]`].filter(Boolean).join(' ')}`.trimEnd();
+            return `User: ${[clip(body.text), files && `[files: ${files}]`].filter(Boolean).join(' ')}`.trimEnd();
         }
         case 'assistant':
             return body.text.trim() ? `You: ${clip(body.text)}` : undefined;
@@ -73,9 +73,9 @@ function entryOf(item: StreamItem): string | undefined {
             return `Clowdy: ${clip(body.text)}`;
         case 'question':
             if (body.state === 'cancelled' || body.state === 'expired' || body.state === 'preparing') {
-                return `You tried to ask the person: ${clip(body.text)} The question was withdrawn without an answer.`;
+                return `You tried to ask the user: ${clip(body.text)} The question was withdrawn without an answer.`;
             }
-            return `You asked the person: ${clip(body.text)}${answerOf(body)}${body.abandoned ? ' The person stopped that work; do not resume it unless asked.' : ''}`;
+            return `You asked the user: ${clip(body.text)}${answerOf(body)}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
         case 'error':
             return `Error: ${clip(body.text)}`;
     }

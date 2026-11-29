@@ -24,7 +24,7 @@ export function isQuestionTool(name: string): boolean {
 export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDefinition {
     return defineTool(
         ASK_USER,
-        'Asks the user one question and waits for the answer. Offer concrete options a manager can weigh, and mark the one you recommend. Only for significant forks; decide routine things yourself.',
+        'Asks the user one question and waits for the answer. Offer concrete options the user can weigh, and mark the one you recommend. Only for significant forks; decide routine things yourself.',
         z.object({
             question: z.string().min(1),
             options: z

@@ -230,7 +230,7 @@ export class ThreadService {
 
             if (depth + 1 > config.maxThreadDepth) {
                 throw conflict(
-                    `Threads nest ${config.maxThreadDepth} levels deep at most, counting the chat the person started, and this chat is level ${depth}: it cannot start threads. Do this work yourself or with your own sub-agents.`
+                    `Threads nest ${config.maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start threads. Do this work yourself or with your own sub-agents.`
                 );
             }
 

@@ -35,7 +35,7 @@ function noticeBlock(notice: ThreadNotice): string {
     switch (notice.outcome) {
         case 'moved':
             return [
-                `[${name} was moved to an independent root chat by the person. It is no longer your thread and will not report to you. Do not wait for it or use thread tools to contact it.]`,
+                `[${name} was moved to an independent root chat by the user. It is no longer your thread and will not report to you. Do not wait for it or use thread tools to contact it.]`,
                 notice.text,
             ]
                 .filter(Boolean)

@@ -11,7 +11,7 @@ requests and CI checks. GitHub Desktop is optional.
 
 ## Where work happens
 
-All local work happens in the main checkout, on the branch `next`. Every chat and every agent works there together, at the same time. A new chat or a new task does not get its own branch or worktree: what changes in the tree shows in the owner's running app at once. Every commit is pushed to `origin/next` right away (Sharing the tree).
+All local work happens in the main checkout, on the branch `next`. Every chat and every agent works there together, at the same time. A new chat or a new task does not get its own branch or worktree: what changes in the tree shows in the user's running app at once. Every commit is pushed to `origin/next` right away (Sharing the tree).
 
 `next` starts from `main` and lands back on it through a pull request (Pull Requests). A separate branch and worktree are the exception, and the agent decides on them (Worktrees).
 
@@ -33,7 +33,7 @@ Several agents edit the same tree at once, so each one keeps it clean for the ot
 - A file that holds your edits and another agent's, which you cannot tell apart: commit it whole and name both changes in the message body. A whole file in one commit is better than a file nobody dares to commit.
 - Do not switch branches, rebase, `reset --hard`, or rewrite commits in the shared tree: each of those changes the files under every other agent.
 - `.git/index.lock` means another agent is committing. Wait a few seconds and run the command again. Delete the lock only when no git process is running.
-- Push after every commit: `git push origin next`. A commit that sits only on this machine does not exist for the owner's other checkouts, for a pull request, or for the next agent that clones. When the push is rejected because `origin/next` moved, run `git fetch origin && git merge origin/next` and push again; never force-push and never rebase. When it fails for another reason (the SSH key needs the owner's approval, for one), leave the commits in place, say so once in the report, and do not work around it.
+- Push after every commit: `git push origin next`. A commit that sits only on this machine does not exist for the user's other checkouts, for a pull request, or for the next agent that clones. When the push is rejected because `origin/next` moved, run `git fetch origin && git merge origin/next` and push again; never force-push and never rebase. When it fails for another reason (the SSH key needs the user's approval, for one), leave the commits in place, say so once in the report, and do not work around it.
 
 ## Commit messages
 
@@ -95,7 +95,7 @@ chore: update dependencies
 
 ### Feature/Fix branches
 
-Only for a worktree (Worktrees) or when the owner asks for a separate pull request. Day-to-day work is committed on `next`.
+Only for a worktree (Worktrees) or when the user asks for a separate pull request. Day-to-day work is committed on `next`.
 
 ```
 <nickname>/<short-description>
@@ -107,11 +107,11 @@ Examples: `max/feat/auth-token-refresh`, `max/fix`, `max/chore/update-dependenci
 
 ## Worktrees
 
-A worktree is for work that cannot share the tree. The agent decides to open one and does it without asking the owner. Open one when:
+A worktree is for work that cannot share the tree. The agent decides to open one and does it without asking the user. Open one when:
 
-- the owner asked for a separate branch or an isolated checkout;
+- the user asked for a separate branch or an isolated checkout;
 - the task is big (several stages, a broad refactor) and would leave the shared tree broken for long;
-- the agent has to run code that must not touch the owner's running app or the other agents' files: a throwaway daemon with its own data folder, a migration try-out, a risky dependency change, an experiment that may be thrown away.
+- the agent has to run code that must not touch the user's running app or the other agents' files: a throwaway daemon with its own data folder, a migration try-out, a risky dependency change, an experiment that may be thrown away.
 
 A small edit, a fix, or one more change on the day's work stays in the shared tree.
 
@@ -120,21 +120,21 @@ A small edit, a fix, or one more change on the day's work stays in the shared tr
 ./clowdy worktree remove <slug>
 ```
 
-`<slug>` is kebab-case. `add` creates a sibling directory `../clowdy-<slug>` on a new branch `<nickname>/<slug>`, then runs `bun install --frozen-lockfile` there. The branch starts from `origin/main`, fetched first, so it is clean and carries only what is released. `--from <ref>` starts it from another ref: `--from next` when the task builds on commits of `next` that are not on `main` yet. When the fetch fails (the SSH key needs the owner's approval, for one), the branch starts from the last fetched `origin/main` and the command says so. `<nickname>` is `git config user.name`, lowercased, with spaces turned into hyphens.
+`<slug>` is kebab-case. `add` creates a sibling directory `../clowdy-<slug>` on a new branch `<nickname>/<slug>`, then runs `bun install --frozen-lockfile` there. The branch starts from `origin/main`, fetched first, so it is clean and carries only what is released. `--from <ref>` starts it from another ref: `--from next` when the task builds on commits of `next` that are not on `main` yet. When the fetch fails (the SSH key needs the user's approval, for one), the branch starts from the last fetched `origin/main` and the command says so. `<nickname>` is `git config user.name`, lowercased, with spaces turned into hyphens.
 
 When the work is done it comes back to `next`, not through a pull request: from the main checkout run `git merge <branch>` (a merge commit keeps the branch's own commits and their signatures), push `next`, then `./clowdy worktree remove <slug>` and `git branch -d <branch>`. Work that stays in a worktree after the task is pushed on its branch, so it is not only on this machine. Run the checks of Pull Requests first for what the branch changed. When the merge would touch files that are dirty in the shared tree, wait until their owners have committed; do not stash them.
 
-`remove` deletes that checkout. It refuses when the tree still has uncommitted work. Do not delete the directory by hand. A branch that was not merged stays until it is merged or the owner says to drop it.
+`remove` deletes that checkout. It refuses when the tree still has uncommitted work. Do not delete the directory by hand. A branch that was not merged stays until it is merged or the user says to drop it.
 
 A branch can be checked out in only one worktree. Do not switch another checkout onto it.
 
-An agent does this itself once its work is verified and reviewed, in every mode: it merges the branch into `next` from the main checkout, pushes `next`, removes the worktree and opens or updates the pull request of `next` (Pull Requests), so the owner's running app gets the latest build. The owner then tests `next` and decides what to change.
+An agent does this itself once its work is verified and reviewed, in every mode: it merges the branch into `next` from the main checkout, pushes `next`, removes the worktree and opens or updates the pull request of `next` (Pull Requests), so the user's running app gets the latest build. The user then tests `next` and decides what to change.
 
-The owner does not need to hear about a worktree that was opened, merged and removed. Say something only when work is left in one: unmerged work, or a merge that failed, with the branch and the path.
+The user does not need to hear about a worktree that was opened, merged and removed. Say something only when work is left in one: unmerged work, or a merge that failed, with the branch and the path.
 
 ## Pull Requests
 
-- A PR into `main` carries what `next` holds. Agents open it and keep it current, in every mode: when `next` holds work that `main` does not and no PR from `next` is open (`gh pr list --head next --base main`), open one (`gh pr create --base main --head next`); when one is open, update its title and description after you push work that changes what it holds (`gh pr edit`). Write the description in full, as the agent knows the work best: what changed in product terms, grouped by slice with its commit hashes, what was checked and what was not, and what the owner should try. The owner merges it and decides when; agents never merge or close it. A separate branch and PR for one chunk only when the owner asks.
+- A PR into `main` carries what `next` holds. Agents open it and keep it current, in every mode: when `next` holds work that `main` does not and no PR from `next` is open (`gh pr list --head next --base main`), open one (`gh pr create --base main --head next`); when one is open, update its title and description after you push work that changes what it holds (`gh pr edit`). Write the description in full, as the agent knows the work best: what changed in product terms, grouped by slice with its commit hashes, what was checked and what was not, and what the user should try. The user merges it and decides when; agents never merge or close it. A separate branch and PR for one chunk only when the user asks.
 - No CI runs on a pull request: GitHub Actions minutes are kept for the app builds (Releases), so the checks below run on the machine before the push. Nothing stops a merge, so the author is the gate.
 - A push to `main` runs only the release workflows: the OTA bundle of a merge is published as before (Releases).
 - Merge with a merge commit: `gh pr merge <n> --merge`. The branch does not have to be rebased first: a merge commit has fewer conflicts to settle. Do not rebase-merge or squash: both drop the signatures of the branch's commits.

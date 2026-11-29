@@ -88,14 +88,14 @@ const labelsField = z
     .array(z.string())
     .optional()
     .describe(
-        `Labels by name, in any case; a name no label has yet makes one with a color of its own. ${BLOCKED_LABEL} is the label for a task that is not finished and waits for a decision or input only the person can give`
+        `Labels by name, in any case; a name no label has yet makes one with a color of its own. ${BLOCKED_LABEL} is the label for a task that is not finished and waits for a decision or input only the user can give`
     );
 
 const referencesField = z
     .array(z.string())
     .optional()
     .describe(
-        `Files and folders the task points at, which the person opens from the task and a run started on it is told about: the research, plan or spec it works from, not a path in the description (${REFERENCE_SPELLING})`
+        `Files and folders the task points at, which the user opens from the task and a run started on it is told about: the research, plan or spec it works from, not a path in the description (${REFERENCE_SPELLING})`
     );
 
 const authorOf = (actor: Actor) => (actor.kind === 'user' ? 'user' : actor.kind === 'run' ? 'agent' : actor.provider);
@@ -271,14 +271,14 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                     .boolean()
                     .optional()
                     .describe(
-                        `Only tasks that wait for another task: not closed, a dependency not closed (a task that waits for the person carries the ${BLOCKED_LABEL} label: use label)`
+                        `Only tasks that wait for another task: not closed, a dependency not closed (a task that waits for the user carries the ${BLOCKED_LABEL} label: use label)`
                     ),
                 running: z.boolean().optional().describe('Only tasks a run is working on now'),
                 label: z
                     .array(z.string())
                     .optional()
                     .describe(
-                        `Only tasks that carry one of these labels, each a label's name in any case (${BLOCKED_LABEL} marks a task that waits for the person); the list is narrowed like the other filters, so closed tasks need all or a status`
+                        `Only tasks that carry one of these labels, each a label's name in any case (${BLOCKED_LABEL} marks a task that waits for the user); the list is narrowed like the other filters, so closed tasks need all or a status`
                     ),
                 mine: z
                     .boolean()
@@ -568,7 +568,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     .array(z.string())
                     .optional()
                     .describe(
-                        `Labels to put on the task, by name in any case; a name no label has yet makes one with a color of its own. ${BLOCKED_LABEL} marks a task that is not finished and waits for a decision or input only the person can give`
+                        `Labels to put on the task, by name in any case; a name no label has yet makes one with a color of its own. ${BLOCKED_LABEL} marks a task that is not finished and waits for a decision or input only the user can give`
                     ),
                 removeLabels: z
                     .array(z.string())
@@ -637,7 +637,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_comment',
-            'Adds a comment to a task: a note for whoever reads the task next, the person included, such as what you found, what you decided or how a check went. Markdown. A comment keeps its place and its author; the description is not touched. task_comments reads them back. Returns the comment and how many the task has now.',
+            'Adds a comment to a task: a note for whoever reads the task next, the user included, such as what you found, what you decided or how a check went. Markdown. A comment keeps its place and its author; the description is not touched. task_comments reads them back. Returns the comment and how many the task has now.',
             z.strictObject({
                 taskId: taskRef,
                 body: z.string().describe('The comment, in Markdown'),

@@ -461,7 +461,7 @@ describe('the prompts of a run', () => {
         const prompt = systemPrompt('default', project, '/work/cars', undefined, logs);
 
         expect(prompt).toContain(
-            `The app's terminal logs for this space are in ${logs}, one plain file per shell. Read one when the person mentions the terminal.`
+            `The app's terminal logs for this space are in ${logs}, one plain file per shell. Read one when the user mentions the terminal.`
         );
         expect(systemPrompt('default', project)).not.toContain('terminal logs');
     });

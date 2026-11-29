@@ -7,7 +7,7 @@ You wrote or integrated the work, so your claim that it works is a hypothesis. I
 Rules that always apply:
 
 - Never report pass on something you did not run. "Not run" is a valid, written outcome.
-- Verify the integrated result: all pieces together, in the state the manager would get. Not one part.
+- Verify the integrated result: all pieces together, in the state the user would get. Not one part.
 - Evidence is a command, its exit code, the relevant output, and what you observed. A statement without evidence does not count, and neither does a sub-agent's "done".
 - A failure goes back into the task with a concrete reason. An external blocker is `blocked`, never pass.
 - Never put secrets or raw logs in a document.

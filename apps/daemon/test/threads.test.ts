@@ -1103,7 +1103,7 @@ describe('thread limits', () => {
         await expect(exec(grandchild.run(), 'thread_spawn', { prompt: 'Too deep' })).rejects.toMatchObject({
             code: 'conflict',
             message: expect.stringContaining(
-                'Threads nest 3 levels deep at most, counting the chat the person started, and this chat is level 3'
+                'Threads nest 3 levels deep at most, counting the chat the user started, and this chat is level 3'
             ),
         });
         expect((await exec(grandchild.run(), 'thread_list')).threads).toEqual([]);

@@ -497,12 +497,12 @@ describe('what is told again of an answer with files', () => {
                 .split('\n</earlier_conversation>')[0];
 
         expect(record({ answer: 'Admins only', attachments: [notes] })).toBe(
-            'You asked the person: Which? They answered: Admins only [files: notes.txt]'
+            'You asked the user: Which? They answered: Admins only [files: notes.txt]'
         );
         expect(record({ answer: '', attachments: [notes] })).toBe(
-            'You asked the person: Which? They answered: [files: notes.txt]'
+            'You asked the user: Which? They answered: [files: notes.txt]'
         );
-        expect(record({ answer: 'Admins only' })).toBe('You asked the person: Which? They answered: Admins only');
+        expect(record({ answer: 'Admins only' })).toBe('You asked the user: Which? They answered: Admins only');
     });
 
     test("a thread's log line names them as well", () => {

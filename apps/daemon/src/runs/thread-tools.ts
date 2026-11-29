@@ -18,7 +18,7 @@ const thread = z
     .describe('The threadId (a chat id such as cht_...) that thread_spawn or thread_list gave');
 
 const STATES =
-    "state is one word: working, asking (waits for the person's answer), idle (its turn is over; open lists background work it still has running), failed, stopped, interrupted (a restart cut it off) or new.";
+    "state is one word: working, asking (waits for the user's answer), idle (its turn is over; open lists background work it still has running), failed, stopped, interrupted (a restart cut it off) or new.";
 
 /** What the daemon does when a thread stops, as the tools that start and read threads tell it. */
 const NOTICES =
@@ -41,7 +41,7 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
     return [
         defineTool(
             'thread_spawn',
-            `Starts a thread: a new chat below yours with an agent of its own, which works on the prompt while you go on with yours. Use it for a separate piece of work that can run alongside (an investigation, a task, a check); do small things yourself. The thread does not see your conversation, so the prompt must carry everything it needs: the goal, what it may change, decisions already made, how to check the result, and what to report. The role selects the configured agent, model and effort; explicit arguments override the settings. It cannot ask the person: what it cannot decide it reports to you. It works where you do (in your worktree, when you have one) unless you give it a folder of its own with cwd or a worktree of its own with worktree. Returns at once with its threadId, title and state. ${NOTICES} So do not poll it or check on it in a loop: go on with other work, or end your turn. ${STATES}`,
+            `Starts a thread: a new chat below yours with an agent of its own, which works on the prompt while you go on with yours. Use it for a separate piece of work that can run alongside (an investigation, a task, a check); do small things yourself. The thread does not see your conversation, so the prompt must carry everything it needs: the goal, what it may change, decisions already made, how to check the result, and what to report. The role selects the configured agent, model and effort; explicit arguments override the settings. It cannot ask the user: what it cannot decide it reports to you. It works where you do (in your worktree, when you have one) unless you give it a folder of its own with cwd or a worktree of its own with worktree. Returns at once with its threadId, title and state. ${NOTICES} So do not poll it or check on it in a loop: go on with other work, or end your turn. ${STATES}`,
             z.object({
                 role: z
                     .enum(['research', 'code', 'review'])
@@ -56,13 +56,13 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
                     .string()
                     .optional()
                     .describe(
-                        'The id of an installed agent (claude, codex, cursor, ...); overrides the role setting. Leave unset unless the person asked or you have a strong reason'
+                        'The id of an installed agent (claude, codex, cursor, ...); overrides the role setting. Leave unset unless the user asked or you have a strong reason'
                     ),
                 model: z
                     .string()
                     .optional()
                     .describe(
-                        "The model in the agent's own spelling; override only at the person's request or for a strong reason"
+                        "The model in the agent's own spelling; override only at the user's request or for a strong reason"
                     ),
                 effort: z.string().optional().describe("The reasoning level, in the agent's own spelling"),
                 tasks: z
@@ -120,7 +120,7 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
 
         defineTool(
             'thread_stop',
-            "Stops a thread below you as the person's Stop does: its running turn and the work it has open in the background end, and messages waiting for it are held. Threads below it are not stopped; stop each one you want stopped. Use it when the work is no longer needed or went wrong. The thread is not restarted by itself; a thread_tell starts it again. Returns stopped: false, with its state, when its work was over already.",
+            "Stops a thread below you as the user's Stop does: its running turn and the work it has open in the background end, and messages waiting for it are held. Threads below it are not stopped; stop each one you want stopped. Use it when the work is no longer needed or went wrong. The thread is not restarted by itself; a thread_tell starts it again. Returns stopped: false, with its state, when its work was over already.",
             z.object({
                 thread,
             }),
@@ -130,7 +130,7 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
 
         defineTool(
             'thread_wait',
-            `Waits until a thread below you stops working (its turn ends, it asks the person, fails or is stopped), or until the timeout, then answers like thread_output plus timedOut. A thread that is not working answers at once. While you wait you hold your slot and do nothing else, so prefer ending your turn: the daemon wakes you each time a thread stops. Use it only for a short wait when you have nothing else to do. When the thread is idle, failed or interrupted, what it answers replaces the message about that thread that has not reached you yet: you are not told it again. ${STATES}`,
+            `Waits until a thread below you stops working (its turn ends, it asks the user, fails or is stopped), or until the timeout, then answers like thread_output plus timedOut. A thread that is not working answers at once. While you wait you hold your slot and do nothing else, so prefer ending your turn: the daemon wakes you each time a thread stops. Use it only for a short wait when you have nothing else to do. When the thread is idle, failed or interrupted, what it answers replaces the message about that thread that has not reached you yet: you are not told it again. ${STATES}`,
             z.object({
                 thread,
                 timeoutSeconds: z
@@ -157,7 +157,7 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
 
         defineTool(
             'thread_log',
-            `Shows the last lines of a chat of your thread tree, oldest first, one short line each with its number: who wrote each message (the person, or a thread), how the threads in a notice stopped, what the agent said, the tools it called and how they went. Use it to see what a thread is doing or why it failed, not for routine checks. Default ${LOG_LINES} lines.`,
+            `Shows the last lines of a chat of your thread tree, oldest first, one short line each with its number: who wrote each message (the user, or a thread), how the threads in a notice stopped, what the agent said, the tools it called and how they went. Use it to see what a thread is doing or why it failed, not for routine checks. Default ${LOG_LINES} lines.`,
             z.object({
                 thread,
                 limit: z

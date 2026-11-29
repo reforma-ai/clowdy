@@ -5,13 +5,13 @@ description: "How to work as a Clowdy thread, a chat that another chat's agent s
 
 # Thread
 
-This thread was started by your parent; its first message is your brief. <!-- skill:orchestrate -->Follow clowdy:orchestrate within it. <!-- /skill -->Your parent reads only your reports. The person can write here too, and their word outranks the brief.
+This thread was started by your parent; its first message is your brief. <!-- skill:orchestrate -->Follow clowdy:orchestrate within it. <!-- /skill -->Your parent reads only your reports. The user can write here too, and their word outranks the brief.
 
 ## The brief
 
 - The first message is the whole assignment; you cannot see your parent's conversation. Resolve gaps from code and docs and decide within the brief.
 - Do only what the brief asks, within its owned paths and tasks. Report changes needed outside them; do not edit files you do not own.
-- You have no way to ask the person. Decisions the brief lists as made are settled: do not reopen them. A fork you cannot decide goes to your parent: in your report, or as a `Blocked:` report when nothing else can go on.<!-- skill:orchestrate --> Skip the Asking step of clowdy:orchestrate and every question to the person.<!-- /skill -->
+- You have no way to ask the user. Decisions the brief lists as made are settled: do not reopen them. A fork you cannot decide goes to your parent: in your report, or as a `Blocked:` report when nothing else can go on.<!-- skill:orchestrate --> Skip the Asking step of clowdy:orchestrate and every question to the user.<!-- /skill -->
 - Move tasks assigned to you through their statuses<!-- skill:orchestrate --> as clowdy:orchestrate says<!-- /skill -->. A task mentioned only for context is not yours to move. A task may be a stage inside a larger one: move yours, never the whole, which your parent verifies. Do not plan your parent's work again or create tasks it already has.
 - A message from your parent in the middle of a turn changes the brief: take it in and go on. A stop from your parent ends your turn, and a later message starts you again.
 
@@ -35,7 +35,7 @@ Your last message each turn is your report. The daemon delivers it to your paren
 
 - Never message your parent for what the report carries: no acknowledgement, no "starting now", no progress note, no thanks.
 - Blocked on something only your parent can answer: when other work in the brief does not depend on it, ask with `clowdy thread tell <parent id> "<question>"` and go on, and the answer arrives as a message. When nothing else is left, end the turn with a `Blocked:` report and the question instead. Do one or the other, not both: your parent hears either way.
-- Write to no other chat, the person's chat and your siblings included, unless the brief says so. A message from another chat arrives with its sender's name; answer it in your report unless it asks for a message back.
+- Write to no other chat, the user's chat and your siblings included, unless the brief says so. A message from another chat arrives with its sender's name; answer it in your report unless it asks for a message back.
 
 ## Threads of your own
 

@@ -29,10 +29,10 @@ describe('conversationRecord', () => {
             []
         );
         expect(inside(record)).toContain(
-            'They answered: Blue The person stopped that work; do not resume it unless asked.'
+            'They answered: Blue The user stopped that work; do not resume it unless asked.'
         );
         expect(inside(record)).toContain(
-            'You tried to ask the person: Again? The question was withdrawn without an answer.'
+            'You tried to ask the user: Again? The question was withdrawn without an answer.'
         );
     });
     test('tells the conversation in order: the person, the agent, its tools and the notes', () => {
@@ -65,12 +65,12 @@ describe('conversationRecord', () => {
 
         expect(inside(record)).toBe(
             [
-                'Person: Add a footer',
+                'User: Add a footer',
                 'You: I will look at the layout first.',
                 'Tool Read (done): {"path":"src/App.tsx"} → export function App() {}',
                 'Tool task_create (error): {"title":"x"} → failed: no slot',
                 'Clowdy: Background command finished: bun test',
-                'You asked the person: Which colour? They answered: Blue',
+                'You asked the user: Which colour? They answered: Blue',
                 'Error: The agent stopped',
             ].join('\n')
         );
@@ -87,7 +87,7 @@ describe('conversationRecord', () => {
             []
         );
 
-        expect(inside(record)).toBe('Person: Add a footer\nYou: Done.');
+        expect(inside(record)).toBe('User: Add a footer\nYou: Done.');
     });
 
     test('still leaves out the message this turn sends when a thought of a turn that was cut short follows it', () => {
@@ -100,7 +100,7 @@ describe('conversationRecord', () => {
                     'And the header?',
                 ])
             )
-        ).toBe('Person: Add a footer\nYou: Done.');
+        ).toBe('User: Add a footer\nYou: Done.');
     });
 
     test('names the files of a message and keeps a message that is only files', () => {
@@ -116,7 +116,7 @@ describe('conversationRecord', () => {
             []
         );
 
-        expect(inside(record)).toBe('Person: [files: spec.pdf]\nYou: Read it.');
+        expect(inside(record)).toBe('User: [files: spec.pdf]\nYou: Read it.');
     });
 
     test('leaves out the last messages of the person that this turn sends anyway, and only those', () => {
@@ -128,14 +128,14 @@ describe('conversationRecord', () => {
         );
 
         expect(inside(conversationRecord(items, ['And the header?', 'Also dark mode']))).toBe(
-            'Person: Add a footer\nYou: Done.'
+            'User: Add a footer\nYou: Done.'
         );
         expect(inside(conversationRecord(items, ['Follow clowdy:orchestrate.\n\nAlso dark mode']))).toBe(
-            'Person: Add a footer\nYou: Done.\nPerson: And the header?'
+            'User: Add a footer\nYou: Done.\nUser: And the header?'
         );
         // A message sent earlier that the prompt happens to repeat stays: only the trailing run is the news.
         expect(inside(conversationRecord(stream(person('Add a footer'), agent('Done.')), ['Add a footer']))).toBe(
-            'Person: Add a footer\nYou: Done.'
+            'User: Add a footer\nYou: Done.'
         );
     });
 
@@ -180,7 +180,7 @@ describe('conversationRecord', () => {
         const record = inside(conversationRecord(stream(...bodies), []));
         const lines = record.split('\n');
 
-        expect(lines[0]).toBe('Person: Build the booking page');
+        expect(lines[0]).toBe('User: Build the booking page');
         expect(lines[1]).toMatch(/^You: 1 w+$/);
         expect(lines[2]).toMatch(/^\[\d+ entries in between are left out\]$/);
         expect(lines.at(-1)).toMatch(/^You: 60 w+$/);
