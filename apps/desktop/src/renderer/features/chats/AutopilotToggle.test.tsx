@@ -74,7 +74,7 @@ describe('AutopilotToggle', () => {
         expect(onChange).not.toHaveBeenCalled();
     });
 
-    it('explains what On and Off do when it is reached with the keyboard, and when a change applies only while the orchestrator works', async () => {
+    it('explains what Autopilot does, in either state, when it is reached with the keyboard, and when a change applies only while the orchestrator works', async () => {
         const reach = () =>
             act(async () => {
                 toggle().blur();
@@ -85,9 +85,10 @@ describe('AutopilotToggle', () => {
 
         await draw('default');
         await reach();
-        expect(tooltip()).toBe(
-            'On: decides on its own and reports what it choseOff: settles decisions with you, then builds as agreed'
-        );
+        expect(tooltip()).toContain('Autopilot mode decides on its own and orchestrates tasks and agents');
+        expect(tooltip()).toContain('stops only when it needs something from you');
+        expect(tooltip()).not.toContain('Off');
+        expect(tooltip()).not.toContain('next message');
 
         await draw('default', vi.fn(), false, true);
         await reach();
