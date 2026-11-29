@@ -10,6 +10,7 @@ import { ListCursor } from '../../hotkeys/listCursor';
 import { createRegistry } from '../../hotkeys/registry';
 import { createUndoStack, type UndoStack } from '../../hotkeys/undo';
 import { RootStore } from '../../stores';
+import { messageOf } from '../chats/composerDrafts';
 import { openDocument } from '../files/openDocument';
 import { filesStoreOf } from '../files/useFilesStore';
 import { archiveTasks } from './archiveActions';
@@ -155,7 +156,7 @@ async function mount(refuse: (input: CommandInput) => string | undefined = () =>
                 { root, project: project(), ui: ui(), confirm: options => confirms.push(options), stack },
                 tasks
             ),
-        start: id => startTask(root, id),
+        start: id => startTask(project(), ui(), id),
         openPicker: request => pickers.push(request),
         confirm: options => confirms.push(options),
         focusTitle: id => titles.push(id),
@@ -393,21 +394,25 @@ describe('Rename and start', () => {
         expect(titles).toEqual(['t-23']);
     });
 
-    it('starts the cursor task through task.start, and is off while the run it made is working', async () => {
+    it('starts the cursor task in a new chat that waits for the person, in a new worktree, and opens the same one again', async () => {
         await mount();
         goTo('t-22');
         press('Enter', { metaKey: true });
         await settle();
 
-        expect(sent).toEqual([{ type: 'task.start', taskId: 't-22' }]);
-        expect(
-            [...project().runTaskLinks.values()].some(link => link.taskId === 't-22' && link.relation === 'assigned')
-        ).toBe(true);
+        // Nothing is sent: the new-chat page opens with the task in the box, and the first message is what starts the work.
+        expect(sent).toEqual([]);
+        expect(ui().draft).toBe(true);
+
+        const draft = ui().newChatDrafts.get(ui().draftId!);
+
+        expect(draft).toMatchObject({ taskId: 't-22', workspace: { mode: 'new' } });
+        expect(messageOf(draft!.doc)).toBe(`Complete task ${project().tasks.get('t-22')!.key}`);
 
         press('Enter', { metaKey: true });
         await settle();
 
-        expect(sent).toHaveLength(1);
+        expect(ui().newChatDrafts.drafts.filter(candidate => candidate.taskId === 't-22')).toHaveLength(1);
     });
 
     it('starts only the cursor task when several are selected', async () => {
@@ -419,7 +424,7 @@ describe('Rename and start', () => {
         press('Enter', { metaKey: true });
         await settle();
 
-        expect(sent).toEqual([{ type: 'task.start', taskId: 't-22' }]);
+        expect(ui().newChatDrafts.drafts.map(draft => draft.taskId)).toEqual(['t-22']);
     });
 
     it('does not offer Start for a task an agent is working on', async () => {
@@ -876,7 +881,8 @@ describe('Undo', () => {
             press('Enter', { metaKey: true });
             await settle();
 
-            expect(sent.map(input => input.type)).toEqual(['task.delete', 'task.start']);
+            expect(sent.map(input => input.type)).toEqual(['task.delete']);
+            expect(ui().draft).toBe(true);
             expect(stack.canUndo(FIXTURE_PROJECT_ID)).toBe(false);
             expect(toasts.show).not.toHaveBeenCalled();
         });

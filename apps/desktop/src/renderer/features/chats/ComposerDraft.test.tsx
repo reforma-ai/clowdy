@@ -55,7 +55,8 @@ async function mount(
     projectId = 'p',
     folderId?: string,
     workspace?: ChatWorkspaceChoice,
-    draft?: { key: string; doc: ComposerDoc; change: (doc: ComposerDoc) => void }
+    draft?: { key: string; doc: ComposerDoc; change: (doc: ComposerDoc) => void },
+    taskId?: string
 ) {
     const journal = draft && {
         key: draft.key,
@@ -124,6 +125,7 @@ async function mount(
                         }),
                         folderId,
                         ...(workspace && { workspace }),
+                        ...(taskId && { taskId }),
                         onStarted: chatId => started.push(chatId),
                     }}
                 />
@@ -245,6 +247,23 @@ describe('Composer without a chat', () => {
         await pressEnter();
 
         expect(sent[0]).not.toHaveProperty('folderId');
+    });
+
+    it("makes the chat for the task a task's page names, and for none otherwise", async () => {
+        const answer = (input: CommandInput) => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted());
+
+        await mount(answer, undefined, 'p', undefined, { mode: 'new' }, undefined, 't-7');
+        type('Complete task CAR-7');
+        await pressEnter();
+
+        expect(sent[0]).toMatchObject({ type: 'chat.create', taskId: 't-7', workspace: { mode: 'new' } });
+
+        sent = [];
+        await mount(answer);
+        type('Fix the page');
+        await pressEnter();
+
+        expect(sent[0]).not.toHaveProperty('taskId');
     });
 
     it('asks for a new worktree as the page chose it, with the branch prefix of Settings when it is not the default, and for no prefix otherwise', async () => {

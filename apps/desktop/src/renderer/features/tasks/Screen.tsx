@@ -215,7 +215,7 @@ export function Screen() {
             send: inputs => sendWithUndo(root, project, inputs),
             // Only this project's changes: the stack is the window's, an entry belongs to the project it was made in.
             undo: { canUndo: () => undoStack.canUndo(project.id), undoLatest: () => undoStack.undoLatest(project.id) },
-            start: taskId => startTask(root, taskId),
+            start: taskId => startTask(project, ui, taskId),
             openPicker: request =>
                 setPicker({
                     request,

@@ -911,3 +911,21 @@ describe('the names of the agents on a task', () => {
         expect(panel('CAR-25').textContent).not.toMatch(/Orchestrator \d/);
     });
 });
+
+describe('Start in new chat', () => {
+    it('opens the new-chat page for the task and sends no command, so the person picks the agent and starts it', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-27'), transport: daemon });
+        await click(buttonNamed('Start in new chat', panel('CAR-27')));
+
+        expect(sent.map(input => input.type)).not.toContain('task.start');
+        expect(ui().draft).toBe(true);
+        expect(ui().newChatDrafts.get(ui().draftId!)).toMatchObject({ taskId: 't-27', workspace: { mode: 'new' } });
+    });
+
+    it('is off while an agent is working on the task, and says who', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-25'), transport: daemon });
+
+        expect(buttonNamed('Start in new chat', panel('CAR-25'))?.hasAttribute('disabled')).toBe(true);
+        expect(panel('CAR-25').textContent).toContain('is already working on this task');
+    });
+});

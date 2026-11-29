@@ -188,7 +188,7 @@ function setup(
 
             return inputs.map(
                 (input): CommandResult =>
-                    'taskId' in input && state.refused.has(input.taskId)
+                    'taskId' in input && input.taskId !== undefined && state.refused.has(input.taskId)
                         ? { ok: false, requestId: 'r', error: { code: 'invalid', message: 'No' } }
                         : { ok: true, requestId: 'r', data: {} }
             );

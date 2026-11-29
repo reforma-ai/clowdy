@@ -5,6 +5,7 @@ import { NewChatDrafts } from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 import { type RevealTasks, revealTask } from './taskReveal';
 
+import type { ComposerDoc } from '@clowdy/components/RichInput';
 import type {
     ChatId,
     ChatWorkspace,
@@ -468,27 +469,43 @@ export class ProjectUi {
         workspace: ChatWorkspaceChoice | null = null,
         engine: string | null = null
     ): void {
-        this.navigationVersion++;
-        this.sidePanelPlace = null;
-        this.showChat();
-        this.runId = null;
-        this.draft = true;
-        this.draftId = this.newChatDrafts.createOrOpen(folderId, workspace).id;
-        if (engine) this.newChatDrafts.updateEngine(this.draftId, engine);
-        this.draftFolderId = folderId;
-        this.draftWorkspace = workspace;
-        this.draftWorkspaceRow = null;
-        this.draftEngine = engine ?? this.newChatDrafts.get(this.draftId)?.engine ?? null;
+        this.#showDraft(this.newChatDrafts.createOrOpen(folderId, workspace).id, folderId, workspace, engine, attach);
+    }
 
-        if (attach.length > 0) this.pendingByDraft.set(this.draftId, [...this.pendingFiles, ...attach]);
+    /**
+     * Shows the new-chat row of a task's Start: a draft for a chat that is made for the task and starts on nothing until the person sends its first message. The draft that is
+     * open for the task already is shown as it was left; otherwise a new one starts with `doc` and `workspace` (where the chat works: a new worktree, say).
+     */
+    openTaskDraft(taskId: string, doc: ComposerDoc, workspace: ChatWorkspaceChoice | null): void {
+        this.openDraftId(this.newChatDrafts.forTask(taskId, doc, workspace).id);
     }
 
     openDraftId(id: string): void {
         const item = this.newChatDrafts.get(id);
         if (!item) return;
-        this.openDraft([], item.folderId, item.workspace);
+        this.#showDraft(id, item.folderId, item.workspace, null, []);
+    }
+
+    #showDraft(
+        id: string,
+        folderId: FolderId | null,
+        workspace: ChatWorkspaceChoice | null,
+        engine: string | null,
+        attach: readonly File[]
+    ): void {
+        this.navigationVersion++;
+        this.sidePanelPlace = null;
+        this.showChat();
+        this.runId = null;
+        this.draft = true;
         this.draftId = id;
-        this.draftEngine = item.engine ?? null;
+        if (engine) this.newChatDrafts.updateEngine(id, engine);
+        this.draftFolderId = folderId;
+        this.draftWorkspace = workspace;
+        this.draftWorkspaceRow = null;
+        this.draftEngine = engine ?? this.newChatDrafts.get(id)?.engine ?? null;
+
+        if (attach.length > 0) this.pendingByDraft.set(id, [...this.pendingFiles, ...attach]);
     }
 
     /**

@@ -51,6 +51,7 @@ import { isDraftSending } from '../chats/draftSending';
 import { forkChat } from '../chats/forkChat';
 import { startHandoff } from '../chats/handoff';
 import { workspaceHead } from '../openWith/workspaceHead';
+import { taskDraftDoc } from '../tasks/commands';
 import styles from './AgentList.module.css';
 import { WorktreeArchiveButton } from './ArchiveButton';
 import { AGENTS_SCOPE, agentCommands } from './agentCommands';
@@ -681,6 +682,14 @@ export function AgentList({
               : undefined;
     };
 
+    // A draft has nothing to lose when it is empty, or when it holds only the words a task's Start put in it.
+    const isUntouched = (draft: NewChatDraft) => {
+        const words = messageOf(draft.doc);
+        const task = draft.taskId ? project.tasks.get(draft.taskId) : undefined;
+
+        return !words || (task !== undefined && words === messageOf(taskDraftDoc(task)));
+    };
+
     const renderDraft = (draft: NewChatDraft) => {
         const label =
             draft.workspace?.mode === 'new'
@@ -701,7 +710,7 @@ export function AgentList({
                     !isDraftSending(`@new-chat:${project.id}:${draft.id}`) &&
                     !draft.operation &&
                     !draft.firstMessage &&
-                    !messageOf(draft.doc) &&
+                    isUntouched(draft) &&
                     !draft.attachments?.length &&
                     !draft.reply &&
                     filesOf(`@new-chat:${project.id}:${draft.id}`).length === 0 &&

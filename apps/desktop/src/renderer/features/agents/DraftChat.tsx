@@ -176,6 +176,7 @@ export function DraftChat({
                                 ...(mainBranch.around && { around: mainBranch.around }),
                                 waiting,
                                 onStarted: (chatId, key) => {
+                                ...(savedDraft?.taskId && { taskId: savedDraft.taskId }),
                                     const id = key?.slice(`@new-chat:${project.id}:`.length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
                                     if (id) ui.newChatDrafts.remove(id);

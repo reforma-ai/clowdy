@@ -21,6 +21,8 @@ export interface NewChatDraft {
     readonly engine?: string;
     readonly model?: string;
     readonly effort?: string;
+    /** The task the chat is made for (`chat.create` carries it): the draft of a task's Start, found by the task and never by its place. */
+    readonly taskId?: string;
 }
 
 function sameWorkspace(a: ChatWorkspaceChoice | null, b: ChatWorkspaceChoice | null): boolean {
@@ -108,6 +110,7 @@ function restore(value: unknown): NewChatDraft[] {
                 (item.engine !== undefined && typeof item.engine !== 'string') ||
                 (item.model !== undefined && typeof item.model !== 'string') ||
                 (item.effort !== undefined && typeof item.effort !== 'string') ||
+                (item.taskId !== undefined && typeof item.taskId !== 'string') ||
                 (item.attachments !== undefined &&
                     (!Array.isArray(item.attachments) ||
                         !item.attachments.every(
@@ -149,6 +152,7 @@ function restore(value: unknown): NewChatDraft[] {
                 engine,
                 model,
                 effort,
+                taskId,
             }) => ({
                 id,
                 folderId,
@@ -162,6 +166,7 @@ function restore(value: unknown): NewChatDraft[] {
                 ...(engine && { engine }),
                 ...(model && { model }),
                 ...(effort && { effort }),
+                ...(taskId && { taskId }),
             })
         );
 }
@@ -191,8 +196,21 @@ export class NewChatDrafts {
         return this.findPlaces(folderId, workspace)[0];
     }
 
+    /** A task's draft is not the page of a place: a chat opened in that place must not be made for the task. */
     findPlaces(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null): readonly NewChatDraft[] {
-        return this.drafts.filter(draft => draft.folderId === folderId && sameWorkspace(draft.workspace, workspace));
+        return this.drafts.filter(
+            draft => !draft.taskId && draft.folderId === folderId && sameWorkspace(draft.workspace, workspace)
+        );
+    }
+
+    /** The draft of the chat for a task: the one that is open for it already, with what was written in it, else a new one that starts with `doc`. */
+    forTask(taskId: string, doc: ComposerDoc, workspace: ChatWorkspaceChoice | null): NewChatDraft {
+        const existing = this.drafts.find(draft => draft.taskId === taskId);
+        if (existing) return existing;
+        const draft: NewChatDraft = { id: crypto.randomUUID(), folderId: null, workspace, doc, taskId };
+        this.drafts = [...this.drafts, draft];
+        this.persist();
+        return draft;
     }
 
     get(id: string): NewChatDraft | undefined {

@@ -146,6 +146,8 @@ export interface ComposerProps {
         folderId?: FolderId;
         workspace?: ChatWorkspaceChoice;
         workspaceRow?: ChatWorkspace;
+        /** The task the chat is made for (`chat.create`'s `taskId`): the chat is linked to it, and its first message puts the agent on it. */
+        taskId?: string;
         /**
          * Wraps the making of the chat (`chat.create`) when the page has something to say of it as it runs: a choice of the folder's own branch is switched by the daemon first, which may take a
          * while and be refused. The wrapper runs `create` and hands back its result, and may show it as it goes; a refusal gives the message back to the box as for any other command.
@@ -472,6 +474,7 @@ export function Composer({
                               type: 'chat.create' as const,
                               ...(journal && { requestId: crypto.randomUUID() }),
                               projectId: start.projectId,
+                              ...(start.taskId && { taskId: start.taskId }),
                               ...(start.folderId && { folderId: start.folderId }),
                               ...(start.workspace && { workspace: branchPrefix.withPrefix(start.workspace) }),
                               mode: draftMode,

@@ -36,6 +36,31 @@ describe('NewChatDrafts', () => {
             { id: second.id, folderId: 'b', workspace: null, doc: text('Second') },
         ]);
     });
+    it("keeps one draft for a task, which is reopened with what was written in it and is no place's page", () => {
+        const drafts = new NewChatDrafts('p', memory());
+        const first = drafts.forTask('t-1', text('Complete task CAR-1'), { mode: 'new' });
+
+        drafts.updateDoc(first.id, text('Complete task CAR-1, and the footer'));
+
+        expect(drafts.forTask('t-1', text('Complete task CAR-1'), { mode: 'new' }).id).toBe(first.id);
+        expect(drafts.get(first.id)?.doc).toEqual(text('Complete task CAR-1, and the footer'));
+        expect(drafts.forTask('t-2', text('Complete task CAR-2'), { mode: 'new' }).id).not.toBe(first.id);
+        // A chat opened in the same place is not made for the task.
+        expect(drafts.createOrOpen(null, { mode: 'new' }).id).not.toBe(first.id);
+        expect(drafts.findPlace(null, { mode: 'new' })?.taskId).toBeUndefined();
+    });
+    it('restores the task of a draft after a restart', () => {
+        const storage = memory();
+        const draft = new NewChatDrafts('p', storage).forTask('t-1', text('Complete task CAR-1'), { mode: 'new' });
+
+        expect(new NewChatDrafts('p', storage).get(draft.id)).toEqual({
+            id: draft.id,
+            folderId: null,
+            workspace: { mode: 'new' },
+            doc: text('Complete task CAR-1'),
+            taskId: 't-1',
+        });
+    });
     it('removes only the selected draft', () => {
         const drafts = new NewChatDrafts('p', memory());
         const first = drafts.createOrOpen('a', null);

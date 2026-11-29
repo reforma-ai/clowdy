@@ -2276,6 +2276,28 @@ export class FixtureTransport implements Transport {
                 }
 
                 const project = data.projects.find(candidate => candidate.id === command.projectId);
+                const task = command.taskId ? data.tasks.find(candidate => candidate.id === command.taskId) : undefined;
+
+                // Like the daemon: a chat for a task is refused when the task is gone, in another space, archived or being worked on.
+                if (command.taskId) {
+                    if (!task) return fail('not_found', `Task ${command.taskId} does not exist`);
+
+                    if (task.projectId !== command.projectId)
+                        return fail('invalid', `Task ${task.key} belongs to another space`);
+
+                    if (task.archivedAt !== undefined)
+                        return fail('invalid', `Task ${task.key} is archived: restore it first`);
+
+                    const assigned = new Set(
+                        data.runTaskLinks
+                            .filter(link => link.taskId === task.id && link.relation === 'assigned')
+                            .map(link => link.runId)
+                    );
+
+                    if (data.runs.some(run => assigned.has(run.id) && !isTerminalRunStatus(run.status)))
+                        return fail('already_running', `${task.key} already has an active run`);
+                }
+
                 const id = this.#id('c');
                 let workspace: Chat['workspace'];
 
@@ -2308,7 +2330,7 @@ export class FixtureTransport implements Transport {
                 const chat: Chat = {
                     id,
                     projectId: command.projectId,
-                    title: command.title ?? 'New chat',
+                    title: command.title ?? task?.title ?? 'New chat',
                     mode: command.mode ?? 'autopilot',
                     ...(command.engine && { engine: command.engine }),
                     ...(command.model && { model: command.model }),
@@ -2321,6 +2343,13 @@ export class FixtureTransport implements Transport {
 
                 data.chats.push(chat);
                 this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+
+                if (task) {
+                    const link = { chatId: id, taskId: task.id };
+
+                    data.chatTaskLinks.push(link);
+                    this.#emit(chat.projectId, { type: 'link.chatTask', link, present: true });
+                }
 
                 // Like the daemon: `{ chat }`.
                 return ok({ chat: structuredClone(chat) });
