@@ -2245,6 +2245,10 @@ describe('what a turn works in', () => {
         expect(engine.turns[0].systemPrompt).toContain(
             `The main checkout at ${repo} is the person's and other agents' place`
         );
+        // The project's own rules may bring the branch back to the main checkout (GITFLOW does): the prompt defers to them.
+        expect(engine.turns[0].systemPrompt).toContain(
+            "unless the project's own rules say to bring your branch back to it"
+        );
         expect(engine.turns[0].systemPrompt).toContain(
             `- ${repo} (main, you work in a worktree of it)\n- ${folders[1].path}\n`
         );

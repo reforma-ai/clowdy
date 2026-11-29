@@ -70,7 +70,7 @@ export interface PromptChat {
 function workspaceFacts({ path, branch, folder, nameable }: PromptWorkspace): string {
     return [
         `Worktree: you work in a git worktree of ${folder}, at ${path}, ${branch ? `on the branch ${branch}` : 'on a detached HEAD'}. Read and change files there, run commands there and commit your work there.`,
-        `The main checkout at ${folder} is the person's and other agents' place: leave its files alone, and use it only to read what the worktree does not have.`,
+        `The main checkout at ${folder} is the person's and other agents' place: leave its files alone, and use it only to read what the worktree does not have, unless the project's own rules say to bring your branch back to it: then do as they say, and never touch what others changed there.`,
         nameable &&
             'The name of your branch is a placeholder made from the id of this chat. Name it once, as soon as the first message tells you what this chat is about (a question or an investigation counts, not only edits) and always before your first commit: `clowdy worktree name <two to four English words, lower case, joined with dashes>`, such as `clowdy worktree name fix-login-redirect`. It renames the branch where it stands and nothing else moves, so keep working in the same folder; do not rename it with git yourself.',
     ]
@@ -147,7 +147,7 @@ export function systemPrompt(
         !chat?.parent &&
             (mode === 'default'
                 ? 'Ask the user about significant unresolved product or scope decisions with ask_user; if it is unavailable or fails, ask in chat. Decide routine matters yourself.'
-                : 'Do not ask the user. Decide within the user’s request and continue independently; consult a sub-agent as an advisor when useful, including for a grill. Report your choices and reasons; stop when only the user can provide what is needed.'),
+                : 'Do not ask the user. Decide within the user’s request and continue independently, like a developer who wants the feature released; consult a sub-agent as an advisor when useful, including for a grill. Report your choices, reasons and assumptions, and note each assumption on its task. Stop only when the work needs what only the user can provide, such as a secret, an account or a choice the request leaves open, and say what.'),
         projectFacts(project, cwd, chat?.workspace?.folder),
         terminalsDir &&
             `The app's terminal logs for this space are in ${terminalsDir}, one plain file per shell. Read one when the person mentions the terminal.`,

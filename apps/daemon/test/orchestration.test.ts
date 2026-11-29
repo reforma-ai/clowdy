@@ -449,6 +449,9 @@ describe('the prompts of a run', () => {
         expect(handsOff).toContain('continue independently');
         expect(handsOff).toContain('Do not ask the user');
         expect(handsOff).toContain('sub-agent as an advisor');
+        expect(handsOff).toContain('note each assumption on its task');
+        expect(handsOff).toContain('Stop only when the work needs what only the user can provide');
+        expect(handsOn).not.toContain('assumption');
         expect(handsOn).not.toContain('Follow clowdy:orchestrate');
         expect(handsOff).not.toContain('Follow clowdy:orchestrate');
     });
@@ -543,7 +546,7 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('never poll');
         expect(chat).toContain('Never send a thread acknowledgements or thanks');
         expect(chat).not.toContain('This chat is a thread');
-        expect(chat.length).toBeLessThan(1950);
+        expect(chat.length).toBeLessThan(2150);
 
         expect(thread).toContain(
             'This chat is a thread: the chat "Plan the release" (cht_parent) started it, and the first message is your assignment from that chat.'

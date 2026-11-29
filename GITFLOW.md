@@ -128,6 +128,8 @@ When the work is done it comes back to `next`, not through a pull request: from 
 
 A branch can be checked out in only one worktree. Do not switch another checkout onto it.
 
+An agent that works independently (Autopilot) does this itself once its work is verified and reviewed: it merges the branch into `next` from the main checkout, pushes `next`, and removes the worktree, so the owner's running app gets the latest build. The owner then tests `next` and decides what to change. Agents do not open or merge the pull request of `next` into `main`: that stays the owner's.
+
 The owner does not need to hear about a worktree that was opened, merged and removed. Say something only when work is left in one: unmerged work, or a merge that failed, with the branch and the path.
 
 ## Pull Requests
