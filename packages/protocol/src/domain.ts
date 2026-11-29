@@ -778,7 +778,10 @@ export type StreamItemBody =
           text: string;
           options: QuestionOption[];
           recommended?: string;
+          /** What the person answered: the option's label or their own words. The line that tells the agent where the files are is not part of it. */
           answer?: string;
+          /** The files the answer carries, shown as the files of a message are. */
+          attachments?: Attachment[];
           state?: 'preparing' | 'cancelled' | 'expired';
           /** The question survives the agent session and starts a new turn when answered. */
           durable?: boolean;

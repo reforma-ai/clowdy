@@ -6,6 +6,25 @@ import { MAX_TASK_REFERENCES } from './domain';
 
 const base = { requestId: 'req-00000001' };
 
+describe('run.answer', () => {
+    const answer = { ...base, type: 'run.answer', runId: 'r1', questionId: 'q1' };
+
+    test('takes the words, with files as a message does', () => {
+        expect(commandSchema.safeParse({ ...answer, answer: 'Admins only' }).success).toBe(true);
+        expect(commandSchema.safeParse({ ...answer, answer: '', attachmentIds: ['a1'] }).success).toBe(true);
+    });
+
+    test('takes no more files than a message does', () => {
+        expect(
+            commandSchema.safeParse({
+                ...answer,
+                answer: 'Too many',
+                attachmentIds: Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE + 1 }, (_, index) => `a${index}`),
+            }).success
+        ).toBe(false);
+    });
+});
+
 describe('chat.edit', () => {
     test('takes the chat, the message and the new text, with files when the message carries any', () => {
         expect(

@@ -414,8 +414,19 @@ export const commandSchema = z.discriminatedUnion('type', [
      * is one request.
      */
     z.object({ ...base, type: z.literal('run.stopBackground'), runId: z.string(), itemId: z.string() }),
-    /** Answers a `question` stream item of a run in `waiting_user`. */
-    z.object({ ...base, type: z.literal('run.answer'), runId: z.string(), questionId: z.string(), answer: z.string() }),
+    /**
+     * Answers a `question` stream item of a run in `waiting_user`. `answer` is the option's label, or the person's own words (Markdown, as a message's text is);
+     * it may be empty when `attachmentIds` (files uploaded to the run's project, not sent yet, as a message's are) name at least one file. The agent reads the
+     * words and then the list of the files, as it reads a message (`chat.send`).
+     */
+    z.object({
+        ...base,
+        type: z.literal('run.answer'),
+        runId: z.string(),
+        questionId: z.string(),
+        answer: z.string(),
+        attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+    }),
     /** Decides an `approval` stream item that is `open`: the run goes on when none is left. `allow_always` makes Clowdy answer the same request for the rest of the run without asking; the agent itself is told to allow it once. */
     z.object({
         ...base,
