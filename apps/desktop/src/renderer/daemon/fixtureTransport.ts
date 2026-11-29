@@ -987,7 +987,7 @@ export class FixtureTransport implements Transport {
     async createGitPullRequest(
         projectId: ProjectId,
         place: PlaceRef,
-        target: { branch: string; commit: string },
+        target: { branch: string; commit: string; base: { name: string; commit: string } },
         signal?: AbortSignal
     ): Promise<{ url: string }> {
         signal?.throwIfAborted();
@@ -996,7 +996,10 @@ export class FixtureTransport implements Transport {
             !status.isRepository ||
             status.head.kind !== 'branch' ||
             status.head.name !== target.branch ||
-            status.head.commit !== target.commit
+            status.head.commit !== target.commit ||
+            status.base.state !== 'ready' ||
+            status.base.name !== target.base.name ||
+            status.base.commit !== target.base.commit
         )
             throw new TransportError('The branch changed. Refresh and try again', 409);
         const { folder, head, workspace } = this.#gitPlace(projectId, place);

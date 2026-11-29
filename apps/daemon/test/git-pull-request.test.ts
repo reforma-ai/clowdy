@@ -1841,7 +1841,7 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
         });
         const create = await h.fetch(`${base}/create`, {
             method: 'POST',
-            body: JSON.stringify({ folderId, branch: 'feature', commit: head }),
+            body: JSON.stringify({ folderId, branch: 'feature', commit: head, base: { name: 'main', commit: head } }),
         });
         expect([create.status, await create.json(), (await read()).pullRequest?.number]).toEqual([
             200,

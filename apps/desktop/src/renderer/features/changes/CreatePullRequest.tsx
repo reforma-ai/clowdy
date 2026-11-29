@@ -23,6 +23,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     if (
         status?.isRepository !== true ||
         status.head.kind !== 'branch' ||
+        status.base.state !== 'ready' ||
         !facts.pullRequest.settled ||
         facts.access === 'no_remote' ||
         !canCreatePullRequest(status)
@@ -31,16 +32,34 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     }
 
     const { name: branch, commit } = status.head;
-    const ahead = status.base.state === 'ready' ? status.base.ahead : 0;
+    const { name: baseName, commit: baseCommit, ahead } = status.base;
     const comparison = ahead ? `${commitsWords(ahead)} to include in the pull request` : undefined;
     const create = async () => {
-        if (remote.busy || facts.creatingPullRequest) return;
+        const current = facts.status.value;
+        if (
+            remote.busy ||
+            facts.creatingPullRequest ||
+            facts.status.stale ||
+            facts.status.loading ||
+            !current?.isRepository ||
+            current.head.kind !== 'branch' ||
+            current.head.name !== branch ||
+            current.head.commit !== commit ||
+            current.base.state !== 'ready' ||
+            current.base.name !== baseName ||
+            current.base.commit !== baseCommit
+        )
+            return;
         runInAction(() => {
             facts.creatingPullRequest = true;
             facts.pullRequestFailure = undefined;
         });
         try {
-            await transport.createGitPullRequest(facts.key.projectId, placeRef(facts.key), { branch, commit });
+            await transport.createGitPullRequest(facts.key.projectId, placeRef(facts.key), {
+                branch,
+                commit,
+                base: { name: baseName, commit: baseCommit },
+            });
         } catch (error) {
             runInAction(() => {
                 facts.pullRequestFailure = {
@@ -65,7 +84,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 className={styles.button}
                 truncate
                 isPending={facts.creatingPullRequest}
-                isDisabled={remote.busy && !facts.creatingPullRequest}
+                isDisabled={(remote.busy || facts.status.stale || facts.status.loading) && !facts.creatingPullRequest}
                 aria-label="Create PR"
                 aria-description={comparison}
                 tooltip={comparison ?? 'Create a pull request'}

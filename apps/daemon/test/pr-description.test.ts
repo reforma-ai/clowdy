@@ -121,6 +121,43 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
         await expect(service.generate(input)).rejects.toMatchObject({ reason: 'failed' });
     });
 
+    test('returns the final description after more than 4 MiB of tool output', async () => {
+        const toolEvent = JSON.stringify({
+            type: 'item.completed',
+            item: { type: 'command_execution', output: 'x'.repeat(1024) },
+        });
+        const { service, input } = setup(
+            `${`${toolEvent}\n`.repeat(5000)}${events(JSON.stringify({ title: 'Large change', body: 'Full description' }))}`
+        );
+        expect(await service.generate(input)).toEqual({ title: 'Large change', body: 'Full description' });
+    });
+
+    test('skips an oversized tool event and still reads a failure after the answer', async () => {
+        const toolEvent = JSON.stringify({
+            type: 'item.completed',
+            item: { type: 'command_execution', output: 'x'.repeat(5 * 1024 * 1024) },
+        });
+        const { service, input } = setup(
+            `${toolEvent}\n${events(JSON.stringify({ title: 'Title', body: 'Body' }))}\n{"type":"turn.failed"}`
+        );
+        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'failed' });
+    });
+
+    test('returns the answer after one oversized tool event', async () => {
+        const toolEvent = JSON.stringify({
+            type: 'item.completed',
+            item: { type: 'command_execution', output: 'x'.repeat(5 * 1024 * 1024) },
+        });
+        const { service, input } = setup(`${toolEvent}\n${events(JSON.stringify({ title: 'Title', body: 'Body' }))}`);
+        expect(await service.generate(input)).toEqual({ title: 'Title', body: 'Body' });
+    });
+
+    test('does not accept an earlier answer when an oversized terminal event cannot be read', async () => {
+        const failure = JSON.stringify({ type: 'turn.failed', error: 'x'.repeat(5 * 1024 * 1024) });
+        const { service, input } = setup(`${events(JSON.stringify({ title: 'Title', body: 'Body' }))}\n${failure}`);
+        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'failed' });
+    });
+
     test('cancels a pending agent run', async () => {
         const { service, input } = setup('', 10);
         const controller = new AbortController();

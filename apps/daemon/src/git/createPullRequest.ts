@@ -8,10 +8,12 @@ import { PullRequestDescriptionError } from '../providers/prDescription';
 import { parseRemote } from './githubRemote';
 import { asObject, asString } from './pullRequestRollup';
 import { workingTreeRoot } from './state';
+import { commitAt, mergeBaseOf } from './status';
 
 import type { Place } from '../domain/places';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { ProvidersService } from '../providers/service';
+import type { BaseOptions } from './status';
 
 interface DescriptionWriter {
     generate(input: {
@@ -42,8 +44,9 @@ export class CreatePullRequests {
 
     async create(
         place: Place,
-        target: { branch: string; commit: string },
-        requestSignal: AbortSignal
+        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        requestSignal: AbortSignal,
+        current: () => Promise<{ place: Place; options: BaseOptions }> = async () => ({ place, options: {} })
     ): Promise<{ url: string }> {
         const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
         signal.throwIfAborted();
@@ -97,12 +100,24 @@ export class CreatePullRequests {
                     );
                 }
             };
+            const initial = await current();
+            const configuredBase = initial.place.folder.settings?.baseBranch;
+            const workspaceBase = initial.place.workspace?.base;
+            const hint = initial.options.base;
             const inspect = async () => {
-                const [branch, commit, currentAddress, repository, refs, pulls] = await Promise.all([
+                const fresh = await current();
+                if (
+                    fresh.place.path !== place.path ||
+                    fresh.place.folder.settings?.baseBranch !== configuredBase ||
+                    fresh.place.workspace?.base !== workspaceBase ||
+                    fresh.options.base !== hint
+                )
+                    throw conflict('The comparison base changed; refresh and try again');
+                const [branch, commit, currentAddress, comparison, refs, pulls] = await Promise.all([
                     gitAnswer(place.path, ['branch', '--show-current']),
                     gitAnswer(place.path, ['rev-parse', '--verify', 'HEAD']),
                     gitAnswer(place.path, ['remote', 'get-url', 'origin']),
-                    api([path]),
+                    mergeBaseOf(fresh.place, fresh.options),
                     api([`${path}/git/ref/heads/${encodeURIComponent(target.branch)}`]),
                     api([
                         `${path}/pulls?state=open&head=${encodeURIComponent(`${repo.owner}:${target.branch}`)}&per_page=100`,
@@ -114,14 +129,31 @@ export class CreatePullRequests {
                     throw conflict('Publish the current branch before creating a pull request');
                 if (!Array.isArray(pulls)) throw unavailable("GitHub's answer couldn't be read");
                 if (pulls.length) throw conflict('A pull request already exists for this branch; refresh Changes');
-                const defaultBranch = asString(asObject(repository)?.default_branch);
-                if (!defaultBranch) throw unavailable("GitHub's default branch couldn't be read");
-                if (defaultBranch === target.branch) throw invalid('Choose a branch other than the default branch');
-                const base = await api([`${path}/git/ref/heads/${encodeURIComponent(defaultBranch)}`]);
+                if (
+                    comparison.state !== 'ready' ||
+                    comparison.name !== target.base.name ||
+                    comparison.commit !== target.base.commit
+                )
+                    throw conflict('The comparison base changed; refresh and try again');
+                const baseName = comparison.name.startsWith('origin/') ? comparison.name.slice(7) : comparison.name;
+                const localRef = comparison.name.startsWith('origin/')
+                    ? `refs/remotes/${comparison.name}`
+                    : `refs/heads/${comparison.name}`;
+                if (
+                    comparison.name.startsWith('origin/') &&
+                    (await commitAt(place.path, `refs/heads/${comparison.name}`))
+                )
+                    throw invalid('Choose an unambiguous comparison base');
+                if (!baseName || (await commitAt(place.path, localRef)) !== comparison.commit)
+                    throw invalid('Choose a local or origin branch as the comparison base');
+                if (baseName === target.branch) throw invalid('Choose a branch other than the comparison base');
+                const base = await api([`${path}/git/ref/heads/${encodeURIComponent(baseName)}`]);
                 const baseCommit = asString(asObject(asObject(base)?.object)?.sha);
                 if (!baseCommit || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(baseCommit))
                     throw unavailable("GitHub's base branch couldn't be read");
-                return { branch: defaultBranch, commit: baseCommit };
+                if (baseCommit !== comparison.commit)
+                    throw conflict('The comparison base differs from GitHub; sync it before creating a pull request');
+                return { branch: baseName, commit: baseCommit };
             };
             const base = await inspect();
             const exists = await gitRead(place.path, ['cat-file', '-e', `${base.commit}^{commit}`], { parsed: true });
@@ -155,9 +187,33 @@ export class CreatePullRequests {
                 throw conflict('The selected agent changed; try again');
             if (!description.title.trim() || !description.body.trim())
                 throw unavailable('The agent returned an empty pull request description; try again');
-            const current = await inspect();
-            if (current.branch !== base.branch || current.commit !== base.commit)
+            const currentBase = await inspect();
+            if (currentBase.branch !== base.branch || currentBase.commit !== base.commit)
                 throw conflict('The base branch changed; refresh and try again');
+            // The final GitHub read can itself take time. Recheck the local place after it, before posting.
+            const latest = await current();
+            if (
+                latest.place.path !== place.path ||
+                latest.place.folder.settings?.baseBranch !== configuredBase ||
+                latest.place.workspace?.base !== workspaceBase ||
+                latest.options.base !== hint
+            )
+                throw conflict('The comparison base changed; refresh and try again');
+            const [latestBranch, latestCommit, latestAddress, latestBase] = await Promise.all([
+                gitAnswer(place.path, ['branch', '--show-current']),
+                gitAnswer(place.path, ['rev-parse', '--verify', 'HEAD']),
+                gitAnswer(place.path, ['remote', 'get-url', 'origin']),
+                mergeBaseOf(latest.place, latest.options),
+            ]);
+            if (
+                latestBranch !== target.branch ||
+                latestCommit !== target.commit ||
+                latestAddress !== address ||
+                latestBase.state !== 'ready' ||
+                latestBase.name !== target.base.name ||
+                latestBase.commit !== target.base.commit
+            )
+                throw conflict('The branch or comparison base changed; refresh and try again');
             const created = await api(
                 [
                     path + '/pulls',

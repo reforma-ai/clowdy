@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,7 +18,7 @@ const git = (...args: string[]) => {
     return result.stdout.toString().trim();
 };
 const place = () => ({ path: dir, folder: { id: 'f', name: 'f', path: dir } }) as Place;
-const target = () => ({ branch: 'feature', commit: head });
+const target = () => ({ branch: 'feature', commit: head, base: { name: 'main', commit: base } });
 const writer = (generate = async (_input: unknown) => ({ title: 'Change', body: 'Checks unknown' })) => ({
     generate,
     stop() {},
@@ -48,9 +48,10 @@ beforeEach(() => {
         join(dir, 'gh'),
         `#!/bin/sh
 case "$*" in
- *'--method POST'*) touch "$PR_TEST_DIR/created"; if test -f "$PR_TEST_DIR/bad-response"; then printf 'bad'; else printf '%s' '{"html_url":"https://github.com/example/repo/pull/1"}'; fi ;;
+ *'--method POST'*) touch "$PR_TEST_DIR/created"; printf '%s\n' "$@" > "$PR_TEST_DIR/post-args"; if test -f "$PR_TEST_DIR/bad-response"; then printf 'bad'; else printf '%s' '{"html_url":"https://github.com/example/repo/pull/1"}'; fi ;;
  *'/git/ref/heads/feature'*) printf '{"object":{"sha":"%s"}}' "$(cat "$PR_TEST_DIR/head")" ;;
  *'/git/ref/heads/main'*) printf '{"object":{"sha":"%s"}}' "$(cat "$PR_TEST_DIR/base")" ;;
+ *'/git/ref/heads/next'*) if test -f "$PR_TEST_DIR/change-on-read"; then touch "$PR_TEST_DIR/base-setting-changed"; fi; printf '{"object":{"sha":"%s"}}' "$(cat "$PR_TEST_DIR/base")" ;;
  *'/pulls?state=open'*) if test -f "$PR_TEST_DIR/duplicate"; then printf '[{}]'; else printf '[]'; fi ;;
  *) printf '%s' '{"default_branch":"main"}' ;;
 esac
@@ -65,6 +66,103 @@ afterEach(() => {
 });
 
 describe('creating a described PR', () => {
+    it('rejects a stale displayed comparison before calling the agent', async () => {
+        let generated = false;
+        const action = service(
+            writer(async () => {
+                generated = true;
+                return { title: 'Change', body: 'Checks unknown' };
+            })
+        );
+        await expect(
+            action.create(place(), { ...target(), base: { name: 'main', commit: head } }, new AbortController().signal)
+        ).rejects.toMatchObject({ code: 'conflict' });
+        expect(generated).toBe(false);
+        expect(existsSync(join(dir, 'created'))).toBe(false);
+    });
+
+    it('rejects a comparison against another remote', async () => {
+        git('update-ref', 'refs/remotes/upstream/next', base);
+        const configured = place();
+        configured.folder.settings = { baseBranch: 'upstream/next' };
+        await expect(
+            service().create(
+                configured,
+                { ...target(), base: { name: 'upstream/next', commit: base } },
+                new AbortController().signal
+            )
+        ).rejects.toMatchObject({ code: 'invalid' });
+        expect(existsSync(join(dir, 'created'))).toBe(false);
+    });
+
+    it('uses the configured origin base for the description and creation, even when GitHub defaults to main', async () => {
+        git('update-ref', 'refs/remotes/origin/next', base);
+        const configured = place();
+        configured.folder.settings = { baseBranch: 'origin/next' };
+        let comparison: unknown;
+        const action = service(
+            writer(async input => {
+                comparison = input;
+                return { title: 'Change', body: 'Checks unknown' };
+            })
+        );
+        await action.create(
+            configured,
+            { ...target(), base: { name: 'origin/next', commit: base } },
+            new AbortController().signal
+        );
+        expect(comparison).toMatchObject({ base, head });
+        expect(readFileSync(join(dir, 'post-args'), 'utf8')).toContain('base=next\n');
+    });
+
+    it('refuses a comparison setting changed during generation', async () => {
+        git('update-ref', 'refs/remotes/origin/next', base);
+        const initial = place();
+        initial.folder.settings = { baseBranch: 'origin/next' };
+        let latest = initial;
+        const action = service(
+            writer(async () => {
+                latest = { ...initial, folder: { ...initial.folder, settings: { baseBranch: 'main' } } };
+                return { title: 'Change', body: 'Checks unknown' };
+            })
+        );
+        await expect(
+            action.create(
+                initial,
+                { ...target(), base: { name: 'origin/next', commit: base } },
+                new AbortController().signal,
+                async () => ({ place: latest, options: {} })
+            )
+        ).rejects.toMatchObject({ code: 'conflict' });
+        expect(existsSync(join(dir, 'created'))).toBe(false);
+    });
+
+    it('refuses a comparison setting changed while GitHub is answering the final base read', async () => {
+        git('update-ref', 'refs/remotes/origin/next', base);
+        const initial = place();
+        initial.folder.settings = { baseBranch: 'origin/next' };
+        const action = service(
+            writer(async () => {
+                writeFileSync(join(dir, 'change-on-read'), '');
+                return { title: 'Change', body: 'Checks unknown' };
+            })
+        );
+        await expect(
+            action.create(
+                initial,
+                { ...target(), base: { name: 'origin/next', commit: base } },
+                new AbortController().signal,
+                async () => ({
+                    place: existsSync(join(dir, 'base-setting-changed'))
+                        ? { ...initial, folder: { ...initial.folder, settings: { baseBranch: 'main' } } }
+                        : initial,
+                    options: {},
+                })
+            )
+        ).rejects.toMatchObject({ code: 'conflict' });
+        expect(existsSync(join(dir, 'created'))).toBe(false);
+    });
+
     it('reports unsupported Codex configuration before creating a pull request', async () => {
         const action = service(
             writer(async () => {

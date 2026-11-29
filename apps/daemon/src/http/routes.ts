@@ -127,7 +127,11 @@ const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const gitPushBody = gitRemoteBody.extend({
     expectedHead: z.object({ branch: z.string().min(1), commit: gitCommitHash }).optional(),
 });
-const gitCreatePullRequestBody = gitRemoteBody.extend({ branch: z.string().min(1).max(250), commit: gitCommitHash });
+const gitCreatePullRequestBody = gitRemoteBody.extend({
+    branch: z.string().min(1).max(250),
+    commit: gitCommitHash,
+    base: z.object({ name: z.string().min(1).max(250), commit: gitCommitHash }),
+});
 const gitSyncBase = gitRemoteBody.extend({ branch: z.string().min(1).max(250) });
 const gitSyncBody = z.union([
     gitSyncBase.extend({ destination: z.literal(false).optional(), commit: gitCommitHash.optional() }),
@@ -837,7 +841,17 @@ export function createRoutes(context: RouteContext): Route[] {
                 context.keepOpen(request);
                 await services.pullRequests.forget(place).catch(() => undefined);
                 try {
-                    return json(await services.createPullRequests.create(place, body, request.signal));
+                    return json(
+                        await services.createPullRequests.create(place, body, request.signal, async () => {
+                            const latest = resolvePlace(
+                                store,
+                                requireProject(store, id),
+                                body.folderId,
+                                body.workspaceId
+                            );
+                            return { place: latest, options: await gitBaseOf(latest) };
+                        })
+                    );
                 } catch (error) {
                     if (request.signal.aborted) return new Response(null, { status: 499 });
                     throw error;

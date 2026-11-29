@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import { toast } from '@clowdy/components/Toast';
+import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -1352,12 +1353,41 @@ describe('Create PR in the sidebar', () => {
         await press(createPRButton()!);
         expect(createPRButton()?.textContent).toContain('Creating PR');
         expect(model.facts.creatingPullRequest).toBe(true);
+        expect(create).toHaveBeenCalledWith(
+            FIXTURE_PROJECT_ID,
+            { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
+            expect.objectContaining({ base: { name: 'origin/main', commit: '2'.repeat(40) } })
+        );
         await press(createPRButton()!);
         expect(create).toHaveBeenCalledTimes(1);
         await act(async () => release());
         await settle();
         expect(model.facts.creatingPullRequest).toBe(false);
         expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+    });
+
+    it('does not create from a stale comparison', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        act(() =>
+            runInAction(() => {
+                model.facts.status.stale = true;
+            })
+        );
+        expect(createPRButton()?.disabled).toBe(true);
+        expect(create).not.toHaveBeenCalled();
+    });
+
+    it('does not offer creation without a resolved comparison base', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const status = model.facts.status.value;
+        if (!status?.isRepository) throw new Error('Expected a repository');
+        act(() =>
+            runInAction(() => {
+                model.facts.status.value = { ...status, base: { state: 'no_base' } };
+            })
+        );
+        expect(createPRButton()).toBeUndefined();
     });
 
     it('shows a creation failure and allows a retry', async () => {

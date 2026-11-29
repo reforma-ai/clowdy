@@ -1711,7 +1711,7 @@ describe('HttpTransport git writes', () => {
             await transport.createGitPullRequest(
                 'prj a',
                 { folderId: 'fld/b', workspaceId: 'wks 1' },
-                { branch: 'feature/a', commit: 'abc' },
+                { branch: 'feature/a', commit: 'abc', base: { name: 'origin/next', commit: 'def' } },
                 signal
             )
         ).toEqual({ url: 'https://github.com/acme/repo/pull/1' });
@@ -1719,7 +1719,13 @@ describe('HttpTransport git writes', () => {
             [
                 'http://127.0.0.1:4310/v1/projects/prj%20a/git/pull-request/create',
                 'POST',
-                { folderId: 'fld/b', workspaceId: 'wks 1', branch: 'feature/a', commit: 'abc' },
+                {
+                    folderId: 'fld/b',
+                    workspaceId: 'wks 1',
+                    branch: 'feature/a',
+                    commit: 'abc',
+                    base: { name: 'origin/next', commit: 'def' },
+                },
             ],
         ]);
         expect(sent[0]?.signal).toBe(signal);

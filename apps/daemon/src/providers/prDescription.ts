@@ -25,6 +25,63 @@ export interface PullRequestDescriptionOptions {
     timeoutMs?: number;
 }
 
+/** Reads newline-delimited events without retaining the command output from earlier tool calls. */
+class CodexEvents {
+    private static readonly MAX_LINE = 4 * 1024 * 1024;
+    private line = '';
+    private skipping = false;
+    answer: string | undefined;
+    completed = false;
+    failed = false;
+
+    write(text: string): void {
+        let start = 0;
+        while (start < text.length) {
+            const newline = text.indexOf('\n', start);
+            const end = newline === -1 ? text.length : newline;
+            if (!this.skipping) {
+                if (this.line.length + end - start > CodexEvents.MAX_LINE) {
+                    this.line = '';
+                    this.skipping = true;
+                    // An unreadable event after an answer may be a terminal failure. Require a new answer and completion.
+                    this.answer = undefined;
+                    this.completed = false;
+                } else {
+                    this.line += text.slice(start, end);
+                }
+            }
+            if (newline === -1) break;
+            if (!this.skipping) this.readLine();
+            this.line = '';
+            this.skipping = false;
+            start = newline + 1;
+        }
+    }
+
+    finish(): void {
+        if (!this.skipping && this.line) this.readLine();
+        this.line = '';
+    }
+
+    private readLine(): void {
+        let event: { type?: unknown; item?: { type?: unknown; text?: unknown } };
+        try {
+            event = JSON.parse(this.line);
+        } catch {
+            return;
+        }
+        if (!event || typeof event !== 'object') return;
+        if (event.type === 'turn.failed') this.failed = true;
+        if (event.type === 'turn.completed') this.completed = true;
+        if (
+            event.type === 'item.completed' &&
+            event.item?.type === 'agent_message' &&
+            typeof event.item.text === 'string'
+        )
+            this.answer = event.item.text;
+    }
+}
+
 /** Only settings that cannot enable tools or change the model provider may leave the user's config. */
 async function modelOptions(env: Record<string, string>): Promise<string[]> {
     const home = env.CODEX_HOME || join(env.HOME || env.USERPROFILE || homedir(), '.codex');
@@ -116,6 +173,7 @@ export class PullRequestDescriptions {
         ].join('\n');
         // Starting outside the repository prevents its local Codex project config from launching tools outside the sandbox.
         const runDir = await mkdtemp(join(tmpdir(), 'clowdy-pr-agent-'));
+        const events = new CodexEvents();
         let result: Awaited<ReturnType<typeof runProgram>>;
         try {
             result = await runProgram(
@@ -150,7 +208,8 @@ export class PullRequestDescriptions {
                     cwd: runDir,
                     env: { ...target.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1' },
                     timeoutMs: this.options.timeoutMs ?? 600_000,
-                    maxChars: 4 * 1024 * 1024,
+                    maxChars: 0,
+                    onStdout: text => events.write(text),
                     input: prompt,
                     signal,
                     untilGone: true,
@@ -163,30 +222,11 @@ export class PullRequestDescriptions {
         if (result.timedOut) throw new PullRequestDescriptionError('timed_out');
         if (result.code !== 0) throw new PullRequestDescriptionError('failed');
 
-        let answer: string | undefined;
-        let completed = false;
-        for (const line of result.stdout.split('\n')) {
-            let event: { type?: unknown; item?: { type?: unknown; text?: unknown } };
-            try {
-                event = JSON.parse(line);
-            } catch {
-                continue;
-            }
-            if (!event || typeof event !== 'object') continue;
-            if (event.type === 'turn.failed') throw new PullRequestDescriptionError('failed');
-            if (event.type === 'turn.completed') completed = true;
-            if (
-                event.type === 'item.completed' &&
-                event.item?.type === 'agent_message' &&
-                typeof event.item.text === 'string'
-            ) {
-                answer = event.item.text;
-            }
-        }
-        if (!completed || !answer) throw new PullRequestDescriptionError('failed');
+        events.finish();
+        if (events.failed || !events.completed || !events.answer) throw new PullRequestDescriptionError('failed');
         let parsed: unknown;
         try {
-            parsed = JSON.parse(answer);
+            parsed = JSON.parse(events.answer);
         } catch {
             throw new PullRequestDescriptionError('failed');
         }
