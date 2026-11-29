@@ -1,5 +1,4 @@
-import { GridList, Menu, MenuItem } from '@clowdy/components/List';
-import { PopoverScroll } from '@clowdy/components/Popover';
+import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { AttentionCircle, Commit, Oclock, Page, Upload } from '@clowdy/icons/14';
 
@@ -8,7 +7,7 @@ import { changesSummary } from '../changes/changesStage';
 import { additionsWords, deletionsWords, filesWords, hasBranchFiles } from '../changes/gitSummary';
 import { baseStateWords, LIST_TEXT } from '../changes/listState';
 import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChanges';
-import { ChangesNote as SummaryNote, ChangesItem as SummaryRow } from './ChangesItem';
+import { ChangesNote as SummaryNote, ChangesItem as SummaryRow, WorkspaceMenuOwner } from './ChangesItem';
 import { plateTotals } from './lastRunRows';
 import { SummaryPullRequests } from './SummaryBlocks';
 import styles from './SummaryBlocks.module.css';
@@ -72,26 +71,6 @@ export function useOpenChanges(git: SummaryGit): (scope?: GitScope) => void {
     };
 }
 
-function changesMenu(action: () => void) {
-    return {
-        label: 'Changes actions',
-        render: ({ close }: { close: () => void }) => (
-            <PopoverScroll>
-                <Menu
-                    aria-label="Changes actions"
-                    size="sm"
-                    onAction={() => {
-                        close();
-                        action();
-                    }}
-                >
-                    <MenuItem id="open">Open in Changes</MenuItem>
-                </Menu>
-            </PopoverScroll>
-        ),
-    };
-}
-
 /** The last run's totals open its changes in the side panel. */
 function LastRunRow({ chat, lastRun }: { chat: Chat; lastRun: LastRunPlateData }) {
     const root = useRootStore();
@@ -109,9 +88,9 @@ function LastRunRow({ chat, lastRun }: { chat: Chat; lastRun: LastRunPlateData }
                 </>
             }
             pressLabel={`Last run, ${filesWords(changes.fileCount)}, ${totals.additions} ${totals.deletions}`}
-            menu={changesMenu(() => {
+            onPress={() => {
                 if (openRunInChanges(root, project.id, place, chat.id, scope)) closeSummary();
-            })}
+            }}
         >
             Last run
         </SummaryRow>
@@ -153,7 +132,7 @@ export function SummaryChanges({
                         committed && <Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />
                     }
                     pressLabel={`Open Changes, ${committed ?? LIST_TEXT.nothingOnBranch}${committed ? `, ${additionsWords(branch)} ${deletionsWords(branch)}` : ''}`}
-                    menu={changesMenu(() => openChanges('branch'))}
+                    onPress={() => openChanges('branch')}
                 >
                     {committed ?? LIST_TEXT.nothingOnBranch}
                 </SummaryRow>
@@ -176,7 +155,7 @@ export function SummaryChanges({
                     key="uncommitted"
                     icon={<Page />}
                     pressLabel={`Open Changes, ${line}`}
-                    menu={changesMenu(() => openChanges('uncommitted'))}
+                    onPress={() => openChanges('uncommitted')}
                 >
                     {line}
                 </SummaryRow>
@@ -189,7 +168,7 @@ export function SummaryChanges({
                     key="stage"
                     icon={<AttentionCircle />}
                     pressLabel={`Open Changes, ${summary.stageLine}`}
-                    menu={changesMenu(() => openChanges())}
+                    onPress={() => openChanges()}
                 >
                     {summary.stageLine}
                 </SummaryRow>
@@ -201,7 +180,7 @@ export function SummaryChanges({
                     key="sync"
                     icon={<Upload />}
                     pressLabel={`Open Changes, ${summary.syncLine}`}
-                    menu={changesMenu(() => openChanges())}
+                    onPress={() => openChanges()}
                 >
                     {summary.syncLine}
                 </SummaryRow>
@@ -228,13 +207,15 @@ export function SummaryChanges({
                     );
                 }}
             >
-                <GridList aria-label="Changes in this chat" size="sm">
-                    <FolderRow git={git} pending={state.kind === 'pending'} />
-                    {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
-                    {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
-                    {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
-                    <SummaryPullRequests git={git} />
-                </GridList>
+                <WorkspaceMenuOwner>
+                    <GridList aria-label="Changes in this chat" size="sm">
+                        <FolderRow git={git} pending={state.kind === 'pending'} />
+                        {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
+                        {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
+                        {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
+                        <SummaryPullRequests git={git} />
+                    </GridList>
+                </WorkspaceMenuOwner>
             </div>
         </SummaryGroup>
     );

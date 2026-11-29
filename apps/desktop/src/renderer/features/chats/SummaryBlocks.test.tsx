@@ -188,8 +188,6 @@ const menuLabels = () => menuItems().map(item => item.textContent);
 const item = (label: string) => menuItems().find(entry => entry.textContent === label)!;
 const openChangesRow = async (row: Element) => {
     await press(row);
-    await settle();
-    await pointerPress(item('Open in Changes'));
 };
 const rightClick = (target: Element) =>
     act(async () => {
@@ -928,52 +926,51 @@ describe('the rows of the environment', () => {
         expect(menuLabels()).toEqual([]);
     });
 
-    it('dismisses a hover-open menu after a row press and pointer departure', async () => {
-        await start();
-        await open();
-        const row = rowIn('Workspace', 'Open Changes, 3 uncommitted files');
-        await act(async () => {
-            row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-        });
-        await settle();
-        await pointerPress(row);
-        expect(row.getAttribute('aria-expanded')).toBe('true');
-        expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelOpen).toBe(false);
-        await act(async () => {
-            row.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
-        });
-        await vi.waitFor(() => expect(row.getAttribute('aria-expanded')).toBe('false'));
-        expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelOpen).toBe(false);
-    });
-
-    it('keeps a menu opened by touch available for an action', async () => {
-        await start();
-        await open();
-        const row = rowIn('Workspace', 'Open Changes, 3 uncommitted files');
-        await pointerPress(row, 'touch');
-        expect(row.getAttribute('aria-expanded')).toBe('true');
-        await pointerPress(item('Open in Changes'), 'touch');
-        expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('changes');
-    });
-
-    it('dismisses a pinned menu when pressing an action in another row menu', async () => {
+    it('transfers the only open menu during rapid pointer travel, including a pinned menu', async () => {
         await start();
         await open();
         const folder = rowIn('Workspace', 'Folder');
+        const branch = rowIn('Workspace', 'Branch');
         await press(folder);
-        const row = rowIn('Workspace', 'Open Changes, 3 uncommitted files');
         await act(async () => {
-            row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-        });
-        await settle();
-        const action = item('Open in Changes');
-        await act(async () => {
-            action.dispatchEvent(
-                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-            );
+            folder.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
+            branch.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
         });
         expect(folder.getAttribute('aria-expanded')).toBe('false');
-        expect(row.getAttribute('aria-expanded')).toBe('true');
+        expect(branch.getAttribute('aria-expanded')).toBe('true');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        expect(branch.getAttribute('aria-expanded')).toBe('true');
+        expect(menuLabels()).toContain('Copy branch name');
+    });
+
+    it('keeps the next hover menu open after the previous row close timer expires', async () => {
+        await start();
+        await open();
+        const folder = rowIn('Workspace', 'Folder');
+        const branch = rowIn('Workspace', 'Branch');
+        await act(async () => {
+            folder.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        });
+        await act(async () => {
+            folder.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
+            branch.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        });
+        await new Promise(resolve => setTimeout(resolve, 300));
+        expect(folder.getAttribute('aria-expanded')).toBe('false');
+        expect(branch.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    it('opens the uncommitted scope directly with the keyboard', async () => {
+        await start();
+        await open();
+        const row = rowIn('Workspace', 'Open Changes, 3 uncommitted files');
+        expect(row.hasAttribute('aria-haspopup')).toBe(false);
+        await act(async () => {
+            row.focus();
+        });
+        await key(row, 'Enter');
+        expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('changes');
+        expect(popover()).toBeNull();
     });
 
     it('opens the branch menu with the keyboard context-menu shortcut', async () => {
@@ -1224,7 +1221,7 @@ describe('the last run in the changes group', () => {
     it('opens the last run in Changes and closes the popover', async () => {
         await openLastRun();
         expect(lines('Workspace')[2]).toContain('clowdy/ab12cd34');
-        expect(rowIn('Workspace', 'Last run')!.getAttribute('aria-expanded')).toBe('false');
+        expect(rowIn('Workspace', 'Last run')!.hasAttribute('aria-haspopup')).toBe(false);
         await openChangesRow(rowIn('Workspace', 'Last run')!);
 
         const chat = store.selectedProject!.chats.get(FIXTURE_LAST_RUN_CHAT_ID)!;
