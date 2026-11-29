@@ -1820,6 +1820,36 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
 
     const json = async <T>(response: Response) => (await response.json()) as T;
 
+    test('creation refreshes the cached PR when GitHub confirms it', async () => {
+        const { path, head } = repoOn();
+        const { project } = h.ok('project.add', { folders: [path] });
+        const folderId = project.folders[0].id as string;
+        const base = `/v1/projects/${project.id}/git/pull-request`;
+        const read = async () =>
+            json<Extract<GitPullRequestInfo, { isRepository: true }>>(await h.fetch(`${base}?folderId=${folderId}`));
+        gh.reply('feature', { body: graphql([]) });
+        expect((await read()).pullRequest).toBeUndefined();
+
+        Object.assign(h.daemon.services.createPullRequests, {
+            create: async (place: Place, target: { branch: string; commit: string }) => {
+                expect([place.path, target.branch, target.commit]).toEqual([project.folders[0].path, 'feature', head]);
+                gh.reply('feature', {
+                    body: graphql([node({ headRefOid: head, number: 21, url: 'https://github.com/acme/app/pull/21' })]),
+                });
+                return { url: 'https://github.com/acme/app/pull/21' };
+            },
+        });
+        const create = await h.fetch(`${base}/create`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId, branch: 'feature', commit: head }),
+        });
+        expect([create.status, await create.json(), (await read()).pullRequest?.number]).toEqual([
+            200,
+            { url: 'https://github.com/acme/app/pull/21' },
+            21,
+        ]);
+    });
+
     test('serves branch history and local archive behind the token, with folder and branch validation', async () => {
         const { path } = repoOn();
         const { project } = h.ok('project.add', { folders: [path] });

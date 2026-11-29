@@ -15,6 +15,7 @@ import { FsService } from './fs/service';
 import { GitBranchMerge } from './git/branchMerge';
 import { GitClone } from './git/clone';
 import { GitWrites } from './git/commit';
+import { CreatePullRequests } from './git/createPullRequest';
 import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
 import { CommitMessages } from './git/message';
@@ -28,6 +29,7 @@ import { PowerService, type SleepBlocker } from './power';
 import { announceAgentsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
 import { ModelCatalog } from './providers/models';
+import { PullRequestDescriptions } from './providers/prDescription';
 import { ProvidersService } from './providers/service';
 import { Autopilot } from './runs/autopilot';
 import { RunDriver } from './runs/driver';
@@ -184,6 +186,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             models: options.models ?? new ModelCatalog({ registry: agents }),
             terminals: options.terminals ?? new TerminalService({ logsDir: join(config.dataDir, 'terminals') }),
             pullRequests: options.pullRequests ?? new PullRequests(),
+            createPullRequests: new CreatePullRequests(
+                agents,
+                providers,
+                new PullRequestDescriptions({ target: id => agents.probeTarget(id) })
+            ),
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
             gitRemote: new GitRemote({ store, environment: gitEnvironment }),
             gitClone: new GitClone({ projectsDir: config.projectsDir, environment: gitEnvironment }),
@@ -216,6 +223,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 await services.gitClone.stop();
                 services.terminals.stop();
                 services.pullRequests.stop();
+                services.createPullRequests.stop();
                 services.gitWrites.stop();
                 services.gitRemote.stop();
                 services.gitBranchMerge.stop();

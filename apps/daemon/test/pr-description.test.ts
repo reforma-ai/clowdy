@@ -1,0 +1,102 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { PullRequestDescriptions } from '../src/providers/prDescription';
+
+const dirs: string[] = [];
+afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const base = 'a'.repeat(40);
+const head = 'b'.repeat(40);
+
+function setup(answer: string, delay = 0) {
+    const dir = mkdtempSync(join(tmpdir(), 'clowdy-pr-description-'));
+    dirs.push(dir);
+    const program = join(dir, 'agent');
+    writeFileSync(join(dir, 'answer'), answer);
+    writeFileSync(
+        program,
+        [
+            '#!/bin/sh',
+            `printf '%s\\n' "$@" > '${dir}/args'`,
+            `cat > '${dir}/prompt'`,
+            `pwd -P > '${dir}/cwd'`,
+            ...(delay ? [`sleep ${delay}`] : []),
+            `cat '${dir}/answer'`,
+        ].join('\n')
+    );
+    chmodSync(program, 0o755);
+    const service = new PullRequestDescriptions({ target: async () => ({ program, env: { PATH: '/usr/bin:/bin' } }) });
+    return { dir, service, input: { agentId: 'codex', cwd: dir, base, head } };
+}
+
+const events = (text: string) =>
+    [
+        JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }),
+        JSON.stringify({ type: 'turn.completed' }),
+    ].join('\n');
+
+describe.skipIf(process.platform === 'win32')('pull request descriptions', () => {
+    test('runs outside the repository with pinned endpoints and a read-only sandbox', async () => {
+        const { dir, service, input } = setup(events(JSON.stringify({ title: 'Add export', body: 'Adds CSV export' })));
+        expect(await service.generate(input)).toEqual({ title: 'Add export', body: 'Adds CSV export' });
+        const cwd = readFileSync(join(dir, 'cwd'), 'utf8').trim();
+        expect(cwd).not.toBe(realpathSync(dir));
+        expect(existsSync(cwd)).toBe(false);
+        const args = readFileSync(join(dir, 'args'), 'utf8');
+        expect(args).toContain('read-only');
+        expect(args).toContain('approval_policy="never"');
+        const prompt = readFileSync(join(dir, 'prompt'), 'utf8');
+        expect(prompt).toContain(base);
+        expect(prompt).toContain(head);
+        expect(prompt).toContain(JSON.stringify(dir));
+        expect(prompt).toContain('entire branch comparison');
+        expect(prompt).toContain('templates');
+    });
+
+    test('rejects an unsupported agent before starting it', async () => {
+        const { service, input } = setup('');
+        await expect(service.generate({ ...input, agentId: 'claude' })).rejects.toMatchObject({
+            reason: 'unsupported',
+        });
+    });
+
+    test('rejects a malformed commit before starting the agent', async () => {
+        const { dir, service, input } = setup('');
+        await expect(service.generate({ ...input, base: 'a'.repeat(41) })).rejects.toMatchObject({ reason: 'failed' });
+        expect(() => readFileSync(join(dir, 'args'))).toThrow();
+    });
+
+    test('rejects an empty description rather than publishing it', async () => {
+        const { service, input } = setup(events(JSON.stringify({ title: 'Title', body: '  ' })));
+        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'failed' });
+    });
+
+    test('rejects a failed turn even when it printed an answer', async () => {
+        const { service, input } = setup(
+            `${events(JSON.stringify({ title: 'Title', body: 'Body' }))}\n{"type":"turn.failed"}`
+        );
+        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'failed' });
+    });
+
+    test('cancels a pending agent run', async () => {
+        const { service, input } = setup('', 10);
+        const controller = new AbortController();
+        const running = service.generate({ ...input, signal: controller.signal });
+        controller.abort();
+        await expect(running).rejects.toBeDefined();
+    });
+
+    test('reports a timed out agent', async () => {
+        const { dir, input } = setup('', 10);
+        const service = new PullRequestDescriptions({
+            target: async () => ({ program: join(dir, 'agent'), env: { PATH: '/usr/bin:/bin' } }),
+            timeoutMs: 50,
+        });
+        await expect(service.generate(input)).rejects.toMatchObject({ reason: 'timed_out' });
+    });
+});

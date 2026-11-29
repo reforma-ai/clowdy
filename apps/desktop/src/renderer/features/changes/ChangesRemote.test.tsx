@@ -1338,6 +1338,37 @@ describe('merging branches from the sync menu', () => {
 });
 
 describe('Create PR in the sidebar', () => {
+    it('shows progress, prevents repeated requests and refreshes the PR on success', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const original = transport.createGitPullRequest.bind(transport);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const create = vi.spyOn(transport, 'createGitPullRequest').mockImplementation(async (...args) => {
+            await gate;
+            return original(...args);
+        });
+        await press(createPRButton()!);
+        expect(createPRButton()?.textContent).toContain('Creating PR');
+        expect(model.facts.creatingPullRequest).toBe(true);
+        await press(createPRButton()!);
+        expect(create).toHaveBeenCalledTimes(1);
+        await act(async () => release());
+        await settle();
+        expect(model.facts.creatingPullRequest).toBe(false);
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+    });
+
+    it('shows a creation failure and allows a retry', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        vi.spyOn(transport, 'createGitPullRequest').mockRejectedValueOnce(new TransportError('Sign in to GitHub', 503));
+        await press(createPRButton()!);
+        await settle();
+        expect(alert()?.textContent).toContain('Sign in to GitHub');
+        expect(createPRButton()?.disabled).toBe(false);
+    });
+
     it('shows open PRs and automatically archives older merged and closed PRs', async () => {
         await start({
             tweak: data => {
@@ -1599,7 +1630,9 @@ describe('Create PR in the sidebar', () => {
         expect(createPRButton()?.disabled).toBe(false);
 
         await press(createPRButton()!);
-        expect(opened).toEqual(['https://github.com/acme/car-rental/compare/main...clowdy/ab12cd34?expand=1']);
+        expect(opened).toEqual([]);
+        await settle();
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
     });
 
     it("never opens the page for a branch GitHub does not have: a failed publish leaves it where it was, with git's line", async () => {
@@ -1632,11 +1665,13 @@ describe('Create PR in the sidebar', () => {
         expect(createPRButton()?.disabled).toBe(false);
     });
 
-    it('opens the page for a branch that is level with its upstream, or only behind it', async () => {
+    it('creates a PR for a branch that is level with its upstream, or only behind it', async () => {
         await start({ tweak: noPullRequest, gitWrites: { remote: 'behind' } });
         await press(createPRButton()!);
 
-        expect(opened).toEqual(['https://github.com/acme/car-rental/compare/main...clowdy/ab12cd34?expand=1']);
+        expect(opened).toEqual([]);
+        await settle();
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
     });
 
     it('offers Create PR once a branch tracking another branch is published under its own name', async () => {
@@ -1649,7 +1684,9 @@ describe('Create PR in the sidebar', () => {
         expect(opened).toEqual([]);
         await press(createPRButton()!);
 
-        expect(opened).toEqual(['https://github.com/acme/car-rental/compare/main...clowdy/ab12cd34?expand=1']);
+        expect(opened).toEqual([]);
+        await settle();
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
     });
 
     it('hides Create PR when a branch diverged from origin', async () => {
@@ -1664,7 +1701,7 @@ describe('Create PR in the sidebar', () => {
         expect(createPRButton()).toBeUndefined();
     });
 
-    it('is the page of a GitHub Enterprise server the person is signed in to, and nothing for another site', async () => {
+    it('supports an authenticated enterprise host and reports missing authentication', async () => {
         await start({
             tweak: data => {
                 noPullRequest(data);
@@ -1674,7 +1711,9 @@ describe('Create PR in the sidebar', () => {
         });
 
         await press(createPRButton()!);
-        expect(opened).toEqual(['https://ghe.example.com/team/service/compare/main...clowdy/ab12cd34?expand=1']);
+        expect(opened).toEqual([]);
+        await settle();
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
 
         act(() => root.unmount());
         stop();
@@ -1689,7 +1728,9 @@ describe('Create PR in the sidebar', () => {
             gitWrites: { remote: 'behind' },
         });
 
-        expect(createPRButton()).toBeUndefined();
+        expect(createPRButton()).toBeDefined();
+        await press(createPRButton()!);
+        expect(alert()?.textContent).toContain('Sign in');
         expect(buttonOf('Publish first')).toBeUndefined();
     });
 

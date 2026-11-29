@@ -263,6 +263,15 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitMessage(projectId), { ...place, paths }, signal);
     }
 
+    createGitPullRequest(
+        projectId: ProjectId,
+        place: PlaceRef,
+        target: { branch: string; commit: string },
+        signal?: AbortSignal
+    ): Promise<{ url: string }> {
+        return this.#write(ROUTES.projectGitPullRequestCreate(projectId), { ...place, ...target }, signal);
+    }
+
     discardGit(projectId: ProjectId, place: PlaceRef, paths: string[]): Promise<GitDiscardResult> {
         return this.#write(ROUTES.projectGitDiscard(projectId), { ...place, paths } satisfies GitDiscardRequest);
     }
