@@ -36,6 +36,8 @@ export interface PathMenuProps {
     expectGone?: boolean;
     /** Called when an item is pressed: a menu that is not in a `MenuTrigger` shuts itself here. */
     onClose?: () => void;
+    /** What a screen reader calls the menu; `File actions` for a path, and a caller that opens the menu of a folder says so. */
+    label?: string;
 }
 
 export interface AbsentMenuProps {
@@ -97,7 +99,7 @@ export function AbsentMenu({ target, extra = [], isLooking = false, unavailable 
  * path written with no trailing slash is taken for a file until the disk says it is a folder (the terminal, `Open in Finder` and the `/tree/` page of GitHub follow). When the disk says the path is not there,
  * nothing in that menu could work on it, so it gives way to a menu of the copies of the path.
  */
-export function PathMenu({ target, extra, expectGone = false, onClose }: PathMenuProps) {
+export function PathMenu({ target, extra, expectGone = false, onClose, label = 'File actions' }: PathMenuProps) {
     const git = useFolderGit(target.projectId, target.folder.id, target.workspace);
     const kind = useKindOnDisk(target.projectId, target, target.relative);
 
@@ -110,7 +112,7 @@ export function PathMenu({ target, extra, expectGone = false, onClose }: PathMen
             git={git}
             extra={extra}
             onClose={onClose}
-            aria-label="File actions"
+            aria-label={label}
         />
     );
 }

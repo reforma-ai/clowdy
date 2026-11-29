@@ -10,6 +10,7 @@ export {
 export { canOpenPaths, chosenApp, chosenPrograms, openEffects, useOpenApps } from './openApps';
 export {
     absolutePath,
+    branchLink,
     type FolderGit,
     type OpenAction,
     type OpenEffects,

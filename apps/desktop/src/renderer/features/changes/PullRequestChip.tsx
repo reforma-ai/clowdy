@@ -8,39 +8,60 @@ import styles from './PullRequestChip.module.css';
 
 import type { GitChecks, GitPullRequestSummary } from '@clowdy/protocol';
 
-export function PullRequestChip({ pr, stale }: { pr: GitPullRequestSummary & { checks?: GitChecks }; stale: boolean }) {
-    const state = PULL_REQUEST_STATE_LABEL[pr.state];
+type ChipPullRequest = GitPullRequestSummary & { checks?: GitChecks };
+
+/** The merge mark of a pull request, in the colour of its state. */
+export function PullRequestMark({ pr }: { pr: GitPullRequestSummary }) {
     const Mark = pr.state === 'closed' ? MergeCancel : Merge;
+
+    return <Mark className={styles.prMark} data-state={pr.state} aria-hidden="true" />;
+}
+
+/** Whether a pull request has checks to count. */
+export const hasChecks = ({ checks }: ChipPullRequest): boolean =>
+    (checks?.failing ?? 0) > 0 || (checks?.passing ?? 0) > 0;
+
+/** The failed and passed checks of a pull request, as the rows of the Changes tab draw them. */
+export function PullRequestChecks({ pr }: { pr: ChipPullRequest }) {
+    const { failing, passing } = pr.checks ?? { failing: 0, passing: 0 };
+
+    return (
+        <span className={styles.checkCounts} aria-hidden="true">
+            {failing > 0 && (
+                <span className={styles.checkCount} data-check="failed">
+                    <CircleWarning className={styles.failed} />
+                    {failing}
+                </span>
+            )}
+            {passing > 0 && (
+                <span className={styles.checkCount} data-check="passed">
+                    <CircleCheck className={styles.passed} />
+                    {passing}
+                </span>
+            )}
+        </span>
+    );
+}
+
+/** What a screen reader hears of a pull request's row: its state, its title and its checks. */
+export function pullRequestLabel(pr: ChipPullRequest): string {
     const { failing, passing } = pr.checks ?? { failing: 0, passing: 0 };
     const counts = [failing > 0 && `${failing} failed`, passing > 0 && `${passing} passed`].filter(Boolean).join(', ');
 
+    return `Open pull request ${pr.number} on GitHub: ${PULL_REQUEST_STATE_LABEL[pr.state]}, ${pr.title}${counts ? `, ${counts}` : ''}`;
+}
+
+export function PullRequestChip({ pr, stale }: { pr: ChipPullRequest; stale: boolean }) {
     return (
         <GridListItem
             id={pr.url}
             textValue={`${pr.title} PR #${pr.number}`}
             className={styles.row}
             data-stale={stale || undefined}
-            aria-label={`Open pull request ${pr.number} on GitHub: ${state}, ${pr.title}${counts ? `, ${counts}` : ''}`}
-            icon={<Mark className={styles.prMark} data-state={pr.state} aria-hidden="true" />}
+            aria-label={pullRequestLabel(pr)}
+            icon={<PullRequestMark pr={pr} />}
             onAction={() => openEffects.openUrl(pr.url)}
-            endAffix={
-                (failing > 0 || passing > 0) && (
-                    <span className={styles.checkCounts} aria-hidden="true">
-                        {failing > 0 && (
-                            <span className={styles.checkCount} data-check="failed">
-                                <CircleWarning className={styles.failed} />
-                                {failing}
-                            </span>
-                        )}
-                        {passing > 0 && (
-                            <span className={styles.checkCount} data-check="passed">
-                                <CircleCheck className={styles.passed} />
-                                {passing}
-                            </span>
-                        )}
-                    </span>
-                )
-            }
+            endAffix={hasChecks(pr) && <PullRequestChecks pr={pr} />}
         >
             <Text slot="label" className={styles.copy}>
                 <Text variant="sm" weight="medium" truncate title={pr.title}>

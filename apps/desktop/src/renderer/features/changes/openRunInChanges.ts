@@ -28,3 +28,19 @@ export function openRunInChanges(
 
     return true;
 }
+
+/**
+ * Shows the Changes tab on one scope of a place (all changes, the branch, what is not committed), opening the side panel when it is shut. `scope` is what the tab's scope menu
+ * offers, not a run's (`openRunInChanges`). The tab shows the place the window works in, so a caller offers this for the open chat's own place. A worktree that is not made yet has
+ * no changes to show: nothing is done and `false` says so.
+ */
+export function openScopeInChanges(root: RootStore, projectId: ProjectId, place: Place, scope: GitScope): boolean {
+    if (!isPlaceReady(place)) return false;
+
+    const key = { projectId, folderId: place.folder.id, ...(place.workspace && { workspaceId: place.workspace.id }) };
+
+    placeChangesOf(root.transport, gitFactsOf(root.transport).of(key)).setScope(scope);
+    root.ui.forProject(projectId).openSidePanelTab('changes');
+
+    return true;
+}
