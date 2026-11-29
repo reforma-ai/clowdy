@@ -18,88 +18,93 @@ const memory = (initial: Record<string, string> = {}) => {
     return { storage, data, writes };
 };
 
-const placesOf = (preferences: ComposerBannerPreferences) =>
-    Object.fromEntries(SUMMARY_BLOCKS.map(block => [block, preferences.placeOf(block)]));
+const shownAbove = (preferences: ComposerBannerPreferences) =>
+    Object.fromEntries(SUMMARY_BLOCKS.map(block => [block, preferences.isShownAbove(block)]));
 
 describe('ComposerBannerPreferences', () => {
-    it('puts every block above the message box when nothing was chosen, with or without storage', () => {
-        const above = { agents: 'composer', changes: 'composer', tasks: 'composer' };
+    it('shows every block above the message box when nothing was chosen, with or without storage', () => {
+        const all = { agents: true, changes: true, tasks: true };
 
-        expect(placesOf(new ComposerBannerPreferences(memory().storage))).toEqual(above);
-        expect(placesOf(new ComposerBannerPreferences())).toEqual(above);
+        expect(shownAbove(new ComposerBannerPreferences(memory().storage))).toEqual(all);
+        expect(shownAbove(new ComposerBannerPreferences())).toEqual(all);
     });
 
-    it('turns a stored hide of the old switches into Hidden, and any other old value into Above the message box', () => {
+    it('lists the blocks in the order the settings and the summary draw them', () => {
+        expect(SUMMARY_BLOCKS).toEqual(['agents', 'changes', 'tasks']);
+    });
+
+    it('reads the switches of the earlier versions: a stored false hides the block', () => {
         const hidden = new ComposerBannerPreferences(
             memory({ 'clowdy:show-composer-tasks': 'false', 'clowdy:show-composer-changes': 'false' }).storage
         );
-        const shown = new ComposerBannerPreferences(
-            memory({ 'clowdy:show-composer-tasks': 'true', 'clowdy:show-composer-changes': '"nope"' }).storage
-        );
         const oneHidden = new ComposerBannerPreferences(memory({ 'clowdy:show-composer-tasks': 'false' }).storage);
+        const shown = new ComposerBannerPreferences(
+            memory({ 'clowdy:show-composer-tasks': 'true', 'clowdy:show-composer-changes': 'true' }).storage
+        );
 
-        expect(placesOf(hidden)).toEqual({ agents: 'composer', changes: 'hidden', tasks: 'hidden' });
-        expect(placesOf(shown)).toEqual({ agents: 'composer', changes: 'composer', tasks: 'composer' });
-        expect(placesOf(oneHidden)).toEqual({ agents: 'composer', changes: 'composer', tasks: 'hidden' });
+        expect(shownAbove(hidden)).toEqual({ agents: true, changes: false, tasks: false });
+        expect(shownAbove(oneHidden)).toEqual({ agents: true, changes: true, tasks: false });
+        expect(shownAbove(shown)).toEqual({ agents: true, changes: true, tasks: true });
     });
 
-    it('reads the old keys only to migrate: the key of a place wins over them', () => {
+    it('hides the running agents on a stored false of its own key, and no other block with it', () => {
+        const preferences = new ComposerBannerPreferences(memory({ 'clowdy:show-composer-agents': 'false' }).storage);
+
+        expect(shownAbove(preferences)).toEqual({ agents: false, changes: true, tasks: true });
+    });
+
+    it('treats anything but a stored false as on', () => {
         const preferences = new ComposerBannerPreferences(
             memory({
-                'clowdy:show-composer-tasks': 'false',
-                'clowdy:summary-place-tasks': '"summary"',
-                'clowdy:summary-place-changes': '"composer"',
-                'clowdy:show-composer-changes': 'false',
+                'clowdy:show-composer-agents': '"false"',
+                'clowdy:show-composer-changes': '0',
+                'clowdy:show-composer-tasks': 'not json',
             }).storage
         );
 
-        expect(placesOf(preferences)).toEqual({ agents: 'composer', changes: 'composer', tasks: 'summary' });
+        expect(shownAbove(preferences)).toEqual({ agents: true, changes: true, tasks: true });
     });
 
-    it('ignores a stored place it does not know, and falls back to the old switch', () => {
+    it('ignores the places the unreleased summary settings stored', () => {
         const preferences = new ComposerBannerPreferences(
             memory({
-                'clowdy:summary-place-agents': '"elsewhere"',
-                'clowdy:summary-place-changes': '7',
-                'clowdy:summary-place-tasks': 'not json',
-                'clowdy:show-composer-tasks': 'false',
+                'clowdy:summary-place-agents': '"hidden"',
+                'clowdy:summary-place-changes': '"summary"',
+                'clowdy:summary-place-tasks': '"hidden"',
             }).storage
         );
 
-        expect(placesOf(preferences)).toEqual({ agents: 'composer', changes: 'composer', tasks: 'hidden' });
+        expect(shownAbove(preferences)).toEqual({ agents: true, changes: true, tasks: true });
     });
 
-    it('migrates without writing: the old keys stay as they were and the new ones appear with a choice', () => {
+    it('reads without writing: the stored values stay as they were', () => {
         const { storage, data, writes } = memory({ 'clowdy:show-composer-tasks': 'false' });
         const preferences = new ComposerBannerPreferences(storage);
 
-        expect(preferences.placeOf('tasks')).toBe('hidden');
+        expect(preferences.isShownAbove('tasks')).toBe(false);
         expect(writes).toEqual([]);
         expect(data).toEqual({ 'clowdy:show-composer-tasks': 'false' });
-
-        preferences.setPlace('tasks', 'composer');
-
-        expect(data).toEqual({ 'clowdy:show-composer-tasks': 'false', 'clowdy:summary-place-tasks': '"composer"' });
-        expect(placesOf(new ComposerBannerPreferences(storage)).tasks).toBe('composer');
     });
 
-    it('keeps the place of each block under a key of its own, and a new instance reads it back', () => {
+    it('keeps each block under a key of its own, and a new instance reads it back', () => {
         const { storage, data } = memory();
         const preferences = new ComposerBannerPreferences(storage);
 
-        preferences.setPlace('agents', 'summary');
-        preferences.setPlace('changes', 'hidden');
+        preferences.setShownAbove('agents', false);
+        preferences.setShownAbove('changes', false);
 
-        expect(data).toEqual({
-            'clowdy:summary-place-agents': '"summary"',
-            'clowdy:summary-place-changes': '"hidden"',
+        expect(data).toEqual({ 'clowdy:show-composer-agents': 'false', 'clowdy:show-composer-changes': 'false' });
+        expect(shownAbove(preferences)).toEqual({ agents: false, changes: false, tasks: true });
+        expect(shownAbove(new ComposerBannerPreferences(storage))).toEqual({
+            agents: false,
+            changes: false,
+            tasks: true,
         });
-        expect(placesOf(preferences)).toEqual({ agents: 'summary', changes: 'hidden', tasks: 'composer' });
-        expect(placesOf(new ComposerBannerPreferences(storage))).toEqual({
-            agents: 'summary',
-            changes: 'hidden',
-            tasks: 'composer',
-        });
+
+        preferences.setShownAbove('agents', true);
+
+        expect(data['clowdy:show-composer-agents']).toBe('true');
+        expect(shownAbove(new ComposerBannerPreferences(storage)).agents).toBe(true);
     });
 
     it('keeps a choice in memory when storage throws', () => {
@@ -112,8 +117,8 @@ describe('ComposerBannerPreferences', () => {
             },
         });
 
-        preferences.setPlace('tasks', 'summary');
+        preferences.setShownAbove('tasks', false);
 
-        expect(preferences.placeOf('tasks')).toBe('summary');
+        expect(preferences.isShownAbove('tasks')).toBe(false);
     });
 });

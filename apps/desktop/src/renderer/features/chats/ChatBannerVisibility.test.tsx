@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -8,12 +9,7 @@ import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { ChatView } from './ChatView';
-import {
-    type BlockPlace,
-    composerBannerPreferences,
-    SUMMARY_BLOCKS,
-    type SummaryBlock,
-} from './composerBannerPreferences';
+import { composerBannerPreferences, SUMMARY_BLOCKS, type SummaryBlock } from './composerBannerPreferences';
 
 vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 vi.mock('../../stream/Markdown', () => ({ Markdown: ({ text }: { text: string }) => <div>{text}</div> }));
@@ -65,7 +61,7 @@ const draw = async (chatId: string) => {
         await new Promise(resolve => setTimeout(resolve, 0));
     });
 };
-const place = (block: SummaryBlock, where: BlockPlace) => act(() => composerBannerPreferences.setPlace(block, where));
+const show = (block: SummaryBlock, shown: boolean) => act(() => composerBannerPreferences.setShownAbove(block, shown));
 const above = (block: SummaryBlock) => container.querySelector(BLOCKS[block]) !== null;
 const button = () => container.querySelector<HTMLButtonElement>('button[aria-label="Chat summary"]');
 const popover = () => document.body.querySelector<HTMLElement>('[data-placement]');
@@ -80,6 +76,23 @@ const press = (target: Element) =>
         target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
         (target as HTMLElement).click();
     });
+/** Takes away what the given blocks of c-1 have to show; the page is drawn again by the caller. */
+const empty = (...blocks: SummaryBlock[]) =>
+    act(() =>
+        runInAction(() => {
+            const project = store.selectedProject!;
+
+            if (blocks.includes('agents')) {
+                for (const run of [...project.runs.values()]) {
+                    if (run.id !== 'r-orch-1') project.runs.set(run.id, { ...run, status: 'succeeded' });
+                }
+            }
+            if (blocks.includes('changes')) lastRun.changed = false;
+            if (blocks.includes('tasks')) {
+                for (const task of project.tasksOfChat('c-1')) project.tasks.delete(task.id);
+            }
+        })
+    );
 
 beforeEach(async () => {
     lastRun.changed = true;
@@ -101,68 +114,65 @@ afterEach(() => {
     container.remove();
     store.dispose();
 
-    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setPlace(block, 'composer');
+    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setShownAbove(block, true);
 });
 
 describe('the status blocks of a chat', () => {
-    it('stand above the message box while their place is the composer, with no summary button', async () => {
+    it('stand above the message box by default, and the header has its button', async () => {
         await draw('c-1');
 
         expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, true]);
-        expect(button()).toBeNull();
+        expect(button()).not.toBeNull();
     });
 
-    it('are nowhere when hidden, one at a time', async () => {
+    it('leave the box one at a time when switched off, and come back when switched on', async () => {
         await draw('c-1');
 
-        place('tasks', 'hidden');
+        show('tasks', false);
         expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false]);
 
-        place('changes', 'hidden');
+        show('changes', false);
         expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, false]);
 
-        place('agents', 'hidden');
+        show('agents', false);
         expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
-        expect(button()).toBeNull();
-        expect(popover()).toBeNull();
 
-        place('tasks', 'composer');
+        show('tasks', true);
         expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, true]);
     });
 
-    it('move from the box to the popover of the header button when set to Summary', async () => {
+    it('stay in the popover when switched off above the box', async () => {
         await draw('c-1');
-
-        place('tasks', 'summary');
-
-        expect(above('tasks')).toBe(false);
-        expect([above('agents'), above('changes')]).toEqual([true, true]);
-        expect(button()).not.toBeNull();
-        expect(button()!.getAttribute('aria-expanded')).toBe('false');
-        // Shut, the popover holds nothing: the block is in one place only.
-        expect(document.body.querySelector(BLOCKS.tasks)).toBeNull();
-
-        await press(button()!);
-
-        expect(button()!.getAttribute('aria-expanded')).toBe('true');
-        expect(inPopover('tasks')).toBe(true);
-        expect([inPopover('agents'), inPopover('changes')]).toEqual([false, false]);
-        expect(document.body.querySelectorAll(BLOCKS.tasks)).toHaveLength(1);
-        expect(popover()!.textContent).toContain('Tasks');
-        expect([above('agents'), above('changes')]).toEqual([true, true]);
-    });
-
-    it('all go to the popover when all are set to Summary, in the order of the box', async () => {
-        await draw('c-1');
-        for (const block of SUMMARY_BLOCKS) place(block, 'summary');
+        for (const block of SUMMARY_BLOCKS) show(block, false);
 
         expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+        expect(button()).not.toBeNull();
 
         await press(button()!);
 
         expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([true, true, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+    });
 
-        // Found in the order of the page.
+    it('are in both places while the popover is open and the block is switched on', async () => {
+        await draw('c-1');
+        show('tasks', false);
+        await press(button()!);
+
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false]);
+        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([true, true, true]);
+        expect(container.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
+        expect(popover()!.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
+        // Shut, the popover holds nothing, so a block above the box is not drawn twice.
+        await press(button()!);
+
+        expect(document.body.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
+    });
+
+    it('go to the popover in the order of the box, the same components as above it', async () => {
+        await draw('c-1');
+        await press(button()!);
+
         const found = [...popover()!.querySelectorAll(Object.values(BLOCKS).join(','))];
 
         expect(found.map(element => SUMMARY_BLOCKS.find(block => element.matches(BLOCKS[block])))).toEqual(
@@ -172,31 +182,33 @@ describe('the status blocks of a chat', () => {
 
     it('are drawn in the popover as plates without the frame they have above the box', async () => {
         await draw('c-1');
-        place('agents', 'summary');
         await press(button()!);
 
         expect(popover()!.querySelector(BLOCKS.agents)!.getAttribute('data-variant')).toBe('popover');
         expect(container.querySelector(BLOCKS.tasks)!.getAttribute('data-variant')).toBe('composer');
     });
 
-    it('are placed one by one: a block in the summary does not move the others, and a hidden one stays out of the popover', async () => {
+    it('are put in the popover only when they have something to show, whatever stands above the box', async () => {
+        await empty('agents', 'tasks');
         await draw('c-1');
-        place('changes', 'summary');
-        place('tasks', 'hidden');
+        show('changes', false);
         await press(button()!);
 
-        expect(inPopover('changes')).toBe(true);
-        expect(document.body.querySelector(BLOCKS.tasks)).toBeNull();
-        expect(above('agents')).toBe(true);
+        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, true, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
     });
 });
 
 describe('the summary popover', () => {
     const open = async () => {
         await draw('c-1');
-        place('tasks', 'summary');
         await press(button()!);
         expect(popover()).not.toBeNull();
+    };
+    /** Nothing is left to show: the agents are done, the changes are gone and the tasks are deleted. */
+    const emptyOut = async () => {
+        await empty('agents', 'changes', 'tasks');
+        await draw('c-1');
     };
 
     it('shuts on the button again', async () => {
@@ -241,12 +253,18 @@ describe('the summary popover', () => {
 
     it('is shut when its button comes back after it went', async () => {
         await open();
+        await emptyOut();
 
-        place('tasks', 'hidden');
         expect(button()).toBeNull();
         expect(popover()).toBeNull();
 
-        place('tasks', 'summary');
+        // The changes are back: the page reads the run, so it is drawn again.
+        lastRun.changed = true;
+        act(() => {
+            const { runs } = store.selectedProject!;
+
+            runs.set('r-orch-1', { ...runs.get('r-orch-1')! });
+        });
 
         expect(button()!.getAttribute('aria-expanded')).toBe('false');
         expect(popover()).toBeNull();
@@ -254,7 +272,6 @@ describe('the summary popover', () => {
 
     it('takes the focus when it opens and gives it back to its button when Escape shuts it', async () => {
         await draw('c-1');
-        place('tasks', 'summary');
         act(() => button()!.focus());
         await press(button()!);
 
@@ -277,12 +294,12 @@ describe('the summary popover', () => {
     });
 
     it('goes with the button when its last block has nothing left to show', async () => {
-        await open();
-        expect(inPopover('tasks')).toBe(true);
+        await empty('agents', 'changes');
+        await draw('c-1');
+        await press(button()!);
+        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, false, true]);
 
-        act(() => {
-            for (const task of store.selectedProject!.tasksOfChat('c-1')) store.selectedProject!.tasks.delete(task.id);
-        });
+        await empty('tasks');
         await draw('c-1');
 
         expect(button()).toBeNull();
@@ -293,57 +310,71 @@ describe('the summary popover', () => {
 describe('the summary button and the stream', () => {
     const itemsRead = () => lastRun.items.splice(0).some(items => items !== undefined);
 
-    it('reads the stream for the changes only while they are in the summary and the run rests', async () => {
+    it('reads the stream for the changes only while the run rests', async () => {
         await draw('c-1');
-        expect(itemsRead()).toBe(false);
-
-        place('changes', 'hidden');
-        expect(itemsRead()).toBe(false);
-
-        place('changes', 'summary');
+        await press(button()!);
         expect(itemsRead()).toBe(true);
-        expect(button()).not.toBeNull();
+        expect(inPopover('changes')).toBe(true);
 
-        // The run works: nothing of the stream is asked for, so a streamed chunk draws nothing here, and with it the button goes.
+        // The run works: nothing of the stream is asked for, so a streamed chunk draws nothing here, and the changes leave the popover while the rest stays.
         act(() => {
             const { runs } = store.selectedProject!;
 
             runs.set('r-orch-1', { ...runs.get('r-orch-1')!, status: 'running' });
         });
         itemsRead();
-        expect(button()).toBeNull();
         expect(itemsRead()).toBe(false);
+        expect(button()).not.toBeNull();
+        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([true, false, true]);
+    });
+
+    it('reads it whatever stands above the box', async () => {
+        show('changes', false);
+        await draw('c-1');
+
+        expect(itemsRead()).toBe(true);
+        expect(button()).not.toBeNull();
     });
 });
 
 describe('the summary button', () => {
-    it('is not drawn when the blocks in the summary have nothing to show', async () => {
+    it('is not drawn when no block has anything to show, with every block above the box or none', async () => {
         await draw('c-4');
-        for (const block of ['agents', 'tasks'] as const) place(block, 'summary');
 
         expect(button()).toBeNull();
 
-        lastRun.changed = false;
-        await draw('c-1');
-        place('agents', 'composer');
-        place('tasks', 'composer');
-        place('changes', 'summary');
+        for (const block of SUMMARY_BLOCKS) show(block, false);
 
         expect(button()).toBeNull();
     });
 
-    it('is not drawn for a block above the box or hidden, when the only one in the summary has nothing', async () => {
-        await draw('c-4');
-        place('agents', 'composer');
-        place('changes', 'hidden');
-        place('tasks', 'summary');
+    it('is drawn once any one block has something to show, each by itself', async () => {
+        const alone: Record<SummaryBlock, SummaryBlock[]> = {
+            agents: ['changes', 'tasks'],
+            changes: ['agents', 'tasks'],
+            tasks: ['agents', 'changes'],
+        };
 
-        expect(button()).toBeNull();
+        for (const block of SUMMARY_BLOCKS) {
+            lastRun.changed = true;
+            store.dispose();
+            const data = createFixtureData();
+
+            data.runs.find(run => run.id === 'r-orch-1')!.status = 'succeeded';
+            store = new RootStore(new FixtureTransport({ data }));
+            await store.load();
+            await store.refreshAgents();
+            await empty(...alone[block]);
+            await draw('c-1');
+
+            expect(button(), block).not.toBeNull();
+            expect(popover(), block).toBeNull();
+        }
     });
 
-    it('is drawn once a block in the summary has something to show', async () => {
+    it('does not depend on the switches above the box', async () => {
         await draw('c-1');
-        place('agents', 'summary');
+        for (const block of SUMMARY_BLOCKS) show(block, false);
 
         expect(button()).not.toBeNull();
     });

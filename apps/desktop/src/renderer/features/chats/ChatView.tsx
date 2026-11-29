@@ -38,7 +38,7 @@ import type { Chat, StreamItem } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
 /**
- * One chat: the conversation page (`ConversationView`) with the status blocks the person placed above the message box (the others are in the header's summary, or hidden: `ChatSummary`) and the composer in the box's place. When the chat's provider cannot run
+ * One chat: the conversation page (`ConversationView`) with the composer banners above the message box (the ones the person did not switch off in Settings; the header's summary, `ChatSummary`, holds them all) and the composer in the box's place. When the chat's provider cannot run
  * (switched off, not installed, signed out) the stream stays as it is and a notice stands in place of the composer. A thread is a chat like
  * any other, with the same header over its stream (`ConversationHeader`) that names the path down to it. `controls` are what the line under the message box holds at its
  * start (where the chat works, read only), the line the new-chat page drew with controls that change; the composer adds the mode at the end of that line, so a chat
@@ -71,7 +71,6 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const { agents, status: agentsStatus } = useAgents();
     const writability = chatWritability(chat, run, agents, agentsStatus);
     const { writable } = writability;
-    const places = composerBannerPreferences;
     const progress = chatProgress(project.tasksOfChat(chat.id), project.statuses);
     // The question the orchestrator waits on is answered in the box under the chat, in place of the message field. A chat that is read only has no box, so its question stays in the stream.
     const asked = run?.status === 'waiting_user' && writable && stream ? openQuestion(stream.items) : undefined;
@@ -173,12 +172,12 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                 dockedQuestionId={asked?.questionId}
                 banners={
                     <>
-                        {places.placeOf('agents') === 'composer' && <RunningAgents chat={chat} />}
+                        {composerBannerPreferences.isShownAbove('agents') && <RunningAgents chat={chat} />}
                         {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
-                        {places.placeOf('changes') === 'composer' && (
+                        {composerBannerPreferences.isShownAbove('changes') && (
                             <LastRunBanner chat={chat} run={run} stream={stream} />
                         )}
-                        {places.placeOf('tasks') === 'composer' && progress && (
+                        {composerBannerPreferences.isShownAbove('tasks') && progress && (
                             <TasksBanner key={chat.id} progress={progress} />
                         )}
                     </>

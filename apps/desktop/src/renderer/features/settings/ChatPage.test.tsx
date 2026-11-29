@@ -38,32 +38,12 @@ const radio = (group: string, label: string) =>
 const checked = (group: string) =>
     named(container, '[aria-labelledby]', group)?.querySelector('[role="radio"][aria-checked="true"]')?.textContent;
 const BLOCK_TITLES: Record<SummaryBlock, string> = {
-    agents: 'Running agents',
-    changes: 'Last run changes',
-    tasks: 'Tasks',
+    agents: 'Show running agents',
+    changes: 'Show last run changes',
+    tasks: 'Show tasks',
 };
-const press = (target: HTMLElement) =>
-    act(async () => {
-        target.dispatchEvent(
-            new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-        );
-        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-        target.dispatchEvent(
-            new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-        );
-        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-        target.click();
-    });
-/** The button of the select in the row of a block, which shows the place the block is in. */
-const placeSelect = (block: SummaryBlock) => named<HTMLButtonElement>(container, 'button', BLOCK_TITLES[block])!;
-const choose = async (block: SummaryBlock, place: string) => {
-    await press(placeSelect(block));
-    await press(
-        [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
-            option => option.textContent === place
-        )!
-    );
-};
+const blockSwitch = (block: SummaryBlock) => named<HTMLInputElement>(container, 'input', BLOCK_TITLES[block])!;
+const blockSwitches = () => SUMMARY_BLOCKS.map(block => blockSwitch(block).checked);
 const finished = () => named<HTMLInputElement>(container, 'input', 'Show completed threads')!;
 const labels = (group: string) =>
     [...named(container, '[aria-labelledby]', group)!.querySelectorAll<HTMLElement>('[role="radio"]')].map(
@@ -72,7 +52,7 @@ const labels = (group: string) =>
 
 function reset() {
     busyEnter.setMode('steer');
-    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setPlace(block, 'composer');
+    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setShownAbove(block, true);
     swipeToReply.setEnabled(true);
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
@@ -125,55 +105,53 @@ describe('ChatPage', () => {
         expect(named(container, 'input', 'Branch prefix')).toBeNull();
     });
 
-    it('has a section for the chat summary with a select for each block, and nothing above the composer', () => {
-        expect(container.textContent).toContain('Chat summary');
-        expect(container.textContent).not.toContain('Above the composer');
-        expect(SUMMARY_BLOCKS.map(block => placeSelect(block).textContent)).toEqual([
-            'Above the message box',
-            'Above the message box',
-            'Above the message box',
+    it('has a section above the composer with a switch for each block, on by default, in the order of the blocks', () => {
+        expect(container.textContent).toContain('Above the composer');
+        expect(container.textContent).not.toContain('Chat summary');
+        expect(SUMMARY_BLOCKS.map(block => BLOCK_TITLES[block])).toEqual([
+            'Show running agents',
+            'Show last run changes',
+            'Show tasks',
         ]);
-        expect(container.textContent).toContain('Agents, threads and background commands that work now');
-        expect(container.textContent).toContain('The files the agent changed in its last run');
-        expect(container.textContent).toContain("The chat's tasks and their progress");
-        expect(container.textContent).not.toContain('Show tasks');
-        expect(container.textContent).not.toContain('Show last run changes');
+        expect(blockSwitches()).toEqual([true, true, true]);
+
+        const rows = SUMMARY_BLOCKS.map(block => container.textContent!.indexOf(BLOCK_TITLES[block]));
+
+        expect(rows).toEqual([...rows].sort((a, b) => a - b));
+        expect(rows.every(row => row >= 0)).toBe(true);
     });
 
-    it('offers each block three places', async () => {
-        await press(placeSelect('tasks'));
-
-        expect([...document.body.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual([
-            'Above the message box',
-            'Summary',
-            'Hidden',
-        ]);
+    it('says what each switch does in a line with no period after it', () => {
+        for (const line of [
+            'Show the agents and background commands at work above the message box',
+            'Show changed files above the message box after the agent finishes',
+            "Show the chat's tasks and their progress above the message box",
+        ]) {
+            expect(container.textContent).toContain(line);
+            expect(container.textContent).not.toContain(`${line}.`);
+        }
     });
 
-    it('stores the place of each block independently, and a new session reads it back', async () => {
-        await choose('changes', 'Summary');
+    it('stores the three choices independently, and a new session reads them back', () => {
+        act(() => blockSwitch('changes').click());
 
-        expect(composerBannerPreferences.placeOf('changes')).toBe('summary');
-        expect([composerBannerPreferences.placeOf('agents'), composerBannerPreferences.placeOf('tasks')]).toEqual([
-            'composer',
-            'composer',
-        ]);
-        expect(SUMMARY_BLOCKS.map(block => placeSelect(block).textContent)).toEqual([
-            'Above the message box',
-            'Summary',
-            'Above the message box',
-        ]);
+        expect(blockSwitches()).toEqual([true, false, true]);
+        expect(SUMMARY_BLOCKS.map(block => composerBannerPreferences.isShownAbove(block))).toEqual([true, false, true]);
 
-        await choose('tasks', 'Hidden');
-        await choose('agents', 'Summary');
+        act(() => blockSwitch('agents').click());
+        act(() => blockSwitch('tasks').click());
 
         const restored = new ComposerBannerPreferences(window.localStorage);
 
-        expect(SUMMARY_BLOCKS.map(block => restored.placeOf(block))).toEqual(['summary', 'summary', 'hidden']);
+        expect(SUMMARY_BLOCKS.map(block => restored.isShownAbove(block))).toEqual([false, false, false]);
+        expect(window.localStorage.getItem('clowdy:show-composer-agents')).toBe('false');
+        expect(window.localStorage.getItem('clowdy:show-composer-changes')).toBe('false');
+        expect(window.localStorage.getItem('clowdy:show-composer-tasks')).toBe('false');
 
-        await choose('changes', 'Above the message box');
+        act(() => blockSwitch('changes').click());
 
-        expect(composerBannerPreferences.placeOf('changes')).toBe('composer');
+        expect(blockSwitches()).toEqual([false, true, false]);
+        expect(composerBannerPreferences.isShownAbove('changes')).toBe(true);
     });
 
     it('offers how a message sent while the agent works goes, steering by default', () => {
