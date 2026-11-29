@@ -101,10 +101,21 @@ describe('what an environment may hold', () => {
     });
 
     test('expands `~/` in the identity file to the home folder, and takes a Windows path on Windows only', () => {
+        const expanded = parseEnvironmentInput(
+            { host: 'h', identityFile: '~/.ssh/id' },
+            { platform: 'darwin', home: '/Users/me' }
+        ).identityFile;
+
+        expect(expanded).toBe('/Users/me/.ssh/id');
+        // The join is the environment's path module. On Windows `path.join` is win32, so this
+        // darwin path would be rejected.
+        expect(expanded).toBe(path.posix.join('/Users/me', '.ssh/id'));
         expect(
-            parseEnvironmentInput({ host: 'h', identityFile: '~/.ssh/id' }, { platform: 'darwin', home: '/Users/me' })
-                .identityFile
-        ).toBe('/Users/me/.ssh/id');
+            parseEnvironmentInput(
+                { host: 'h', identityFile: '~/.ssh/id' },
+                { platform: 'win32', home: 'C:\\Users\\me' }
+            ).identityFile
+        ).toBe(path.win32.join('C:\\Users\\me', '.ssh/id'));
         expect(
             parseEnvironmentInput({ host: 'h', identityFile: 'C:\\Users\\me\\id' }, { platform: 'win32' }).identityFile
         ).toBe('C:\\Users\\me\\id');
