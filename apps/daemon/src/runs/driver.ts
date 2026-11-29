@@ -2,6 +2,7 @@ import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
+import { messageWithFiles } from '../attachments/message';
 import { getChat } from '../db/chats';
 import { findQuestion, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
 import { getRun, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
@@ -44,6 +45,7 @@ import type {
     Run,
     RunContext,
 } from '@clowdy/protocol';
+import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { RunWork } from '../db/runs';
 import type { EngineRegistry, EngineSession, LatePromptSuggestion, ToolDefinition } from '../engine/types';
@@ -60,6 +62,8 @@ export interface DriverDeps {
     config: Config;
     runs: RunService;
     engines: EngineRegistry;
+    /** Where the files an answer to a question carries are: the turn a durable answer starts reads them. */
+    attachments: AttachmentsService;
     /** The tools a run gets: a chat orchestrator's. */
     tools(run: Run, mode: ChatMode): ToolDefinition[];
     /** The message that makes the engine's agent compact its conversation, or `undefined` for an agent with no such command. */
@@ -768,10 +772,12 @@ export class RunDriver {
             item.body.kind === 'question' && item.body.answer !== undefined ? [item.body] : []
         );
         const prompt = [
-            ...pendingAnswers.map(
-                question =>
-                    `The previous turn was stopped to ask a question. The question was: ${question.text}\n\nThe user's answer: ${question.answer}\n\nUse this answer in the current work.`
-            ),
+            // The answer is read as it would be had the agent waited for it: the words, then the list of the files that came with them (`messageWithFiles`).
+            ...pendingAnswers.map(question => {
+                const files = (question.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
+
+                return `The previous turn was stopped to ask a question. The question was: ${question.text}\n\nThe user's answer: ${messageWithFiles(question.answer ?? '', files)}\n\nUse this answer in the current work.`;
+            }),
             composed.prompt,
         ].join('\n\n');
         const { lost } = composed;

@@ -114,7 +114,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Stream items say what the agent behind them can fork (`StreamItem.canFork`, `canEdit`), read from the engine when an item is listed or published.
         store.forkable = engine => engines.get(engine)?.canFork === true;
 
-        const runs = new RunService(store, config, engines);
+        // Before the run service and the driver: an answer to a question carries files as a message does, and both read where they are.
+        const attachments = new AttachmentsService(store, config.dataDir);
+        const runs = new RunService(store, config, engines, attachments);
         const power = new PowerService(
             config.dataDir,
             () => runs.activeCount() > 0,
@@ -126,6 +128,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             config,
             runs,
             engines,
+            attachments,
             tools: (run, mode) =>
                 toolsFor(
                     {
@@ -143,7 +146,6 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             compactCommand: engine => agents.compactCommand(engine),
             namesChats: engine => agents.setting(engine, CHAT_TITLE_SETTING),
         });
-        const attachments = new AttachmentsService(store, config.dataDir);
         // Before the recovery: a turn the restart interrupted holds its chat's queue.
         const queue = new ChatQueue({ store, runs, driver, attachments });
         // After the queue, whose status hook it extends, and before the recovery, whose interrupted threads it tells their parents of.

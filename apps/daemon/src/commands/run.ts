@@ -28,7 +28,7 @@ export const runHandlers: Pick<
     'run.stopBackground': ({ runs }, command) => ({ stopped: runs.stopBackground(command.runId, command.itemId) }),
 
     'run.answer': ({ runs }, command) => {
-        runs.answerQuestion(command.runId, command.questionId, command.answer);
+        runs.answerQuestion(command.runId, command.questionId, command.answer, command.attachmentIds);
 
         return { runId: command.runId };
     },

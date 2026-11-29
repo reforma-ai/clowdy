@@ -162,7 +162,9 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
         store.emit(run.projectId, { type: 'run.upserted', run });
 
         const files = attachments.copyInto(
-            stored.flatMap(({ item }) => (item.body.kind === 'user' ? (item.body.attachments ?? []) : [])),
+            stored.flatMap(({ item }) =>
+                item.body.kind === 'user' || item.body.kind === 'question' ? (item.body.attachments ?? []) : []
+            ),
             { projectId: source.projectId, chatId, runId }
         );
 
@@ -180,7 +182,7 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
 
 /** What a copied item says in the fork: its files are the fork's own copies, and a call that was still running has no process here to finish it. */
 function inherited(body: StreamItemBody, copies: ReadonlyMap<string, Attachment>): StreamItemBody {
-    if (body.kind === 'user' && body.attachments?.length) {
+    if ((body.kind === 'user' || body.kind === 'question') && body.attachments?.length) {
         return { ...body, attachments: body.attachments.map(file => copies.get(file.id) ?? file) };
     }
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { messageWithFiles } from '../attachments/message';
 import { defineTool } from './tool-kit';
 
 import type { Run } from '@clowdy/protocol';
@@ -28,14 +29,15 @@ export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDe
                     else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
                 });
             }
-            const answer = await runs.ask(
+            const { words, files } = await runs.ask(
                 run.id,
                 { text: input.question, options: input.options, recommended: input.recommended },
                 signal
             );
-            const option = input.options.find(candidate => candidate.id === answer);
+            const option = input.options.find(candidate => candidate.id === words);
 
-            return { answer: option?.label ?? answer };
+            // What the person put beside their words is read as a message's files are: after a blank line, or alone when they wrote nothing.
+            return { answer: messageWithFiles(option?.label ?? words, files) };
         }
     );
 }

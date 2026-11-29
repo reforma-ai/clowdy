@@ -549,7 +549,7 @@ describe('approvals of the agent', () => {
 
         expect(h.run(runId).status).toBe('waiting_user');
         h.ok('run.answer', { runId, questionId: question.questionId, answer: 'A' });
-        expect(await asked).toBe('A');
+        expect(await asked).toEqual({ words: 'A', files: [] });
         expect(h.run(runId).status).toBe('waiting_user');
         h.ok('run.decide', { runId, approvalId: approvalsOf(h, runId)[0]!.approvalId, decision: 'allow_once' });
         expect(await approved).toBe('allow_once');
@@ -792,7 +792,7 @@ describe('approvals of the agent', () => {
         )[0]!;
 
         h.ok('run.answer', { runId, questionId: question.questionId, answer: 'A' });
-        expect(await asked).toBe('A');
+        expect(await asked).toEqual({ words: 'A', files: [] });
         expect(h.run(runId)).toMatchObject({ status: 'waiting_user', awaitingUser: true });
         h.ok('run.decide', { runId, approvalId: approvalsOf(h, runId)[0]!.approvalId, decision: 'allow_once' });
         expect(await approved).toBe('allow_once');

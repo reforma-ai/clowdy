@@ -1,0 +1,517 @@
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { MAX_ATTACHMENTS_PER_MESSAGE } from '@clowdy/protocol';
+
+import { AgentRegistry } from '../src/engine/acp/registry';
+import { conversationRecord } from '../src/runs/history';
+import { describeItem } from '../src/runs/threads';
+import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
+
+import type { Attachment, Chat, CommandResult, StreamItem } from '@clowdy/protocol';
+import type { EngineEvent } from '../src/engine/types';
+import type { Harness, Script, Turn } from './helpers';
+
+afterAll(cleanTempDirs);
+
+const harnesses: Harness[] = [];
+
+afterEach(async () => {
+    await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
+});
+
+const OPTIONS = [{ id: 'blue', label: 'Blue' }];
+
+/** A message the agent says whole and ends, with its id when it gives one. */
+const say = (text: string, messageId?: string): EngineEvent[] => [
+    { type: 'text', delta: text, done: false },
+    { type: 'text', delta: '', done: true, ...(messageId !== undefined && { messageId }) },
+];
+
+/** What the agent was answered, question by question. */
+type Answers = unknown[];
+
+/** A first session that asks `questions` questions one after the other through the tool, keeps what it was answered, says a message and ends. Later sessions only end. */
+function asking(questions: number, answers: Answers): Script {
+    return async function* (turn: Turn) {
+        yield { type: 'session', sessionId: turn.options.resumeSessionId ?? `s${turn.number}` };
+
+        if (turn.number === 1) {
+            for (let index = 0; index < questions; index++) {
+                answers.push(yield* turn.call('ask_user', { question: `Which one ${index + 1}?`, options: OPTIONS }));
+            }
+
+            yield* say('answer 1', 'm1');
+        }
+
+        yield { type: 'done', result: 'done' };
+    };
+}
+
+/** An agent that cannot ask a question while its turn runs: the question stops the turn and lives on until it is answered (`durable`). */
+function durableAsking(): Script {
+    return async function* (turn: Turn) {
+        yield { type: 'session', sessionId: `s${turn.number}` };
+
+        if (turn.number === 1) {
+            await turn.options.tools
+                .find(tool => tool.name === 'ask_user')!
+                .execute({ question: 'Which one?', options: OPTIONS }, turn.options.signal);
+        }
+
+        yield { type: 'done', result: 'done' };
+    };
+}
+
+async function setup(script: Script, { durable = false, canFork = false } = {}) {
+    const engine = new ScriptEngine(script);
+    const agents = new AgentRegistry();
+
+    engine.canFork = canFork;
+
+    if (durable) {
+        agents.questionElicitation = () => false;
+    }
+
+    const h = await startHarness({}, { engines: scriptEngines(engine), agents });
+
+    harnesses.push(h);
+
+    const project = h.openRepo();
+    const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' }) as { chat: Chat };
+
+    return { h, engine, project, chat };
+}
+
+const upload = async (h: Harness, projectId: string, name: string, text = 'the notes'): Promise<Attachment> =>
+    (await (
+        await h.fetch(`/v1/projects/${projectId}/attachments?name=${encodeURIComponent(name)}`, {
+            method: 'POST',
+            body: new TextEncoder().encode(text),
+            headers: { 'content-type': 'text/plain' },
+        })
+    ).json()) as Attachment;
+
+const folderOf = (h: Harness, file: Attachment) => join(h.config.dataDir, 'attachments', file.id);
+const pathOf = (h: Harness, file: Attachment) => join(folderOf(h, file), file.name);
+const rowOf = (h: Harness, id: string) =>
+    h.store.db.query('SELECT chat_id, run_id, project_id FROM attachments WHERE id = ?').get(id) as {
+        chat_id: string | null;
+        run_id: string | null;
+        project_id: string;
+    } | null;
+
+/** How the agent reads a file of an answer, by hand: the list the composer's mention spelling makes. */
+const listing = (h: Harness, file: Attachment) => `- @${pathOf(h, file)} (${file.mediaType}, ${file.size} B)`;
+
+type QuestionBody = Extract<StreamItem['body'], { kind: 'question' }>;
+
+const questionsOf = (h: Harness, runId: string) =>
+    (h.store.db.query('SELECT body FROM stream_items WHERE run_id = ? ORDER BY seq').all(runId) as { body: string }[])
+        .map(row => JSON.parse(row.body) as StreamItem['body'])
+        .filter((body): body is QuestionBody => body.kind === 'question');
+
+/** The nth question as the agent put it up, once the run waits for the person to answer it. */
+async function opened(h: Harness, runId: string, nth: number): Promise<QuestionBody> {
+    return waitFor(
+        () => {
+            const question = questionsOf(h, runId)[nth];
+
+            return question && question.answer === undefined && h.run(runId).status === 'waiting_user'
+                ? question
+                : undefined;
+        },
+        `question ${nth + 1} to open`
+    );
+}
+
+const answer = (h: Harness, runId: string, question: QuestionBody, text: string, attachmentIds?: string[]) =>
+    h.send('run.answer', {
+        runId,
+        questionId: question.questionId,
+        answer: text,
+        ...(attachmentIds && { attachmentIds }),
+    });
+
+const errorOf = (result: CommandResult) => (result.ok ? undefined : result.error.code);
+const itemsOverHttp = async (h: Harness, runId: string) =>
+    (await (await h.fetch(`/v1/runs/${runId}/items`)).json()) as StreamItem[];
+
+describe('an answer that carries files (the agent is waiting on the question)', () => {
+    test('words with a file: the agent reads the words and then the list, the item keeps the words and shows the file', async () => {
+        const answers: Answers = [];
+        const { h, project, chat } = await setup(asking(1, answers));
+        const file = await upload(h, project.id, 'notes.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+        const question = await opened(h, runId, 0);
+
+        expect(answer(h, runId, question, 'Admins only', [file.id]).ok).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        expect(answers).toEqual([{ answer: `Admins only\n\nAttached files:\n${listing(h, file)}` }]);
+
+        const [item] = questionsOf(h, runId);
+
+        // The words alone are the answer of the item; the line that says where the files are is for the agent only.
+        expect(item.answer).toBe('Admins only');
+        expect(item.attachments).toEqual([file]);
+        expect(rowOf(h, file.id)).toEqual({ chat_id: chat.id, run_id: runId, project_id: project.id });
+    });
+
+    test('the item reads the same over the API and the event as a message with files does', async () => {
+        const answers: Answers = [];
+        const { h, project, chat } = await setup(asking(1, answers));
+        const file = await upload(h, project.id, 'notes.txt');
+        const sent = await upload(h, project.id, 'sent.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Look', attachmentIds: [sent.id] });
+        const question = await opened(h, runId, 0);
+        const before = h.store.headCursor();
+
+        answer(h, runId, question, 'Admins only', [file.id]);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        const items = await itemsOverHttp(h, runId);
+        const user = items.find(item => item.body.kind === 'user')!.body as { attachments?: Attachment[] };
+        const asked = items.find(item => item.body.kind === 'question')!.body as QuestionBody;
+        const events = h
+            .events(before)
+            .flatMap(({ data }) =>
+                data.type === 'stream.item' && data.item.body.kind === 'question' ? [data.item] : []
+            );
+
+        expect(user.attachments).toEqual([sent]);
+        expect(asked.attachments).toEqual([file]);
+        expect(Object.keys(asked.attachments![0]).sort()).toEqual(Object.keys(user.attachments![0]).sort());
+        expect((events.at(-1)!.body as QuestionBody).attachments).toEqual([file]);
+        expect((events.at(-1)!.body as QuestionBody).answer).toBe('Admins only');
+    });
+
+    test('a file with no words: the agent reads the list alone and the item has no words', async () => {
+        const answers: Answers = [];
+        const { h, project, chat } = await setup(asking(1, answers));
+        const file = await upload(h, project.id, 'notes.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+        const question = await opened(h, runId, 0);
+
+        expect(answer(h, runId, question, '', [file.id]).ok).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        expect(answers).toEqual([{ answer: `Attached files:\n${listing(h, file)}` }]);
+        expect(questionsOf(h, runId)[0]).toMatchObject({ answer: '', attachments: [file] });
+    });
+
+    test('an answer of words alone has no files on the item and reads as it did', async () => {
+        const answers: Answers = [];
+        const { h, chat } = await setup(asking(1, answers));
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+        const question = await opened(h, runId, 0);
+
+        expect(answer(h, runId, question, ' Blue ').ok).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        expect(answers).toEqual([{ answer: 'Blue' }]);
+        expect(questionsOf(h, runId)[0].answer).toBe('Blue');
+        expect(questionsOf(h, runId)[0]).not.toHaveProperty('attachments');
+    });
+
+    test("an option picked with a file: the option's label leads the list, whether the answer names the label or the id", async () => {
+        const answers: Answers = [];
+        const { h, project, chat } = await setup(asking(2, answers));
+        const first = await upload(h, project.id, 'first.txt', 'one');
+        const second = await upload(h, project.id, 'second.txt', 'two!');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+
+        expect(answer(h, runId, await opened(h, runId, 0), 'Blue', [first.id]).ok).toBe(true);
+        expect(answer(h, runId, await opened(h, runId, 1), 'blue', [second.id]).ok).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        expect(answers).toEqual([
+            { answer: `Blue\n\nAttached files:\n${listing(h, first)}` },
+            { answer: `Blue\n\nAttached files:\n${listing(h, second)}` },
+        ]);
+        expect(questionsOf(h, runId).map(question => [question.answer, question.attachments])).toEqual([
+            ['Blue', [first]],
+            ['blue', [second]],
+        ]);
+    });
+
+    test('files go in the order given, and more than one of them is listed line by line', async () => {
+        const answers: Answers = [];
+        const { h, project, chat } = await setup(asking(1, answers));
+        const log = await upload(h, project.id, 'build log.txt', 'log');
+        const shot = await upload(h, project.id, 'shot.txt', 'shot');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+
+        answer(h, runId, await opened(h, runId, 0), 'See these', [shot.id, log.id]);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        // A name with a space is quoted, as the composer writes a mention.
+        expect(answers).toEqual([
+            {
+                answer: `See these\n\nAttached files:\n${listing(h, shot)}\n- @"${pathOf(h, log)}" (text/plain, 3 B)`,
+            },
+        ]);
+        expect(questionsOf(h, runId)[0].attachments).toEqual([shot, log]);
+    });
+
+    test('a refused file leaves the question open and every file unclaimed; the next answer can still carry files', async () => {
+        const answers: Answers = [];
+        const { h, project, chat } = await setup(asking(2, answers));
+        const other = h.openRepo('other');
+        const used = await upload(h, project.id, 'used.txt');
+        const foreign = await upload(h, other.id, 'foreign.txt');
+        const sentWithMessage = await upload(h, project.id, 'message.txt');
+        const good = await upload(h, project.id, 'good.txt');
+        const { chat: second } = h.ok('chat.create', { projectId: project.id }) as { chat: Chat };
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+
+        // The first question takes a file; the second then meets a file that was sent already, as the answer to the first.
+        expect(answer(h, runId, await opened(h, runId, 0), 'one', [used.id]).ok).toBe(true);
+
+        const question = await opened(h, runId, 1);
+
+        h.ok('chat.send', { chatId: second.id, text: 'Read this', attachmentIds: [sentWithMessage.id] });
+
+        const tooMany = Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE + 1 }, (_, index) => `att_${index}`);
+        const refusals: [string[], NonNullable<ReturnType<typeof errorOf>>, string][] = [
+            [['att_unknown'], 'not_found', 'an unknown file'],
+            [[foreign.id], 'not_found', 'a file of another project'],
+            [[used.id], 'conflict', 'a file sent with an earlier answer'],
+            [[sentWithMessage.id], 'conflict', 'a file sent with a message'],
+            [[good.id, 'att_unknown'], 'not_found', 'a good file with an unknown one'],
+            [[good.id, good.id], 'invalid', 'a file listed twice'],
+            [tooMany, 'invalid', 'too many files'],
+            [[], 'invalid', 'nothing at all'],
+        ];
+
+        for (const [ids, code, what] of refusals) {
+            expect(errorOf(answer(h, runId, question, ids.length === 0 ? '  ' : 'two', ids)), what).toBe(code);
+            expect(h.run(runId).status, what).toBe('waiting_user');
+            expect(questionsOf(h, runId)[1].answer, what).toBeUndefined();
+            expect(questionsOf(h, runId)[1], what).not.toHaveProperty('attachments');
+            expect(rowOf(h, good.id)?.chat_id, what).toBeNull();
+        }
+
+        expect(answers).toHaveLength(1);
+        expect(answer(h, runId, question, 'two', [good.id]).ok).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+        expect(answers[1]).toEqual({ answer: `two\n\nAttached files:\n${listing(h, good)}` });
+    });
+
+    test('a question that was answered takes no second answer, and its files stay with the first', async () => {
+        const answers: Answers = [];
+        const { h, project, chat } = await setup(asking(1, answers));
+        const first = await upload(h, project.id, 'first.txt');
+        const late = await upload(h, project.id, 'late.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+        const question = await opened(h, runId, 0);
+
+        answer(h, runId, question, 'one', [first.id]);
+
+        expect(errorOf(answer(h, runId, question, 'again', [late.id]))).toBe('conflict');
+        expect(rowOf(h, late.id)?.chat_id).toBeNull();
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+        expect(answers).toEqual([{ answer: `one\n\nAttached files:\n${listing(h, first)}` }]);
+    });
+});
+
+describe('an answer that carries files (the question outlived the agent session)', () => {
+    async function durable() {
+        const base = await setup(durableAsking(), { durable: true });
+        const { runId } = base.h.ok('chat.send', { chatId: base.chat.id, text: 'Pick one' });
+        const question = await opened(base.h, runId, 0);
+
+        expect(question.durable).toBe(true);
+        expect(base.engine.closed).toBe(1);
+
+        return { ...base, runId, question };
+    }
+
+    test('the turn the answer starts reads the words and then the list, and the item keeps the words and the files', async () => {
+        const { h, engine, project, chat, runId, question } = await durable();
+        const file = await upload(h, project.id, 'notes.txt');
+
+        // A refused file leaves the question as it was, still waiting for an answer.
+        expect(errorOf(answer(h, runId, question, 'Admins only', ['att_unknown']))).toBe('not_found');
+        expect(h.run(runId).status).toBe('waiting_user');
+        expect(questionsOf(h, runId)[0].answer).toBeUndefined();
+        expect(engine.turns).toHaveLength(1);
+
+        expect(answer(h, runId, question, 'Admins only', [file.id]).ok).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the continued turn');
+
+        expect(engine.turns).toHaveLength(2);
+        expect(engine.turns[1].prompt).toContain(
+            `The user's answer: Admins only\n\nAttached files:\n${listing(h, file)}\n\nUse this answer in the current work.`
+        );
+        expect(questionsOf(h, runId)[0]).toMatchObject({ answer: 'Admins only', attachments: [file], delivered: true });
+        expect(rowOf(h, file.id)).toEqual({ chat_id: chat.id, run_id: runId, project_id: project.id });
+    });
+
+    test('a file with no words reaches the new turn as the list alone', async () => {
+        const { h, engine, project, runId, question } = await durable();
+        const file = await upload(h, project.id, 'notes.txt');
+
+        expect(answer(h, runId, question, '', [file.id]).ok).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the continued turn');
+
+        expect(engine.turns[1].prompt).toContain(
+            `The user's answer: Attached files:\n${listing(h, file)}\n\nUse this answer in the current work.`
+        );
+        expect(questionsOf(h, runId)[0]).toMatchObject({ answer: '', attachments: [file] });
+    });
+
+    test('words alone read as they did, with no list', async () => {
+        const { h, engine, runId, question } = await durable();
+
+        expect(answer(h, runId, question, 'A').ok).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the continued turn');
+
+        expect(engine.turns[1].prompt).toContain("The user's answer: A\n\nUse this answer in the current work.");
+        expect(engine.turns[1].prompt).not.toContain('Attached files:');
+        expect(questionsOf(h, runId)[0]).not.toHaveProperty('attachments');
+    });
+
+    test('an already sent file is refused and the question stays open', async () => {
+        const { h, engine, project, runId, question } = await durable();
+        const sent = await upload(h, project.id, 'sent.txt');
+        const { chat: other } = h.ok('chat.create', { projectId: project.id }) as { chat: Chat };
+
+        h.ok('chat.send', { chatId: other.id, text: 'Read this', attachmentIds: [sent.id] });
+
+        expect(errorOf(answer(h, runId, question, 'Admins only', [sent.id]))).toBe('conflict');
+        expect(h.run(runId).status).toBe('waiting_user');
+        expect(questionsOf(h, runId)[0].answer).toBeUndefined();
+        expect(engine.turns).toHaveLength(1);
+    });
+});
+
+describe('the files of an answer go with the chat', () => {
+    test('deleting the chat removes the files of the answer, rows and folders, and keeps an upload nobody sent', async () => {
+        const { h, project, chat } = await setup(asking(1, []));
+        const file = await upload(h, project.id, 'notes.txt');
+        const waiting = await upload(h, project.id, 'waiting.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+
+        answer(h, runId, await opened(h, runId, 0), 'Admins only', [file.id]);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+        expect(existsSync(pathOf(h, file))).toBe(true);
+
+        h.ok('chat.delete', { chatId: chat.id });
+
+        expect(rowOf(h, file.id)).toBeNull();
+        expect(existsSync(folderOf(h, file))).toBe(false);
+        expect(rowOf(h, waiting.id)).not.toBeNull();
+        expect(existsSync(pathOf(h, waiting))).toBe(true);
+    });
+
+    test('archiving the chat keeps them', async () => {
+        const { h, project, chat } = await setup(asking(1, []));
+        const file = await upload(h, project.id, 'notes.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+
+        answer(h, runId, await opened(h, runId, 0), '', [file.id]);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+
+        expect(rowOf(h, file.id)).toMatchObject({ chat_id: chat.id });
+        expect(existsSync(pathOf(h, file))).toBe(true);
+    });
+
+    test('deleting the project removes them', async () => {
+        const { h, project, chat } = await setup(asking(1, []));
+        const file = await upload(h, project.id, 'notes.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+
+        answer(h, runId, await opened(h, runId, 0), 'Admins only', [file.id]);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        h.ok('project.delete', { projectId: project.id });
+
+        expect(rowOf(h, file.id)).toBeNull();
+        expect(existsSync(folderOf(h, file))).toBe(false);
+    });
+
+    test('a fork of the chat has copies of them, so deleting the source takes none of the fork', async () => {
+        const { h, project, chat } = await setup(asking(1, []), { canFork: true });
+        const file = await upload(h, project.id, 'notes.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+
+        answer(h, runId, await opened(h, runId, 0), 'Admins only', [file.id]);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        const source = (await (await h.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
+        const reply = source.find(item => item.body.kind === 'assistant')!;
+        const { chat: made } = (await h.okAsync('chat.fork', { chatId: chat.id, itemId: reply.id })) as { chat: Chat };
+        const inherited = questionsOf(h, made.orchestratorRunId as string)[0];
+        const [copy] = inherited.attachments!;
+
+        expect(inherited.answer).toBe('Admins only');
+        expect(copy).toMatchObject({ name: 'notes.txt', mediaType: 'text/plain', size: file.size });
+        expect(copy.id).not.toBe(file.id);
+        expect(rowOf(h, copy.id)).toEqual({
+            chat_id: made.id,
+            run_id: made.orchestratorRunId ?? null,
+            project_id: project.id,
+        });
+        expect(rowOf(h, file.id)).toMatchObject({ chat_id: chat.id });
+
+        h.ok('chat.delete', { chatId: chat.id });
+
+        expect(existsSync(folderOf(h, file))).toBe(false);
+        expect(existsSync(pathOf(h, copy))).toBe(true);
+        expect(rowOf(h, copy.id)).not.toBeNull();
+    });
+
+    test('editing a message from before the question drops its files with the rest of the stream', async () => {
+        const { h, project, chat } = await setup(asking(1, []), { canFork: true });
+        const file = await upload(h, project.id, 'notes.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
+
+        answer(h, runId, await opened(h, runId, 0), 'Admins only', [file.id]);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        const source = (await (await h.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
+        const result = await h.sendAsync('chat.edit', { chatId: chat.id, itemId: source[0].id, text: 'Pick again' });
+
+        expect(result.ok).toBe(true);
+        expect(rowOf(h, file.id)).toBeNull();
+        expect(existsSync(folderOf(h, file))).toBe(false);
+    });
+});
+
+describe('what is told again of an answer with files', () => {
+    const notes: Attachment = { id: 'att_1', name: 'notes.txt', mediaType: 'text/plain', size: 9 };
+    const asked = (extra: Partial<QuestionBody>): StreamItem => ({
+        id: 'itm_1',
+        runId: 'run_1',
+        seq: 1,
+        at: 1,
+        body: { kind: 'question', questionId: 'q1', text: 'Which?', options: [], ...extra },
+    });
+
+    test('the record of a lost session names the files beside the words, and alone when there are no words', () => {
+        const record = (extra: Partial<QuestionBody>) =>
+            conversationRecord([asked(extra)], [])!
+                .split('<earlier_conversation>\n')[1]!
+                .split('\n</earlier_conversation>')[0];
+
+        expect(record({ answer: 'Admins only', attachments: [notes] })).toBe(
+            'You asked the person: Which? They answered: Admins only [files: notes.txt]'
+        );
+        expect(record({ answer: '', attachments: [notes] })).toBe(
+            'You asked the person: Which? They answered: [files: notes.txt]'
+        );
+        expect(record({ answer: 'Admins only' })).toBe('You asked the person: Which? They answered: Admins only');
+    });
+
+    test("a thread's log line names them as well", () => {
+        expect(describeItem(asked({ answer: 'Admins only', attachments: [notes] }))).toBe(
+            'question: Which? (answered: Admins only [files: notes.txt])'
+        );
+        expect(describeItem(asked({ answer: '', attachments: [notes] }))).toBe(
+            'question: Which? (answered: [files: notes.txt])'
+        );
+        expect(describeItem(asked({ answer: 'Admins only' }))).toBe('question: Which? (answered: Admins only)');
+    });
+});

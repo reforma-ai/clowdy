@@ -35,6 +35,14 @@ function brief(value: unknown): string {
     return flat.length > TOOL_CHARS ? `${flat.slice(0, TOOL_CHARS - 1)}…` : flat;
 }
 
+/** What the person answered a question: their words and the names of the files that came with them, as a message of theirs is told. */
+function answerOf(body: { answer?: string; attachments?: { name: string }[] }): string {
+    const files = body.attachments?.map(file => file.name).join(', ');
+    const answer = [body.answer && clip(body.answer), files && `[files: ${files}]`].filter(Boolean).join(' ');
+
+    return answer ? ` They answered: ${answer}` : '';
+}
+
 /** One item as a line of the record, or nothing for an item that adds none. */
 function entryOf(item: StreamItem): string | undefined {
     const { body } = item;
@@ -67,7 +75,7 @@ function entryOf(item: StreamItem): string | undefined {
             if (body.state === 'cancelled' || body.state === 'expired' || body.state === 'preparing') {
                 return `You tried to ask the person: ${clip(body.text)} The question was withdrawn without an answer.`;
             }
-            return `You asked the person: ${clip(body.text)}${body.answer ? ` They answered: ${clip(body.answer)}` : ''}${body.abandoned ? ' The person stopped that work; do not resume it unless asked.' : ''}`;
+            return `You asked the person: ${clip(body.text)}${answerOf(body)}${body.abandoned ? ' The person stopped that work; do not resume it unless asked.' : ''}`;
         case 'error':
             return `Error: ${clip(body.text)}`;
     }

@@ -6,6 +6,7 @@ import {
     STOPPED_TOOL,
 } from '@clowdy/protocol';
 
+import { toAttachment } from '../attachments/service';
 import { getChat } from '../db/chats';
 import {
     findApproval,
@@ -59,7 +60,10 @@ import type {
     RunUsage,
     Task,
 } from '@clowdy/protocol';
+import type { AgentFile } from '../attachments/message';
+import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
+import type { AttachmentRecord } from '../db/attachments';
 import type { RunProcess } from '../db/runs';
 import type { ApprovalRequest, EngineRegistry } from '../engine/types';
 import type { Store } from '../store';
@@ -68,6 +72,12 @@ const CANCEL_REASON = 'Cancelled by user';
 
 /** Committed events that can change what a waiting run is waiting for. */
 const RELEVANT_EVENTS = new Set(['run.upserted', 'task.upserted', 'task.deleted', 'link.runTask']);
+
+/** What the person answered a question: their words (the option's label, or their own) and the files they put with them, as the agent will read them. */
+export interface QuestionAnswer {
+    words: string;
+    files: AgentFile[];
+}
 
 /** A run the driver drives: a chat's orchestrator. A native sub-agent is made by `createNative`. */
 export interface NewRun {
@@ -98,6 +108,10 @@ export interface StatusOptions {
 
 const isActive = (status: RunStatus) => ACTIVE_RUN_STATUSES.includes(status);
 
+/** The part of a question item that shows the files of its answer: nothing for an answer of words alone. */
+const attached = (files: readonly AttachmentRecord[]) =>
+    files.length > 0 ? { attachments: files.map(toAttachment) } : {};
+
 /** Everything about a run's life that is not the engine conversation: creation, the status machine, slots, waiting, cancelling. */
 export class RunService {
     readonly limits: EngineLimits;
@@ -120,7 +134,7 @@ export class RunService {
     stopCommand: (runId: string, itemId: string) => (() => void) | undefined = () => undefined;
     private scheduler: Scheduler;
     private controllers = new Map<string, AbortController>();
-    private answers = new Map<string, (answer: string) => void>();
+    private answers = new Map<string, (answer: QuestionAnswer) => void>();
     /** Runs with a question card open: a run asks one question at a time, because a reply wakes the run and a second open card could no longer be answered. */
     private asking = new Set<string>();
     private questionCalls = new Map<string, { controller: AbortController; turnEnded: boolean }>();
@@ -138,7 +152,8 @@ export class RunService {
     constructor(
         private store: Store,
         private config: Config,
-        private engines: EngineRegistry
+        private engines: EngineRegistry,
+        private attachments: AttachmentsService
     ) {
         this.limits = new EngineLimits(config.engineCaps, {
             defaultCap: config.defaultEngineCap,
@@ -566,13 +581,13 @@ export class RunService {
 
     /**
      * Puts a question card into the run's stream, parks the run in `waiting_user` until `answerQuestion` delivers
-     * the user's reply, then takes a slot again. Returns the reply.
+     * the user's reply, then takes a slot again. Returns the reply: the words, and where the files that came with them are.
      */
     async ask(
         runId: string,
         question: { text: string; options: QuestionOption[]; recommended?: string },
         signal: AbortSignal
-    ): Promise<string> {
+    ): Promise<QuestionAnswer> {
         if (this.asking.has(runId)) {
             throw new Error(
                 'Another question is waiting for the user. Ask one question at a time and wait for its answer.'
@@ -590,7 +605,7 @@ export class RunService {
         const questionSignal = AbortSignal.any([signal, withdrawn.signal]);
         let counted = false;
         let parked = false;
-        let answer = '';
+        let answer: QuestionAnswer = { words: '', files: [] };
 
         this.asking.add(runId);
         this.questionCalls.set(runId, call);
@@ -606,7 +621,7 @@ export class RunService {
             );
             counted = true;
 
-            answer = await new Promise<string>((resolve, reject) => {
+            answer = await new Promise<QuestionAnswer>((resolve, reject) => {
                 this.answers.set(questionId, resolve);
                 if (questionSignal.aborted) reject(questionSignal.reason);
                 else questionSignal.addEventListener('abort', () => reject(questionSignal.reason), { once: true });
@@ -727,8 +742,19 @@ export class RunService {
         return decision;
     }
 
-    /** Records the user's answer on the question item and wakes the run. */
-    answerQuestion(runId: string, questionId: string, answer: string): void {
+    /**
+     * Records the user's answer on the question item and wakes the run. The answer is words, files or both, as a message is: the files are uploaded to the
+     * run's project and not sent yet, and are claimed as a message's are (`AttachmentsService.claim`), so an unknown, foreign or already sent file is refused
+     * and the question stays open. The item keeps the words in `answer` and the files in `attachments`; the agent reads the words and then the list of
+     * where the files are (`messageWithFiles`), on the live path (`ask`) and on the durable one (the prompt of the turn the answer starts).
+     */
+    answerQuestion(runId: string, questionId: string, answer: string, attachmentIds: readonly string[] = []): void {
+        const words = answer.trim();
+
+        if (!words && attachmentIds.length === 0) {
+            throw invalid('The answer is empty');
+        }
+
         this.store.tx(() => {
             const run = this.require(runId);
             const item = findQuestion(this.store.db, runId, questionId);
@@ -747,7 +773,8 @@ export class RunService {
 
             if (item.body.durable) {
                 if (run.status !== 'waiting_user') throw conflict('The run is not waiting for an answer');
-                updateItem(this.store, runId, item.seq, { ...item.body, answer });
+                const files = this.claimAnswerFiles(run, attachmentIds);
+                updateItem(this.store, runId, item.seq, { ...item.body, answer: words, ...attached(files) });
                 this.setAwaitingUser(runId, false);
                 this.resume(runId);
                 this.store.afterCommit(() => this.onDurableAnswer(runId));
@@ -760,9 +787,28 @@ export class RunService {
                 throw conflict('The run is not waiting for an answer');
             }
 
-            updateItem(this.store, runId, item.seq, { ...item.body, answer });
-            this.store.afterCommit(() => resolve(answer));
+            const files = this.claimAnswerFiles(run, attachmentIds);
+
+            updateItem(this.store, runId, item.seq, { ...item.body, answer: words, ...attached(files) });
+            this.store.afterCommit(() =>
+                resolve({ words, files: files.map(file => this.attachments.agentFile(file)) })
+            );
         });
+    }
+
+    /** The files an answer carries, claimed as a message's are and sent with the run's chat, so deleting the chat takes them. Call it in the transaction that records the answer. */
+    private claimAnswerFiles(run: Run, ids: readonly string[]): AttachmentRecord[] {
+        const files = this.attachments.claim(run.projectId, ids);
+
+        if (files.length > 0) {
+            if (!run.chatId) {
+                throw invalid('This run has no chat to keep files in');
+            }
+
+            this.attachments.markSent(files, run.chatId, run.id);
+        }
+
+        return files;
     }
 
     /**

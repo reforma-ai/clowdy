@@ -23,6 +23,7 @@ import type { FileHandle } from 'node:fs/promises';
 import type { Attachment, Project } from '@clowdy/protocol';
 import type { AttachmentRecord } from '../db/attachments';
 import type { Store } from '../store';
+import type { AgentFile } from './message';
 
 /** A file that was uploaded and never sent is removed after this long. */
 export const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -75,6 +76,11 @@ export class AttachmentsService {
     /** Where the bytes of a file are. */
     pathOf(record: Pick<AttachmentRecord, 'id' | 'name'>): string {
         return join(this.root, record.id, record.name);
+    }
+
+    /** A file as the agent reads of it: where it is, its type and its size (`messageWithFiles`). */
+    agentFile(record: Pick<AttachmentRecord, 'id' | 'name' | 'mediaType' | 'size'>): AgentFile {
+        return { path: this.pathOf(record), mediaType: record.mediaType, size: record.size };
     }
 
     /**

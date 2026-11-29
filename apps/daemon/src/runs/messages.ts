@@ -99,7 +99,7 @@ export function sendMessage(
         input.content ??
         messageWithFiles(
             text,
-            files.map(file => ({ path: attachments.pathOf(file), mediaType: file.mediaType, size: file.size }))
+            files.map(file => attachments.agentFile(file))
         );
     const attached = files.length > 0 ? files.map(toAttachment) : undefined;
     const body: StreamItemBody = {
