@@ -22,11 +22,11 @@ const shownAbove = (preferences: ComposerBannerPreferences) =>
     Object.fromEntries(SUMMARY_BLOCKS.map(block => [block, preferences.isShownAbove(block)]));
 
 describe('ComposerBannerPreferences', () => {
-    it('shows every block above the message box when nothing was chosen, with or without storage', () => {
-        const all = { agents: true, changes: true, tasks: true };
+    it('shows agents and tasks above the message box by default, with or without storage', () => {
+        const defaults = { agents: true, changes: false, tasks: true };
 
-        expect(shownAbove(new ComposerBannerPreferences(memory().storage))).toEqual(all);
-        expect(shownAbove(new ComposerBannerPreferences())).toEqual(all);
+        expect(shownAbove(new ComposerBannerPreferences(memory().storage))).toEqual(defaults);
+        expect(shownAbove(new ComposerBannerPreferences())).toEqual(defaults);
     });
 
     it('lists the blocks in the order the settings and the summary draw them', () => {
@@ -43,17 +43,17 @@ describe('ComposerBannerPreferences', () => {
         );
 
         expect(shownAbove(hidden)).toEqual({ agents: true, changes: false, tasks: false });
-        expect(shownAbove(oneHidden)).toEqual({ agents: true, changes: true, tasks: false });
+        expect(shownAbove(oneHidden)).toEqual({ agents: true, changes: false, tasks: false });
         expect(shownAbove(shown)).toEqual({ agents: true, changes: true, tasks: true });
     });
 
     it('hides the running agents on a stored false of its own key, and no other block with it', () => {
         const preferences = new ComposerBannerPreferences(memory({ 'clowdy:show-composer-agents': 'false' }).storage);
 
-        expect(shownAbove(preferences)).toEqual({ agents: false, changes: true, tasks: true });
+        expect(shownAbove(preferences)).toEqual({ agents: false, changes: false, tasks: true });
     });
 
-    it('treats anything but a stored false as on', () => {
+    it('uses the defaults for invalid stored values', () => {
         const preferences = new ComposerBannerPreferences(
             memory({
                 'clowdy:show-composer-agents': '"false"',
@@ -62,7 +62,7 @@ describe('ComposerBannerPreferences', () => {
             }).storage
         );
 
-        expect(shownAbove(preferences)).toEqual({ agents: true, changes: true, tasks: true });
+        expect(shownAbove(preferences)).toEqual({ agents: true, changes: false, tasks: true });
     });
 
     it('ignores the places the unreleased summary settings stored', () => {
@@ -74,7 +74,7 @@ describe('ComposerBannerPreferences', () => {
             }).storage
         );
 
-        expect(shownAbove(preferences)).toEqual({ agents: true, changes: true, tasks: true });
+        expect(shownAbove(preferences)).toEqual({ agents: true, changes: false, tasks: true });
     });
 
     it('reads without writing: the stored values stay as they were', () => {

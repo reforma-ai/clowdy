@@ -127,10 +127,11 @@ afterEach(() => {
 });
 
 describe('the status blocks of a chat', () => {
-    it('stand above the message box by default, and the header has its button', async () => {
+    it('shows agents and tasks above the message box with the default selection', async () => {
+        show('changes', false);
         await draw('c-1');
 
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true]);
         expect(button()).not.toBeNull();
     });
 

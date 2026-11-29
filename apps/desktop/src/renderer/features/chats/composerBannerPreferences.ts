@@ -22,7 +22,7 @@ export class ComposerBannerPreferences {
         this.#storage = storage;
         this.above = {
             agents: readStored(storage, KEYS.agents) !== false,
-            changes: readStored(storage, KEYS.changes) !== false,
+            changes: readStored(storage, KEYS.changes) === true,
             tasks: readStored(storage, KEYS.tasks) !== false,
         };
         makeAutoObservable(this);
