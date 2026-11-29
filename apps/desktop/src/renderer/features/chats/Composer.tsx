@@ -84,7 +84,8 @@ interface DraftJournal {
         chat?: Chat,
         firstMessage?: FirstMessage,
         attachments?: readonly Attachment[],
-        reply?: ReplyMessage
+        reply?: ReplyMessage,
+        workspaceOrderPath?: string
     ) => boolean;
     setAttachments?: (attachments: readonly Attachment[]) => void;
     clearRefused?: () => boolean;
@@ -332,14 +333,14 @@ export function Composer({
             attach: attach.add,
         });
 
-    const mentionFiles = (files: readonly ClipboardFile[]): boolean => {
+    const mentionFiles = (files: readonly ClipboardFile[], point?: { x: number; y: number }): boolean => {
         if (draftLocked) return false;
         const input = field.current;
         const chips = mentionedFiles(files, folders, place);
 
         if (!input || chips.length === 0) return false;
 
-        input.insertMentions(chips);
+        input.insertMentions(chips, point);
 
         return true;
     };
@@ -369,7 +370,14 @@ export function Composer({
     useRegisterComposer(
         editMode ? undefined : quote,
         editMode ? undefined : mentionFiles,
-        editMode ? undefined : appendText
+        editMode ? undefined : appendText,
+        editMode
+            ? undefined
+            : (mentions, point) => {
+                  if (draftLocked || !field.current || mentions.length === 0) return false;
+                  field.current.insertMentions(mentions, point);
+                  return true;
+              }
     );
 
     /** Sends the message; `mod` (Cmd/Ctrl+Enter) sends it the other way than Enter while the orchestrator works. */
@@ -477,7 +485,7 @@ export function Composer({
                     throw new Error('Could not save the pending message');
                 const create = () => perform(root, command);
                 const created = await (start.around ? start.around(create) : create());
-                const fresh = (created.ok ? created.data : {}) as { chat?: Chat };
+                const fresh = (created.ok ? created.data : {}) as { chat?: Chat; workspaceOrderPath?: string };
 
                 if (!fresh.chat) {
                     if (journal && created.requestId !== 'unsent' && journal.clearRefused?.() === false)
@@ -487,7 +495,11 @@ export function Composer({
                     return;
                 }
 
-                if (journal && !journal.set(undefined, fresh.chat)) throw new Error('Could not save the new chat');
+                if (
+                    journal &&
+                    !journal.set(undefined, fresh.chat, undefined, undefined, undefined, fresh.workspaceOrderPath)
+                )
+                    throw new Error('Could not save the new chat');
                 setMade({ chat: fresh.chat, where, key });
                 chatId = fresh.chat.id;
             }
@@ -718,7 +730,6 @@ export function Composer({
                                             <ModelPicker
                                                 choice={model.choice}
                                                 providers={model.providers}
-                                                running={running}
                                                 onPick={model.pick}
                                             />
                                         )}
@@ -761,25 +772,28 @@ export function Composer({
             {!editMode && (
                 <ChatControls
                     end={
-                        <Unavailable
-                            label="Mode"
-                            hint={running ? 'The mode stays as it is while the orchestrator works' : undefined}
-                        >
-                            <ModePicker
-                                mode={target?.mode ?? draftMode}
-                                // A chat made by a first message that failed keeps the mode it was made with.
-                                isDisabled={running || (!chat && made !== undefined)}
-                                onPick={picked => {
-                                    if (chat)
-                                        void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
-                                    else setPickedMode({ projectId: start?.projectId, mode: picked });
+                        // A thread has no mode to pick: it always runs in autopilot and has no tool to ask the person.
+                        chat?.parentChatId ? undefined : (
+                            <Unavailable
+                                label="Mode"
+                                hint={running ? 'The mode stays as it is while the orchestrator works' : undefined}
+                            >
+                                <ModePicker
+                                    mode={target?.mode ?? draftMode}
+                                    // A chat made by a first message that failed keeps the mode it was made with.
+                                    isDisabled={running || (!chat && made !== undefined)}
+                                    onPick={picked => {
+                                        if (chat)
+                                            void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
+                                        else setPickedMode({ projectId: start?.projectId, mode: picked });
 
-                                    // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
-                                    setRememberedMode(picked);
-                                    writeRememberedMode(picked);
-                                }}
-                            />
-                        </Unavailable>
+                                        // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
+                                        setRememberedMode(picked);
+                                        writeRememberedMode(picked);
+                                    }}
+                                />
+                            </Unavailable>
+                        )
                     }
                 >
                     {controls}

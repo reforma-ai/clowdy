@@ -23,6 +23,7 @@ import { autoUpdater } from 'electron-updater';
 
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { DEV_BUILD_MARKER } from '../shared/dev';
+import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { type BootWindow, showBootWindow } from './bootWindow';
 import { bundleRuntime, installBun, installedRipgrep, pruneBunCopies, updatesDir } from './bundle';
@@ -50,10 +51,14 @@ import {
 } from './daemonKeeper';
 import { registerIpc } from './ipc';
 import { createAppMenu } from './menu';
+import { attachNativeScroll } from './nativeScroll';
 import { createOpenWith, systemOpenWithDeps } from './openWith';
 import { createOta, type Ota, type RunningBundle } from './ota';
 import { createProtocolHandler } from './protocol';
 import { type ReleaseConfig, releaseConfig } from './releaseConfig';
+import { createRemoteService } from './remote';
+import { askAtLaunch } from './remote/dialog';
+import { settleAtLaunch } from './remote/launch';
 import {
     APP_ORIGIN,
     APP_SCHEME,
@@ -68,6 +73,8 @@ import {
 import { createUpdater } from './updater';
 
 const OTA_CHECK_INTERVAL_MS = 60 * 60_000;
+/** How long the app waits at launch for the remote environment it was left on, before it asks what to do. */
+const REMOTE_LAUNCH_TIMEOUT_MS = 20_000;
 
 /**
  * The renderer's files, served from `app://clowdy` in every run, so a development run has the same origin, the same
@@ -157,6 +164,24 @@ function start(): void {
         Menu.setApplicationMenu(createAppMenu());
 
         const release = releaseConfig(app.isPackaged, process.env);
+        // The environments of remote hosts and the tunnel to the one in use. Made first: a relaunch ends its `ssh` too.
+        const remote = await createRemoteService({
+            dir: path.join(app.getPath('userData'), 'remote'),
+            // A window asks `getDaemon` as it loads, so loading again is how it moves to another daemon.
+            reloadWindows: () => BrowserWindow.getAllWindows().forEach(window => window.webContents.reload()),
+            daemonChanged: address =>
+                BrowserWindow.getAllWindows().forEach(window =>
+                    window.webContents.send(IPC_CHANNELS.daemonChanged, address)
+                ),
+            log: message => console.info(`[remote] ${message}`),
+        });
+
+        remote.onChange(state =>
+            BrowserWindow.getAllWindows().forEach(window => window.webContents.send(REMOTE_CHANNELS.changed, state))
+        );
+        // No `ssh` outlives the app: not a quit, not a relaunch for an update (which skips `before-quit`).
+        app.on('before-quit', () => remote.dispose());
+
         const { dataDir } = currentContext();
         const updates = updatesDir(dataDir);
         let runtimeError: unknown;
@@ -186,6 +211,7 @@ function start(): void {
             relaunch: () => {
                 // `app.exit` skips the shutdown that writes the page's recent storage (what the UI remembers) to disk.
                 session.defaultSession.flushStorageData();
+                remote.dispose();
                 app.relaunch();
                 app.exit(0);
             },
@@ -250,6 +276,12 @@ function start(): void {
             },
             // Asked on every page load, so a daemon the person restarted is found again by reloading the window.
             getDaemon: async () => {
+                // On a remote environment the window talks to the tunnel, or to nothing while there is none (its first connection, a failure,
+                // a host key to trust): never to this machine's daemon, which keeps running untouched.
+                const source = remote.source();
+
+                if (source !== 'local') return source === 'tunnel' ? remote.address() : undefined;
+
                 const info = await attachDaemon(context);
 
                 return info && daemonAddress(info);
@@ -263,6 +295,7 @@ function start(): void {
             readClipboardFiles: clipboardFiles.read,
             writeClipboardFiles: clipboardFiles.write,
             pasteClipboardFiles: clipboardFiles.paste,
+            remote,
         });
 
         /**
@@ -293,12 +326,27 @@ function start(): void {
         };
         const firstWindow = Promise.withResolvers<BrowserWindow>();
         keeper = startKeeper(context, bundle, {
+            // The local daemon is replaced as ever, but a window on a remote daemon is not pointed at it.
+            windowsOnRemote: () => remote.source() !== 'local',
             onReplaced: () =>
                 void daemonUp(true).catch((error: unknown) => console.warn('After the daemon was replaced:', error)),
             onFailed: () => void daemonDown(),
         });
+        // The remote environment the app was left on connects while this machine's daemon is looked for.
+        const remoteSettled = remote.launch(REMOTE_LAUNCH_TIMEOUT_MS);
         // Without a runtime the app still joins a daemon that is running; when it cannot, the runtime's failure is the reason shown.
         const { error: daemonError, ours } = await connectDaemon(context, keeper);
+
+        if (
+            !(await settleAtLaunch(remote, await remoteSettled, {
+                timeoutMs: REMOTE_LAUNCH_TIMEOUT_MS,
+                ask: askAtLaunch,
+            }))
+        ) {
+            app.quit();
+
+            return;
+        }
 
         if (daemonError) {
             // Relaunching on the previous bundle.
@@ -319,7 +367,10 @@ function start(): void {
         });
 
         // A sheet on the visible window: an unparented dialog would block the main process's event loop on macOS.
-        if (daemonError) window.once('ready-to-show', () => void showDaemonError(runtimeError ?? daemonError, window));
+        // On a remote environment this machine's own daemon is not what the window shows, so its trouble is not told.
+        if (daemonError && remote.source() === 'local') {
+            window.once('ready-to-show', () => void showDaemonError(runtimeError ?? daemonError, window));
+        }
 
         // Once the window shows, so the first question (move to Applications) is a sheet on it.
         void firstWindow.promise.then(() => startUpdates(release, ota, bundle));
@@ -513,7 +564,11 @@ async function connectDaemon(
 function startKeeper(
     context: DaemonContext,
     bundle: RunningBundle,
-    { onReplaced, onFailed }: { onReplaced: () => void; onFailed: () => void }
+    {
+        onReplaced,
+        onFailed,
+        windowsOnRemote,
+    }: { onReplaced: () => void; onFailed: () => void; windowsOnRemote: () => boolean }
 ): DaemonKeeper | undefined {
     const common: Pick<KeeperOptions, 'context' | 'log' | 'onRestarted' | 'onFailed'> = {
         context,
@@ -523,9 +578,13 @@ function startKeeper(
             const address = daemonAddress(info);
 
             changeUpdateStatus({ daemonWaiting: false });
-            BrowserWindow.getAllWindows().forEach(window =>
-                window.webContents.send(IPC_CHANNELS.daemonChanged, address)
-            );
+
+            if (!windowsOnRemote()) {
+                BrowserWindow.getAllWindows().forEach(window =>
+                    window.webContents.send(IPC_CHANNELS.daemonChanged, address)
+                );
+            }
+
             onReplaced();
         },
     };
@@ -579,6 +638,7 @@ function openWindow(): BrowserWindow {
         )
     );
 
+    attachNativeScroll(window);
     window.once('ready-to-show', () => window.show());
     window.loadURL(`${APP_ORIGIN}/`).catch((error: unknown) => console.error('The window did not load:', error));
 

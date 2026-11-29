@@ -1,0 +1,16 @@
+/* A quiet chip at the left of the title band, after the history buttons: it must not compete with the search button in the middle, so its name gives way first. */
+.indicator {
+    gap: var(--spacing-md);
+    max-width: 20rem;
+    margin-left: var(--spacing-md);
+}
+
+.name {
+    min-width: 0;
+    max-width: 10rem;
+}
+
+.state {
+    flex-shrink: 0;
+    white-space: nowrap;
+}

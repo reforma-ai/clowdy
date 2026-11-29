@@ -1,17 +1,17 @@
+import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
 import {
     GridList,
     GridListItem,
     GridListSection,
-    listBoxItemDataShow,
     RowActionButton,
     RowControls,
     useCellEditMode,
 } from '@clowdy/components/List';
-import { FoldButton, Panel, PanelContent } from '@clowdy/components/Panel';
+import { PanelContent } from '@clowdy/components/Panel';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
-import { Archive, Check, Close, Message, More, NewChat, Plus, Robot2 } from '@clowdy/icons/14';
+import { Archive, Check, Close, Message, More, NewChat, Plus, Robot2, Summary } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { mainFolder } from '@clowdy/protocol';
 import {
@@ -26,11 +26,10 @@ import {
     useState,
 } from 'react';
 
-import { CommandHotkey, useCommands, useHotkeyScope } from '../../hotkeys';
+import { hotkeys, useCommands, useHotkeyScope } from '../../hotkeys';
 import { SidebarHeading, useRunLabel } from '../../shared';
 import { useFileDragHover } from '../../shared/useFileDragHover';
 import { ProjectSelect } from '../../shell/ProjectSelect';
-import { NEW_CHAT_COMMAND } from '../../shell/shellCommands';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import {
     type BranchPullRequestKey,
@@ -47,7 +46,7 @@ import { deleteChat } from '../chats/deleteChat';
 import { isDraftSending } from '../chats/draftSending';
 import { workspaceHead } from '../openWith/workspaceHead';
 import styles from './AgentList.module.css';
-import { ArchiveButton } from './ArchiveButton';
+import { WorktreeArchiveButton } from './ArchiveButton';
 import { AGENTS_SCOPE, agentCommands } from './agentCommands';
 import {
     type AgentGroup,
@@ -61,6 +60,7 @@ import {
     busySubagents,
     type ChatRow,
     chatDotTone,
+    folderById,
     groupFolderOf,
     isActiveThread,
     nativeAgentsByRoot,
@@ -70,28 +70,26 @@ import {
 import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';
 import { chatListPreferences } from './chatListPreferences';
-import { GroupFolderName } from './GroupFolderName';
 import { openNewChat } from './openNewChat';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
 import { StarCard } from './StarCard';
 import { SubagentMenu } from './SubagentMenu';
 import { useChatListOrder } from './useChatListOrder';
-import { useSidebarWorktrees } from './useSidebarWorktrees';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
-import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey } from './worktreeCards';
+import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
 
-import type { Chat, ChatId, FolderId, ProjectInfo, Run } from '@clowdy/protocol';
+import type { Chat, ChatId, FolderId, FolderWorktrees, ProjectInfo, Run } from '@clowdy/protocol';
 import type { NewChatDraft } from '../../stores/NewChatDrafts';
-
-/** The id of the first row, the one that starts a chat. Chat ids never look like it. */
-export const NEW_CHAT_ROW = '@new-chat';
 
 const NO_RUNS: readonly Run[] = [];
 
 /** The ids of the rows a grouped list adds: the heading of a folder's group, and the row of a group with no chat. Chat ids never look like them. */
 const GROUP_PREFIX = '@folder:';
 const EMPTY_PREFIX = '@empty:';
+const LINKED_THREAD_PREFIX = '@linked-thread:';
+const ARCHIVE_PREFIX = '@archive:';
+const SIMPLE_ARCHIVE_KEY = '@simple';
 const groupKey = (folderId: FolderId) => `${GROUP_PREFIX}${folderId}`;
 
 /** What a line of the list is: a chat (or a thread) or a sub-agent of one; the heading of a folder's group, or the note of a group that has no chat. */
@@ -100,7 +98,15 @@ type ListEntry =
     | { kind: 'draft'; draft: NewChatDraft }
     | { kind: 'group'; group: AgentGroup; isCollapsed: boolean }
     | { kind: 'empty'; folderId: FolderId }
-    | { kind: 'worktree'; card: WorktreeCard; isCollapsed: boolean; rows: AgentRow[]; drafts: NewChatDraft[] };
+    | { kind: 'archive'; key: string; chats: (Chat & { archivedAt: number })[] }
+    | {
+          kind: 'worktree';
+          card: WorktreeCard;
+          isCollapsed: boolean;
+          rows: AgentRow[];
+          drafts: NewChatDraft[];
+          linkedThreads: Chat[];
+      };
 
 /** The key of a line's row in the grid list: a chat's id, a sub-agent's run id, or the id of a heading or a note. */
 const entryKey = (entry: ListEntry) =>
@@ -112,12 +118,15 @@ const entryKey = (entry: ListEntry) =>
             ? groupKey(entry.group.folder.id)
             : entry.kind === 'worktree'
               ? entry.card.key
-              : `${EMPTY_PREFIX}${entry.folderId}`;
+              : entry.kind === 'archive'
+                ? `${ARCHIVE_PREFIX}${entry.key}`
+                : `${EMPTY_PREFIX}${entry.folderId}`;
 
 /** A row's `⋯` button and the right-click menu are the same actions; a rename is a rename of the row it started on. */
 interface ChatActions {
     rename: (chat: Chat) => void;
     archive: (chat: Chat) => void;
+    promote: (chat: Chat) => void;
     remove: (chat: Chat) => void;
     /** Why the chat can be neither archived nor deleted now; absent when it can. */
     busy: (chat: Chat) => string | undefined;
@@ -125,10 +134,10 @@ interface ChatActions {
 
 /**
  * The project's agents: the row that starts a chat, then the chats in use in the person's order, each with what works for it below: the native sub-agents it
- * started and the threads its agents started in one list, oldest first, folded until the person opens them, except what works (with Expand active threads on)
- * or waits for the person. Archived chats are not here, they are in the archive's list (the button
- * in the heading, beside the project menu), and take their threads with them. `missing` are the folders gone from the disk (`Screen` reads them once for the list and the new-chat page): their group is marked and its button is off. With the menu's folder layout (the default), the
- * chats stand in a group for the folder they work in, under a heading that folds the group. Its name opens the folder's menu (`GroupFolderName`), and the menu and heading both offer a new chat in that folder.
+ * started and the threads its agents started in one list, oldest first, folded until the person opens them, except what works (with Expand working threads on)
+ * or waits for the person. Archived chats are in the Space menu's archive and take their threads with them. `missing` are the folders gone from the disk
+ * (`Screen` reads them once for the list and the new-chat page): their group is marked and its new-chat button is off. In the folder layout, chats stand
+ * under a heading whose icon folds the group and whose name opens its actions.
  */
 export function AgentList({
     selection,
@@ -136,6 +145,8 @@ export function AgentList({
     missing,
     isCovered,
     projectInfo,
+    sidebarWorktrees,
+    preview = false,
 }: {
     selection: AgentSelection;
     chats: readonly Chat[];
@@ -143,6 +154,8 @@ export function AgentList({
     /** The side panel is in the place of the chat, so the list is a plate of its own. */
     isCovered: boolean;
     projectInfo?: ProjectInfo;
+    sidebarWorktrees?: readonly FolderWorktrees[];
+    preview?: boolean;
 }) {
     const root = useRootStore();
     useDraftRevision();
@@ -150,6 +163,7 @@ export function AgentList({
     const project = useProjectState();
     const ui = useProjectUi();
     const runLabel = useRunLabel();
+    const [archiveOpenKey, setArchiveOpenKey] = useState<string | null>(null);
     const [renamingId, setRenamingId] = useState<ChatId | null>(null);
     const saveRename = useRef<() => void>(() => {});
     const [menuChat, setMenuChat] = useState<Chat | null>(null);
@@ -158,7 +172,6 @@ export function AgentList({
     // The chat whose `⋯` menu is open: its row keeps the hover plate while the pointer is in the menu.
     const [menuOpenId, setMenuOpenId] = useState<ChatId | null>(null);
     const list = useRef<HTMLDivElement>(null);
-    const heading = useRef<HTMLDivElement>(null);
     const contextMenu = useContextMenu();
     const histories = branchPullRequestsOf(root.transport);
     useEffect(() => {
@@ -177,6 +190,7 @@ export function AgentList({
     const actions: ChatActions = {
         // The popover hands focus back to its trigger as it closes: starting at once would have that blur end the rename.
         rename: chat => void setTimeout(() => setRenamingId(chat.id), 150),
+        promote: chat => void perform(root, { type: 'chat.promote', chatId: chat.id }),
         archive: chat => void archiveChat(root, ui, chat, selection.chat?.id === chat.id),
         remove: chat => deleteChat(root, chat, runOf(chat) !== undefined, project.threadsBelow(chat.id).length),
         // The daemon refuses both while an agent of the chat works, or an agent of a thread that would go with it.
@@ -195,9 +209,10 @@ export function AgentList({
     const { folders } = project.project;
     const grouped = ui.groupByFolder;
     const groupedByWorktree = ui.groupByWorktree;
-    const actual = useSidebarWorktrees(groupedByWorktree);
+    const actual = sidebarWorktrees;
     const draftItems = ui.newChatDrafts.drafts;
-    const draftFolder = (draft: NewChatDraft) => draft.folderId ?? mainFolder(project.project).id;
+    const draftFolder = (draft: NewChatDraft) =>
+        folders.find(folder => folder.id === draft.folderId)?.id ?? mainFolder(project.project).id;
     const additionalDraftKey = (draft: NewChatDraft) =>
         draft.workspace?.mode === 'existing' ? worktreeKey(draftFolder(draft), draft.workspace.path) : undefined;
     const additionalCards = worktreeCards(
@@ -208,6 +223,18 @@ export function AgentList({
         projectInfo,
         ui.worktreeOrder
     );
+    // Remember Git's canonical path as soon as it is known, including for archived chats.
+    useEffect(() => {
+        if (preview) return;
+        const aliases = new Map(
+            additionalCards.flatMap(card => (card.orderAliases ?? []).map(alias => [alias, card.key] as const))
+        );
+        const next = [
+            ...new Set(ui.worktreeOrder.flatMap(key => (aliases.has(key) ? [aliases.get(key)!, key] : [key]))),
+        ];
+        if (next.length !== ui.worktreeOrder.length || next.some((key, index) => key !== ui.worktreeOrder[index]))
+            ui.setWorktreeOrder(next);
+    });
     for (const draft of draftItems) {
         const key = additionalDraftKey(draft);
         if (!key || additionalCards.some(card => card.key === key) || draft.workspace?.mode !== 'existing') continue;
@@ -216,7 +243,7 @@ export function AgentList({
         additionalCards.push({
             key,
             folder,
-            folderName: folder.path,
+            folderName: agentGroups([], folders).find(group => group.folder.id === folder.id)?.name ?? folder.path,
             path: draft.workspace.path,
             missing: false,
             pending: true,
@@ -229,12 +256,12 @@ export function AgentList({
     const shownAdditional = additionalCards.filter(
         card =>
             draftItems.some(draft => additionalDraftKey(draft) === card.key) ||
-            (card.used ? card.roots.length > 0 : showUnusedWorktrees)
+            card.roots.length > 0 ||
+            showUnusedWorktrees
     );
     const mainCards: WorktreeCard[] = groupedByWorktree
         ? agentGroups(chats, folders).flatMap(group => {
               const roots = group.roots.filter(chat => !chat.workspace);
-              if (!shownAdditional.some(card => card.folder.id === group.folder.id)) return [];
               return [
                   {
                       key: worktreeKey(group.folder.id, group.folder.path),
@@ -246,17 +273,27 @@ export function AgentList({
                       pending: false,
                       used: true,
                       roots,
-                      linkedChats: roots,
+                      linkedChats: [...project.chats.values()].filter(
+                          chat =>
+                              !chat.workspace &&
+                              chat.archivedAt === undefined &&
+                              folderById(folders, chat.folderId).id === group.folder.id
+                      ),
                   },
               ];
           })
         : [];
     const draftCardKey = (draft: NewChatDraft) =>
         additionalDraftKey(draft) ??
-        (!draft.workspace ? mainCards.find(card => card.folder.id === draftFolder(draft))?.key : undefined);
+        (draft.workspace?.mode !== 'existing'
+            ? mainCards.find(card => card.folder.id === draftFolder(draft))?.key
+            : undefined);
     const rank = new Map(ui.worktreeOrder.map((key, index) => [key, index]));
     const cards = [...mainCards, ...additionalCards].sort(
-        (a, b) => (rank.get(a.key) ?? Infinity) - (rank.get(b.key) ?? Infinity)
+        (a, b) =>
+            folders.indexOf(a.folder) - folders.indexOf(b.folder) ||
+            Number(Boolean(b.main)) - Number(Boolean(a.main)) ||
+            worktreeRank(a, rank) - worktreeRank(b, rank)
     );
     const shownCards = cards.filter(card => card.main || shownAdditional.includes(card));
     const order = useChatListOrder(chats, openChatId, cards, shownCards);
@@ -284,56 +321,80 @@ export function AgentList({
             openRunId: openRun?.id,
         });
     const rowEntries = (roots: readonly Chat[]): ListEntry[] => rowsOf(roots).map(row => ({ kind: 'row', row }));
-    const cardEntries = (roots: readonly Chat[], scoped: readonly WorktreeCard[]): ListEntry[] => {
-        const cardEntry = (card: WorktreeCard): ListEntry => {
-            const isCollapsed = ui.collapsedWorktrees.includes(card.key);
-            return {
-                kind: 'worktree',
-                card,
-                isCollapsed,
-                rows: isCollapsed ? [] : rowsOf(card.roots),
-                drafts: isCollapsed ? [] : draftItems.filter(draft => draftCardKey(draft) === card.key),
-            };
-        };
-        return [
-            ...rowEntries(
-                roots.filter(chat => !chat.workspace && !scoped.some(card => card.main && card.roots.includes(chat)))
-            ),
-            ...scoped.map(cardEntry),
-        ];
-    };
-    const entries: ListEntry[] = grouped
-        ? agentGroups(chats, folders).flatMap((group): ListEntry[] => {
-              const isCollapsed = ui.collapsedFolders.includes(group.folder.id);
-              const standalone = draftItems.filter(
-                  draft =>
-                      draftFolder(draft) === group.folder.id &&
-                      (!groupedByWorktree || !shownCards.some(card => card.key === draftCardKey(draft)))
-              );
-              const body = isCollapsed
-                  ? []
-                  : [
-                        ...standalone.map(draft => ({ kind: 'draft' as const, draft })),
-                        ...(groupedByWorktree
-                            ? cardEntries(
-                                  group.roots,
-                                  shownCards.filter(card => card.folder.id === group.folder.id)
-                              )
-                            : rowEntries(group.roots)),
-                    ];
-              return [
-                  { kind: 'group', group, isCollapsed },
-                  ...(isCollapsed || body.length ? body : [{ kind: 'empty' as const, folderId: group.folder.id }]),
-              ];
+    const archivedByFolder = new Map<string, (Chat & { archivedAt: number })[]>();
+    const allArchived: (Chat & { archivedAt: number })[] = [];
+    const archivedByCard = new Map<string, (Chat & { archivedAt: number })[]>();
+    for (const chat of project.chats.values()) {
+        if (chat.archivedAt === undefined) continue;
+        const archived = chat as Chat & { archivedAt: number };
+        allArchived.push(archived);
+        const folderId = groupFolderOf(project.chats, folders, chat.id);
+        if (folderId) {
+            const list = archivedByFolder.get(folderId) ?? [];
+            list.push(archived);
+            archivedByFolder.set(folderId, list);
+        }
+        const folder = folderById(folders, chat.folderId);
+        const key = chat.workspace ? chatWorktreeKey(chat, cards) : worktreeKey(folder.id, folder.path);
+        if (!key) continue;
+        const list = archivedByCard.get(key) ?? [];
+        list.push(archived);
+        archivedByCard.set(key, list);
+    }
+    allArchived.sort((a, b) => b.archivedAt - a.archivedAt);
+    for (const list of archivedByFolder.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
+    for (const list of archivedByCard.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
+    const simpleRows = !groupedByWorktree && !grouped ? rowEntries(chats) : [];
+    const entries: ListEntry[] = groupedByWorktree
+        ? shownCards.map(card => {
+              const isCollapsed = ui.collapsedWorktrees.includes(card.key);
+              return {
+                  kind: 'worktree' as const,
+                  card,
+                  isCollapsed,
+                  rows: isCollapsed ? [] : rowsOf(card.roots),
+                  drafts: isCollapsed ? [] : draftItems.filter(draft => draftCardKey(draft) === card.key),
+                  linkedThreads: isCollapsed
+                      ? []
+                      : card.linkedChats.filter(
+                            chat =>
+                                chat.parentChatId &&
+                                !card.roots.some(root => root.id === chat.id) &&
+                                !ancestorChats(project.chats, chat.id).some(ancestor =>
+                                    card.roots.some(root => root.id === ancestor.id)
+                                )
+                        ),
+              };
           })
-        : groupedByWorktree
-          ? [
-                ...draftItems
-                    .filter(draft => !shownCards.some(card => card.key === draftCardKey(draft)))
-                    .map(draft => ({ kind: 'draft' as const, draft })),
-                ...cardEntries(chats, shownCards),
-            ]
-          : [...draftItems.map(draft => ({ kind: 'draft' as const, draft })), ...rowEntries(chats)];
+        : grouped
+          ? agentGroups(chats, folders).flatMap((group): ListEntry[] => {
+                const isCollapsed = ui.collapsedFolders.includes(group.folder.id);
+                const body = isCollapsed
+                    ? []
+                    : [
+                          ...draftItems
+                              .filter(draft => draftFolder(draft) === group.folder.id)
+                              .map(draft => ({ kind: 'draft' as const, draft })),
+                          ...rowEntries(group.roots),
+                      ];
+                const archived = archivedByFolder.get(group.folder.id) ?? [];
+                return [
+                    { kind: 'group', group, isCollapsed },
+                    ...body,
+                    ...(!isCollapsed && !body.length && archived.length
+                        ? [{ kind: 'archive' as const, key: groupKey(group.folder.id), chats: archived }]
+                        : !isCollapsed && !body.length
+                          ? [{ kind: 'empty' as const, folderId: group.folder.id }]
+                          : []),
+                ];
+            })
+          : [
+                ...draftItems.map(draft => ({ kind: 'draft' as const, draft })),
+                ...simpleRows,
+                ...(allArchived.length && !draftItems.length && !simpleRows.length
+                    ? [{ kind: 'archive' as const, key: SIMPLE_ARCHIVE_KEY, chats: allArchived }]
+                    : []),
+            ];
 
     const visibleRows = new Map<string, AgentRow>();
     const navigationIds = entries.flatMap(entry => {
@@ -341,17 +402,26 @@ export function AgentList({
         const rows = entry.kind === 'worktree' ? entry.rows : entry.kind === 'row' ? [entry.row] : [];
         for (const row of rows) visibleRows.set(row.id, row);
         return entry.kind === 'worktree'
-            ? [entryKey(entry), ...entry.drafts.map(draft => `@draft:${draft.id}`), ...rows.map(row => row.id)]
+            ? [
+                  entryKey(entry),
+                  ...entry.drafts.map(draft => `@draft:${draft.id}`),
+                  ...rows.map(row => row.id),
+                  ...entry.linkedThreads.map(chat => `${LINKED_THREAD_PREFIX}${chat.id}`),
+                  ...(!entry.isCollapsed &&
+                  !entry.rows.length &&
+                  !entry.drafts.length &&
+                  !entry.linkedThreads.length &&
+                  archivedByCard.has(entry.card.key)
+                      ? [`${ARCHIVE_PREFIX}${entry.card.key}`]
+                      : []),
+              ]
             : [entryKey(entry)];
     });
-    // A draft has a selected row only when the ungrouped list has a new-chat row.
     // A sub-agent that has no row (its chat's folder group is folded, or it is no native sub-agent) leaves its chat's row as the open one, so the list never shows nothing open.
     const selectedId = selection.draft
         ? ui.draftId && navigationIds.includes(`@draft:${ui.draftId}`)
             ? `@draft:${ui.draftId}`
-            : grouped
-              ? undefined
-              : NEW_CHAT_ROW
+            : undefined
         : openRun && navigationIds.includes(openRun.id)
           ? openRun.id
           : openChatId;
@@ -384,11 +454,13 @@ export function AgentList({
     const activeDraftFolder = activeDraft ? draftFolder(activeDraft) : undefined;
     const activeDraftCard = activeDraft ? draftCardKey(activeDraft) : undefined;
     useEffect(() => {
+        if (preview) return;
         if (!selection.draft) return;
         if (grouped && activeDraftFolder) ui.expandFolder(activeDraftFolder);
         if (groupedByWorktree && activeDraftCard) ui.expandWorktree(activeDraftCard);
-    }, [selection.draft, ui.draftId, activeDraftFolder, activeDraftCard, grouped, groupedByWorktree, ui]);
+    }, [preview, selection.draft, ui.draftId, activeDraftFolder, activeDraftCard, grouped, groupedByWorktree, ui]);
     useEffect(() => {
+        if (preview) return;
         if (openChatId === undefined) return;
 
         ui.expandChats(ancestorChats(project.chats, openChatId).map(chat => chat.id));
@@ -399,17 +471,19 @@ export function AgentList({
 
         if (folderId !== undefined) ui.expandFolder(folderId);
         if (selectedCard) ui.expandWorktree(selectedCard);
-    }, [openChatId, openRunId, grouped, selectedCard, selectedFolder, project, ui]);
+    }, [preview, openChatId, openRunId, grouped, selectedCard, selectedFolder, project, ui]);
 
-    useHotkeyScope(AGENTS_SCOPE);
+    useHotkeyScope(AGENTS_SCOPE, hotkeys, !preview);
     useCommands(
         AGENTS_SCOPE,
         agentCommands({
             list: () => list.current,
             // The headings are rows the arrows stop on, so they are in the order J and K step through; a group's note has no focus.
-            ids: () => (grouped ? navigationIds : [NEW_CHAT_ROW, ...navigationIds]),
+            ids: () => navigationIds,
             openId: () => selectedId,
-        })
+        }),
+        hotkeys,
+        !preview
     );
 
     // Right-click anywhere on a chat's row, or on the row of a sub-agent that is over: the rows are the list's own elements, so the click is found by its row's key.
@@ -434,10 +508,7 @@ export function AgentList({
         // Only a chat has a fold: a sub-agent's row has none.
         if (row && row.childCount > 0)
             return { isExpanded: row.isExpanded, toggle: () => ui.toggleChatExpanded(row.id) };
-        if (
-            entry?.kind === 'worktree' &&
-            (entry.card.roots.length > 0 || draftItems.some(draft => draftCardKey(draft) === entry.card.key))
-        )
+        if (entry?.kind === 'worktree')
             return { isExpanded: !entry.isCollapsed, toggle: () => ui.toggleWorktreeCollapsed(entry.card.key) };
 
         if (entry?.kind === 'group')
@@ -481,7 +552,7 @@ export function AgentList({
         if (
             entry?.kind === 'worktree' &&
             entry.isCollapsed &&
-            (entry.card.roots.length > 0 || draftItems.some(draft => draftCardKey(draft) === entry.card.key))
+            (entry.card.used || draftItems.some(draft => draftCardKey(draft) === entry.card.key))
         )
             ui.expandWorktree(entry.card.key);
         else if (key === selectedId) showSelected();
@@ -490,59 +561,55 @@ export function AgentList({
     const select = (id: string) => {
         const row = visibleRows.get(id);
 
-        if (id.startsWith('@draft:')) ui.openDraftId(id.slice('@draft:'.length));
-        else if (id === NEW_CHAT_ROW) openNewChat(project, ui);
+        if (id.startsWith(ARCHIVE_PREFIX)) setArchiveOpenKey(id.slice(ARCHIVE_PREFIX.length));
+        else if (id.startsWith(LINKED_THREAD_PREFIX)) ui.openChat(id.slice(LINKED_THREAD_PREFIX.length));
+        else if (id.startsWith('@draft:')) ui.openDraftId(id.slice('@draft:'.length));
         else if (row?.kind === 'subagent') ui.openRun(row.id);
         // A heading is a label, not a page: only its chevron, and Right and Left on it, fold the group.
         else if (row?.kind === 'chat') ui.openChat(id);
     };
+
+    // Decoration follows the visible groups in their displayed order, including reordered cards.
+    const folderBoundaries = new Set<string>();
+    let previousFolderId: string | undefined;
+    for (const entry of entries) {
+        const folderId =
+            entry.kind === 'group'
+                ? entry.group.folder.id
+                : entry.kind === 'worktree'
+                  ? entry.card.folder.id
+                  : undefined;
+        if (folderId === undefined) continue;
+        if (previousFolderId !== undefined && previousFolderId !== folderId) folderBoundaries.add(entryKey(entry));
+        previousFolderId = folderId;
+    }
 
     const renderGroup = (group: AgentGroup, isCollapsed: boolean) => {
         const isMissing = missing.has(group.folder.id);
         const startChat = () => openNewChat(project, ui, group.folder.id);
 
         return (
-            <GridListItem
+            <WorktreeCardHeader
                 key={groupKey(group.folder.id)}
                 id={groupKey(group.folder.id)}
-                text={group.name}
-                className={styles.group}
-                plateless
-                endAffix={
-                    <RowControls className={styles.end}>
-                        <RowActionButton
-                            icon={<NewChat />}
-                            label={`New chat in ${group.name}`}
-                            isDisabled={isMissing}
-                            disabledReason="This folder no longer exists"
-                            data-show={listBoxItemDataShow.itemBoth}
-                            onPress={startChat}
-                        />
-                    </RowControls>
-                }
-                data-collapsed={isCollapsed || undefined}
-                data-missing={isMissing || undefined}
-            >
-                <span className={styles.groupTitle}>
-                    <RowControls className={styles.groupNameBox}>
-                        <GroupFolderName
-                            name={group.name}
-                            folder={group.folder}
-                            missing={isMissing}
-                            onNewChat={startChat}
-                        />
-                    </RowControls>
-                    {/* The way to fold the group. On a folded group it is always there, which says it is folded; on an open one it comes with the pointer or the keyboard. */}
-                    <RowControls className={styles.groupFold}>
-                        <FoldButton
-                            label={`${isCollapsed ? 'Expand' : 'Collapse'} ${group.name}`}
-                            isExpanded={!isCollapsed}
-                            data-show={isCollapsed ? undefined : listBoxItemDataShow.itemBoth}
-                            onToggle={() => ui.toggleFolderCollapsed(group.folder.id)}
-                        />
-                    </RowControls>
-                </span>
-            </GridListItem>
+                folderBoundary={folderBoundaries.has(groupKey(group.folder.id))}
+                card={{
+                    key: groupKey(group.folder.id),
+                    main: true,
+                    folder: group.folder,
+                    folderName: group.name,
+                    path: group.folder.path,
+                    missing: isMissing,
+                    pending: false,
+                    used: false,
+                    roots: [],
+                    linkedChats: [],
+                }}
+                collapsed={isCollapsed}
+                onToggle={() => ui.toggleFolderCollapsed(group.folder.id)}
+                onNewChat={startChat}
+                archivedChats={archivedByFolder.get(group.folder.id) ?? []}
+            />
         );
     };
 
@@ -588,7 +655,8 @@ export function AgentList({
                                 label="Close draft"
                                 onPress={() => {
                                     ui.newChatDrafts.remove(draft.id);
-                                    if (ui.draftId === draft.id) ui.openChat(null);
+                                    if (ui.draftId === draft.id && !root.history.backInProject())
+                                        ui.openChat(ui.chatId);
                                 }}
                             />
                         </RowControls>
@@ -596,6 +664,42 @@ export function AgentList({
                 }
             >
                 <span className={styles.title}>{label ? `New chat — ${label}` : 'New chat'}</span>
+            </GridListItem>
+        );
+    };
+
+    useEffect(() => {
+        setArchiveOpenKey(null);
+    }, [project.id, grouped, groupedByWorktree]);
+
+    useEffect(() => {
+        if (archiveOpenKey && !navigationIds.includes(`${ARCHIVE_PREFIX}${archiveOpenKey}`)) setArchiveOpenKey(null);
+    });
+
+    const renderArchive = (key: string, archived: (Chat & { archivedAt: number })[]) => {
+        const chatCount = archived.filter(chat => !chat.parentChatId).length;
+        const threadCount = archived.length - chatCount;
+        const label = [
+            chatCount ? `${chatCount} archived ${chatCount === 1 ? 'chat' : 'chats'}` : '',
+            threadCount ? `${threadCount} archived ${threadCount === 1 ? 'thread' : 'threads'}` : '',
+        ]
+            .filter(Boolean)
+            .join(', ');
+        return (
+            <GridListItem
+                key={`${ARCHIVE_PREFIX}${key}`}
+                id={`${ARCHIVE_PREFIX}${key}`}
+                text={label}
+                icon={<Archive />}
+                className={styles.empty}
+                data-open={archiveOpenKey === key || undefined}
+            >
+                <WorktreeArchiveButton
+                    chats={archived}
+                    label={label}
+                    isOpen={archiveOpenKey === key}
+                    onOpenChange={open => setArchiveOpenKey(open ? key : null)}
+                />
             </GridListItem>
         );
     };
@@ -608,7 +712,10 @@ export function AgentList({
                 return renderAgentRow(entry.row);
             case 'group':
                 return renderGroup(entry.group, entry.isCollapsed);
-            case 'worktree':
+            case 'archive':
+                return renderArchive(entry.key, entry.chats);
+            case 'worktree': {
+                const archived = archivedByCard.get(entry.card.key) ?? [];
                 return (
                     <GridListSection
                         key={entry.card.key}
@@ -621,6 +728,8 @@ export function AgentList({
                     >
                         <WorktreeCardHeader
                             card={entry.card}
+                            folderBoundary={folderBoundaries.has(entry.card.key)}
+                            archivedChats={archived}
                             pullRequestStatus={
                                 <BranchPullRequestBadge
                                     className={styles.pullRequests}
@@ -631,15 +740,44 @@ export function AgentList({
                             }
                             collapsed={entry.isCollapsed}
                             activity={cardActivity(entry.card)}
-                            hasDraft={draftItems.some(draft => draftCardKey(draft) === entry.card.key)}
-                            showFolder={!grouped && folders.length > 1}
                             onToggle={() => ui.toggleWorktreeCollapsed(entry.card.key)}
                             onDragStart={event => order.startCard(event, entry.card.key)}
                         />
                         {entry.drafts.map(renderDraft)}
                         {entry.rows.map(row => renderAgentRow(row, entry.card))}
+                        {entry.linkedThreads.map(chat => (
+                            <GridListItem
+                                key={`${LINKED_THREAD_PREFIX}${chat.id}`}
+                                id={`${LINKED_THREAD_PREFIX}${chat.id}`}
+                                text={`Thread in another chat: ${chat.title}`}
+                                icon={<Summary />}
+                            >
+                                <span
+                                    className={styles.title}
+                                    title="Also shown under its parent chat"
+                                >{`Thread in another chat: ${chat.title}`}</span>
+                            </GridListItem>
+                        ))}
+                        {!entry.isCollapsed &&
+                            !entry.rows.length &&
+                            !entry.drafts.length &&
+                            !entry.linkedThreads.length &&
+                            (archived.length ? (
+                                renderArchive(entry.card.key, archived)
+                            ) : (
+                                <GridListItem
+                                    id={`${EMPTY_PREFIX}${entry.card.key}`}
+                                    text="No chats"
+                                    icon={<Message />}
+                                    className={styles.empty}
+                                    isDisabled
+                                >
+                                    <span className={styles.title}>No chats</span>
+                                </GridListItem>
+                            ))}
                     </GridListSection>
                 );
+            }
             case 'empty':
                 return (
                     <GridListItem
@@ -685,9 +823,8 @@ export function AgentList({
         const run = runOf(chat);
         const busy = actions.busy(chat);
         const below = project.threadsBelow(chat.id);
-        // The agents that work inside the chat, its sub-agents and its threads with theirs, whether its row is folded or not and whether the chat works itself. The row says it with
-        // an agent icon where its dot would be: a chat with an agent inside and a working dot (or a command's icon) shows the agent icon only, and only what needs the person
-        // (a failure, a question, a request) is shown over it. A native sub-agent never asks for the chat's dot or counts as unread: its question is a card in the stream.
+        // Count working agents inside the chat, including descendants of its threads and sub-agents.
+        // The chat's own work and requests for the person take priority in the status indicator.
         const agentsInside = agentsWorkingInside(chat, below, project.runs, agentsOf);
         const threads = below.some(thread => thread.archivedAt === undefined && asksThePerson(thread, project.runs))
             ? ('asking' as const)
@@ -794,13 +931,22 @@ export function AgentList({
     };
 
     return (
-        <Panel side="left" className={isCovered ? styles.covered : undefined}>
-            <SidebarHeading ref={heading} title={<ProjectSelect />} className={styles.heading}>
-                <ArchiveButton anchor={heading} />
+        <div className={styles.list}>
+            <SidebarHeading title={<ProjectSelect />} className={styles.heading}>
                 <ProjectMenu />
             </SidebarHeading>
 
             <PanelContent contentClass={styles.content}>
+                <Button
+                    variant="bordered"
+                    size="sm"
+                    fullWidth
+                    aria-label="New chat"
+                    className={styles.newChat}
+                    onPress={() => openNewChat(project, ui)}
+                >
+                    <Plus aria-hidden="true" /> New chat
+                </Button>
                 <div
                     ref={list}
                     onClickCapture={onClick}
@@ -820,22 +966,6 @@ export function AgentList({
                             if (id !== undefined) select(String(id));
                         }}
                     >
-                        {!grouped && (
-                            <GridListItem
-                                id={NEW_CHAT_ROW}
-                                text="New chat"
-                                icon={<Plus />}
-                                className={styles.newChat}
-                                // The shortcut is a hint for the pointer on its way to the row, not a label the row wears at rest.
-                                endAffix={
-                                    <span className={styles.end} data-show={listBoxItemDataShow.itemHover}>
-                                        <CommandHotkey id={NEW_CHAT_COMMAND} size="xs" />
-                                    </span>
-                                }
-                            >
-                                <span className={styles.title}>New chat</span>
-                            </GridListItem>
-                        )}
                         {entries.map(renderEntry)}
                     </GridList>
                 </div>
@@ -850,6 +980,7 @@ export function AgentList({
                             busy={actions.busy(chat)}
                             onClose={contextMenu.close}
                             onRename={() => actions.rename(chat)}
+                            onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
                             onArchive={() => actions.archive(chat)}
                             onDelete={() => actions.remove(chat)}
                         />
@@ -863,7 +994,7 @@ export function AgentList({
                     </Popover>
                 )}
             </Show>
-        </Panel>
+        </div>
     );
 }
 
@@ -925,7 +1056,7 @@ const SubagentItem = memo(function SubagentItem({
     );
 });
 
-/** The activity indicator takes the archive shortcut's place while the chat or its threads are active. */
+/** Chat actions appear to the left of the status indicators. */
 function RowEnd({
     chat,
     actions,
@@ -951,13 +1082,19 @@ function RowEnd({
 
     return (
         <RowControls className={styles.chatActions}>
-            <BranchPullRequestBadge
-                className={styles.pullRequests}
-                branchKey={branchKey}
-                visible={showPullRequests}
-                crossWorktree={crossWorktree}
-            />
-            {status}
+            <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
+                <RowActionButton className={styles.rowAction} icon={<More />} label="Chat actions" tooltip={null} />
+                <Popover placement="bottom end" spacing="xs">
+                    <ChatMenu
+                        busy={busy}
+                        onClose={close}
+                        onRename={() => actions.rename(chat)}
+                        onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
+                        onArchive={() => actions.archive(chat)}
+                        onDelete={() => actions.remove(chat)}
+                    />
+                </Popover>
+            </PopoverTrigger>
             {!busy && (
                 <RowActionButton
                     className={cn(styles.rowAction, styles.archiveAction)}
@@ -966,18 +1103,14 @@ function RowEnd({
                     onPress={() => actions.archive(chat)}
                 />
             )}
-            <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
-                <RowActionButton className={styles.rowAction} icon={<More />} label="Chat actions" tooltip={null} />
-                <Popover placement="bottom end" spacing="xs">
-                    <ChatMenu
-                        busy={busy}
-                        onClose={close}
-                        onRename={() => actions.rename(chat)}
-                        onArchive={() => actions.archive(chat)}
-                        onDelete={() => actions.remove(chat)}
-                    />
-                </Popover>
-            </PopoverTrigger>
+            <BranchPullRequestBadge
+                className={styles.pullRequests}
+                branchKey={branchKey}
+                visible
+                hoverOnly={!showPullRequests}
+                crossWorktree={crossWorktree}
+            />
+            {status}
         </RowControls>
     );
 }

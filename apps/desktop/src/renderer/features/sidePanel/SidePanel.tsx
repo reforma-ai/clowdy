@@ -32,26 +32,28 @@ export function SidePanel() {
             data-expanded={sidePanelCoversChat || undefined}
         >
             <section className={styles.plate} data-tab={chosen} aria-label={SIDE_PANEL_TAB_LABELS[chosen]}>
-                {(chosen === 'files' || chosen === 'docs') && (
-                    <Suspense fallback={<PanelLoadingState />}>
-                        <FilesTab variant={chosen} />
-                    </Suspense>
-                )}
-                {chosen === 'terminal' && (
-                    <Suspense fallback={<PanelLoadingState />}>
-                        <TerminalTab />
-                    </Suspense>
-                )}
-                {chosen === 'tasks' && (
-                    <Suspense fallback={<PanelLoadingState />}>
-                        <TasksTab />
-                    </Suspense>
-                )}
-                {chosen === 'changes' && (
-                    <Suspense fallback={<PanelLoadingState />}>
-                        <ChangesTab />
-                    </Suspense>
-                )}
+                <div className={styles.content}>
+                    {(chosen === 'files' || chosen === 'docs') && (
+                        <Suspense fallback={<PanelLoadingState />}>
+                            <FilesTab variant={chosen} />
+                        </Suspense>
+                    )}
+                    {chosen === 'terminal' && (
+                        <Suspense fallback={<PanelLoadingState />}>
+                            <TerminalTab />
+                        </Suspense>
+                    )}
+                    {chosen === 'tasks' && (
+                        <Suspense fallback={<PanelLoadingState />}>
+                            <TasksTab />
+                        </Suspense>
+                    )}
+                    {chosen === 'changes' && (
+                        <Suspense fallback={<PanelLoadingState />}>
+                            <ChangesTab />
+                        </Suspense>
+                    )}
+                </div>
             </section>
         </aside>
     );

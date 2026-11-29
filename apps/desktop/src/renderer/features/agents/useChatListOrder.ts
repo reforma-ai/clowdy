@@ -158,7 +158,9 @@ export function useChatListOrder(
 
     const cardSiblings = (id: string) => {
         const card = shownCards.find(candidate => candidate.key === id);
-        return card ? shownCards.filter(candidate => !ui.groupByFolder || candidate.folder.id === card.folder.id) : [];
+        return card && !card.main
+            ? shownCards.filter(candidate => !candidate.main && candidate.folder.id === card.folder.id)
+            : [];
     };
 
     const moveCard = (id: string, targetId: string, position: Position) => {
@@ -169,10 +171,22 @@ export function useChatListOrder(
         const inGroup = new Set(siblings);
         siblings.splice(from, 1);
         siblings.splice(to + (position === 'after' ? 1 : 0) - (from < to ? 1 : 0), 0, id);
-        const known = new Set(ui.worktreeOrder);
-        const slots = [...ui.worktreeOrder, ...cards.map(card => card.key).filter(key => !known.has(key))];
+        const aliases = new Map(
+            cards.flatMap(card => (card.orderAliases ?? []).map(alias => [alias, card.key] as const))
+        );
+        const saved = [...new Set(ui.worktreeOrder.map(key => aliases.get(key) ?? key))];
+        const known = new Set(saved);
+        const slots = [...saved, ...cards.map(card => card.key).filter(key => !known.has(key))];
         let index = 0;
-        ui.setWorktreeOrder(slots.map(key => (inGroup.has(key) ? siblings[index++] : key)));
+        const moved = slots.map(key => (inGroup.has(key) ? siblings[index++] : key));
+        ui.markWorktreesMoved(
+            cards
+                .filter(card => card.key === id || card.key === targetId)
+                .flatMap(card => [card.key, ...(card.orderAliases ?? [])])
+        );
+        ui.setWorktreeOrder([
+            ...new Set(moved.flatMap(key => [key, ...(cards.find(card => card.key === key)?.orderAliases ?? [])])),
+        ]);
     };
 
     // Measure in the list's coordinate space before applying transforms, so hit testing
@@ -301,6 +315,12 @@ export function useChatListOrder(
             source.current = key;
             event.dataTransfer.setData(CARD_DRAG_TYPE, key);
             event.dataTransfer.effectAllowed = 'move';
+
+            const card = event.currentTarget.closest<HTMLElement>('[data-worktree-card]');
+            if (card) {
+                const box = card.getBoundingClientRect();
+                event.dataTransfer.setDragImage(card, event.clientX - box.left, event.clientY - box.top);
+            }
         },
         start(event: DragEvent<HTMLElement>, id: ChatId) {
             source.current = id;

@@ -352,6 +352,8 @@ export interface Transport {
     uploadAttachment: (projectId: ProjectId, file: File) => Promise<Attachment>;
     /** The bytes of an attachment, to show it. */
     getAttachment: (projectId: ProjectId, attachmentId: string) => Promise<Blob>;
+    /** Reads an image belonging to one tool result. */
+    getToolImage: (runId: RunId, itemId: string, imageId: string) => Promise<Blob>;
     /** Removes a file that was uploaded and not sent. */
     deleteAttachment: (projectId: ProjectId, attachmentId: string) => Promise<void>;
     /** The icon the daemon finds in the project's main folder (a favicon, an app icon), or `undefined` when there is none. */

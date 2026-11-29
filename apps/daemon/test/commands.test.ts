@@ -199,7 +199,7 @@ describe('chats', () => {
 
         expect(chat).toMatchObject({ title: 'New chat', mode: 'autopilot' });
         expect(h.ok('chat.rename', { chatId: chat.id, title: '  Booking  ' }).chat.title).toBe('Booking');
-        expect(h.ok('chat.setMode', { chatId: chat.id, mode: 'semi' }).chat.mode).toBe('semi');
+        expect(h.ok('chat.setMode', { chatId: chat.id, mode: 'default' }).chat.mode).toBe('default');
         expect(failure(h.send('chat.create', { projectId: 'prj_nope' })).code).toBe('not_found');
         expect(failure(h.send('chat.rename', { chatId: chat.id, title: '   ' })).code).toBe('invalid');
     });

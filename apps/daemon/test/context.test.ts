@@ -478,7 +478,7 @@ describe('chat.compact', () => {
             release(3);
             await turnEnded(h, claude, runId, 3);
             expect(claude.turns.map(turn => turn.prompt)).toEqual([
-                'Follow clowdy:orchestrate. Mode: autopilot\n\nhello',
+                'Follow clowdy:orchestrate.\n\nhello',
                 '/compact',
                 'then this',
             ]);
@@ -583,10 +583,7 @@ describe('chat.compact', () => {
                 () => claude.turns.at(-1)?.prompt === '/compact' && h.run(runId).status === 'succeeded',
                 'the compact turn to end'
             );
-            expect(claude.turns.map(turn => turn.prompt)).toEqual([
-                'Follow clowdy:orchestrate. Mode: autopilot\n\nhello',
-                '/compact',
-            ]);
+            expect(claude.turns.map(turn => turn.prompt)).toEqual(['Follow clowdy:orchestrate.\n\nhello', '/compact']);
             expect(chatOf(h, chat.id).queue).toBeUndefined();
         });
     });

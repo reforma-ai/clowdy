@@ -12,31 +12,22 @@ describe('describeTool', () => {
         expect(describeTool('read_file', { path: 'a.ts' }).target).toBe('a.ts');
     });
 
-    it('counts the lines of an edit as its diff stat', () => {
-        const view = describeTool('Edit', {
-            file_path: 'a.ts',
-            old_string: 'one\ntwo',
-            new_string: 'one\ntwo\nthree\nfour',
+    it('shows only reported change counts after a completed edit', () => {
+        expect(
+            describeTool('Edit', { old_string: 'one', new_string: 'two' }, undefined, { state: 'done' }).diff
+        ).toBeUndefined();
+        expect(describeTool('Edit', {}, { added: 2, removed: 1 }, { state: 'done' }).diff).toEqual({
+            added: 2,
+            removed: 1,
         });
-
-        expect(view).toMatchObject({
-            icon: 'code',
-            verb: 'Editing file',
-            target: 'a.ts',
-            diff: { added: 4, removed: 2 },
-        });
+        expect(describeTool('Edit', {}, { added: 2, removed: 1 }, { state: 'running' }).diff).toBeUndefined();
+        expect(describeTool('Edit', {}, { added: -2, removed: 1 }, { state: 'done' }).diff).toBeUndefined();
     });
 
-    it('prefers the counts a tool reports in its output', () => {
-        expect(describeTool('Edit', { file_path: 'a.ts' }, { added: 42, removed: 18 }).diff).toEqual({
-            added: 42,
-            removed: 18,
-        });
-    });
-
-    it('counts a written file as added lines, and gives no diff when there is nothing to count', () => {
-        expect(describeTool('Write', { file_path: 'a.ts', content: 'a\nb\nc' }).diff).toEqual({ added: 3, removed: 0 });
-        expect(describeTool('Edit', { file_path: 'a.ts' }, 'The file was updated.').diff).toBeUndefined();
+    it('keeps command argument boundaries visible', () => {
+        expect(describeTool('exec_command', { command: ['printf', '%s', 'two words'] }).target).toBe(
+            '["printf","%s","two words"]'
+        );
     });
 
     it('shows a command as its own chip, with no verb', () => {
@@ -101,6 +92,25 @@ describe('describeTool', () => {
             verb: 'Finding files',
             target: 'src/**/mail*',
         });
+    });
+
+    it('recognizes provider commands, web pages, file operations and skills', () => {
+        expect(describeTool('exec_command', { cmd: 'pwd' })).toMatchObject({ icon: 'terminal', target: 'pwd' });
+        expect(classifyTool('exec_command', {})).toEqual({ activity: 'command' });
+        expect(describeTool('WebFetch', { url: 'https://example.com' })).toMatchObject({
+            icon: 'web',
+            target: 'https://example.com',
+        });
+        expect(describeTool('Delete', { path: 'old.ts' })).toMatchObject({ icon: 'file', target: 'old.ts' });
+        expect(describeTool('Skill', { skill: 'review' })).toMatchObject({ icon: 'tool', target: 'review' });
+        expect(describeTool('mcp__docs__read', {})).toMatchObject({ icon: 'mcp' });
+    });
+
+    it('keeps missing commands readable and does not claim failed edits changed lines', () => {
+        expect(describeTool('exec_command', null)).toMatchObject({ icon: 'terminal', verb: 'Running command' });
+        expect(
+            describeTool('Edit', { old_string: 'a', new_string: 'b' }, undefined, { state: 'error' }).diff
+        ).toBeUndefined();
     });
 
     it('names an unknown tool from its own name and shows its first short text argument', () => {

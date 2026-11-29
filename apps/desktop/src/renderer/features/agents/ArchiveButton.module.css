@@ -1,3 +1,5 @@
+@reference '@clowdy/styles/rulesets';
+
 .title {
     display: block;
     overflow: hidden;
@@ -27,4 +29,33 @@
 .empty {
     display: block;
     padding: var(--spacing-md) var(--spacing-lg);
+}
+
+.trigger {
+    justify-content: flex-start;
+    width: 100%;
+    font: inherit;
+    color: inherit;
+}
+
+.triggerContent {
+    min-width: 0;
+    overflow: hidden;
+    justify-content: flex-start;
+}
+
+.search[data-size][data-variant] {
+    --clowdy-input-height: var(--spacing-30);
+    --clowdy-input-padding-block: var(--spacing-10);
+    --clowdy-input-padding-inline: var(--spacing-md);
+
+    @ruleset typography-text-sm;
+}
+
+.triggerLabel {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }

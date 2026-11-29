@@ -8,7 +8,7 @@ import type { ChatMode, ProjectSettings } from '@clowdy/protocol';
 const ENGINE_KEY = 'clowdy:new-chat-engine';
 const MODE_KEY = 'clowdy:new-chat-mode';
 
-const MODES: readonly ChatMode[] = ['autopilot', 'semi'];
+const MODES: readonly ChatMode[] = ['autopilot', 'default'];
 
 /**
  * What a new chat starts with when its project follows the app (Settings > Chat > New chats), a preference of this computer: an agent and a mode, each

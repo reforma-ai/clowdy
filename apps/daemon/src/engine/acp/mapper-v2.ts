@@ -6,7 +6,18 @@ import {
 } from '@agentclientprotocol/sdk/experimental/v2/unstable';
 
 import { Children, textOf } from './children';
-import { COMPACT_TOOL, Gauges, isRecord, Message, patched, Thought, ToolLedger, usageEvent } from './mapper-core';
+import { boundImageContent } from './images';
+import {
+    boundedRawOutput,
+    COMPACT_TOOL,
+    Gauges,
+    isRecord,
+    Message,
+    patched,
+    Thought,
+    ToolLedger,
+    usageEvent,
+} from './mapper-core';
 import { TIMED_TOOLS, timingOf } from './timed';
 
 import type {
@@ -21,6 +32,9 @@ import type { Json, Tokens } from './mapper-core';
 
 /** A terminal's output kept for the tool call that shows it: past this many bytes the rest is left out, since a result is cut long before. */
 const MAX_TERMINAL_BYTES = 80_000;
+
+/** Base64 image data retained across a session, in characters. */
+const MAX_SESSION_IMAGE_CHARS = 16 * 1024 * 1024;
 
 /** A background item's title is cut here; the runtime bounds it again. */
 const MAX_BACKGROUND_TITLE = 200;
@@ -53,6 +67,8 @@ interface Call {
     rawInput?: unknown;
     rawOutput?: unknown;
     content: ToolCallContent[];
+    imagesEvicted?: boolean;
+    missingImageChunk?: boolean;
     meta?: Json;
 }
 
@@ -98,6 +114,8 @@ export class UpdateMapperV2 {
     private tools: ToolLedger;
     private gauges: Gauges;
     private calls = new Map<string, Call>();
+    private imageCache = new Map<string, number>();
+    private imageCacheSize = 0;
     private terminals = new Map<string, Buffer>();
     /** The command of each terminal that said one. */
     private commands = new Map<string, string>();
@@ -502,6 +520,18 @@ export class UpdateMapperV2 {
     private tool(update: ToolCallUpdate, added?: ToolCallContent, agentId?: string): EngineEvent[] {
         const id = update.toolCallId;
         const known = this.calls.get(id);
+        const replaced = update.content !== undefined;
+        const lateImage = Boolean(
+            known?.imagesEvicted &&
+                !replaced &&
+                added &&
+                ToolCallContent.isContent(added) &&
+                added.content.type === 'image'
+        );
+        const bounded = boundImageContent([
+            ...(update.content === undefined ? (known?.content ?? []) : (update.content ?? [])),
+            ...(added && !lateImage ? [added] : []),
+        ]);
         const call: Call = {
             name: patched(known?.name, update.name),
             title: patched(known?.title, update.title),
@@ -509,11 +539,10 @@ export class UpdateMapperV2 {
             kind: update.kind === null ? 'other' : (update.kind ?? known?.kind),
             status: update.status === null ? 'pending' : (update.status ?? known?.status),
             rawInput: update.rawInput === undefined ? known?.rawInput : update.rawInput,
-            rawOutput: update.rawOutput === undefined ? known?.rawOutput : update.rawOutput,
-            content: [
-                ...(update.content === undefined ? (known?.content ?? []) : (update.content ?? [])),
-                ...(added ? [added] : []),
-            ],
+            rawOutput: update.rawOutput === undefined ? known?.rawOutput : boundedRawOutput(update.rawOutput),
+            content: bounded.content,
+            imagesEvicted: replaced ? false : known?.imagesEvicted,
+            missingImageChunk: replaced ? false : known?.missingImageChunk || lateImage,
             meta: patchedMeta(known?.meta, update._meta),
         };
 
@@ -535,7 +564,11 @@ export class UpdateMapperV2 {
             }
         }
 
-        const events = [...(known ? [] : this.close(agentId)), ...this.show(id, call, agentId)];
+        const events = [
+            ...(known ? [] : this.close(agentId)),
+            ...this.show(id, call, agentId, replaced && Boolean(known?.imagesEvicted)),
+        ];
+        this.boundImageCache(id, call, bounded.images);
 
         // The session's own calls only: what a sub-agent started is its own business, and it is not held for.
         if (agentId === undefined) {
@@ -576,7 +609,8 @@ export class UpdateMapperV2 {
         }
     }
 
-    private show(toolCallId: string, call: Call, agentId?: string): EngineEvent[] {
+    private show(toolCallId: string, call: Call, agentId?: string, clearEvicted = false): EngineEvent[] {
+        const images = boundImageContent(call.content);
         const event = this.tools.apply(
             {
                 toolCallId,
@@ -587,12 +621,45 @@ export class UpdateMapperV2 {
                 rawInput: call.rawInput,
                 rawOutput: call.rawOutput,
                 shown: this.shownOf(call.content),
+                ...(!call.imagesEvicted &&
+                    (images.images.length > 0 ||
+                        images.imageError ||
+                        clearEvicted ||
+                        this.tools.get(toolCallId)?.images !== undefined) && {
+                        images: images.images,
+                        imageError: images.imageError ?? null,
+                    }),
+                ...(call.missingImageChunk && { imageError: 'Some later image results could not be displayed' }),
                 _meta: call.meta,
             },
             agentId
         );
 
         return event ? [event] : [];
+    }
+
+    /** Evict the least recently updated image snapshots after their event was handed to the writer. */
+    private boundImageCache(id: string, call: Call, images: { data: string }[]): void {
+        this.imageCacheSize -= this.imageCache.get(id) ?? 0;
+        this.imageCache.delete(id);
+        const size = call.imagesEvicted ? 0 : images.reduce((sum, image) => sum + image.data.length, 0);
+        if (size) {
+            this.imageCache.set(id, size);
+            this.imageCacheSize += size;
+        }
+        while (this.imageCacheSize > MAX_SESSION_IMAGE_CHARS) {
+            const oldest = this.imageCache.keys().next().value;
+            if (oldest === undefined) break;
+            this.imageCacheSize -= this.imageCache.get(oldest) ?? 0;
+            this.imageCache.delete(oldest);
+            const old = this.calls.get(oldest);
+            if (!old) continue;
+            old.content = old.content.filter(
+                item => !(ToolCallContent.isContent(item) && item.content.type === 'image')
+            );
+            old.imagesEvicted = true;
+            this.tools.evictImages(oldest);
+        }
     }
 
     /** The text of the content a call showed: the text blocks, a diff as the files it changed, a terminal as the output it printed. */

@@ -593,4 +593,34 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE runs ADD COLUMN strict_model INTEGER');
         },
     },
+    {
+        version: 34,
+        up(db) {
+            // The files and folders a task points at (see `Task.references`): a JSON list of `{ folderId, path }`, NULL while the task has none, which is every task of an
+            // older database. Not `references`: that is a keyword of SQL.
+            db.run('ALTER TABLE tasks ADD COLUMN refs TEXT');
+        },
+    },
+    {
+        version: 35,
+        up(db) {
+            db.run(`CREATE TABLE tool_images (
+                item_id TEXT NOT NULL REFERENCES stream_items(id) ON DELETE CASCADE,
+                image_id TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                data BLOB NOT NULL,
+                PRIMARY KEY (item_id, image_id)
+            )`);
+        },
+    },
+    {
+        version: 36,
+        up(db) {
+            // The mode that asks the person was named `semi` and is `default` now: a chat stored with it, and a project that starts its new chats in it, are renamed.
+            db.run("UPDATE chats SET mode = 'default' WHERE mode = 'semi'");
+            db.run(
+                "UPDATE projects SET settings = json_set(settings, '$.chatMode', 'default') WHERE json_extract(settings, '$.chatMode') = 'semi'"
+            );
+        },
+    },
 ];

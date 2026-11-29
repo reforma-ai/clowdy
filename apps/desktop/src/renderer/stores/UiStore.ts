@@ -16,6 +16,7 @@ import type {
     Task,
     TaskId,
 } from '@clowdy/protocol';
+import type { Place } from '../features/sidePanel/currentPlace';
 
 /** The pages of the global Settings window, in the order they appear in its sidebar. */
 export const SETTINGS_PAGES = [
@@ -25,6 +26,7 @@ export const SETTINGS_PAGES = [
     'source-control',
     'shortcuts',
     'projects',
+    'environments',
     'providers',
     'delegation',
     'skills',
@@ -76,6 +78,8 @@ interface StoredProjectUi {
     collapsedFolders: FolderId[];
     groupByWorktree: boolean;
     worktreeOrder: string[];
+    worktreeCreations?: Record<string, { time: number; chatId: ChatId }>;
+    worktreeMoves?: string[];
     collapsedWorktrees: string[];
     agentsFoldedByChat: Record<ChatId, boolean>;
     sidePanelOpen: boolean;
@@ -158,6 +162,8 @@ export class ProjectUi {
     readonly newChatDrafts: NewChatDrafts;
     draftId: string | null = null;
     navigationVersion = 0;
+    sidePanelPlace: Place | null = null;
+    sidePanelPlaceVersion = 0;
     chatId: ChatId | null = null;
     taskId: TaskId | null = null;
     runId: RunId | null = null;
@@ -196,6 +202,8 @@ export class ProjectUi {
     collapsedFolders: readonly FolderId[] = [];
     groupByWorktree = true;
     worktreeOrder: readonly string[] = [];
+    worktreeCreations: Readonly<Record<string, { time: number; chatId: ChatId }>> = {};
+    worktreeMoves: readonly string[] = [];
     collapsedWorktrees: readonly string[] = [];
     /** The side panel at the right of the window is open for this project. Closed until the person opens it, and kept for the project, whichever chat is on show. */
     sidePanelOpen = false;
@@ -292,6 +300,22 @@ export class ProjectUi {
             const strings = (value: unknown): string[] =>
                 Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string'))] : [];
             this.worktreeOrder = strings(stored.worktreeOrder);
+            this.worktreeMoves = strings(stored.worktreeMoves);
+            if (
+                stored.worktreeCreations &&
+                typeof stored.worktreeCreations === 'object' &&
+                !Array.isArray(stored.worktreeCreations)
+            )
+                this.worktreeCreations = Object.fromEntries(
+                    Object.entries(stored.worktreeCreations).filter(
+                        ([, value]) =>
+                            value &&
+                            typeof value === 'object' &&
+                            typeof value.time === 'number' &&
+                            Number.isFinite(value.time) &&
+                            typeof value.chatId === 'string'
+                    )
+                );
             this.collapsedWorktrees = strings(stored.collapsedWorktrees);
             // A project-wide choice from an older version cannot identify which chat was opened.
             if (
@@ -325,10 +349,13 @@ export class ProjectUi {
             projectId: false,
             draftWorkspace: observableRef,
             draftWorkspaceRow: observableRef,
+            sidePanelPlace: observableRef,
             expandedChats: observableRef,
             chatOrder: observableRef,
             collapsedFolders: observableRef,
             worktreeOrder: observableRef,
+            worktreeCreations: observableRef,
+            worktreeMoves: observableRef,
             collapsedWorktrees: observableRef,
             tasksCollapsed: observableRef,
         });
@@ -343,6 +370,8 @@ export class ProjectUi {
                 collapsedFolders: [...this.collapsedFolders],
                 groupByWorktree: this.groupByWorktree,
                 worktreeOrder: [...this.worktreeOrder],
+                worktreeCreations: { ...this.worktreeCreations },
+                worktreeMoves: [...this.worktreeMoves],
                 collapsedWorktrees: [...this.collapsedWorktrees],
                 agentsFoldedByChat: Object.fromEntries(this.#agentsFoldedByChat),
                 sidePanelOpen: this.sidePanelOpen,
@@ -396,6 +425,7 @@ export class ProjectUi {
     /** Shows a place kept from `view`, as one change. */
     show({ chatId, runId, draft, draftId, draftFolderId, draftWorkspace, draftEngine }: ProjectView): void {
         this.navigationVersion++;
+        this.sidePanelPlace = null;
         if (chatId !== this.chatId || runId !== this.runId || draft !== this.draft) this.showChat();
 
         this.chatId = chatId;
@@ -414,6 +444,7 @@ export class ProjectUi {
     /** Shows the chat; `null` leaves none selected. */
     openChat(chatId: ChatId | null): void {
         this.navigationVersion++;
+        this.sidePanelPlace = null;
         this.showChat();
         this.chatId = chatId;
         this.runId = null;
@@ -438,6 +469,7 @@ export class ProjectUi {
         engine: string | null = null
     ): void {
         this.navigationVersion++;
+        this.sidePanelPlace = null;
         this.showChat();
         this.runId = null;
         this.draft = true;
@@ -467,6 +499,8 @@ export class ProjectUi {
         if (!this.draft || this.draftPlaceLocked()) return;
 
         if (folderId !== this.draftFolderId) {
+            this.sidePanelPlaceVersion++;
+            this.sidePanelPlace = null;
             this.draftWorkspace = null;
             this.draftWorkspaceRow = null;
         }
@@ -478,6 +512,10 @@ export class ProjectUi {
     /** Changes where the new chat works in its folder, `null` for the folder's own checkout. Only with the new-chat page open. */
     setDraftWorkspace(choice: ChatWorkspaceChoice | null): void {
         if (!this.draft || this.draftPlaceLocked()) return;
+        if (JSON.stringify(choice) !== JSON.stringify(this.draftWorkspace)) {
+            this.sidePanelPlaceVersion++;
+            this.sidePanelPlace = null;
+        }
 
         // The row answers for one worktree: it stays only while the choice is that same worktree again.
         const same =
@@ -557,6 +595,7 @@ export class ProjectUi {
     /** Shows the run, below its chat; a root run is its chat. */
     openRun(runId: RunId | null): void {
         this.navigationVersion++;
+        this.sidePanelPlace = null;
         this.showChat();
         this.runId = runId;
         this.draft = false;
@@ -595,6 +634,43 @@ export class ProjectUi {
     }
 
     setWorktreeOrder(order: readonly string[]): void {
+        this.worktreeOrder = order;
+    }
+
+    markWorktreesMoved(keys: readonly string[]): void {
+        this.worktreeMoves = [...new Set([...this.worktreeMoves, ...keys])];
+    }
+
+    placeNewWorktree(folderId: FolderId, keys: readonly string[], createdAt: number, chatId: ChatId): void {
+        const unique = [...new Set(keys)];
+        const order = [...this.worktreeOrder];
+        const existing = order.findIndex(key => unique.includes(key));
+        const preserve = unique.some(key => this.worktreeMoves.includes(key) || this.worktreeCreations[key]);
+        if (existing >= 0 && preserve) {
+            order.splice(existing + 1, 0, ...unique.filter(key => !order.includes(key)));
+        } else {
+            for (const key of unique) {
+                const index = order.indexOf(key);
+                if (index >= 0) order.splice(index, 1);
+            }
+            const prefix = `@worktree:${encodeURIComponent(folderId)}:`;
+            let insertAt = 0;
+            order.forEach((key, index) => {
+                const prior = this.worktreeCreations[key];
+                if (
+                    key.startsWith(prefix) &&
+                    prior &&
+                    (prior.time > createdAt || (prior.time === createdAt && prior.chatId > chatId))
+                )
+                    insertAt = index + 1;
+            });
+            order.splice(insertAt, 0, ...unique);
+        }
+        this.worktreeCreations = {
+            ...this.worktreeCreations,
+            ...Object.fromEntries(unique.map(key => [key, { time: createdAt, chatId }])),
+        };
+        this.worktreeMoves = this.worktreeMoves.filter(key => !unique.includes(key));
         this.worktreeOrder = order;
     }
 
@@ -703,22 +779,35 @@ export class ProjectUi {
 
     /** Shuts the side panel; nothing when it is shut. */
     closeSidePanel(): void {
+        this.beginSidePanelNavigation();
         this.sidePanelOpen = false;
+    }
+
+    beginSidePanelNavigation(): number {
+        return ++this.sidePanelPlaceVersion;
+    }
+
+    /** Selects a place for Files, Docs and Terminal without changing the open chat. */
+    setSidePanelPlace(place: Place | null): void {
+        this.sidePanelPlace = place;
     }
 
     /** Shows a tab of the side panel. */
     showSidePanelTab(tab: SidePanelTab): void {
+        this.beginSidePanelNavigation();
         this.sidePanelTab = tab;
     }
 
     /** Opens the side panel on a tab, whether it is shut or shows another tab: what a click on the tab's item in the rail does, and the key of the tab. It never shuts the panel. */
     openSidePanelTab(tab: SidePanelTab): void {
+        this.beginSidePanelNavigation();
         this.sidePanelOpen = true;
         this.sidePanelTab = tab;
     }
 
     /** Opens the side panel on a tab, or shuts the panel when it already shows that tab: one key to get a tool and to get rid of it (the terminal's). */
     toggleSidePanelTab(tab: SidePanelTab): void {
+        this.beginSidePanelNavigation();
         if (this.sidePanelOpen && this.sidePanelTab === tab) {
             this.sidePanelOpen = false;
         } else {

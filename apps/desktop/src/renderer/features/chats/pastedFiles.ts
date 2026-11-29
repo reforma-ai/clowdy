@@ -1,4 +1,5 @@
 import { pathInside } from '../files/systemClipboard';
+import { remoteEnvironments } from '../remote/remoteStore';
 import { type Place, placePath } from '../sidePanel/currentPlace';
 
 import type { ComposerMentionAttrs } from '@clowdy/components/RichInput';
@@ -58,7 +59,8 @@ export interface PasteTargets {
 /**
  * Takes files pasted into the message box. The clipboard of the desktop app says where each of them is on the disk: a file that is inside the project's folders (copied
  * in the Files tree, or in Finder or Explorer) is already there for the agent to read, so it becomes a chip with its path and is not uploaded. The rest, and every
- * file in a page that is not the desktop app, are attached, as the browser gives them.
+ * file in a page that is not the desktop app, are attached, as the browser gives them. On a remote environment the folders are the server's: a path of this computer's clipboard
+ * means nothing there, so every file is attached.
  */
 export async function pasteFiles(
     files: readonly File[],
@@ -67,7 +69,7 @@ export async function pasteFiles(
     let held: ClipboardFile[] = [];
 
     try {
-        held = (await window.desktop?.readClipboardFiles?.()) ?? [];
+        if (!remoteEnvironments.remote) held = (await window.desktop?.readClipboardFiles?.()) ?? [];
     } catch {
         // The clipboard cannot be read: the files go up as they are.
     }

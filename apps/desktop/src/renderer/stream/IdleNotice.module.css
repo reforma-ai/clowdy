@@ -1,0 +1,5 @@
+/* Marker keeps its words on one line at their full width; in a narrow column they may shrink and wrap, so the rules stay inside it. */
+.words {
+    flex: 0 1 auto;
+    min-width: 0;
+}

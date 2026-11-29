@@ -334,7 +334,7 @@ export class V1Layer implements ProtocolLayer {
             );
 
             // An agent that was to continue a conversation and starts a new one has not seen it: it is told what it said, so the work is not lost.
-            const record = options.resumeSessionId && !resumed ? host.record() : undefined;
+            const record = (options.resumeSessionId || options.reconstruct) && !resumed ? host.record() : undefined;
 
             // An agent that cannot take a system prompt gets it in front of the first message of a conversation it has not seen.
             const preface = prefaceOf({ systemPrompt: options.systemPrompt, supportsSystemPrompt, resumed, record });

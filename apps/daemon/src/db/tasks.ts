@@ -12,6 +12,7 @@ interface TaskRow {
     description: string;
     status_id: string;
     parent_id: string | null;
+    refs: string | null;
     created_by: string;
     external: string | null;
     created_at: number;
@@ -33,6 +34,7 @@ const toTask = (row: TaskRow, dependsOn: string[]): Task =>
         statusId: row.status_id,
         dependsOn,
         parentId: row.parent_id,
+        references: parseJson(row.refs),
         createdBy: JSON.parse(row.created_by),
         external: parseJson(row.external),
         createdAt: row.created_at,
@@ -154,10 +156,10 @@ function withDependencies(db: Database, projectId: string, rows: TaskRow[]): Tas
 
 export function upsertTask(db: Database, task: Task): void {
     db.query(`
-        INSERT INTO tasks (id, project_id, number, title, description, status_id, parent_id, created_by, external, created_at, updated_at, closed_at, archived_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO tasks (id, project_id, number, title, description, status_id, parent_id, refs, created_by, external, created_at, updated_at, closed_at, archived_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
-            status_id = excluded.status_id, parent_id = excluded.parent_id, external = excluded.external, updated_at = excluded.updated_at,
+            status_id = excluded.status_id, parent_id = excluded.parent_id, refs = excluded.refs, external = excluded.external, updated_at = excluded.updated_at,
             closed_at = excluded.closed_at, archived_at = excluded.archived_at
     `).run(
         task.id,
@@ -167,6 +169,7 @@ export function upsertTask(db: Database, task: Task): void {
         task.description,
         task.statusId,
         task.parentId ?? null,
+        task.references?.length ? JSON.stringify(task.references) : null,
         JSON.stringify(task.createdBy),
         task.external ? JSON.stringify(task.external) : null,
         task.createdAt,

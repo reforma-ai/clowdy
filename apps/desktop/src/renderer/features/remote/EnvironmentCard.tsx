@@ -1,0 +1,195 @@
+import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
+import { openConfirmModal } from '@clowdy/components/modals';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { toast } from '@clowdy/components/Toast';
+import { Cloud, EditPen, Laptop, Trash } from '@clowdy/icons/14';
+import { useState } from 'react';
+
+import styles from './EnvironmentCard.module.css';
+import { openEnvironmentDialog } from './EnvironmentDialog';
+import { EnvironmentNotice } from './EnvironmentNotice';
+import { reasonOf } from './remoteActions';
+import { addressOf, type StatusView, statusView, thisComputerName } from './remoteView';
+
+import type { ReactNode } from 'react';
+import type { RemoteBridge, RemoteEnvironment, RemoteStatus } from '../../../shared/remote';
+
+/**
+ * Runs one call of the bridge and tells which one is running, so its button waits. A refusal of the main process is a toast with its own words; the window may reload when the call
+ * ends (the active environment changed), which leaves nothing to clean up.
+ */
+function useBridgeCall() {
+    const [running, setRunning] = useState<string>();
+    const call = async (name: string, run: () => Promise<unknown>) => {
+        setRunning(name);
+
+        try {
+            await run();
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setRunning(undefined);
+        }
+    };
+
+    return { running, call };
+}
+
+/** The name of an environment, with its mark and its badge: the title of its row. */
+function CardTitle({ icon, name, badge }: { icon: ReactNode; name: string; badge?: StatusView }) {
+    return (
+        <span className={styles.title}>
+            <span className={styles.icon} aria-hidden>
+                {icon}
+            </span>
+            <span className={styles.name}>{name}</span>
+            {badge && (
+                <Chip tone={badge.tone} size="xs" shape="pill">
+                    {badge.label}
+                </Chip>
+            )}
+        </span>
+    );
+}
+
+/** This computer's connection is up whenever it is the active one. */
+const LOCAL_BADGE: StatusView = { label: 'Connected', tone: 'success' };
+
+/** This computer's own daemon, always the first of the list: it is the one in use while no remote environment is active. */
+export function LocalCard({ bridge, isActive }: { bridge: RemoteBridge; isActive: boolean }) {
+    const { running, call } = useBridgeCall();
+    const name = thisComputerName();
+
+    return (
+        <SettingsLayout.Card as="section" aria-label={name} divided>
+            <SettingsLayout.Row
+                title={<CardTitle icon={<Laptop />} name={name} badge={isActive ? LOCAL_BADGE : undefined} />}
+                description="Runs on this computer"
+            >
+                {!isActive && (
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="sm"
+                        isPending={running === 'connect'}
+                        onPress={() => void call('connect', () => bridge.disconnect())}
+                    >
+                        Connect
+                    </Button>
+                )}
+            </SettingsLayout.Row>
+        </SettingsLayout.Card>
+    );
+}
+
+/** Asks, then removes the environment and its trusted host key; the server and what runs on it stay as they are. */
+function removeEnvironment(bridge: RemoteBridge, environment: RemoteEnvironment, isActive: boolean): void {
+    openConfirmModal({
+        title: `Remove ${environment.name}?`,
+        message: `Clowdy forgets this environment and the host key you trusted. Nothing changes on the server.${
+            isActive ? ` You go back to ${thisComputerName()}.` : ''
+        }`,
+        confirmLabel: 'Remove environment',
+        destructive: true,
+        onConfirm: async () => {
+            await bridge.remove(environment.id);
+        },
+    });
+}
+
+export interface EnvironmentCardProps {
+    bridge: RemoteBridge;
+    environment: RemoteEnvironment;
+    /** The status of this environment: the connection's while it is the active one, idle otherwise. */
+    status: RemoteStatus;
+    isActive: boolean;
+}
+
+/** One remote environment: its name, address and badge, the buttons that connect, disconnect, edit and remove it, and under them what the person needs to know about its status. */
+export function EnvironmentCard({ bridge, environment, status, isActive }: EnvironmentCardProps) {
+    const { running, call } = useBridgeCall();
+    const waiting = status.state === 'needs-trust';
+    // A changed host key is never accepted by trying again: the way is to remove the environment and add it again, which the notice says.
+    const canRetry = status.state === 'failed' && status.failure !== 'host-key-changed';
+
+    return (
+        <SettingsLayout.Card as="section" aria-label={environment.name} divided>
+            <SettingsLayout.Row
+                title={<CardTitle icon={<Cloud />} name={environment.name} badge={statusView(status)} />}
+                description={<span className={styles.address}>{addressOf(environment)}</span>}
+            >
+                <div className={styles.actions}>
+                    {!isActive && (
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            isPending={running === 'connect'}
+                            onPress={() => void call('connect', () => bridge.connect(environment.id))}
+                        >
+                            Connect
+                        </Button>
+                    )}
+                    {isActive && canRetry && (
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            isPending={running === 'connect'}
+                            onPress={() => void call('connect', () => bridge.connect(environment.id))}
+                        >
+                            Try again
+                        </Button>
+                    )}
+                    {isActive && !waiting && (
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            isPending={running === 'disconnect'}
+                            onPress={() => void call('disconnect', () => bridge.disconnect())}
+                        >
+                            Disconnect
+                        </Button>
+                    )}
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="sm"
+                        iconOnly
+                        aria-label={`Edit ${environment.name}`}
+                        tooltip="Edit"
+                        isDisabled={isActive}
+                        disabledReason="Disconnect to edit"
+                        onPress={() => openEnvironmentDialog({ bridge, environment })}
+                    >
+                        <EditPen />
+                    </Button>
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="sm"
+                        iconOnly
+                        aria-label={`Remove ${environment.name}`}
+                        tooltip="Remove"
+                        onPress={() => removeEnvironment(bridge, environment, isActive)}
+                    >
+                        <Trash />
+                    </Button>
+                </div>
+            </SettingsLayout.Row>
+            {status.state !== 'idle' && status.state !== 'connecting' && (
+                <SettingsLayout.Block>
+                    <EnvironmentNotice
+                        environment={environment}
+                        status={status}
+                        isBusy={running === 'trust' || running === 'cancel'}
+                        onTrust={fingerprint => void call('trust', () => bridge.trust(environment.id, fingerprint))}
+                        onCancel={() => void call('cancel', () => bridge.disconnect())}
+                    />
+                </SettingsLayout.Block>
+            )}
+        </SettingsLayout.Card>
+    );
+}

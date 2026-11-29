@@ -1,4 +1,5 @@
 import { nextSeq } from '../db/items';
+import { prepareToolImages, replaceToolImages } from '../db/toolImages';
 import { appendItem, rewriteItem } from '../domain/items';
 
 import type { MessageSource, Run, StreamItem, StreamItemBody } from '@clowdy/protocol';
@@ -130,23 +131,45 @@ export class TurnWriter {
         this.end();
         this.heardAt = Date.now();
 
-        const body: ToolBody = {
-            kind: 'tool',
-            toolCallId: event.toolCallId,
-            name: event.name,
-            input: event.input,
-            state: event.state,
-            ...(event.output !== undefined && { output: event.output }),
-            ...(event.error !== undefined && { error: event.error }),
-        };
-        const known = this.tools.get(event.toolCallId);
+        this.store.tx(() => {
+            const known = this.tools.get(event.toolCallId);
+            const prepared = event.images === undefined ? undefined : prepareToolImages(event.images);
+            const invalid = event.images !== undefined && prepared === undefined;
+            const images =
+                prepared?.map(({ id, mimeType }) => ({ id, mimeType })) ?? (invalid ? [] : known?.body.images);
+            const body: ToolBody = {
+                kind: 'tool',
+                toolCallId: event.toolCallId,
+                name: event.name,
+                input: event.input,
+                state: event.state,
+                ...(event.output !== undefined && { output: event.output }),
+                ...(event.error !== undefined && { error: event.error }),
+                ...(images !== undefined && { images }),
+                ...(invalid
+                    ? { imageError: 'The image result could not be displayed' }
+                    : event.imageError !== undefined
+                      ? { imageError: event.imageError }
+                      : event.images === undefined && known?.body.imageError !== undefined
+                        ? { imageError: known.body.imageError }
+                        : {}),
+            };
 
-        if (known === undefined) {
-            this.tools.set(event.toolCallId, { item: appendItem(this.store, this.run.id, body), body });
-        } else {
-            known.body = body;
-            known.item = this.write(known.item, body);
-        }
+            if (known === undefined) {
+                const item = appendItem(this.store, this.run.id, body);
+                if (prepared) replaceToolImages(this.store.db, item.id, prepared);
+                this.tools.set(event.toolCallId, { item, body });
+            } else {
+                const unchanged =
+                    prepared !== undefined &&
+                    prepared.length === (known.body.images?.length ?? 0) &&
+                    prepared.every((image, index) => image.id === known.body.images?.[index]?.id);
+                if ((prepared && !unchanged) || invalid)
+                    replaceToolImages(this.store.db, known.item.id, prepared ?? []);
+                known.body = body;
+                known.item = this.write(known.item, body);
+            }
+        });
     }
 
     /**

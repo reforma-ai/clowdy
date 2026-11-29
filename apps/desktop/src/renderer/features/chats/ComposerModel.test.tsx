@@ -270,20 +270,20 @@ describe('where a new chat starts', () => {
     });
 
     it('starts in the mode its project asks for', async () => {
-        await mount({ defaults: { mode: 'semi' } });
+        await mount({ defaults: { mode: 'default' } });
 
         expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-on');
 
         await send('Build the thing');
 
-        expect(create()).toMatchObject({ mode: 'semi' });
+        expect(create()).toMatchObject({ mode: 'default' });
     });
 
     it('remembers the mode that was picked, and the next new chat starts in it', async () => {
         await mount();
 
         await pickMode('Hands-on');
-        expect(readRememberedMode()).toBe('semi');
+        expect(readRememberedMode()).toBe('default');
         expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-on');
 
         act(() => root.unmount());
@@ -294,11 +294,11 @@ describe('where a new chat starts', () => {
 
         await send('Build the thing');
 
-        expect(create()).toMatchObject({ mode: 'semi' });
+        expect(create()).toMatchObject({ mode: 'default' });
     });
 
     it('lets the mode its project asks for win over the one picked last', async () => {
-        writeRememberedMode('semi');
+        writeRememberedMode('default');
         await mount({ defaults: { mode: 'autopilot' } });
 
         expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-off');
@@ -754,6 +754,18 @@ describe('on the new-chat page', () => {
 });
 
 describe('in a chat', () => {
+    it('draws no mode on a thread, which always runs in autopilot and cannot ask the person', async () => {
+        await mount({ chat: chatOn({ parentChatId: 'c-parent' }), run: runOf() });
+
+        expect(modeTrigger()).toBeNull();
+    });
+
+    it('draws the mode on a chat of the person', async () => {
+        await mount({ chat: chatOn(), run: runOf() });
+
+        expect(modeTrigger()!.getAttribute('aria-label')).toBe('Mode: Hands-off');
+    });
+
     it("holds the chat's own choice, as the store has it by now", async () => {
         const chat = chatOn({ model: 'fable', effort: 'max' });
         const { update } = await mount({ chat, run: runOf() });
@@ -929,25 +941,16 @@ describe('in a chat', () => {
         ]);
     });
 
-    it('is not held back while the orchestrator works, and says the pick applies from the next message', async () => {
+    it('allows changing the model while the orchestrator works', async () => {
         await mount({ chat: chatOn(), run: runOf({ status: 'running' }) });
 
         expect(trigger()!.disabled).toBe(false);
 
         await openPicker();
 
-        expect(dialog()!.textContent).toContain('Applies from the next message');
-
         await pickModel('Fable 5.2');
 
         expect(sent).toEqual([expect.objectContaining({ type: 'chat.setModel', model: 'fable' })]);
-    });
-
-    it('says nothing of the next message when the orchestrator is not working', async () => {
-        await mount({ chat: chatOn(), run: runOf({ status: 'succeeded' }) });
-        await openPicker();
-
-        expect(dialog()!.textContent).not.toContain('Applies from the next message');
     });
 
     it('shows a model the provider no longer lists by its id', async () => {

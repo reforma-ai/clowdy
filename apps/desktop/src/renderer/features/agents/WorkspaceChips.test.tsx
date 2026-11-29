@@ -12,12 +12,13 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
-import { RootStore, RootStoreProvider } from '../../stores';
+import { RootStore, RootStoreProvider, UiStore } from '../../stores';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { openManageWorktrees } from '../worktrees';
 import { DraftChat } from './DraftChat';
+import { worktreeKey } from './worktreeCards';
 
-import type { Chat, CommandResult, CreatedWorktree, FolderGit } from '@clowdy/protocol';
+import type { Chat, CommandResult, CreatedWorktree, FolderGit, FolderWorktrees } from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
 import type { KeyValueStorage } from '../../stores/storage';
 
@@ -47,13 +48,14 @@ let container: HTMLDivElement;
 let root: Root;
 let store: RootStore;
 let missingFolders = new Set<string>();
+let sidebarWorktrees: readonly FolderWorktrees[] | undefined;
 
 const ui = (projectId = FIXTURE_PROJECT_ID) => store.ui.forProject(projectId);
 // The test build has no MobX observer plugin, so the page is drawn again by hand after a change, as the observer does in the app.
 const render = () =>
     root.render(
         <RootStoreProvider value={store}>
-            <DraftChat missing={missingFolders} />
+            <DraftChat missing={missingFolders} sidebarWorktrees={sidebarWorktrees} />
         </RootStoreProvider>
     );
 const settle = () =>
@@ -77,6 +79,7 @@ const press = async (target: HTMLElement) =>
 
 /** The control's pill: the only one of its kind on the page. */
 const chip = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Where it runs"]');
+const folderChip = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Folder:"]');
 /** The base of the row of a new worktree, in the open menu: a press target of its own at the row's end. */
 const baseButton = () =>
     document.body.querySelector<HTMLButtonElement>('[role="menu"] button[aria-label^="Start from"]');
@@ -104,15 +107,17 @@ async function start({
     data = createFixtureData(),
     project = FIXTURE_PROJECT_ID,
     transport = new FixtureTransport({ data }),
+    storage = memoryStorage(),
 }: {
     data?: FixtureData;
     project?: string;
     transport?: FixtureTransport;
+    storage?: KeyValueStorage;
 } = {}) {
     act(() => root.unmount());
     store.dispose();
     root = createRoot(container);
-    store = new RootStore(transport, { storage: memoryStorage() });
+    store = new RootStore(transport, { storage });
     await store.load();
     store.selectProject(project);
     await draw(() => ui(project).openDraft());
@@ -169,6 +174,7 @@ const made = (before: ReadonlySet<string>): Chat[] =>
 
 beforeEach(async () => {
     missingFolders = new Set();
+    sidebarWorktrees = undefined;
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -203,8 +209,12 @@ describe('the control', () => {
     });
 
     it.each([
-        ['main checkout', undefined, '~/car-rental'],
-        ['existing worktree', 'clowdy/ab12cd34', '~/Clowdy/workspaces/car-rental/ab12cd34/car-rental'],
+        ['main checkout', undefined, 'Working in space folder~/car-rental'],
+        [
+            'existing worktree',
+            'clowdy/ab12cd34',
+            'Working in worktree~/Clowdy/workspaces/car-rental/ab12cd34/car-rental',
+        ],
     ])('shows the selected path on the %s control', async (_name, worktree, path) => {
         if (worktree) await chooseWorktree(worktree);
         await act(async () => {
@@ -219,7 +229,7 @@ describe('the control', () => {
         await press(chip()!);
 
         expect(textsOf(menuItems())).toEqual([
-            'Main worktreeUse the project foldermain',
+            'Main worktreeUse the space foldermain',
             'New worktreeUse a new folder and branchFrom origin/main',
             'clowdy/ab12cd34Worktree',
             'Folder settings…',
@@ -273,13 +283,13 @@ describe('the control', () => {
         expect(menuItem('Main worktree').getAttribute('aria-checked')).toBe('false');
     });
 
-    it('sends the chat into the worktree that is picked, and says its branch after the word Worktree in the dim tone', async () => {
+    it('sends the chat into the picked worktree and shows its branch', async () => {
         await chooseWorktree('clowdy/ab12cd34');
 
         expect(ui().draftWorkspace).toEqual({ mode: 'existing', path: WORKTREE });
-        expect(chip()?.textContent).toBe('Worktreeclowdy/ab12cd34');
+        expect(chip()?.textContent).toBe('clowdy/ab12cd34');
         expect(chip()?.getAttribute('aria-label')).toBe('Where it runs: Worktree, branch clowdy/ab12cd34');
-        expect(dimParts()).toEqual(['Worktree']);
+        expect(dimParts()).toEqual([]);
         expect(options()).toEqual([]);
         expect(menuItems()).toEqual([]);
 
@@ -289,6 +299,46 @@ describe('the control', () => {
         expect(menuItem('Main worktree').getAttribute('aria-checked')).toBe('false');
 
         expect(worktreeRow('clowdy/ab12cd34').getAttribute('aria-checked')).toBe('true');
+    });
+
+    it('explains a detached existing worktree in its tooltip', async () => {
+        const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getFolderGit').mockResolvedValue({
+            isRepository: true,
+            branch: 'main',
+            defaultBranch: 'origin/main',
+            branches: [{ name: 'main', remote: false }],
+            worktrees: [
+                { path: '/Users/dev/car-rental', branch: 'main', head: 'a1b2c3d', main: true, dirty: false },
+                { path: WORKTREE, head: '5c4d3e2', main: false, dirty: false },
+            ],
+        });
+        await start({ transport });
+        await chooseWorktree('Detached at 5c4d3e2');
+        expect(chip()?.textContent).toBe('Detached at 5c4d3e2');
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            chip()!.focus();
+        });
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Detached HEAD')
+        );
+    });
+
+    it('keeps the selected worktree accessible while Git is unavailable', async () => {
+        const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getFolderGit').mockReturnValue(new Promise<FolderGit>(() => undefined));
+        await start({ transport });
+        await draw(() => ui().setDraftWorkspace({ mode: 'existing', path: WORKTREE }));
+        const place = container.querySelector<HTMLElement>('[role="img"][aria-label="Where it runs: Worktree"]')!;
+        expect(place.textContent).toBe('Worktree');
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            place.focus();
+        });
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Working in worktree')
+        );
     });
 
     it('goes back to the current checkout from a worktree', async () => {
@@ -365,7 +415,7 @@ describe('the control', () => {
         await press(chip()!);
 
         expect(textsOf(menuItems())).toEqual([
-            'Main worktreeUse the project foldermain',
+            'Main worktreeUse the space foldermain',
             'New worktreeUse a new folder and branchFrom origin/main',
             'Folder settings…',
         ]);
@@ -401,7 +451,7 @@ describe('the control', () => {
 
         await press(chip()!);
 
-        expect(menuItem('Main worktree').textContent).toBe('Main worktreeUse the project folder5c4d3e2');
+        expect(menuItem('Main worktree').textContent).toBe('Main worktreeUse the space folder5c4d3e2');
     });
 });
 
@@ -662,6 +712,114 @@ describe('Existing worktrees', () => {
             ]);
         });
 
+        it('follows sidebar order among visible worktrees before hidden ones', async () => {
+            const data = withFixtureWorkspace(createFixtureData());
+            const existing = data.chats.find(chat => chat.workspace)!;
+            data.chats.push({
+                ...structuredClone(existing),
+                id: 'c-second-worktree',
+                workspace: { ...existing.workspace!, id: 'w-second', path: '/Users/dev/trees/stale-one' },
+            });
+            await start({ data, transport: withThree(data) });
+            await draw(() =>
+                ui().setWorktreeOrder([
+                    worktreeKey('fld_car_rental', '/Users/dev/trees/stale-two'),
+                    worktreeKey('fld_car_rental', WORKTREE),
+                    worktreeKey('fld_car_rental', '/Users/dev/trees/stale-one'),
+                ])
+            );
+            await openWorktrees();
+
+            expect(worktreeRows().map(row => row.textContent)).toEqual([
+                'clowdy/ab12cd34Worktree used in 1 chat',
+                'worktree-agent-a1Worktree used in 1 chat',
+                'worktree-agent-a2Worktree',
+            ]);
+        });
+
+        it('uses the sidebar canonical path and saved alias to order visible worktrees', async () => {
+            const data = withFixtureWorkspace(createFixtureData());
+            const existing = data.chats.find(chat => chat.workspace)!;
+            const alias = '/Users/dev/trees/pending-two';
+            const second = structuredClone(existing);
+            second.id = 'c-alias';
+            second.workspace = { ...second.workspace!, id: 'w-alias', path: alias };
+            data.chats.push(second);
+            sidebarWorktrees = [
+                {
+                    folderId: 'fld_car_rental',
+                    name: 'car-rental',
+                    isRepository: true,
+                    worktrees: [
+                        {
+                            path: '/Users/dev/trees/stale-two',
+                            branch: 'worktree-agent-a2',
+                            head: 'd1',
+                            main: false,
+                            missing: false,
+                            changes: 0,
+                            submodules: false,
+                            managed: true,
+                            workspaceId: 'w-alias',
+                            chats: [],
+                        },
+                    ],
+                },
+            ];
+            await start({ data, transport: withThree(data) });
+            await draw(() =>
+                ui().setWorktreeOrder([worktreeKey('fld_car_rental', alias), worktreeKey('fld_car_rental', WORKTREE)])
+            );
+            await openWorktrees();
+
+            expect(worktreeRows().map(row => row.textContent?.split('Worktree')[0])).toEqual([
+                'worktree-agent-a2',
+                'clowdy/ab12cd34',
+                'worktree-agent-a1',
+            ]);
+        });
+
+        it('keeps hidden worktrees in saved order after visible ones', async () => {
+            const data = withFixtureWorkspace(createFixtureData());
+            await start({ data, transport: withThree(data) });
+            await draw(() =>
+                ui().setWorktreeOrder([
+                    worktreeKey('fld_car_rental', '/Users/dev/trees/stale-two'),
+                    worktreeKey('fld_car_rental', '/Users/dev/trees/stale-one'),
+                ])
+            );
+            await openWorktrees();
+
+            expect(worktreeRows().map(row => row.textContent?.split('Worktree')[0])).toEqual([
+                'clowdy/ab12cd34',
+                'worktree-agent-a2',
+                'worktree-agent-a1',
+            ]);
+        });
+
+        it('treats every worktree as hidden when sidebar grouping is off', async () => {
+            const data = withFixtureWorkspace(createFixtureData());
+            await start({ data, transport: withThree(data) });
+            await draw(() => ui().setChatListLayout('folder'));
+            await openWorktrees();
+
+            expect(worktreeRows().map(row => row.textContent?.split('Worktree')[0])).toEqual([
+                'worktree-agent-a1',
+                'clowdy/ab12cd34',
+                'worktree-agent-a2',
+            ]);
+        });
+
+        it('treats a draft in an existing worktree as visible', async () => {
+            const data = createFixtureData();
+            await start({ data, transport: withThree(data) });
+            await draw(() => ui().openDraft([], null, { mode: 'existing', path: '/Users/dev/trees/stale-two' }));
+            await settle();
+            await openWorktrees();
+
+            expect(worktreeRows()[0].textContent).toContain('worktree-agent-a2');
+        });
+
         it('have no heading when none are in use', async () => {
             await start({ transport: withThree(createFixtureData()) });
             await openWorktrees();
@@ -731,6 +889,22 @@ describe('Folder settings…', () => {
 
         return data;
     };
+
+    it('places a new worktree in the selected folder without changing the other saved order', async () => {
+        await start({ data: twoFolders() });
+        const before = new Set(store.selectedProject!.chats.keys());
+        ui().setWorktreeOrder(['main-second', 'main-first', 'api-older']);
+        await press(folderChip()!);
+        await press(menuItem('car-rental-api'));
+        await settle();
+        await chooseMode('New worktree');
+        await send('Work in API');
+        const workspace = made(before)[0]!.workspace!;
+        expect([workspace.folderId, ui().worktreeOrder]).toEqual([
+            API.id,
+            [worktreeKey(API.id, workspace.path), 'main-second', 'main-first', 'api-older'],
+        ]);
+    });
     const key = async (target: HTMLElement, name: string, code: string) =>
         act(async () => {
             target.focus();
@@ -787,12 +961,8 @@ describe('Folder settings…', () => {
 
     it('opens it for the other folder when that is the folder of the page', async () => {
         await start({ transport: new FixtureTransport({ data: twoFolders() }) });
-        await press(chip()!);
-        await press(
-            [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
-                row => row.textContent === 'car-rental-api'
-            )!
-        );
+        await press(folderChip()!);
+        await press(menuItem('car-rental-api'));
         await settle();
         await press(chip()!);
         await press(menuItem('Folder settings'));
@@ -980,7 +1150,7 @@ describe('a folder that offers no worktree', () => {
         expect(made(before)[0]?.workspace?.managed).toBe(true);
     });
 
-    it('holds nothing back while the read is on its way and Project checkout is what was chosen', async () => {
+    it('holds nothing back while the read is on its way and Folder checkout is what was chosen', async () => {
         const transport = new FixtureTransport();
 
         vi.spyOn(transport, 'getFolderGit').mockReturnValue(new Promise<FolderGit>(() => undefined));
@@ -1019,6 +1189,35 @@ describe('a folder that offers no worktree', () => {
 });
 
 describe('the first message', () => {
+    it('retains the canonical position after deletion and restart while another layout is selected', async () => {
+        const storage = memoryStorage();
+        const transport = new FixtureTransport();
+        const original = transport.command.bind(transport);
+        vi.spyOn(transport, 'command').mockImplementation(async command => {
+            if (command.type === 'chat.send') return refused;
+            const result = await original(command);
+            if (command.type === 'chat.create' && result.ok)
+                return { ...result, data: { ...(result.data as object), workspaceOrderPath: '/canonical/new-tree' } };
+            return result;
+        });
+        await start({ transport, storage });
+        ui().setChatListLayout('folder');
+        ui().setWorktreeOrder(['older']);
+        const before = new Set(store.selectedProject!.chats.keys());
+        await chooseMode('New worktree');
+        await send('Work here');
+        const chat = made(before)[0]!;
+        const canonical = worktreeKey(chat.workspace!.folderId, '/canonical/new-tree');
+        expect((await store.command({ type: 'chat.delete', chatId: chat.id })).ok).toBe(true);
+        expect(store.selectedProject!.chats.has(chat.id)).toBe(false);
+        const restored = new UiStore(storage).forProject(FIXTURE_PROJECT_ID);
+        expect(restored.worktreeOrder).toEqual([
+            canonical,
+            worktreeKey(chat.workspace!.folderId, chat.workspace!.path),
+            'older',
+        ]);
+        expect(restored.groupByWorktree).toBe(false);
+    });
     it('selects and uses a newly created worktree while the draft still has an older Git listing', async () => {
         const transport = new FixtureTransport();
         const command = vi.spyOn(transport, 'command');
@@ -1050,7 +1249,7 @@ describe('the first message', () => {
         expect(made(known)[0]?.workspace?.path).toBe(path);
     });
 
-    it('makes a chat in the folder itself when Project checkout is on', async () => {
+    it('makes a chat in the folder itself when Folder checkout is on', async () => {
         const before = new Set(store.selectedProject!.chats.keys());
 
         await send('Fix the price');
@@ -1061,11 +1260,15 @@ describe('the first message', () => {
 
     it('makes a chat in a new worktree that starts from the base that was picked', async () => {
         const before = new Set(store.selectedProject!.chats.keys());
+        ui().setWorktreeOrder(['folder-b', 'older-2', 'older-1']);
 
         await pickBase('dev');
         await send('Fix the price');
 
         const [chat] = made(before);
+
+        expect(ui().worktreeOrder[0]).toBe(worktreeKey(chat!.workspace!.folderId, chat!.workspace!.path));
+        expect(ui().worktreeOrder.slice(1)).toEqual(['folder-b', 'older-2', 'older-1']);
 
         // The fixture daemon makes the worktree at the first message, as the daemon does: it is ready, on the branch of its own, with the step in the chat's stream.
         expect(chat?.workspace).toMatchObject({
@@ -1081,6 +1284,89 @@ describe('the first message', () => {
         ).toEqual(['user', 'workspace']);
     });
 
+    it('keeps a manual order made before a delayed creation response arrives', async () => {
+        const storage = memoryStorage();
+        const transport = new FixtureTransport();
+        const original = transport.command.bind(transport);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const before = new Set<string>();
+        vi.spyOn(transport, 'command').mockImplementation(async command => {
+            const result = await original(command);
+            if (command.type === 'chat.create') {
+                await gate;
+                if (result.ok)
+                    return { ...result, data: { ...(result.data as object), workspaceOrderPath: '/canonical/tree' } };
+            }
+            return result;
+        });
+        await start({ transport, storage });
+        for (const id of store.selectedProject!.chats.keys()) before.add(id);
+        await chooseMode('New worktree');
+        await act(async () => {
+            editor().commands.insertContent('Work here');
+            field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
+        await vi.waitFor(() => expect(made(before)).toHaveLength(1));
+        const workspace = made(before)[0]!.workspace!;
+        const pending = worktreeKey(workspace.folderId, workspace.path);
+        const canonical = worktreeKey(workspace.folderId, '/canonical/tree');
+        await draw(() => {
+            ui().setWorktreeOrder(['older', pending]);
+            ui().markWorktreesMoved([pending]);
+        });
+        await act(async () => {
+            release();
+        });
+        await settle();
+        expect(new UiStore(storage).forProject(FIXTURE_PROJECT_ID).worktreeOrder).toEqual([
+            'older',
+            pending,
+            canonical,
+        ]);
+    });
+
+    it('orders concurrent creations by their creation when responses arrive in reverse', async () => {
+        const transport = new FixtureTransport();
+        const original = transport.command.bind(transport);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        let first = true;
+        vi.spyOn(transport, 'command').mockImplementation(async command => {
+            const result = await original(command);
+            if (command.type === 'chat.create' && first) {
+                first = false;
+                await gate;
+            }
+            return result;
+        });
+        await start({ transport });
+        const before = new Set(store.selectedProject!.chats.keys());
+        await chooseMode('New worktree');
+        await act(async () => {
+            editor().commands.insertContent('First worktree');
+            field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
+        await vi.waitFor(() => expect(made(before)).toHaveLength(1));
+        await draw(() => ui().openDraft([], null, { mode: 'new', base: 'dev' }));
+        await settle();
+        await send('Second worktree');
+        const [older, newer] = made(before);
+        expect(newer).toBeDefined();
+        await act(async () => {
+            release();
+        });
+        await settle();
+        expect(ui().worktreeOrder).toEqual([
+            worktreeKey(newer!.workspace!.folderId, newer!.workspace!.path),
+            worktreeKey(older!.workspace!.folderId, older!.workspace!.path),
+        ]);
+    });
+
     it('makes a chat in the existing worktree that was picked, sharing the worktree with the chats that have it', async () => {
         const before = new Set(store.selectedProject!.chats.keys());
 
@@ -1088,9 +1374,10 @@ describe('the first message', () => {
         await send('Fix the price');
 
         expect(made(before)[0]?.workspace).toMatchObject({ path: WORKTREE, ready: true, branch: 'clowdy/ab12cd34' });
+        expect(ui().worktreeOrder).toEqual([]);
     });
 
-    it('shows the chat that was made, and the page that made it starts over in Project checkout', async () => {
+    it('shows the chat that was made, and the page that made it starts over in Folder checkout', async () => {
         await chooseMode('New worktree');
         await send('Fix the price');
 
@@ -1119,9 +1406,12 @@ describe('the first message', () => {
         await send('First try');
         expect(made(before)).toHaveLength(1);
         expect(ui().draft).toBe(true);
+        const key = worktreeKey(made(before)[0]!.workspace!.folderId, made(before)[0]!.workspace!.path);
+        ui().setWorktreeOrder(['other', key]);
 
         commands.mockRestore();
         await send('Second try');
+        expect(ui().worktreeOrder).toEqual(['other', key]);
         // The retry goes to the chat that was made, which has its worktree.
         expect(made(before)).toHaveLength(1);
         expect(made(before)[0]?.workspace?.managed).toBe(true);
@@ -1184,23 +1474,28 @@ describe('the folder of the page', () => {
         return data;
     };
 
-    it('exposes the selected folder and workspace independently', async () => {
+    it('exposes separate menus for the folder and workspace choices', async () => {
         await start({ data: twoFolders() });
-        await press(chip()!);
+        expect(folderChip()?.textContent).toBe('car-rental');
+        expect(chip()?.textContent).toBe('main');
 
+        await press(folderChip()!);
         expect(menuItem('car-rental').getAttribute('aria-checked')).toBe('true');
         expect(menuItem('car-rental-api').getAttribute('aria-checked')).toBe('false');
+        expect(menuItems().some(row => row.textContent?.includes('Main worktree'))).toBe(false);
+        await press(menuItem('car-rental'));
+        await settle();
+
+        await press(chip()!);
         expect(menuItem('Main worktree').getAttribute('aria-checked')).toBe('true');
         expect(menuItem('New worktree').getAttribute('aria-checked')).toBe('false');
-
+        expect(menuItems().some(row => row.textContent?.includes('car-rental-api'))).toBe(false);
         await press(menuItem('New worktree'));
-        await press(chip()!);
-        expect(menuItem('car-rental').getAttribute('aria-checked')).toBe('true');
-        expect(menuItem('Main worktree').getAttribute('aria-checked')).toBe('false');
-        expect(menuItem('New worktree').getAttribute('aria-checked')).toBe('true');
+        expect(folderChip()?.textContent).toBe('car-rental');
+        expect(ui().draftWorkspace).toEqual({ mode: 'new' });
     });
 
-    it('takes the chips along: the lists are read for the folder that is picked, and the choice goes back to Project checkout', async () => {
+    it('takes the chips along: the lists are read for the folder that is picked, and the choice goes back to Folder checkout', async () => {
         const transport = new FixtureTransport({ data: twoFolders() });
         const read = vi.spyOn(transport, 'getFolderGit');
 
@@ -1210,18 +1505,15 @@ describe('the folder of the page', () => {
         expect(ui().draftWorkspace).toEqual({ mode: 'new', base: 'dev' });
         expect(read).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, 'fld_car_rental');
 
-        await press(chip()!);
-        await press(
-            [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
-                row => row.textContent === 'car-rental-api'
-            )!
-        );
+        await press(folderChip()!);
+        await press(menuItem('car-rental-api'));
         await settle();
 
         expect(read).toHaveBeenLastCalledWith(FIXTURE_PROJECT_ID, API.id);
         expect(ui().draftWorkspace).toBeNull();
         // The branch the pill says is the other folder's.
-        expect(chip()?.textContent).toBe('car-rental-apifeature/payments');
+        expect(folderChip()?.textContent).toBe('car-rental-api');
+        expect(chip()?.textContent).toBe('feature/payments');
     });
 
     it('keeps folder selection available while the new folder is loading, without showing the old workspace', async () => {
@@ -1232,8 +1524,10 @@ describe('the folder of the page', () => {
         vi.spyOn(transport, 'getFolderGit').mockReturnValue(new Promise<FolderGit>(() => undefined));
         await draw(() => ui().setDraftFolder(API.id));
 
-        expect(chip()?.textContent).toBe('car-rental-apiReading Git…');
-        await press(chip()!);
+        expect(folderChip()?.textContent).toBe('car-rental-api');
+        expect(line()).toContain('Reading Git…');
+        expect(chip()).toBeNull();
+        await press(folderChip()!);
         expect(menuItem('car-rental')).toBeDefined();
         expect(menuItems().some(row => row.hasAttribute('data-new-worktree'))).toBe(false);
     });
@@ -1251,8 +1545,9 @@ describe('the folder of the page', () => {
         else read.mockResolvedValue({ isRepository: false });
         await draw(() => ui().setDraftFolder(API.id));
         await settle();
-        expect(chip()?.textContent).toBe(`car-rental-api${label}`);
-        await press(chip()!);
+        expect(folderChip()?.textContent).toBe('car-rental-api');
+        expect(line()).toContain(label);
+        await press(folderChip()!);
         expect(menuItem('car-rental-api').getAttribute('aria-checked')).toBe('true');
         expect(menuItem('car-rental').getAttribute('aria-checked')).toBe('false');
         expect(menuItems().some(row => row.hasAttribute('data-new-worktree'))).toBe(false);
@@ -1262,13 +1557,25 @@ describe('the folder of the page', () => {
         await start({ data: twoFolders() });
         missingFolders.add(API.id);
         await draw();
-        await press(chip()!);
+        await press(folderChip()!);
         const row = menuItem('car-rental-api');
 
         expect(row.getAttribute('aria-disabled')).toBe('true');
         expect(row.textContent).toContain('This folder no longer exists');
         await press(row);
         expect(ui().draftFolderId).toBeNull();
+    });
+
+    it('warns on the folder control when the selected folder disappears', async () => {
+        await start({ data: twoFolders() });
+        await press(folderChip()!);
+        await press(menuItem('car-rental-api'));
+        await settle();
+        missingFolders.add(API.id);
+        await draw();
+
+        expect(folderChip()?.textContent).toBe('car-rental-api');
+        expect(folderChip()?.hasAttribute('data-missing')).toBe(true);
     });
 
     it('returns focus to the control while the selected folder loads and when it answers', async () => {
@@ -1282,19 +1589,19 @@ describe('the folder of the page', () => {
                 answer = resolve;
             })
         );
-        await press(chip()!);
+        await press(folderChip()!);
         await press(menuItem('car-rental-api'));
         await settle();
         await act(async () => {
             await new Promise(resolve => setTimeout(resolve, 30));
         });
-        expect(document.activeElement).toBe(chip());
+        expect(document.activeElement).toBe(folderChip());
         await act(async () => answer(git));
         await settle();
         await act(async () => {
             await new Promise(resolve => setTimeout(resolve, 30));
         });
-        expect(document.activeElement).toBe(chip());
+        expect(document.activeElement).toBe(folderChip());
     });
 
     it('keeps the choice with the page through another chat, back and forward', async () => {
@@ -1314,7 +1621,7 @@ describe('the place of the page', () => {
     const pickWorktree = () => chooseWorktree('clowdy/ab12cd34');
     const placeOfPage = () => currentPlace(store.selectedProject!, ui());
 
-    it("is the folder's own checkout in Project checkout and for a new worktree, which the first message makes", async () => {
+    it("is the folder's own checkout in Folder checkout and for a new worktree, which the first message makes", async () => {
         expect(placeOfPage().workspace).toBeUndefined();
 
         await chooseMode('New worktree');

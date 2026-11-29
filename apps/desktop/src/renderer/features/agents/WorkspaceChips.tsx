@@ -2,20 +2,19 @@ import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronRight } from '@clowdy/icons/8';
-import { Check, Folder, Settings, Split, Version } from '@clowdy/icons/14';
+import { GitFolder, Settings, WorktreeFolder } from '@clowdy/icons/14';
 import { capitalize } from '@clowdy/lib';
-import { folderNames } from '@clowdy/protocol';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { OverlayTriggerStateContext, PopoverContext, type PressEvent } from 'react-aria-components';
 
-import { tildePath } from '../../shared/displayPath';
-import { homeFolder } from '../../shared/homeFolder';
 import { isInPickerPopover, type PickerOption } from '../../shared/PickerPopover';
 import { BranchPickerWithCreate } from './BranchPickerWithCreate';
 import { ChipTrigger } from './ChipTrigger';
 import { MainBranchPicker } from './MainBranchPicker';
 import { type MainBranchBlock } from './mainBranch';
+import { PlaceTooltip } from './PlaceTooltip';
 import styles from './WorkspaceChips.module.css';
 import {
     chatsUsing,
@@ -25,6 +24,7 @@ import {
     samePath,
     worktreeLabel,
 } from './workspaceChoice';
+import { worktreeKey as sidebarWorktreeKey, type WorktreeCard, worktreeRank } from './worktreeCards';
 
 import type {
     Chat,
@@ -43,16 +43,16 @@ import type { FolderRepository } from './useFolderRepository';
 /** A chosen worktree remains visible while its repository data is unavailable. */
 function WorkspaceLabel({ worktree, branch }: { worktree: string; branch?: string }) {
     return (
-        <div
-            role="group"
-            className={styles.label}
-            title={tildePath(worktree, homeFolder.path)}
-            aria-label={`Where it runs: Worktree${branch ? `, branch ${branch}` : ''}`}
-        >
-            <Split aria-hidden="true" />
-            <Text color="secondary">Worktree</Text>
-            {branch && <Text truncate>{branch}</Text>}
-        </div>
+        <Tooltip content={<PlaceTooltip path={worktree} worktree />}>
+            <div
+                role="img"
+                className={styles.label}
+                aria-label={`Where it runs: Worktree${branch ? `, branch ${branch}` : ''}`}
+            >
+                <WorktreeFolder aria-hidden="true" />
+                <Text truncate>{branch ?? 'Worktree'}</Text>
+            </div>
+        </Tooltip>
     );
 }
 
@@ -128,28 +128,6 @@ interface FolderChoices {
     folders: readonly ProjectFolder[];
     selectedFolderId: FolderId;
     missing: ReadonlySet<FolderId>;
-    onPickFolder: (folder: ProjectFolder) => void;
-}
-
-// This is a collection helper, not a component: the renderer wraps capitalized JSX functions in observer.
-function folderRows({ folders, selectedFolderId, missing }: FolderChoices) {
-    const names = folderNames(folders);
-
-    return folders.map((folder, index) => (
-        <MenuItem
-            key={`folder:${folder.id}`}
-            id={`folder:${folder.id}`}
-            text={names[index] ?? folder.path}
-            icon={<Folder aria-hidden="true" />}
-            isDisabled={missing.has(folder.id)}
-            endAffix={folder.id === selectedFolderId ? <Check aria-hidden="true" /> : undefined}
-            {...(missing.has(folder.id) && {
-                description: 'This folder no longer exists',
-                stacked: true,
-                'data-align': 'center',
-            })}
-        />
-    ));
 }
 
 interface WorkspaceChipProps extends FolderChoices {
@@ -160,6 +138,11 @@ interface WorkspaceChipProps extends FolderChoices {
     choice: ChatWorkspaceChoice | undefined;
     workspaceRow?: ChatWorkspace;
     chats: ReadonlyMap<ChatId, Chat>;
+    worktreeOrder: readonly string[];
+    sidebarCards: readonly WorktreeCard[];
+    sidebarGrouped: boolean;
+    draftWorktrees: readonly string[];
+    showUnusedWorktrees: boolean;
     /** The branch of the folder's own checkout: without it the row only says which branch the folder is on. */
     main?: MainBranchControls;
     onChoose: (choice: ChatWorkspaceChoice | null) => void;
@@ -182,13 +165,17 @@ function WorkspaceChip({
     choice,
     workspaceRow,
     chats,
+    worktreeOrder,
+    sidebarCards,
+    sidebarGrouped,
+    draftWorktrees,
+    showUnusedWorktrees,
     main,
     onChoose,
     onManage,
     folders,
     selectedFolderId,
     missing,
-    onPickFolder,
     restoreRef,
 }: WorkspaceChipProps) {
     const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -219,14 +206,25 @@ function WorkspaceChip({
         return () => cancelAnimationFrame(frame);
     }, [isMenuOpen]);
 
-    const folderName =
-        folders.length > 1
-            ? folderNames(folders)[folders.findIndex(folder => folder.id === selectedFolderId)]
-            : undefined;
     const worktrees = pickableWorktrees(git);
-    // Worktrees used by chats come first, followed by the rest.
-    const used = worktrees.filter(worktree => chatsUsing(chats.values(), worktree.path).length > 0);
-    const idle = worktrees.filter(worktree => !used.includes(worktree));
+    // Match the sidebar: visible cards first, then the saved card order, with Git order as the fallback.
+    const rank = new Map(worktreeOrder.map((key, index) => [key, index]));
+    const cardOf = (worktree: GitWorktree) =>
+        sidebarCards.find(card => card.folder.id === selectedFolderId && samePath(card.path, worktree.path));
+    const visible = (worktree: GitWorktree) =>
+        sidebarGrouped &&
+        (showUnusedWorktrees ||
+            (cardOf(worktree)?.roots.length ?? 0) > 0 ||
+            draftWorktrees.some(path => samePath(path, worktree.path)));
+    const rankOf = (worktree: GitWorktree) => {
+        const card = cardOf(worktree);
+        return card
+            ? worktreeRank(card, rank)
+            : (rank.get(sidebarWorktreeKey(selectedFolderId, worktree.path)) ?? Infinity);
+    };
+    const orderedWorktrees = [...worktrees].sort(
+        (a, b) => Number(visible(b)) - Number(visible(a)) || rankOf(a) - rankOf(b)
+    );
     const worktreeItem = (worktree: GitWorktree) => (
         <MenuItem
             key={worktree.path}
@@ -235,7 +233,7 @@ function WorkspaceChip({
             stacked
             data-align="center"
             data-worktree=""
-            icon={<Split aria-hidden="true" />}
+            icon={<WorktreeFolder aria-hidden="true" />}
             text={worktreeLabel(worktree)}
             description={usersLine(chatsUsing(chats.values(), worktree.path))}
         />
@@ -286,7 +284,11 @@ function WorkspaceChip({
     // The selected worktree path remains available even while its listing is refreshing.
     const path =
         choice?.mode === 'existing' ? choice.path : folders.find(folder => folder.id === selectedFolderId)?.path;
-    const placePath = path ? tildePath(path, homeFolder.path) : undefined;
+    const placeTooltip = path
+        ? (worktree: boolean, note?: string, detached?: boolean) => (
+              <PlaceTooltip path={path} worktree={worktree} note={note} detached={detached} />
+          )
+        : undefined;
     const trigger =
         choice?.mode === 'new'
             ? {
@@ -296,27 +298,31 @@ function WorkspaceChip({
               }
             : choice?.mode === 'existing'
               ? {
-                    lead: chosen ? 'Worktree' : undefined,
                     label: chosen ? worktreeLabel(chosen) : 'Worktree',
                     ariaLabel: chosen
                         ? `Where it runs: Worktree, ${chosen.branch ? `branch ${chosen.branch}` : worktreeLabel(chosen).toLowerCase()}`
                         : 'Where it runs: Worktree',
-                    tooltip: placePath,
+                    tooltip: placeTooltip?.(
+                        true,
+                        undefined,
+                        Boolean(chosen && 'head' in chosen && chosen.head && !chosen.branch)
+                    ),
                 }
               : picked !== undefined
                 ? {
                       lead: main?.running === picked ? 'Switching to' : 'Switch to',
                       label: picked,
                       ariaLabel: `Where it runs: Main worktree, ${main?.running === picked ? 'switching' : 'switch'} to branch ${picked}${whyWords ? `, ${whyWords}` : ''}`,
-                      tooltip: [placePath, whyWords ?? `The main worktree changes to ${picked} when the chat starts`]
-                          .filter(Boolean)
-                          .join('\n'),
+                      tooltip: placeTooltip?.(
+                          false,
+                          whyWords ?? `The main worktree changes to ${picked} when the chat starts`
+                      ),
                       missing: why !== undefined,
                   }
                 : {
                       label: branch ?? 'Main worktree',
                       ariaLabel: `Where it runs: Main worktree${branch ? `, ${branchWords(branch, git.detached === true)}` : ''}`,
-                      tooltip: [placePath, git.detached && 'Detached HEAD'].filter(Boolean).join('\n') || undefined,
+                      tooltip: placeTooltip?.(false, undefined, git.detached),
                   };
 
     return (
@@ -338,14 +344,17 @@ function WorkspaceChip({
                         pill.current = element;
                         restoreRef(element);
                     }}
-                    folder={folderName}
                     icon={
-                        choice?.mode === 'new' || chosen ? <Split aria-hidden="true" /> : <Version aria-hidden="true" />
+                        choice?.mode === 'new' || choice?.mode === 'existing' ? (
+                            <WorktreeFolder aria-hidden="true" />
+                        ) : (
+                            <GitFolder aria-hidden="true" />
+                        )
                     }
                     lead={'lead' in trigger ? trigger.lead : undefined}
                     label={trigger.label}
                     trail={'trail' in trigger ? trigger.trail : undefined}
-                    aria-label={folderName ? `${trigger.ariaLabel}, folder ${folderName}` : trigger.ariaLabel}
+                    aria-label={trigger.ariaLabel}
                     tooltip={'tooltip' in trigger ? trigger.tooltip : undefined}
                     missing={missing.has(selectedFolderId) || ('missing' in trigger && trigger.missing)}
                 />
@@ -365,12 +374,7 @@ function WorkspaceChip({
                                 selectedKeys={[selected]}
                                 disallowEmptySelection
                                 onAction={key => {
-                                    if (String(key).startsWith('folder:')) {
-                                        const folder = folders.find(item => `folder:${item.id}` === key);
-
-                                        if (folder && !missing.has(folder.id)) onPickFolder(folder);
-                                        setIsMenuOpen(false);
-                                    } else if (key === 'checkout') {
+                                    if (key === 'checkout') {
                                         // A press that was the branch's has its own answer, and leaves the menu as it is.
                                         if (branchHeld.current) {
                                             branchHeld.current = false;
@@ -404,17 +408,6 @@ function WorkspaceChip({
                                     }
                                 }}
                             >
-                                {folders.length > 1 && (
-                                    <MenuSection
-                                        aria-label="Folders"
-                                        selectionMode="single"
-                                        selectedKeys={[`folder:${selectedFolderId}`]}
-                                        disallowEmptySelection
-                                    >
-                                        {folderRows({ folders, selectedFolderId, missing, onPickFolder })}
-                                    </MenuSection>
-                                )}
-                                {folders.length > 1 && <MenuSeparator />}
                                 <MenuItem
                                     id="checkout"
                                     data-align="center"
@@ -422,9 +415,9 @@ function WorkspaceChip({
                                     // The row shuts the menu itself (`onAction`): a press on the branch inside it must not.
                                     shouldCloseOnSelect={false}
                                     stacked
-                                    icon={<Version aria-hidden="true" />}
+                                    icon={<GitFolder aria-hidden="true" />}
                                     text="Main worktree"
-                                    description="Use the project folder"
+                                    description="Use the space folder"
                                     endAffix={
                                         shown ? (
                                             main && canMakeOne ? (
@@ -448,7 +441,7 @@ function WorkspaceChip({
                                     data-new-worktree=""
                                     // The row shuts the menu itself (`onAction`): a press on the base inside it must not.
                                     shouldCloseOnSelect={false}
-                                    icon={<Split aria-hidden="true" />}
+                                    icon={<WorktreeFolder aria-hidden="true" />}
                                     text="New worktree"
                                     stacked
                                     description={
@@ -466,9 +459,9 @@ function WorkspaceChip({
                                         ) : undefined
                                     }
                                 />
-                                {[...used, ...idle].map(worktreeItem)}
+                                {orderedWorktrees.map(worktreeItem)}
                                 <MenuSeparator />
-                                <MenuSection aria-label="Worktrees of the project" selectionMode="none">
+                                <MenuSection aria-label="Worktrees of the space" selectionMode="none">
                                     <MenuItem
                                         id={MANAGE_KEY}
                                         shouldCloseOnSelect
@@ -578,6 +571,11 @@ export interface WorkspaceChipsProps extends FolderChoices {
     workspaceRow?: ChatWorkspace;
     /** The project's chats, which the list of worktrees names the users of each by. */
     chats: ReadonlyMap<ChatId, Chat>;
+    worktreeOrder: readonly string[];
+    sidebarCards: readonly WorktreeCard[];
+    sidebarGrouped: boolean;
+    draftWorktrees: readonly string[];
+    showUnusedWorktrees: boolean;
     /** The branch of the folder's own checkout (`useMainBranch`); without it the main worktree's row only says which branch the folder is on. */
     main?: MainBranchControls;
     onChoose: (choice: ChatWorkspaceChoice | null) => void;
@@ -596,13 +594,17 @@ export function WorkspaceChips({
     choice,
     workspaceRow,
     chats,
+    worktreeOrder,
+    sidebarCards,
+    sidebarGrouped,
+    draftWorktrees,
+    showUnusedWorktrees,
     main,
     onChoose,
     onManage,
     folders,
     selectedFolderId,
     missing,
-    onPickFolder,
 }: WorkspaceChipsProps) {
     const git = repositoryOf(repository);
     const trigger = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
@@ -617,13 +619,6 @@ export function WorkspaceChips({
             });
         }
     };
-    const pickFolder = (folder: ProjectFolder) => {
-        restoreFocus.current = true;
-        onPickFolder(folder);
-        requestAnimationFrame(() => {
-            if (document.activeElement === document.body) trigger.current?.focus();
-        });
-    };
 
     if (git)
         return (
@@ -632,11 +627,15 @@ export function WorkspaceChips({
                 folders={folders}
                 selectedFolderId={selectedFolderId}
                 missing={missing}
-                onPickFolder={pickFolder}
                 restoreRef={restoreRef}
                 choice={choice}
                 workspaceRow={workspaceRow}
                 chats={chats}
+                worktreeOrder={worktreeOrder}
+                sidebarCards={sidebarCards}
+                sidebarGrouped={sidebarGrouped}
+                draftWorktrees={draftWorktrees}
+                showUnusedWorktrees={showUnusedWorktrees}
                 main={main}
                 onChoose={onChoose}
                 onManage={onManage}
@@ -647,40 +646,11 @@ export function WorkspaceChips({
 
     const why = whyUnread(repository);
 
-    if (folders.length > 1) {
-        const selected = folders.findIndex(folder => folder.id === selectedFolderId);
-        const name = folderNames(folders)[selected] ?? folders[selected]?.path ?? '';
-
+    if (folders.length > 1 && (repository.status === 'loading' || !why)) {
         return (
-            <MenuTrigger>
-                <ChipTrigger
-                    ref={restoreRef}
-                    icon={<Folder aria-hidden="true" />}
-                    folder={name}
-                    label={
-                        repository.status === 'loading' ? 'Reading Git…' : why ? 'Git unavailable' : 'Not a repository'
-                    }
-                    aria-label={`Where it runs: ${repository.status === 'loading' ? 'Reading Git' : why ? 'Git unavailable' : 'Not a repository'}, folder ${name}`}
-                    tooltip={[folders[selected]?.path, why].filter(Boolean).join('\n') || undefined}
-                    missing={missing.has(selectedFolderId)}
-                />
-                <Popover placement="bottom start" spacing="xs" width={400}>
-                    <Menu
-                        aria-label="Where the chat works"
-                        size="sm"
-                        selectionMode="single"
-                        selectedKeys={[`folder:${selectedFolderId}`]}
-                        disallowEmptySelection
-                        onAction={key => {
-                            const folder = folders.find(item => `folder:${item.id}` === key);
-
-                            if (folder && !missing.has(folder.id)) pickFolder(folder);
-                        }}
-                    >
-                        {folderRows({ folders, selectedFolderId, missing, onPickFolder })}
-                    </Menu>
-                </Popover>
-            </MenuTrigger>
+            <span className={styles.label}>
+                {repository.status === 'loading' ? 'Reading Git…' : 'Not a repository'}
+            </span>
         );
     }
 

@@ -62,6 +62,19 @@ describe('AgentChip', () => {
         expect(container.querySelector('button')!.textContent).toBe('Review clone route diff');
     });
 
+    it('wears the mark of the agent the run runs on, as the chat list does', async () => {
+        await draw({ id: 'r-orch-1', name: 'Orchestrator 01', summary: '', engine: 'claude' });
+        expect(container.querySelector('[data-provider="claude"]')).not.toBeNull();
+
+        await draw({ id: 'r-orch-1', name: 'Orchestrator 01', summary: '', engine: 'codex' });
+        expect(container.querySelector('[data-provider="codex"]')).not.toBeNull();
+        expect(container.querySelector('[data-provider="claude"]')).toBeNull();
+
+        await draw({ id: 'r-orch-1', name: 'Orchestrator 01', summary: '', engine: 'cursor' });
+        expect(container.querySelector('[data-provider="cursor"]')).not.toBeNull();
+        expect(container.querySelector('[data-provider="codex"]')).toBeNull();
+    });
+
     it('keeps the run name when no chat answers to the run', async () => {
         await draw({ id: 'r-gone', name: 'Orchestrator 99', summary: '' });
 

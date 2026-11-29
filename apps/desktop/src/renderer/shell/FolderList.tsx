@@ -5,6 +5,8 @@ import { Text } from '@clowdy/components/Text';
 import { Plus, Version } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
+import { openAddFolderDialog } from './AddFolderDialog';
 import { openCloneRepository } from './CloneRepositoryForm';
 import styles from './FolderList.module.css';
 import { FolderRow } from './FolderRow';
@@ -38,6 +40,7 @@ export interface FolderListProps<T> {
      * Absent: the list does not clone.
      */
     transport?: Transport;
+    useAddDialog?: boolean;
     /** What the card says while there are no folders. */
     empty?: ReactNode;
 }
@@ -60,6 +63,7 @@ export function FolderList<T>({
     canDrop,
     onAdd,
     transport,
+    useAddDialog,
     empty,
 }: FolderListProps<T>) {
     const card = useRef<HTMLDivElement>(null);
@@ -136,7 +140,20 @@ export function FolderList<T>({
                           {empty}
                       </Text>
                   )}
-            {onAdd && <FolderAdder onAdd={onAdd} transport={transport} />}
+            {onAdd &&
+                (useAddDialog && transport ? (
+                    <div data-folder-adder>
+                        <button
+                            type="button"
+                            className={styles.add}
+                            onClick={() => openAddFolderDialog(transport, onAdd)}
+                        >
+                            <Plus /> Add…
+                        </button>
+                    </div>
+                ) : (
+                    <FolderAdder onAdd={onAdd} transport={transport} />
+                ))}
         </div>
     );
 }
@@ -155,7 +172,9 @@ function typedPath(text: string): string {
  */
 function FolderAdder({ onAdd, transport }: { onAdd: (paths: string[]) => void; transport?: Transport }) {
     const [path, setPath] = useState('');
-    const choose = window.desktop?.chooseDirectories;
+    // The system's dialog picks a folder of this computer, so for a daemon on a server the path is typed, or the repository is cloned there.
+    const { remote, environmentName } = useRemoteMode();
+    const choose = nativeFolderDialog();
     const clone = transport && (
         <button type="button" className={styles.add} onClick={() => openCloneRepository({ transport, onAdd })}>
             <Version />
@@ -187,10 +206,10 @@ function FolderAdder({ onAdd, transport }: { onAdd: (paths: string[]) => void; t
             <div className={styles.path}>
                 <Input
                     type="text"
-                    aria-label="Folder path"
+                    aria-label={remote ? `Folder path on ${environmentName}` : 'Folder path'}
                     value={path}
                     onChange={setPath}
-                    placeholder="/Users/you/code/my-app"
+                    placeholder={remote ? '/home/you/code/my-app' : '/Users/you/code/my-app'}
                     onKeyDown={event => {
                         // Enter adds what is typed instead of sending a form around it; with the field empty a form is sent as usual.
                         if (event.key === 'Enter' && typedPath(path)) {

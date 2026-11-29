@@ -1,17 +1,23 @@
-import { Merge, Split } from '@clowdy/icons/14';
+import { Button } from '@clowdy/components/Button';
+import { Tooltip } from '@clowdy/components/Tooltip';
+import { Merge, WorktreeFolder } from '@clowdy/icons/14';
 
 import { type BranchPullRequestKey, useBranchPullRequests } from '../changes/branchPullRequests';
+import { openEffects } from '../openWith';
 
-/** A status, not another action: every chat observing the same branch shares the PR state. */
+/** Every chat observing the same branch shares its PR state and opens the latest open PR. */
 export function BranchPullRequestBadge({
     branchKey,
     visible,
     crossWorktree,
+    hoverOnly = false,
     className,
 }: {
     branchKey?: BranchPullRequestKey;
     visible: boolean;
     crossWorktree: boolean;
+    /** Show alongside row actions when another status takes its idle position. */
+    hoverOnly?: boolean;
     /** The room the row gives it, and the colours of its states (`data-pr-state`, `data-stale`). */
     className?: string;
 }) {
@@ -20,9 +26,16 @@ export function BranchPullRequestBadge({
     if (!visible) return null;
     if (pullRequests.length === 0)
         return crossWorktree ? (
-            <span className={className} role="img" aria-label="Different worktree" title="Different worktree">
-                <Split aria-hidden="true" />
-            </span>
+            <Tooltip content="Thread works in a different worktree">
+                <span
+                    className={className}
+                    data-hover-only={hoverOnly || undefined}
+                    role="img"
+                    aria-label="Thread works in a different worktree"
+                >
+                    <WorktreeFolder aria-hidden="true" />
+                </span>
+            </Tooltip>
         ) : null;
 
     const state = pullRequests.some(pr => pr.state === 'open')
@@ -36,18 +49,41 @@ export function BranchPullRequestBadge({
             return count ? [`${count} ${state}`] : [];
         })
         .join(', ');
-    const label = `${pullRequests.length} pull request${pullRequests.length === 1 ? '' : 's'}: ${detail}${fact?.stale ? ' (last known)' : ''}`;
+    const first = pullRequests[0]!;
+    const summary =
+        pullRequests.length === 1
+            ? `${first.state === 'open' ? 'Open' : first.state === 'draft' ? 'Draft' : 'Merged'} pull request #${first.number}`
+            : detail;
+    const prLabel = `${summary}${fact?.stale ? ' (last known)' : ''}`;
+    const target = pullRequests.find(pr => pr.state === 'open') ?? first;
+    const label = crossWorktree ? `Thread works in a different worktree\n${prLabel}` : prLabel;
+    const accessibleLabel = pullRequests.length > 1 ? `${label}, open pull request #${target.number}` : label;
+    const tooltip = crossWorktree ? (
+        <>
+            Thread works in a different worktree
+            <br />
+            {prLabel}
+        </>
+    ) : (
+        prLabel
+    );
 
     return (
-        <span
+        <Button
+            variant="filling"
+            color="secondary"
+            size="xs"
+            iconOnly
+            preventFocusOnPress
             className={className}
+            data-hover-only={hoverOnly || undefined}
             data-pr-state={state}
             data-stale={fact?.stale || undefined}
-            role="img"
-            aria-label={label}
-            title={label}
+            aria-label={accessibleLabel}
+            tooltip={tooltip}
+            onPress={() => openEffects.openUrl(target.url)}
         >
             <Merge size={12} aria-hidden="true" />
-        </span>
+        </Button>
     );
 }

@@ -27,6 +27,7 @@ import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { dropDraft, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
+import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { chatListPreferences } from './chatListPreferences';
 import { openNewChat } from './openNewChat';
 import { Screen } from './Screen';
@@ -135,9 +136,14 @@ const menuItem = (name: string) => {
     return (rows.find(row => row.textContent?.trim() === name) ?? rows.find(row => row.textContent?.includes(name)))!;
 };
 
+const openGlobalArchive = async () => {
+    await press(buttonNamed('Space menu'));
+    await press(menuItem('Archived chats'));
+};
+
 /** Opens a submenu the way a keyboard user does, so both the menu and its controls are available. */
 const openProjectSubmenu = async (name: 'Layout' | 'Display') => {
-    await press(buttonNamed('Project menu'));
+    await press(buttonNamed('Space menu'));
     await act(async () => {
         menuItem(name).dispatchEvent(
             new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
@@ -374,7 +380,7 @@ describe('a side panel that covers the chat', () => {
             ui().setChatListLayout('simple');
             ui().openDraft();
         });
-        await press(rowOf('@new-chat'));
+        await press(buttonNamed('New chat'));
 
         expect(covering()).toBe(false);
     });
@@ -519,7 +525,7 @@ describe('the new-chat row', () => {
         await draw(() => store.ui.forProject(FIXTURE_EMPTY_PROJECT_ID).setChatListLayout('simple'));
 
         const draft = store.ui.forProject(FIXTURE_EMPTY_PROJECT_ID).draftId;
-        expect(rowKeys()).toEqual(['@new-chat', `@draft:${draft}`]);
+        expect(rowKeys()).toEqual([`@draft:${draft}`]);
         expect(isSelected(`@draft:${draft}`)).toBe(true);
         expect(field()).not.toBeNull();
     });
@@ -581,10 +587,9 @@ describe('grouped by folder', () => {
     const field = () => container.querySelector<HTMLElement>('[contenteditable="true"]');
     const editor = () => (field() as HTMLElement & { editor: Editor }).editor;
     /** The select under the new-chat page's message box, and the rows of its list. */
-    const folderSelect = () =>
-        container.querySelector<HTMLButtonElement>('button[aria-label^="Where it runs"][aria-label*="folder "]');
+    const folderSelect = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Folder: "]');
     /** The read only line of a chat that is made, in the place the select had. */
-    const folderLine = () => container.querySelector<HTMLElement>('[role="group"][aria-label^="Current place:"]');
+    const folderLine = () => container.querySelector<HTMLElement>('[role="img"][aria-label^="Current place:"]');
     const folderItem = (name: string) =>
         [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(row => row.textContent === name)!;
     const layoutMenu = async () => {
@@ -626,15 +631,15 @@ describe('grouped by folder', () => {
     it('offers a layout choice even for a project of one folder', async () => {
         await restart({ grouping: null, transport: new FixtureTransport() });
         // A project that kept no choice groups by folder and worktree.
-        expect(await layoutMenu()).toEqual(['Simple list', 'By folder', 'By folder and worktree']);
-        expect(menuItem('By folder and worktree').getAttribute('aria-checked')).toBe('true');
-        expect(rowKeys()).toContain(MAIN_GROUP);
+        expect(await layoutMenu()).toEqual(['Simple list', 'By folder', 'By worktree']);
+        expect(menuItem('By worktree').getAttribute('aria-checked')).toBe('true');
+        expect(rowKeys()).toContain(worktreeKey(MAIN, '/Users/dev/car-rental'));
 
         await restart({ grouping: null });
 
-        expect(await layoutMenu()).toEqual(['Simple list', 'By folder', 'By folder and worktree']);
-        expect(menuItem('By folder and worktree').getAttribute('aria-checked')).toBe('true');
-        expect(rowKeys()).toContain(head(MAIN));
+        expect(await layoutMenu()).toEqual(['Simple list', 'By folder', 'By worktree']);
+        expect(menuItem('By worktree').getAttribute('aria-checked')).toBe('true');
+        expect(rowKeys()).toContain(worktreeKey(MAIN, '/Users/dev/car-rental'));
 
         await press(menuItem('Simple list'));
         expect(ui().groupByFolder).toBe(false);
@@ -645,11 +650,11 @@ describe('grouped by folder', () => {
 
     it('switches among the three list layouts and shows the selected mode', async () => {
         await openProjectSubmenu('Layout');
-        await press(menuItem('By folder and worktree'));
+        await press(menuItem('By worktree'));
         expect([ui().groupByFolder, ui().groupByWorktree]).toEqual([true, true]);
 
         await openProjectSubmenu('Layout');
-        expect(menuItem('By folder and worktree').getAttribute('aria-checked')).toBe('true');
+        expect(menuItem('By worktree').getAttribute('aria-checked')).toBe('true');
         await press(menuItem('Simple list'));
         expect([ui().groupByFolder, ui().groupByWorktree]).toEqual([false, false]);
 
@@ -666,7 +671,7 @@ describe('grouped by folder', () => {
 
         await draw(() => ui().setGroupByFolder(false));
 
-        expect(rowKeys()).toEqual(['@new-chat', 'c-4', 'c-5', 'c-3', 'c-6', 'c-1', 'c-2']);
+        expect(rowKeys()).toEqual(['c-4', 'c-5', 'c-3', 'c-6', 'c-1', 'c-2']);
     });
 
     it('lists a group for each folder, main first, with the chats that work in it below; a chat with no folder is in the main one', async () => {
@@ -700,71 +705,17 @@ describe('grouped by folder', () => {
         expect(rowOf(`@empty:${API.id}`).textContent).toBe('No chats');
     });
 
-    it('keeps the current chat when opening a folder menu and opens a draft when New chat is chosen', async () => {
-        const name = (folderId: string) =>
-            rowOf(head(folderId)).querySelector<HTMLButtonElement>('button[aria-label^="Folder:"]');
-        const menuItems = () =>
-            [...document.body.querySelectorAll('[role="menu"][aria-label="Open folder"] [role="menuitem"]')].map(
-                row => row.textContent
-            );
-
-        // With no desktop bridge there is nothing to open a folder in: the name is a label.
-        await restart();
-        expect(name(MAIN)).toBeNull();
-
-        window.desktop = {
-            getOpenApps: async () => ({ editors: [], terminals: [], fileManagers: [] }),
-            openPath: vi.fn(async () => undefined),
-        } as never;
-
-        try {
-            await restart({ transport: new FixtureTransport({ data: withFixtureWorkspace(twoFolders()) }) });
-            expect(name(MAIN)?.textContent).toBe('car-rental');
-            await draw(() => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
-            await press(name(MAIN)!);
-            await press(menuItem('New chat'));
-            expect(ui().draftWorkspace).toBeNull();
-            await draw(() => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
-
-            await press(name(API.id)!);
-            expect([ui().draft, ui().chatId]).toEqual([false, FIXTURE_WORKSPACE_CHAT_ID]);
-            expect(isSelected(FIXTURE_WORKSPACE_CHAT_ID)).toBe(true);
-            expect(menuItems()).toEqual(['New chat', 'Copy path', 'Open in…', 'Tidy up…', 'Folder settings…']);
-
-            await press(menuItem('New chat'));
-            await draw();
-
-            expect([ui().draft, ui().draftFolderId]).toEqual([true, API.id]);
-            expect(ui().draftWorkspace).toBeNull();
-            expect(isSelected(`@draft:${ui().draftId}`)).toBe(true);
-
-            // The built-in tabs can open the folder when it matches the current draft.
-            await press(name(API.id)!);
-            expect(menuItems()).toEqual([
-                'New chat',
-                'Open in Files',
-                'Open in Terminal',
-                'Copy path',
-                'Open in…',
-                'Tidy up…',
-                'Folder settings…',
-            ]);
-
-            await press(menuItem('New chat'));
-            await draw(() => ui().setDraftWorkspace({ mode: 'new' }));
-            await press(name(MAIN)!);
-            expect([ui().draft, ui().draftFolderId, ui().draftWorkspace]).toEqual([true, API.id, { mode: 'new' }]);
-            await press(menuItem('New chat'));
-
-            // The main folder's draft follows the project's main folder.
-            expect([ui().draft, ui().draftFolderId]).toEqual([true, null]);
-            expect(ui().collapsedFolders).toEqual([]);
-        } finally {
-            window.desktop = undefined;
-        }
+    it('opens a draft in the folder chosen from its actions without folding the group', async () => {
+        await restart({ transport: new FixtureTransport({ data: withFixtureWorkspace(twoFolders()) }) });
+        await draw(() => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
+        await press(buttonNamed('Worktree actions: car-rental-api'));
+        expect([ui().draft, ui().chatId, ui().collapsedFolders]).toEqual([false, FIXTURE_WORKSPACE_CHAT_ID, []]);
+        await press(menuItem('New chat'));
+        expect([ui().draft, ui().draftFolderId, ui().draftWorkspace]).toEqual([true, API.id, null]);
+        expect(ui().collapsedFolders).toEqual([]);
     });
 
-    it('puts right a folder that is gone from the disk from the menu of its group: Locate… moves the folder, Remove from project takes it out', async () => {
+    it('puts right a folder that is gone from the disk from the menu of its group: Locate… moves the folder, Remove from space takes it out', async () => {
         const transport = new FixtureTransport({ data: twoFolders() });
         const info = await transport.getProjectsInfo();
         const choose = vi.fn(async () => ['/Users/dev/api-moved']);
@@ -787,15 +738,15 @@ describe('grouped by folder', () => {
 
         try {
             const name = (folderId: string) =>
-                rowOf(head(folderId)).querySelector<HTMLButtonElement>('button[aria-label^="Folder:"]')!;
+                rowOf(head(folderId)).querySelector<HTMLButtonElement>('button[aria-label^="Worktree actions:"]')!;
             const menuItems = () =>
-                [...document.body.querySelectorAll('[role="menu"][aria-label="Open folder"] [role="menuitem"]')].map(
-                    row => row.textContent
-                );
+                [
+                    ...document.body.querySelectorAll('[role="menu"][aria-label="Worktree actions"] [role="menuitem"]'),
+                ].map(row => row.textContent);
             const item = (text: string) =>
                 [
                     ...document.body.querySelectorAll<HTMLElement>(
-                        '[role="menu"][aria-label="Open folder"] [role="menuitem"]'
+                        '[role="menu"][aria-label="Worktree actions"] [role="menuitem"]'
                     ),
                 ].find(row => row.textContent === text)!;
 
@@ -806,13 +757,16 @@ describe('grouped by folder', () => {
             expect(ui().draft).toBe(false);
             expect(menuItems()).toEqual([
                 'Locate…',
-                'Remove from project',
+                'Remove from space',
                 'New chat',
+                'Open in Files',
+                'Open in Terminal',
                 'Copy path',
                 'Open in…',
-                'Tidy up…',
-                'Folder settings…',
+                'Archived chats',
             ]);
+            expect(item('Open in Files').getAttribute('aria-disabled')).toBe('true');
+            expect(item('Open in Terminal').getAttribute('aria-disabled')).toBe('true');
             expect(item('New chat').getAttribute('aria-disabled')).toBe('true');
             await press(item('New chat'));
             expect(ui().draft).toBe(false);
@@ -829,7 +783,7 @@ describe('grouped by folder', () => {
             // A chat works in the folder, so taking it out asks first (it is named by its new place now).
             await restart({ transport });
             await press(name(API.id));
-            await press(item('Remove from project'));
+            await press(item('Remove from space'));
 
             expect(openConfirmModal).toHaveBeenCalledWith(
                 expect.objectContaining({
@@ -849,7 +803,7 @@ describe('grouped by folder', () => {
         }
     });
 
-    it('folds a group by the chevron after its name and by the arrows, not by a press on the heading, and remembers it', async () => {
+    it('folds a group by its title and by the arrows, and remembers it', async () => {
         await restart();
         // The heading is a label: a press on its name folds nothing.
         await press(rowOf(head(API.id)));
@@ -883,6 +837,17 @@ describe('grouped by folder', () => {
         expect(rowKeys()).toEqual([head(MAIN), head(API.id), 'c-2']);
         await key('ArrowRight');
         expect(ui().collapsedFolders).toEqual([]);
+    });
+
+    it('folds a folder using the keyboard on its title', async () => {
+        await restart();
+        const button = buttonNamed('Collapse car-rental-api');
+        button.focus();
+        await act(async () => {
+            button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            button.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
+        expect(ui().collapsedFolders).toEqual([API.id]);
     });
 
     it("steps J and K over the headings as the arrows do, and past a group's note of no chats", async () => {
@@ -925,9 +890,9 @@ describe('grouped by folder', () => {
     });
 
     it.each([
-        ['simple', '@new-chat', 'c-4'],
+        ['simple', null, 'c-4'],
         ['folder', MAIN_GROUP, 'c-4'],
-        ['worktree', MAIN_GROUP, 'c-4'],
+        ['worktree', worktreeKey(MAIN, '/Users/dev/car-rental'), 'c-4'],
     ] as const)('navigates the first rows in the %s layout with J and K', async (layout, first, second) => {
         await draw(() => {
             ui().setChatListLayout(layout);
@@ -944,13 +909,14 @@ describe('grouped by folder', () => {
             return document.activeElement?.getAttribute('data-key');
         };
         try {
-            rowOf(first).focus();
-            expect(await step('j')).toBe(`@draft:${ui().draftId}`);
+            const firstRow = first ?? `@draft:${ui().draftId}`;
+            rowOf(firstRow).focus();
+            if (first) expect(await step('j')).toBe(`@draft:${ui().draftId}`);
             expect(await step('j')).toBe(second);
             expect(await step('k')).toBe(`@draft:${ui().draftId}`);
-            expect(await step('k')).toBe(first);
-            expect(await step('k')).toBe(first);
-            expect(rowKeys().includes('@new-chat')).toBe(layout === 'simple');
+            if (first) expect(await step('k')).toBe(first);
+            expect(await step('k')).toBe(firstRow);
+            expect(buttonNamed('New chat')).toBeTruthy();
         } finally {
             uninstall();
         }
@@ -995,7 +961,7 @@ describe('grouped by folder', () => {
             ui().openChat('c-2');
             ui().setChatListLayout('simple');
         });
-        await press(rowOf('@new-chat'));
+        await press(buttonNamed('New chat'));
         await draw();
 
         expect(folderSelect()?.textContent).toContain('car-rental-api');
@@ -1006,7 +972,7 @@ describe('grouped by folder', () => {
         await restart();
         await draw(() => ui().openDraft([], 'fld_gone'));
 
-        expect(container.querySelector('[role="row"][data-selected]')).toBeNull();
+        expect(isSelected(`@draft:${ui().draftId}`)).toBe(true);
         expect(rowOf(head(API.id)).hasAttribute('data-open')).toBe(false);
         expect(folderSelect()?.textContent).toContain('car-rental');
         expect(container.textContent).not.toContain('fld_gone');
@@ -1018,14 +984,14 @@ describe('grouped by folder', () => {
             await press(buttonNamed('New chat in car-rental'));
             await draw();
 
-            expect(folderSelect()?.getAttribute('aria-label')).toContain('folder car-rental');
+            expect(folderSelect()?.getAttribute('aria-label')).toBe('Folder: car-rental');
 
             await press(folderSelect()!);
 
-            // The same menu offers folders and workspace choices.
+            // Folder choices have their own menu.
             expect(folderItem('car-rental')).toBeDefined();
             expect(folderItem('car-rental-api')).toBeDefined();
-            expect(document.body.textContent).toContain('New worktree');
+            expect(document.body.textContent).not.toContain('New worktree');
             // The chosen folder is told to assistive technology, not only drawn as a tick, and the other is not.
             expect(folderItem('car-rental').getAttribute('aria-checked')).toBe('true');
             expect(folderItem('car-rental-api').getAttribute('aria-checked')).toBe('false');
@@ -1093,7 +1059,7 @@ describe('grouped by folder', () => {
                 ui().openChat('c-2');
                 ui().setChatListLayout('simple');
             });
-            await press(rowOf('@new-chat'));
+            await press(buttonNamed('New chat'));
             await draw();
 
             expect(folderSelect()?.textContent).toContain('car-rental-api');
@@ -1190,7 +1156,13 @@ describe('grouped by folder', () => {
             await draw(() => ui().openChat('c-2'));
 
             expect(folderLine()?.textContent).toBe('feature/payments');
-            expect(folderLine()?.getAttribute('title')).toBe('~/car-rental-api');
+            await act(async () => {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+                folderLine()!.focus();
+            });
+            await vi.waitFor(() =>
+                expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('~/car-rental-api')
+            );
             // Read only: nothing in it opens a list or takes a press.
             expect(folderSelect()).toBeNull();
             expect(folderLine()?.querySelector('button, [tabindex]')).toBeNull();
@@ -1239,7 +1211,15 @@ describe('grouped by folder', () => {
             await draw(() => ui().openChat('c-2'));
 
             expect(folderLine()?.hasAttribute('data-missing')).toBe(true);
-            expect(folderLine()?.getAttribute('title')).toBe('~/car-rental-api\nThis folder no longer exists');
+            await act(async () => {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+                folderLine()!.focus();
+            });
+            await vi.waitFor(() =>
+                expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
+                    'This folder no longer exists'
+                )
+            );
 
             await draw(() => ui().openChat('c-1'));
 
@@ -1342,21 +1322,39 @@ describe('grouped by folder', () => {
 });
 
 describe('the heading', () => {
-    it('has the history, as a button, to the left of the project menu', () => {
-        // The rows have an Archive of their own, as a quick action: the heading's buttons are the ones outside the list.
-        const buttons = [
-            ...container.querySelectorAll<HTMLElement>(
-                'button[aria-label="History"], button[aria-label="Project menu"]'
-            ),
-        ].filter(button => !button.closest('[role="grid"]'));
+    it('offers archive and worktree management in the space menu', async () => {
+        expect(container.querySelector('button[aria-label="Archived chats"]')).toBeNull();
+        expect(container.querySelector('button[aria-label="Manage worktrees"]')).toBeNull();
+        await press(buttonNamed('Space menu'));
+        expect(menuItem('Archived chats')).toBeTruthy();
+        expect(menuItem('Manage worktrees')).toBeTruthy();
+        for (const name of ['Add', 'Space settings', 'Archived chats', 'Manage worktrees', 'Layout', 'Display']) {
+            expect(menuItem(name).querySelector('svg')).not.toBeNull();
+        }
+    });
 
-        expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['History', 'Project menu']);
-        expect(buttons[0].parentElement).toBe(buttons[1].parentElement);
+    it('opens the global archive from the keyboard and returns focus on Escape', async () => {
+        const trigger = buttonNamed('Space menu');
+        await press(trigger);
+        await act(async () => {
+            const item = menuItem('Archived chats');
+            item.focus();
+            item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            item.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        });
+        const search = document.querySelector<HTMLInputElement>('input[aria-label="Search archived chats"]')!;
+        await act(async () => {
+            search.focus();
+            search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            await new Promise(resolve => requestAnimationFrame(resolve));
+        });
+        expect(document.querySelector('input[aria-label="Search archived chats"]')).toBeNull();
+        expect(document.activeElement).toBe(trigger);
     });
 
     it('opens settings for the selected project', async () => {
-        await press(buttonNamed('Project menu'));
-        await press(menuItem('Project settings'));
+        await press(buttonNamed('Space menu'));
+        await press(menuItem('Space settings'));
 
         expect([store.ui.settingsOpen, store.ui.settingsPage, store.ui.settingsProjectId]).toEqual([
             true,
@@ -1371,8 +1369,13 @@ describe('the heading', () => {
         (window as { desktop?: unknown }).desktop = { chooseDirectories: choose };
 
         try {
-            await press(buttonNamed('Project menu'));
-            await press(menuItem('Add folder'));
+            await press(buttonNamed('Space menu'));
+            await press(menuItem('Add…'));
+            await press(
+                [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+                    item => item.textContent?.trim() === 'Choose folder on computer'
+                )!
+            );
             await act(async () => void (await new Promise(resolve => setTimeout(resolve, 0))));
 
             expect(choose).toHaveBeenCalledOnce();
@@ -1385,22 +1388,40 @@ describe('the heading', () => {
         }
     });
 
+    it('opens the clone form from the project menu without keeping the add dialog open', async () => {
+        const create = Modal.create.bind(Modal);
+        vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+        try {
+            await press(buttonNamed('Space menu'));
+            await press(menuItem('Add…'));
+            const clone = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+                node => node.textContent?.trim() === 'Clone Git repository'
+            )!;
+            await press(clone);
+            await vi.waitFor(() =>
+                expect(document.body.querySelector('input[aria-label="Repository address"]')).not.toBeNull()
+            );
+            expect(document.body.querySelector('[aria-label="Add to space"]')).toBeNull();
+        } finally {
+            for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+            vi.restoreAllMocks();
+        }
+    });
+
     it('does not offer adding folders to the personal space', async () => {
         await draw(() => store.selectProject(FIXTURE_PERSONAL_PROJECT_ID));
         await draw();
-        await press(buttonNamed('Project menu'));
+        await press(buttonNamed('Space menu'));
 
         expect(
-            [...document.body.querySelectorAll('[role^="menuitem"]')].some(row =>
-                row.textContent?.includes('Add folder')
-            )
+            [...document.body.querySelectorAll('[role^="menuitem"]')].some(row => row.textContent?.includes('Add…'))
         ).toBe(false);
-        expect(menuItem('Project settings')).toBeTruthy();
+        expect(menuItem('Space settings')).toBeTruthy();
     });
 
     it('selects the draft row only while its page is open', async () => {
         await draw(() => ui().setChatListLayout('simple'));
-        await press(rowOf('@new-chat'));
+        await press(buttonNamed('New chat'));
 
         expect(ui().draft).toBe(true);
 
@@ -1450,24 +1471,43 @@ describe('the archive', () => {
         expect(rowKeys()).toEqual(expect.not.arrayContaining(['c-2', 'c-4']));
         expect(rowKeys().filter(key => key?.startsWith('c-'))).toEqual(['c-5', 'c-3', 'c-6', 'c-1']);
 
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
 
         expect(titles()).toEqual([expect.stringMatching(/^New chat/), expect.stringMatching(/^First version/)]);
         expect(titles()[0]).toMatch(/now$/);
     });
 
     it('opens under the heading and is wider than the column, so a title and its time have room', async () => {
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
 
         const popover = document.body.querySelector<HTMLElement>('[data-modal-clickout-layer]')!;
 
         expect(popover.style.width).toBe('280px');
     });
 
+    it('filters history by title and shows no matches', async () => {
+        await archive('c-2', true);
+        await archive('c-4', true);
+        await openGlobalArchive();
+        const input = document.querySelector<HTMLInputElement>('input[aria-label="Search archived chats"]')!;
+        await draw(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'FIRST VERSION');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-2"]')).not.toBeNull();
+        expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-4"]')).toBeNull();
+        await draw(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'no such title');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        expect(document.querySelector('[aria-label="Archived chats"]')).toBeNull();
+        expect(document.body.textContent).toContain('No matching chats');
+    });
+
     it('groups the chats by the day they were put away', async () => {
         await archive('c-2', true);
         await archive('c-4', true);
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
 
         // Both were put away just now.
         const groups = [...document.body.querySelectorAll<HTMLElement>('[role="rowgroup"]')].filter(
@@ -1482,7 +1522,7 @@ describe('the archive', () => {
 
     it('draws the time in the room of the `⋯`, which takes its place when the row is hovered', async () => {
         await archive('c-4', true);
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
 
         const end = archiveRow('New chat').querySelector<HTMLElement>('button[aria-label^="Actions of"]')!
             .parentElement!;
@@ -1495,7 +1535,7 @@ describe('the archive', () => {
     it('shows the mark of the provider each chat runs on, as the list does, and the speech bubble for a chat that never started', async () => {
         await archive('c-2', true);
         await archive('c-4', true);
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
 
         expect(archiveRow('First version').querySelector('[data-provider]')?.getAttribute('data-provider')).toBe(
             project().runs.get('r-orch-2')?.engine
@@ -1505,7 +1545,7 @@ describe('the archive', () => {
     });
 
     it('says so when there is nothing in it', async () => {
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
 
         expect(titles()).toEqual([]);
         expect(document.body.textContent).toContain('No archived chats');
@@ -1513,7 +1553,7 @@ describe('the archive', () => {
 
     it('brings a chat back into the list and opens it when it is picked', async () => {
         await archive('c-4', true);
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
         await press(archiveRow('New chat'));
         await vi.waitFor(() => expect(project().chats.get('c-4')?.archivedAt).toBeUndefined());
         await draw();
@@ -1526,7 +1566,7 @@ describe('the archive', () => {
 
     it('keeps the row of an open menu as if hovered here too', async () => {
         await archive('c-4', true);
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
 
         expect(archiveRow('New chat').hasAttribute('data-open')).toBe(false);
 
@@ -1537,7 +1577,7 @@ describe('the archive', () => {
 
     it('has a menu in each row, with Unarchive and Delete', async () => {
         await archive('c-4', true);
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
         await press(archiveRow('New chat').querySelector<HTMLElement>('button[aria-label^="Actions of"]')!);
 
         expect([...document.body.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)).toEqual([
@@ -1549,7 +1589,7 @@ describe('the archive', () => {
     it('puts a chat back in the list from its menu, without opening it', async () => {
         await draw(() => ui().openChat('c-1'));
         await archive('c-4', true);
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
         await press(archiveRow('New chat').querySelector<HTMLElement>('button[aria-label^="Actions of"]')!);
         await press(menuItem('Unarchive'));
         await vi.waitFor(() => expect(project().chats.get('c-4')?.archivedAt).toBeUndefined());
@@ -1562,7 +1602,7 @@ describe('the archive', () => {
 
     it('deletes an archived chat from its menu', async () => {
         await archive('c-4', true);
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
         await press(archiveRow('New chat').querySelector<HTMLElement>('button[aria-label^="Actions of"]')!);
         await press(menuItem('Delete'));
         // The chat never ran, so nothing asks first.
@@ -1582,12 +1622,11 @@ describe('the archive', () => {
         expect(container.querySelector('[data-testid="chat"]')?.getAttribute('data-chat-id')).toBe('c-5');
     });
 
-    it('shows a green status in place of the archive shortcut while the chat works, its agent icon when agents work inside it', () => {
+    it('shows a green status in place of the archive shortcut while the chat works', () => {
         const busyActions = rowOf('c-1').querySelector('[slot="endAffix"]');
 
         expect(busyActions?.querySelector('button[aria-label="Archive"]')).toBeNull();
-        expect(busyActions?.querySelector('[aria-label="3 agents work inside"]')).not.toBeNull();
-        expect(busyActions?.querySelector('[aria-label="Working"]')).toBeNull();
+        expect(busyActions?.querySelector('[aria-label="Working"]')).not.toBeNull();
         expect(rowOf('c-4').querySelector('button[aria-label="Archive"]')?.hasAttribute('disabled')).toBe(false);
     });
 
@@ -1623,14 +1662,17 @@ describe('the archive', () => {
         expect(rowKeys()).not.toContain('c-2');
     });
 
-    it('has the Archive icon in the row and in the menu, and the history mark on the button that opens the list', async () => {
+    it('uses the archive icon in the row and both menus', async () => {
         const rowIcon = rowOf('c-4').querySelector('button[aria-label="Archive"] svg')!;
 
         await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
 
         expect(menuItem('Archive').querySelector('svg')?.outerHTML).toBe(rowIcon.outerHTML);
-        // The 16px history mark, where the others are 14px.
-        expect(buttonNamed('History').querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 16 16');
+        await act(async () => {
+            menuItem('Archive').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+        await press(buttonNamed('Space menu'));
+        expect(menuItem('Archived chats').querySelector('svg')?.outerHTML).toBe(rowIcon.outerHTML);
         expect(rowIcon.getAttribute('viewBox')).toBe('0 0 14 14');
     });
 });
@@ -1917,7 +1959,7 @@ describe('threads', () => {
         expect(menuItem('Archive').textContent).toContain('Stop its threads first');
     });
 
-    it('lists a thread put away alone in the archive by its title, and the threads put away with their chat nowhere on their own', async () => {
+    it('lists archived threads even when their parent is archived', async () => {
         const archiveTitles = () =>
             [...document.body.querySelectorAll<HTMLElement>('[role="row"][data-key]')]
                 .filter(row => !container.contains(row))
@@ -1926,19 +1968,42 @@ describe('threads', () => {
         await store.command({ type: 'chat.setArchived', chatId: 'c-6b', archived: true });
         await vi.waitFor(() => expect(project().chats.get('c-6b')?.archivedAt).toBeDefined());
         await draw();
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
 
         expect(archiveTitles()).toEqual([expect.stringMatching(/^Write the refund tests/)]);
 
-        await press(buttonNamed('History'));
+        await act(async () => {
+            document
+                .querySelector<HTMLInputElement>('input[aria-label="Search archived chats"]')!
+                .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
         await stopThreads();
         await store.command({ type: 'chat.setArchived', chatId: 'c-6', archived: true });
         await vi.waitFor(() => expect(project().chats.get('c-6')?.archivedAt).toBeDefined());
         await draw();
-        await press(buttonNamed('History'));
+        await openGlobalArchive();
 
-        expect(archiveTitles()).toEqual([expect.stringMatching(/^Ship the checkout/)]);
+        expect(archiveTitles()).toEqual(
+            expect.arrayContaining([
+                expect.stringMatching(/^Ship the checkout/),
+                expect.stringMatching(/^Write the refund tests/),
+            ])
+        );
         expect(rowKeys().some(key => key?.startsWith('c-6'))).toBe(false);
+    });
+
+    it('moves an archived thread to the root without restoring its parent', async () => {
+        await stopThreads();
+        await store.command({ type: 'chat.setArchived', chatId: 'c-6', archived: true });
+        await vi.waitFor(() => expect(project().chats.get('c-6b')?.archivedAt).toBeDefined());
+        await draw();
+        await openGlobalArchive();
+        const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        await press(list.querySelector<HTMLElement>('[data-key="c-6b"] button[aria-label^="Actions of"]')!);
+        await press(menuItem('Move to root chats'));
+        await vi.waitFor(() => expect(project().chats.get('c-6b')?.parentChatId).toBeUndefined());
+        expect(project().chats.get('c-6b')?.archivedAt).toBeDefined();
+        expect(project().chats.get('c-6')?.archivedAt).toBeDefined();
     });
 
     it('asks before deleting a chat with threads, saying how many go with it', async () => {
@@ -1956,7 +2021,7 @@ describe('threads', () => {
                 confirmLabel: 'Delete chat',
                 message: expect.objectContaining({
                     props: expect.objectContaining({
-                        text: 'This will also delete 5 threads. You can’t undo this. Tasks stay in the project.',
+                        text: 'This will also delete 5 threads. You can’t undo this. Tasks stay in the space.',
                     }),
                 }),
             })
@@ -1991,18 +2056,18 @@ describe('a chat that works in a worktree', () => {
         await vi.waitFor(() =>
             expect(
                 container.querySelector('[aria-label="Current place: Worktree, branch clowdy/ab12cd34"]')?.textContent
-            ).toBe('Worktree clowdy/ab12cd34')
+            ).toBe('clowdy/ab12cd34')
         );
 
         await draw(() => ui().setChatListLayout('simple'));
         expect(
             container.querySelector('[aria-label="Current place: car-rental, Worktree, branch clowdy/ab12cd34"]')
                 ?.textContent
-        ).toBe('car-rental, Worktree clowdy/ab12cd34');
+        ).toBe('car-rental, clowdy/ab12cd34');
         await draw(() => ui().setChatListLayout('worktree'));
         expect(
             container.querySelector('[aria-label="Current place: Worktree, branch clowdy/ab12cd34"]')?.textContent
-        ).toBe('Worktree clowdy/ab12cd34');
+        ).toBe('clowdy/ab12cd34');
 
         await draw(() => ui().openChat('c-1'));
 
@@ -2019,7 +2084,7 @@ describe('a chat that works in a worktree', () => {
         });
         const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
 
-        await press(rowOf('@new-chat'));
+        await press(buttonNamed('New chat'));
         await draw();
         await vi.waitFor(() => expect(ui().draftWorkspaceRow?.id).toBe(workspace.id));
 
@@ -2034,6 +2099,39 @@ describe('a chat that works in a worktree', () => {
         expect(ui().draft).toBe(false);
         expect(ui().chatId).not.toBe(FIXTURE_WORKSPACE_CHAT_ID);
         expect(project().chats.get(ui().chatId!)?.workspace?.id).toBe(workspace.id);
+    });
+
+    it.each(['simple', 'folder', 'worktree'] as const)(
+        'opens New chat in the active worktree in the %s layout',
+        async layout => {
+            await restart();
+            await draw(() => {
+                ui().setChatListLayout(layout);
+                ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
+            });
+            const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+            await press(buttonNamed('New chat'));
+            await draw();
+            expect([ui().draft, ui().draftWorkspace]).toEqual([true, { mode: 'existing', path: workspace.path }]);
+        }
+    );
+
+    it('returns to the active worktree chat after closing the shortcut draft', async () => {
+        await restart();
+        await draw(() => {
+            ui().setChatListLayout('worktree');
+            ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
+        });
+        const command = shellCommands(store).find(entry => entry.id === NEW_CHAT_COMMAND)!;
+        await act(async () => command.handler(new KeyboardEvent('keydown', { key: 'n' })));
+        await draw();
+        const draftId = ui().draftId!;
+        await press(rowOf(`@draft:${draftId}`).querySelector<HTMLElement>('button[aria-label="Close draft"]')!);
+        await draw();
+        expect(ui().draft).toBe(false);
+        expect(container.querySelector('[data-testid="chat"]')?.getAttribute('data-chat-id')).toBe(
+            FIXTURE_WORKSPACE_CHAT_ID
+        );
     });
 
     it('shares the active worktree when the new chat shortcut opens a grouped draft', async () => {
@@ -2061,7 +2159,7 @@ describe('a chat that works in a worktree', () => {
             });
             await draw();
             await vi.waitFor(() => expect(ui().draftWorkspaceRow?.id).toBe(workspace.id));
-            expect(rowKeys()).not.toContain('@new-chat');
+            expect(buttonNamed('New chat')).toBeTruthy();
             expect(isSelected(`@draft:${ui().draftId}`)).toBe(true);
 
             const field = container.querySelector<HTMLElement & { editor: Editor }>('[contenteditable="true"]')!;
@@ -2111,7 +2209,7 @@ describe('a chat that works in a worktree', () => {
         const folderPath = data.projects
             .find(project => project.id === FIXTURE_PROJECT_ID)!
             .folders.find(folder => folder.id === folderId)!.path;
-        const pr = (number: number, state: 'open' | 'merged' | 'closed', head = branch) => ({
+        const pr = (number: number, state: 'open' | 'draft' | 'merged' | 'closed', head = branch) => ({
             number,
             state,
             head,
@@ -2136,8 +2234,13 @@ describe('a chat that works in a worktree', () => {
         await store.load();
         await draw(() => ui().setChatListLayout('folder'));
 
-        const badge = (id: string) => rowOf(id).querySelector('[data-pr-state]');
-        await vi.waitFor(() => expect(badge(first.id)?.getAttribute('aria-label')).toBe('1 pull request: 1 open'));
+        const badge = (id: string) => rowOf(id).querySelector<HTMLElement>('[data-pr-state]');
+        const openUrl = vi.spyOn(window, 'open').mockImplementation(() => null);
+        await vi.waitFor(() => expect(badge(first.id)?.getAttribute('aria-label')).toBe('Open pull request #11'));
+        const selectedBefore = ui().chatId;
+        await press(badge(first.id)!);
+        expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/11', '_blank', 'noopener');
+        expect(ui().chatId).toBe(selectedBefore);
         expect(badge(second.id)?.textContent).toBe('');
         expect(badge(second.id)?.getAttribute('data-pr-state')).toBe('open');
         expect(badge(second.id)?.querySelector('svg')?.getAttribute('width')).toBe('12');
@@ -2146,6 +2249,9 @@ describe('a chat that works in a worktree', () => {
         await draw(() => ui().setGroupByWorktree(true));
         const cardKey = chatWorktreeKey(first)!;
         await vi.waitFor(() => expect(badge(cardKey)?.getAttribute('data-pr-state')).toBe('open'));
+        await press(badge(cardKey)!);
+        expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/11', '_blank', 'noopener');
+        expect(ui().chatId).toBe(selectedBefore);
         expect(badge(first.id)).toBeNull();
         expect(badge(second.id)).toBeNull();
         await draw(() => ui().toggleWorktreeCollapsed(cardKey));
@@ -2165,6 +2271,16 @@ describe('a chat that works in a worktree', () => {
         await draw(() => project().runs.set(run.id, { ...run, status: 'running' }));
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('open');
         expect(rowOf(first.id).querySelector('[aria-label="Working"]')).not.toBeNull();
+        openUrl.mockClear();
+        await act(async () => {
+            rowOf(first.id).focus();
+            badge(first.id)!.focus();
+            badge(first.id)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            badge(first.id)!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        });
+        expect(openUrl).toHaveBeenCalledOnce();
+        expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/11', '_blank', 'noopener');
+        expect(ui().chatId).toBe(selectedBefore);
         await draw(() => ui().setChatListLayout('simple'));
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('open');
         expect(rowOf(first.id).querySelector('[aria-label="Working"]')).not.toBeNull();
@@ -2177,6 +2293,24 @@ describe('a chat that works in a worktree', () => {
         await act(async () => {
             fact.accept({
                 ...fact.value!,
+                pullRequests: [pr(8, 'merged'), pr(11, 'open'), pr(12, 'open'), pr(14, 'draft')],
+            });
+        });
+        expect(badge(first.id)?.getAttribute('aria-label')).toBe('2 open, 1 draft, open pull request #12');
+        expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('open');
+        await press(badge(first.id)!);
+        expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/12', '_blank', 'noopener');
+        await act(async () => {
+            fact.accept({ ...fact.value!, pullRequests: [pr(8, 'merged'), pr(14, 'draft')] });
+        });
+        expect(badge(first.id)?.getAttribute('aria-label')).toBe('Draft pull request #14');
+        expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('draft');
+        await press(badge(first.id)!);
+        expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/14', '_blank', 'noopener');
+
+        await act(async () => {
+            fact.accept({
+                ...fact.value!,
                 pullRequests: [
                     pr(9, 'merged'),
                     { ...pr(10, 'merged'), archived: true },
@@ -2186,7 +2320,10 @@ describe('a chat that works in a worktree', () => {
             });
         });
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('merged');
-        expect(badge(second.id)?.getAttribute('aria-label')).toBe('1 pull request: 1 merged');
+        expect(badge(second.id)?.getAttribute('aria-label')).toBe('Merged pull request #10');
+        await press(badge(second.id)!);
+        expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/10', '_blank', 'noopener');
+        openUrl.mockRestore();
         expect(badge(second.id)?.textContent).toBe('');
         await draw(() => ui().setGroupByWorktree(true));
         expect(badge(cardKey)?.getAttribute('data-pr-state')).toBe('merged');
@@ -2282,17 +2419,76 @@ describe('worktree cards', () => {
     const workspaceKey = () => chatWorktreeKey(project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!)!;
     const cardRows = () =>
         [...container.querySelectorAll<HTMLElement>('[data-worktree-card]')].map(row => row.dataset.worktreeCard);
+    const openGroupArchive = async (key: string) => {
+        await press(rowOf(key).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await press(menuItem('Archived chats'));
+    };
     const arrow = (key: string, direction: string) =>
         act(async () => {
             rowOf(key).dispatchEvent(new KeyboardEvent('keydown', { key: direction, bubbles: true, cancelable: true }));
         });
 
+    it.each(['car-rental/feature', 'custom/team/very-long-feature-branch-name'])(
+        'keeps the full branch %s distinct from its folder in the header and actions',
+        async branch => {
+            await restart();
+            const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+            const read = store.transport.getProjectWorktrees.bind(store.transport);
+            vi.spyOn(store.transport, 'getProjectWorktrees').mockImplementation(async projectId =>
+                (await read(projectId)).map(folder => ({
+                    ...folder,
+                    worktrees: folder.worktrees.map(tree =>
+                        tree.workspaceId === workspace.id ? { ...tree, branch } : tree
+                    ),
+                }))
+            );
+            await draw(() => ui().setGroupByWorktree(true));
+            await draw();
+            const row = rowOf(workspaceKey());
+            const label = `car-rental, ${branch}`;
+            expect([...row.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toContain(
+                `Collapse ${label}`
+            );
+            const actions = row.querySelector<HTMLButtonElement>('button[aria-label^="Worktree actions:"]')!;
+            expect(actions.textContent).toContain(branch);
+            expect(actions.hasAttribute('title')).toBe(false);
+            expect(actions.querySelector('[title]')).toBeNull();
+            expect([...row.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toContain(
+                `Worktree actions: ${label}`
+            );
+            expect(
+                [...rowOf(mainKey()).querySelectorAll('button')].map(button => button.getAttribute('aria-label'))
+            ).toContain('Collapse car-rental');
+            await arrow(workspaceKey(), 'ArrowLeft');
+            await draw();
+            expect(
+                [...rowOf(workspaceKey()).querySelectorAll('button')].map(button => button.getAttribute('aria-label'))
+            ).toContain(`Expand ${label}`);
+        }
+    );
+
+    it('shows peer worktree groups in folder order and folds an empty checkout', async () => {
+        await restart();
+        await draw(() => ui().setChatListLayout('worktree'));
+        const api = worktreeKey('fld_api', '/Users/dev/car-rental-api');
+        const notes = worktreeKey('fld_notes', '/Users/dev/notes');
+        expect(cardRows()).toEqual([mainKey(), workspaceKey(), api, notes]);
+        expect(container.querySelectorAll('[data-key^="@folder:"]')).toHaveLength(0);
+        expect(rowOf(api).querySelector('button[aria-label^="Collapse "]')?.getAttribute('aria-expanded')).toBe('true');
+        await arrow(api, 'ArrowLeft');
+        await draw();
+        expect(rowOf(api).querySelector('button[aria-label^="Expand "]')?.getAttribute('aria-expanded')).toBe('false');
+        await arrow(api, 'ArrowRight');
+        await draw();
+        expect(rowOf(api).querySelector('button[aria-label^="Collapse "]')?.getAttribute('aria-expanded')).toBe('true');
+    });
+
     it('keeps flat order when disabled and puts checkout chats before worktree cards when enabled', async () => {
         await restart();
         const before = rowKeys();
         await openProjectSubmenu('Layout');
-        expect(menuItem('By folder and worktree').getAttribute('aria-checked')).toBe('false');
-        await press(menuItem('By folder and worktree'));
+        expect(menuItem('By worktree').getAttribute('aria-checked')).toBe('false');
+        await press(menuItem('By worktree'));
         await draw();
         expect(
             rowOf('c-1').compareDocumentPosition(rowOf(workspaceKey())) & Node.DOCUMENT_POSITION_FOLLOWING
@@ -2350,8 +2546,9 @@ describe('worktree cards', () => {
         ).toBe(mainKey());
     });
 
-    it('keeps ordinary chats flat when only thread worktrees are hidden and groups them when unused ones are shown', async () => {
+    it('shows a linked thread in its worktree while keeping it under its parent', async () => {
         await restart();
+        const expectedWorktree = workspaceKey();
         const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
         await draw(() => {
             project().chats.delete(FIXTURE_WORKSPACE_CHAT_ID);
@@ -2359,9 +2556,43 @@ describe('worktree cards', () => {
             ui().setGroupByWorktree(true);
         });
         await draw();
-        expect(rowOf('c-4').closest('[data-worktree-card]')).toBeNull();
-        await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
         expect(rowOf('c-4').closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(mainKey());
+        expect(cardRows()).not.toContain(expectedWorktree);
+        await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
+        const link = rowOf('@linked-thread:c-6a');
+        expect(link.closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(expectedWorktree);
+        expect(link.textContent).toContain('Fix the price rounding');
+        const uninstall = installDispatcher(hotkeys);
+        try {
+            rowOf(expectedWorktree).focus();
+            await act(async () =>
+                document.activeElement!.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true })
+                )
+            );
+            expect(document.activeElement?.getAttribute('data-key')).toBe('@linked-thread:c-6a');
+        } finally {
+            uninstall();
+        }
+        await press(link);
+        expect(ui().chatId).toBe('c-6a');
+        await draw();
+        await draw();
+        expect(rowOf('c-6a').closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(mainKey());
+    });
+
+    it('shows a thread in the main checkout of its own folder when its parent uses another worktree', async () => {
+        await restart();
+        const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        await draw(() => {
+            project().chats.set('c-6', { ...project().chats.get('c-6')!, workspace });
+            project().chats.set('c-6a', { ...project().chats.get('c-6a')!, folderId: 'fld_api', workspace: undefined });
+            ui().setGroupByWorktree(true);
+        });
+        await draw();
+        expect(rowOf('@linked-thread:c-6a').closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(
+            worktreeKey('fld_api', '/Users/dev/car-rental-api')
+        );
     });
 
     it('groups each folder independently and starts a chat in the selected folder checkout', async () => {
@@ -2397,7 +2628,7 @@ describe('worktree cards', () => {
             ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
         });
         await draw();
-        expect(cardRows()).toHaveLength(2);
+        expect(cardRows()).toHaveLength(4);
         expect(
             rowOf(FIXTURE_WORKSPACE_CHAT_ID).closest('[data-worktree-card]')?.getAttribute('data-worktree-card')
         ).toContain(encodeURIComponent('/real/path/to/worktree'));
@@ -2465,6 +2696,19 @@ describe('worktree cards', () => {
         expect(menuItem('Switch branch')).toBeDefined();
     });
 
+    it.each(['folder', 'worktree'] as const)('opens %s group actions on right-clicking its title', async layout => {
+        await restart();
+        await draw(() => ui().setChatListLayout(layout));
+        const key = layout === 'folder' ? MAIN_GROUP : workspaceKey();
+        const title = rowOf(key).querySelector<HTMLElement>('button[aria-expanded]')!;
+        await act(async () => {
+            title.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+        });
+        expect(menuItem('New chat')).toBeDefined();
+        expect(menuItem('Switch branch')).toBeDefined();
+        expect(title.getAttribute('aria-expanded')).toBe('true');
+    });
+
     it('opens chat actions rather than worktree actions on a chat inside the card', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
@@ -2486,7 +2730,12 @@ describe('worktree cards', () => {
     it('shows unused worktrees in the list when enabled in Display', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
-        expect(cardRows()).toEqual([mainKey(), workspaceKey()]);
+        expect(cardRows()).toEqual([
+            mainKey(),
+            workspaceKey(),
+            worktreeKey('fld_api', '/Users/dev/car-rental-api'),
+            worktreeKey('fld_notes', '/Users/dev/notes'),
+        ]);
         expect(container.textContent).not.toContain('Unused worktrees');
         await openProjectSubmenu('Display');
         await press(menuItem('Show unused worktrees'));
@@ -2495,7 +2744,12 @@ describe('worktree cards', () => {
         expect(container.textContent).not.toContain('Unused worktrees');
         await press(menuItem('Show unused worktrees'));
         await draw();
-        expect(cardRows()).toEqual([mainKey(), workspaceKey()]);
+        expect(cardRows()).toEqual([
+            mainKey(),
+            workspaceKey(),
+            worktreeKey('fld_api', '/Users/dev/car-rental-api'),
+            worktreeKey('fld_notes', '/Users/dev/notes'),
+        ]);
     });
 
     it('shows each checkout’s pull request on its card, including unused worktrees and other folders', async () => {
@@ -2633,14 +2887,315 @@ describe('worktree cards', () => {
         }
     );
 
+    it('opens branch selection for the main checkout without creating a workspace', async () => {
+        await restart();
+        const commands = vi.spyOn(store.transport, 'command');
+        const branches = vi.spyOn(store.transport, 'getGitBranches');
+        await draw(() => ui().setGroupByWorktree(true));
+        await draw();
+        await press(rowOf(mainKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await vi.waitFor(() => expect(menuItem('Switch branch')).toBeDefined());
+        await press(menuItem('Switch branch'));
+        await vi.waitFor(() =>
+            expect(branches).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' })
+        );
+        expect(commands.mock.calls.some(([input]) => input.type === 'workspace.open')).toBe(false);
+        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
+    });
+
+    it.each(['Open in Files', 'Open in Terminal'] as const)(
+        'opens %s in another worktree without changing the active draft',
+        async action => {
+            await restart();
+            await draw(() => {
+                ui().setGroupByWorktree(true);
+                ui().openDraft([], 'fld_api');
+            });
+            const draft = ui().draftId;
+            const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+            await press(rowOf(workspaceKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+            await press(menuItem(action));
+            await vi.waitFor(() => expect(ui().sidePanelPlace?.workspace?.id).toBe(workspace.id));
+            expect([ui().draftId, ui().draftFolderId, ui().sidePanelTab]).toEqual([
+                draft,
+                'fld_api',
+                action === 'Open in Files' ? 'files' : 'terminal',
+            ]);
+            if (action === 'Open in Terminal') {
+                expect(
+                    terminalsStoreOf(store.transport).activeOf(FIXTURE_PROJECT_ID, workspace.folderId, workspace.id)
+                        ?.info.cwd
+                ).toBe(workspace.path);
+            }
+            await draw(() => ui().openChat('c-4'));
+            expect(ui().sidePanelPlace).toBeNull();
+        }
+    );
+
+    it.each(['Open in Files', 'Open in Terminal'] as const)(
+        'opens %s in another folder without changing the active chat',
+        async action => {
+            await restart();
+            await draw(() => {
+                ui().setGroupByWorktree(true);
+                ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
+            });
+            const api = worktreeKey('fld_api', '/Users/dev/car-rental-api');
+            await press(rowOf(api).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+            await press(menuItem(action));
+            await vi.waitFor(() => expect(ui().sidePanelPlace?.folder.id).toBe('fld_api'));
+            expect([ui().chatId, ui().sidePanelPlace?.workspace, ui().sidePanelTab]).toEqual([
+                FIXTURE_WORKSPACE_CHAT_ID,
+                undefined,
+                action === 'Open in Files' ? 'files' : 'terminal',
+            ]);
+            if (action === 'Open in Terminal') {
+                expect(terminalsStoreOf(store.transport).activeOf(FIXTURE_PROJECT_ID, 'fld_api')?.info.cwd).toBe(
+                    '/Users/dev/car-rental-api'
+                );
+            }
+        }
+    );
+
+    it('does not reopen the panel when a delayed worktree selection finishes after it was closed', async () => {
+        await restart();
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            chatListPreferences.setShowUnusedWorktrees(true);
+        });
+        const original = store.transport.command.bind(store.transport);
+        let finish!: () => void;
+        const gate = new Promise<void>(resolve => {
+            finish = resolve;
+        });
+        vi.spyOn(store.transport, 'command').mockImplementation(async input => {
+            if (input.type === 'workspace.open') await gate;
+            return original(input);
+        });
+        const card = cardRows().find(key => key?.includes('search-filters'))!;
+        await press(rowOf(card).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await press(menuItem('Open in Files'));
+        await draw(() => ui().closeSidePanel());
+        await act(async () => {
+            finish();
+            await gate;
+        });
+        await new Promise(resolve => setTimeout(resolve, 30));
+        expect([ui().sidePanelOpen, ui().sidePanelPlace]).toEqual([false, null]);
+    });
+
+    it('opens scoped folder archives while hiding their rows in populated groups', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        for (const chat of data.chats) chat.archivedAt = undefined;
+        const apiChat = data.chats.find(chat => chat.id === 'c-4')!;
+        apiChat.folderId = 'fld_api';
+        apiChat.archivedAt = 1;
+        data.chats.find(chat => chat.id === 'c-6a1')!.archivedAt = 2;
+        await restart(data);
+        expect(rowKeys()).not.toContain('@archive:@folder:fld_car_rental');
+        await draw(() => ui().toggleFolderCollapsed('fld_car_rental'));
+        await openGroupArchive('@folder:fld_car_rental');
+        expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-6a1"]')).not.toBeNull();
+        expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-4"]')).toBeNull();
+        await draw(() => ui().setChatListLayout('simple'));
+        expect(rowKeys()).not.toContain('@archive:@simple');
+        await openGlobalArchive();
+        expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-4"]')).not.toBeNull();
+    });
+
+    it('shows the archive row in an empty folder and in an empty ungrouped list', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        for (const chat of data.chats) chat.archivedAt = 1;
+        await restart(data);
+        await draw(() => {
+            for (const draft of ui().newChatDrafts.drafts) ui().newChatDrafts.remove(draft.id);
+        });
+        expect(rowKeys()).toContain('@archive:@folder:fld_car_rental');
+        expect(rowKeys()).not.toContain('@empty:fld_car_rental');
+        await draw(() => ui().setChatListLayout('simple'));
+        expect(rowKeys()).toContain('@archive:@simple');
+        const trigger = rowOf('@archive:@simple').querySelector('button')!;
+        await act(async () => {
+            trigger.focus();
+            trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            trigger.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        });
+        expect(document.querySelector('[aria-label="Archived chats"]')).not.toBeNull();
+    });
+
+    it('hides archived chat counts alongside active chats in the same worktree', async () => {
+        await restart(withFixtureWorktrees(createFixtureData()));
+        await draw(() => ui().setGroupByWorktree(true));
+        const key = workspaceKey();
+        await vi.waitFor(() => expect(rowOf(key)).toBeTruthy());
+        const card = rowOf(key).closest<HTMLElement>('[data-worktree-card]')!;
+        expect(card.textContent).not.toContain('1 archived chat');
+        expect(card.textContent).toContain('Weekend surcharge in a worktree');
+    });
+
+    it('keeps a removed folder chat in the main folder archive and deletes it', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        for (const chat of data.chats) chat.archivedAt = undefined;
+        const chat = data.chats.find(item => item.id === 'c-4')!;
+        chat.folderId = 'removed-folder';
+        chat.archivedAt = 1;
+        await restart(data);
+        await openGroupArchive('@folder:fld_car_rental');
+        const archived = document.querySelector<HTMLElement>('[aria-label="Archived chats"] [data-key="c-4"]')!;
+        await press(archived.querySelector<HTMLElement>('button[aria-label^="Actions of"]')!);
+        await press(menuItem('Delete'));
+        await vi.waitFor(() => expect(project().chats.has('c-4')).toBe(false));
+    });
+
+    it('shows archived chat counts for a worktree with no active chats', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.archivedAt = Date.now();
+        await restart(data);
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            chatListPreferences.setShowUnusedWorktrees(true);
+        });
+        await vi.waitFor(() =>
+            expect(
+                rowOf(worktreeKey('fld_car_rental', '/Users/dev/Clowdy/workspaces/car-rental/ab12cd34/car-rental'))
+            ).toBeTruthy()
+        );
+        const card = rowOf(
+            worktreeKey('fld_car_rental', '/Users/dev/Clowdy/workspaces/car-rental/ab12cd34/car-rental')
+        ).closest<HTMLElement>('[data-worktree-card]')!;
+        expect(card.textContent).toContain('2 archived chats');
+        expect(card.textContent).not.toContain('No chats');
+    });
+
+    it('lists archived threads in their own worktree and restores their archived ancestors when opened', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace;
+        const parent = data.chats.find(chat => chat.id === 'c-6')!;
+        const middle = data.chats.find(chat => chat.id === 'c-6a')!;
+        const thread = data.chats.find(chat => chat.id === 'c-6a1')!;
+        parent.archivedAt = middle.archivedAt = thread.archivedAt = Date.now();
+        thread.workspace = workspace;
+        await restart(data);
+        await draw(() => ui().setGroupByWorktree(true));
+        const card = rowOf(workspaceKey()).closest<HTMLElement>('[data-worktree-card]')!;
+        expect(card.textContent).not.toContain('archived thread');
+        await openGroupArchive(workspaceKey());
+        const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        expect(
+            [...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key')).sort()
+        ).toEqual(['c-10', 'c-6a1']);
+        expect(list.textContent).toContain('Check the currency table — thread in Fix the price rounding');
+        await press(list.querySelector<HTMLElement>('[data-key="c-6a1"]')!);
+        await vi.waitFor(() => expect(ui().chatId).toBe('c-6a1'));
+        expect(['c-6', 'c-6a', 'c-6a1'].map(id => project().chats.get(id)?.archivedAt)).toEqual([
+            undefined,
+            undefined,
+            undefined,
+        ]);
+    });
+
+    it('filters worktree archives by thread parent and resets the search on reopening', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const thread = data.chats.find(chat => chat.id === 'c-6a1')!;
+        thread.archivedAt = Date.now();
+        thread.workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace;
+        await restart(data);
+        await draw(() => ui().setGroupByWorktree(true));
+        await openGroupArchive(workspaceKey());
+        const input = document.querySelector<HTMLInputElement>('input[aria-label="Search archived chats"]')!;
+        await draw(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'PRICE ROUNDING');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-6a1"]')).not.toBeNull();
+        expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-10"]')).toBeNull();
+        await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+        await openGroupArchive(workspaceKey());
+        expect(document.querySelector<HTMLInputElement>('input[aria-label="Search archived chats"]')!.value).toBe('');
+    });
+
+    it('opens the worktree archive with the keyboard', async () => {
+        await restart(withFixtureWorktrees(createFixtureData()));
+        await draw(() => ui().setGroupByWorktree(true));
+        const trigger = rowOf(workspaceKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!;
+        await act(async () => {
+            trigger.focus();
+            trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            trigger.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        });
+        await press(menuItem('Archived chats'));
+        expect(document.body.querySelector('[aria-label="Archived chats"] [data-key="c-10"]')).not.toBeNull();
+    });
+
+    it('offers archive actions from the worktree list', async () => {
+        await restart(withFixtureWorktrees(createFixtureData()));
+        await draw(() => ui().setGroupByWorktree(true));
+        await openGroupArchive(workspaceKey());
+        const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        await press(list.querySelector<HTMLElement>('[data-key="c-10"] button[aria-label^="Actions of"]')!);
+        await press(menuItem('Unarchive'));
+        await vi.waitFor(() => expect(project().chats.get('c-10')?.archivedAt).toBeUndefined());
+        expect(ui().chatId).not.toBe('c-10');
+    });
+
+    it('unarchives a thread and its archived ancestors without opening it', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace;
+        const parent = data.chats.find(chat => chat.id === 'c-6')!;
+        const middle = data.chats.find(chat => chat.id === 'c-6a')!;
+        const thread = data.chats.find(chat => chat.id === 'c-6a1')!;
+        parent.archivedAt = middle.archivedAt = thread.archivedAt = Date.now();
+        thread.workspace = workspace;
+        await restart(data);
+        await draw(() => ui().setGroupByWorktree(true));
+        await openGroupArchive(workspaceKey());
+        const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        await press(list.querySelector<HTMLElement>('[data-key="c-6a1"] button[aria-label^="Actions of"]')!);
+        await press(menuItem('Unarchive'));
+        await vi.waitFor(() => expect(project().chats.get('c-6a1')?.archivedAt).toBeUndefined());
+        expect(['c-6', 'c-6a', 'c-6a1'].map(id => project().chats.get(id)?.archivedAt)).toEqual([
+            undefined,
+            undefined,
+            undefined,
+        ]);
+        expect(ui().chatId).not.toBe('c-6a1');
+    });
+
+    it('offers an empty archive from an unused worktree menu', async () => {
+        await restart();
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            chatListPreferences.setShowUnusedWorktrees(true);
+        });
+        const key = cardRows().find(card => card?.includes('search-filters'))!;
+        await openGroupArchive(key);
+        expect(document.body.textContent).toContain('No archived chats');
+    });
+
+    it('hides the archive row when an otherwise empty worktree has a draft', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.archivedAt = Date.now();
+        await restart(data);
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            chatListPreferences.setShowUnusedWorktrees(true);
+        });
+        const key = worktreeKey('fld_car_rental', '/Users/dev/Clowdy/workspaces/car-rental/ab12cd34/car-rental');
+        expect(rowKeys()).toContain(`@archive:${key}`);
+        await press(rowOf(key).querySelector<HTMLElement>('button[aria-label^="New chat in "]')!);
+        await draw();
+        expect(rowKeys()).not.toContain(`@archive:${key}`);
+        expect(rowOf(key).closest('[data-worktree-card]')!.textContent).not.toContain('No chats');
+    });
+
     it('starts a draft in a worktree with no chats from its own menu', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
         await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
         const card = cardRows().find(key => key?.includes('search-filters'))!;
         await press(rowOf(card).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
-        expect(menuItem('Open in Files')).toBeUndefined();
-        expect(menuItem('Open in Terminal')).toBeUndefined();
+        expect(menuItem('Open in Files')).toBeDefined();
+        expect(menuItem('Open in Terminal')).toBeDefined();
         await press(menuItem('New chat'));
         expect([ui().draft, ui().draftWorkspace]).toEqual([
             true,
@@ -2655,7 +3210,7 @@ describe('worktree cards', () => {
         await press(rowOf(workspaceKey()).querySelector<HTMLElement>('button[aria-label^="New chat in "]')!);
         expect([ui().draft, ui().draftWorkspace]).toEqual([true, { mode: 'existing', path: workspace.path }]);
         await draw();
-        expect(rowKeys()).not.toContain('@new-chat');
+        expect(buttonNamed('New chat')).toBeTruthy();
         expect(isSelected(`@draft:${ui().draftId}`)).toBe(true);
     });
 
@@ -2755,11 +3310,25 @@ describe('worktree cards', () => {
             const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
             project().chats.set(chat.id, {
                 ...chat,
-                workspace: { ...chat.workspace!, id: 'pending-worktree', path: '/pending-worktree', ready: false },
+                workspace: {
+                    ...chat.workspace!,
+                    id: 'pending-worktree',
+                    path: '/pending-worktree',
+                    branch: undefined,
+                    ready: false,
+                },
             });
             ui().setGroupByWorktree(true);
         });
         await draw();
+        const actions = rowOf(workspaceKey()).querySelector<HTMLButtonElement>(
+            'button[aria-label^="Worktree actions:"]'
+        )!;
+        expect(actions.getAttribute('aria-label')).toBe(
+            'Worktree actions: car-rental, Worktree — Worktree not prepared yet'
+        );
+        expect(actions.hasAttribute('title')).toBe(false);
+        expect(actions.querySelector('[title]')).toBeNull();
         await press(rowOf(workspaceKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
         const menu = document.querySelector<HTMLElement>('[role="menu"][aria-label="Worktree actions"]')!;
         expect(menu.textContent).toContain('Worktree not prepared yet');
@@ -2839,10 +3408,13 @@ describe('worktree cards', () => {
         await restart();
         const read = vi.spyOn(store.transport, 'getProjectWorktrees');
         await act(async () => window.dispatchEvent(new Event('focus')));
-        expect(read).not.toHaveBeenCalled();
-        await draw(() => ui().setGroupByWorktree(true));
-        expect(read).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
+        expect(read).not.toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
         read.mockClear();
+        await draw(() => ui().setGroupByWorktree(true));
+        expect(read).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID);
+        read.mockClear();
+        await draw(() => ui().openDraft());
+        expect(read).not.toHaveBeenCalled();
         await act(async () => window.dispatchEvent(new Event('focus')));
         expect(read).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
         read.mockClear();
@@ -2869,6 +3441,65 @@ describe('worktree cards', () => {
         expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], cards[1]]);
     });
 
+    it('places a pending creation first after dragging two other worktrees', async () => {
+        await restart();
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            chatListPreferences.setShowUnusedWorktrees(true);
+        });
+        const cards = cardRows();
+        const pending = workspaceKey();
+        await drag(cards[2]!, cards[3]!);
+        const afterDrag = cardRows().filter(key => key !== pending);
+        await draw(() => ui().placeNewWorktree('fld_car_rental', [pending], Date.now(), 'cht_pending'));
+        expect(cardRows()).toEqual([afterDrag[0], pending, ...afterDrag.slice(1)]);
+    });
+
+    it('keeps a canonical worktree in its dragged place when its chat is archived and restored', async () => {
+        await restart();
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        const pending = worktreeKey(chat.workspace!.folderId, chat.workspace!.path);
+        const canonical = worktreeKey(chat.workspace!.folderId, '/canonical/tree');
+        const read = store.transport.getProjectWorktrees.bind(store.transport);
+        vi.spyOn(store.transport, 'getProjectWorktrees').mockImplementation(async projectId =>
+            (await read(projectId)).map(folder => ({
+                ...folder,
+                worktrees: folder.worktrees.map(tree =>
+                    tree.workspaceId === chat.workspace!.id ? { ...tree, path: '/canonical/tree' } : tree
+                ),
+            }))
+        );
+        await draw(() => {
+            ui().setWorktreeOrder([pending]);
+            ui().setGroupByWorktree(true);
+            chatListPreferences.setShowUnusedWorktrees(true);
+        });
+        await draw();
+        const cards = cardRows();
+        expect(cards[1]).toBe(canonical);
+        await drag(canonical, cards[2]!);
+        expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], canonical]);
+        await draw(() => project().chats.set(chat.id, { ...chat, archivedAt: 1 }));
+        expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], canonical]);
+        await draw(() => project().chats.set(chat.id, chat));
+        expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], canonical]);
+    });
+
+    it('uses the whole visible worktree group as the drag image', async () => {
+        await restart();
+        await draw(() => ui().setGroupByWorktree(true));
+        const card = rowOf(workspaceKey()).closest<HTMLElement>('[data-worktree-card]')!;
+        const transfer = new DataTransfer();
+        transfer.setDragImage = vi.fn();
+        const event = new MouseEvent('dragstart', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'dataTransfer', { value: transfer });
+        await act(async () =>
+            rowOf(workspaceKey()).querySelector<HTMLElement>('[draggable="true"]')!.dispatchEvent(event)
+        );
+        expect(transfer.setDragImage).toHaveBeenCalledWith(card, expect.any(Number), expect.any(Number));
+        expect(card.contains(rowOf(FIXTURE_WORKSPACE_CHAT_ID))).toBe(true);
+    });
+
     it('moves an occupied worktree among unused worktrees', async () => {
         await restart();
         await draw(() => {
@@ -2883,7 +3514,7 @@ describe('worktree cards', () => {
         ).toBe(cards[1]);
     });
 
-    it('keeps cross-worktree threads below their root and only shows the place indicator without another status', async () => {
+    it('keeps cross-worktree indicators available beside actions when another status occupies the idle position', async () => {
         await restart();
         const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
         await draw(() => {
@@ -2896,14 +3527,20 @@ describe('worktree cards', () => {
         expect(
             ['c-6', 'c-6a', 'c-6b', 'c-6c'].map(id => [
                 rowOf(id).closest('[data-worktree-card]')?.getAttribute('data-worktree-card'),
-                rowOf(id).querySelector('[aria-label="Different worktree"]') !== null,
+                rowOf(id)
+                    .querySelector('[aria-label="Thread works in a different worktree"]')
+                    ?.getAttribute('data-hover-only') ?? null,
             ])
         ).toEqual([
-            [workspaceKey(), false],
-            [workspaceKey(), false],
-            [workspaceKey(), true],
-            [workspaceKey(), false],
+            [workspaceKey(), null],
+            [workspaceKey(), 'true'],
+            [workspaceKey(), null],
+            [workspaceKey(), 'true'],
         ]);
+        const indicator = rowOf('c-6b').querySelector('[aria-label="Thread works in a different worktree"]');
+        expect(indicator?.getAttribute('title')).toBeNull();
+        expect(indicator?.tagName).toBe('SPAN');
+        expect(indicator?.getAttribute('role')).toBe('img');
     });
 
     it('shows a thread’s pull request from its own folder inside its ancestor’s worktree card', async () => {
@@ -2943,6 +3580,9 @@ describe('worktree cards', () => {
         await vi.waitFor(() =>
             expect(rowOf('c-6b').querySelector('[data-pr-state]')?.getAttribute('data-pr-state')).toBe('open')
         );
+        const badge = rowOf('c-6b').querySelector('[data-pr-state]')!;
+        expect(badge.getAttribute('title')).toBeNull();
+        expect(badge.getAttribute('aria-label')).toBe('Thread works in a different worktree\nOpen pull request #42');
         expect(rowOf('c-6b').closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(workspaceKey());
     });
 
@@ -2956,7 +3596,7 @@ describe('worktree cards', () => {
             ui().openChat('c-6a1');
         });
         await draw();
-        expect(rowOf('c-6a1').querySelector('[aria-label="Different worktree"]')).toBeNull();
+        expect(rowOf('c-6a1').querySelector('[aria-label="Thread works in a different worktree"]')).toBeNull();
         expect(rowOf(workspaceKey()).querySelector('[aria-label="Chats working"]')).toBeNull();
         await arrow(workspaceKey(), 'ArrowLeft');
         await draw();
@@ -2969,7 +3609,7 @@ describe('worktree cards', () => {
             const { workspace: _, ...chat } = project().chats.get('c-6a1')!;
             project().chats.set(chat.id, chat);
         });
-        expect(rowOf('c-6a1').querySelector('[aria-label="Different worktree"]')).not.toBeNull();
+        expect(rowOf('c-6a1').querySelector('[aria-label="Thread works in a different worktree"]')).not.toBeNull();
     });
 
     it('shows a waiting indicator on a collapsed worktree and hides it when expanded', async () => {
@@ -2991,7 +3631,7 @@ describe('worktree cards', () => {
         expect(rowOf(workspaceKey()).querySelector('[aria-label="Chats waiting for you"]')).toBeNull();
     });
 
-    it('hides a worktree used only by a thread while keeping the thread under its parent', async () => {
+    it('hides thread-only worktrees until unused worktrees are shown', async () => {
         await restart();
         const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
         const key = workspaceKey();
@@ -3005,6 +3645,8 @@ describe('worktree cards', () => {
         expect(cardRows()).not.toContain(key);
         expect(rowOf('c-6a')).not.toBeNull();
         await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
+        expect(cardRows()).toContain(key);
+        await draw(() => chatListPreferences.setShowUnusedWorktrees(false));
         expect(cardRows()).not.toContain(key);
         expect(cardRows().length).toBeGreaterThan(0);
     });
@@ -3024,6 +3666,7 @@ describe('worktree cards', () => {
         await draw(() => ui().openChat('c-6a1'));
         await draw();
         expect(rowOf('c-6a1')).not.toBeNull();
+        expect(rowOf('@linked-thread:c-6a')).toBeNull();
         expect(ui().collapsedWorktrees).not.toContain(key);
     });
 
@@ -3032,5 +3675,351 @@ describe('worktree cards', () => {
         await draw(() => ui().setGroupByWorktree(true));
         await press(rowOf(FIXTURE_WORKSPACE_CHAT_ID).querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
         expect([menuItem('Move up'), menuItem('Move down')]).toEqual([undefined, undefined]);
+    });
+
+    it('switches projects through the sidebar dots in menu order', async () => {
+        const navigation = container.querySelector<HTMLElement>('nav[aria-label="Switch space"]')!;
+        const buttons = [...navigation.querySelectorAll('button')];
+        // Outside the sliding lists, so they stay put under a swipe.
+        expect(navigation.closest('[data-project-sidebar]')).toBeNull();
+        const ordered = [
+            ...store.projects.filter(candidate => candidate.personal),
+            ...store.projects.filter(candidate => !candidate.personal),
+        ];
+
+        expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(ordered.map(item => item.name));
+        expect(buttons.find(button => button.getAttribute('aria-current'))?.getAttribute('aria-label')).toBe(
+            store.projects.find(candidate => candidate.id === FIXTURE_PROJECT_ID)?.name
+        );
+
+        await draw(() => buttons[0].click());
+        expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+        expect(navigation.querySelector('button[aria-current]')?.getAttribute('aria-label')).toBe(ordered[0].name);
+    });
+
+    it('keeps the project until a horizontal gesture settles and ignores its inertia', async () => {
+        await store.prepareProject(FIXTURE_PERSONAL_PROJECT_ID)!.load();
+        await draw();
+        const sidebar = container.querySelector<HTMLElement>('[data-project-sidebar]')!;
+        const vertical = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
+        const horizontal = () => new WheelEvent('wheel', { deltaX: -120, bubbles: true, cancelable: true });
+        await act(async () => {
+            sidebar.dispatchEvent(vertical);
+            // A wheel that went quiet is over; the next one picks its own axis.
+            await new Promise(resolve => setTimeout(resolve, 200));
+            sidebar.dispatchEvent(horizontal());
+        });
+        expect(vertical.defaultPrevented).toBe(false);
+        expect(store.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
+        expect(container.querySelector('[inert]')).not.toBeNull();
+
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 450));
+        });
+        expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+        await draw();
+        await act(async () => {
+            sidebar.dispatchEvent(horizontal());
+            await new Promise(resolve => setTimeout(resolve, 450));
+        });
+        expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+    });
+
+    it('allows space swipes while the side panel is expanded', async () => {
+        await store.prepareProject(FIXTURE_PERSONAL_PROJECT_ID)!.load();
+        await draw(() => ui().setSidePanelSize('wide'));
+        const sidebar = container.querySelector<HTMLElement>('[data-project-sidebar]')!;
+        await act(async () => {
+            sidebar.dispatchEvent(new WheelEvent('wheel', { deltaX: -120, bubbles: true, cancelable: true }));
+            await new Promise(resolve => setTimeout(resolve, 450));
+        });
+        expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+    });
+
+    describe('a native swipe', () => {
+        type NativeRecord = import('../../../shared/bridge').NativeScrollRecord;
+        let listeners: Set<(record: NativeRecord) => void>;
+        let sequence: number;
+        let time: number;
+        let inside: boolean;
+
+        const emit = (fields: Partial<Extract<NativeRecord, { kind: 'scroll' }>>) => {
+            const record = {
+                kind: 'scroll' as const,
+                sequence: ++sequence,
+                phase: 0,
+                momentumPhase: 0,
+                deltaX: 0,
+                deltaY: 0,
+                x: 10,
+                y: 10,
+                timestamp: time,
+                precise: true,
+                ...fields,
+            };
+            for (const listener of listeners) listener(record);
+        };
+        /** Fingers move the content by `pulls` (px, positive to the right), one record each `every` ms. */
+        const gesture = (pulls: number[], every = 16, { lift = true } = {}) => {
+            pulls.forEach((pull, index) => {
+                time += every;
+                emit({ phase: index ? 4 : 1, deltaX: -pull });
+            });
+            if (lift) {
+                time += 8;
+                emit({ phase: 8 });
+            }
+        };
+        const momentum = (pull: number) => {
+            time += 16;
+            emit({ momentumPhase: 1, deltaX: -pull });
+            time += 16;
+            emit({ momentumPhase: 8 });
+        };
+        const settle = (ms = 300) => act(async () => await new Promise(resolve => setTimeout(resolve, ms)));
+        const sidebar = () => container.querySelector<HTMLElement>('[data-project-sidebar]')!;
+
+        beforeEach(async () => {
+            listeners = new Set();
+            sequence = 0;
+            time = 1000;
+            inside = true;
+            vi.stubGlobal('desktop', {
+                nativeScroll: {
+                    available: true,
+                    subscribe: (listener: (record: NativeRecord) => void) => {
+                        listeners.add(listener);
+                        return () => listeners.delete(listener);
+                    },
+                },
+            });
+            // The setup file asks for reduced motion, which commits a switch at once. These tests need the animation.
+            vi.spyOn(window, 'matchMedia').mockImplementation(
+                query =>
+                    ({
+                        matches: false,
+                        media: query,
+                        addEventListener() {},
+                        removeEventListener() {},
+                    }) as unknown as MediaQueryList
+            );
+            vi.spyOn(document, 'elementFromPoint').mockImplementation(() =>
+                inside ? sidebar().querySelector('*') : document.body
+            );
+            await store.prepareProject(FIXTURE_PERSONAL_PROJECT_ID)!.load();
+            act(() => reactRoot.unmount());
+            reactRoot = createRoot(container);
+            await draw();
+        });
+        afterEach(() => {
+            vi.unstubAllGlobals();
+            vi.restoreAllMocks();
+        });
+
+        it.each([
+            [
+                'a slow pull past a quarter of the width',
+                FIXTURE_PROJECT_ID,
+                FIXTURE_PERSONAL_PROJECT_ID,
+                Array(7).fill(10),
+                100,
+            ],
+            ['the same pull the other way', FIXTURE_PERSONAL_PROJECT_ID, FIXTURE_PROJECT_ID, Array(7).fill(-10), 100],
+            ['a slow pull short of a quarter', FIXTURE_PROJECT_ID, FIXTURE_PROJECT_ID, Array(6).fill(10), 100],
+            ['a short quick flick', FIXTURE_PROJECT_ID, FIXTURE_PERSONAL_PROJECT_ID, [10, 12, 14], 12],
+            ['a short quick flick the other way', FIXTURE_PERSONAL_PROJECT_ID, FIXTURE_PROJECT_ID, [-10, -12, -14], 12],
+            ['a twitch', FIXTURE_PROJECT_ID, FIXTURE_PROJECT_ID, [4, 4], 8],
+            [
+                'a pull toward no neighbor',
+                FIXTURE_PERSONAL_PROJECT_ID,
+                FIXTURE_PERSONAL_PROJECT_ID,
+                Array(10).fill(15),
+                16,
+            ],
+        ])('settles %s when the fingers lift, before the momentum', async (_, start, destination, pulls, every) => {
+            await draw(() => store.selectProject(start));
+            const tail = new WheelEvent('wheel', { deltaX: 5, bubbles: true, cancelable: true });
+            await act(async () => {
+                gesture(pulls, every);
+                time += 16;
+                emit({ momentumPhase: 1, deltaX: pulls[0] > 0 ? -20 : 20 });
+                sidebar().dispatchEvent(tail);
+                time += 16;
+                emit({ momentumPhase: 8 });
+            });
+            await settle();
+            expect([store.selectedProjectId, tail.defaultPrevented]).toEqual([destination, true]);
+        });
+
+        it('holds while the fingers rest and switches once they lift', async () => {
+            await act(async () => gesture(Array(10).fill(10), 16, { lift: false }));
+            await settle(400);
+            expect(store.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
+            await act(async () => {
+                time += 400;
+                emit({ phase: 8 });
+            });
+            await settle();
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+        });
+
+        it('hands a swiped switch to the window, and keeps the list where it slid until the switch applies', async () => {
+            let pending: (() => void) | undefined;
+            store.setSpaceSwitch(apply => {
+                pending = apply;
+            });
+            const offset = () =>
+                container.querySelector<HTMLElement>('[data-project-sidebar] > div:last-child')!.style.transform;
+
+            await act(async () => gesture(Array(7).fill(10), 100));
+            await settle();
+            expect([store.selectedProjectId, offset()]).toEqual([FIXTURE_PROJECT_ID, 'translateX(270px)']);
+
+            await draw(() => pending?.());
+            expect([store.selectedProjectId, offset()]).toEqual([FIXTURE_PERSONAL_PROJECT_ID, 'translateX(0px)']);
+        });
+
+        it('follows only the sideways movement once the swipe went sideways', async () => {
+            // The pull drifts down at its end, as fingers on a trackpad do.
+            await act(async () => {
+                gesture(Array(6).fill(10), 30, { lift: false });
+                for (const pull of [5, 3, 2, 0]) {
+                    time += 30;
+                    emit({ phase: 4, deltaX: -pull, deltaY: 8 });
+                }
+                time += 8;
+                emit({ phase: 8 });
+            });
+            await settle();
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+        });
+
+        it('leaves a scroll that started up or down alone, however it drifts later', async () => {
+            const scroll = new WheelEvent('wheel', { deltaY: 30, bubbles: true, cancelable: true });
+            await act(async () => {
+                time += 16;
+                emit({ phase: 1, deltaY: 10 });
+                for (let i = 0; i < 10; i++) {
+                    time += 16;
+                    emit({ phase: 4, deltaX: -20 });
+                }
+                sidebar().dispatchEvent(scroll);
+                time += 8;
+                emit({ phase: 8 });
+            });
+            await settle();
+            expect([store.selectedProjectId, scroll.defaultPrevented]).toEqual([FIXTURE_PROJECT_ID, false]);
+            expect(container.querySelector('[inert]')).toBeNull();
+        });
+
+        it('takes back a pull flicked toward where it started', async () => {
+            // Far enough to switch on distance alone (200 - 100 = 100 of 270), so only the flick back can cancel it.
+            await act(async () => gesture([...Array(20).fill(10), ...Array(5).fill(-20)], 16));
+            await settle();
+            expect(store.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
+        });
+
+        it('keeps a swipe that began just before the previous switch committed', async () => {
+            await act(async () => gesture(Array(8).fill(10), 100));
+            await settle(60);
+            // Under the slop, so the new swipe has not picked its axis when the commit lands.
+            await act(async () => {
+                time += 16;
+                emit({ phase: 1, deltaX: -2 });
+            });
+            await settle(250);
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+            await act(async () => {
+                for (let i = 0; i < 8; i++) {
+                    time += 100;
+                    emit({ phase: 4, deltaX: 10 });
+                }
+                time += 8;
+                emit({ phase: 8 });
+            });
+            await settle();
+            expect(store.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
+        });
+
+        it('follows a new swipe right after one that went back', async () => {
+            await act(async () => {
+                gesture([10, 10], 100);
+                momentum(5);
+            });
+            await act(async () => gesture(Array(8).fill(10), 100));
+            await settle();
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+        });
+
+        it('finishes a switch at once when a new swipe starts during its animation', async () => {
+            await act(async () => gesture(Array(8).fill(10), 100));
+            await act(async () => gesture([3, 3], 16, { lift: false }));
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+            await act(async () => {
+                time += 8;
+                emit({ phase: 8 });
+            });
+            await settle();
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+        });
+
+        it('cancels wheels outside the sidebar while it holds the swipe', async () => {
+            const outside = document.createElement('div');
+            document.body.append(outside);
+            try {
+                const wheel = new WheelEvent('wheel', { deltaX: 80, bubbles: true, cancelable: true });
+                await act(async () => {
+                    gesture(Array(5).fill(10), 16, { lift: false });
+                    outside.dispatchEvent(wheel);
+                });
+                expect(wheel.defaultPrevented).toBe(true);
+            } finally {
+                outside.remove();
+            }
+        });
+
+        it('ignores a swipe that started outside the sidebar', async () => {
+            inside = false;
+            const wheel = new WheelEvent('wheel', { deltaX: -20, bubbles: true, cancelable: true });
+            await act(async () => {
+                gesture(Array(10).fill(10), 16, { lift: false });
+                sidebar().dispatchEvent(wheel);
+                time += 8;
+                emit({ phase: 8 });
+            });
+            await settle();
+            expect([store.selectedProjectId, wheel.defaultPrevented]).toEqual([FIXTURE_PROJECT_ID, false]);
+        });
+
+        it('goes back when the window loses focus mid-swipe', async () => {
+            await act(async () => {
+                gesture(Array(10).fill(10), 16, { lift: false });
+                for (const listener of listeners) listener({ kind: 'cancel', sequence: ++sequence });
+            });
+            await settle();
+            expect(store.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
+        });
+    });
+
+    it('lets a swipe reach a project whose snapshot failed', async () => {
+        const neighbor = store.prepareProject(FIXTURE_PERSONAL_PROJECT_ID)!;
+        await neighbor.load();
+        await draw(() => {
+            runInAction(() => {
+                neighbor.status = 'failed';
+                neighbor.error = 'Offline';
+            });
+        });
+        const sidebar = container.querySelector<HTMLElement>('[data-project-sidebar]')!;
+        await act(async () => {
+            sidebar.dispatchEvent(new WheelEvent('wheel', { deltaX: -120, bubbles: true, cancelable: true }));
+        });
+        expect(container.querySelector('[inert]')?.textContent).toContain('Offline');
+        expect(store.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 450));
+        });
+        expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+        expect(store.selectedProject?.status).toBe('failed');
     });
 });

@@ -116,7 +116,7 @@ describe('task.start', () => {
             'This chat is bound to REP-1; read it with `clowdy task get REP-1`, do the work, and finish with a short report.',
         ].join('\n\n');
 
-        expect(engine.turns[0].prompt).toBe(`Follow clowdy:orchestrate. Mode: autopilot\n\n${message}`);
+        expect(engine.turns[0].prompt).toBe(`Follow clowdy:orchestrate.\n\n${message}`);
         expect(
             h.store.db
                 .query('SELECT body FROM stream_items WHERE run_id = ?')
@@ -135,17 +135,16 @@ describe('task.start', () => {
     test("the chat takes the project's mode when it names one", async () => {
         const { h, engine, project, task } = await setup();
 
-        h.ok('project.update', { projectId: project.id, settings: { chatMode: 'semi' } });
+        h.ok('project.update', { projectId: project.id, settings: { chatMode: 'default' } });
 
         const { chatId } = h.ok('task.start', { taskId: task('A').id });
 
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
         expect((h.store.db.query('SELECT mode FROM chats WHERE id = ?').get(chatId) as { mode: string }).mode).toBe(
-            'semi'
+            'default'
         );
-        expect(engine.turns[0].prompt.startsWith('Follow clowdy:orchestrate. Mode: semi-manual\n\n')).toBe(true);
         expect(engine.turns[0].tools.map(tool => tool.name)).toContain('ask_user');
-        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('semi');
+        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('default');
         expect(h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
     });
 
@@ -237,30 +236,26 @@ describe('the prompts of a run', () => {
         position: 1,
     };
 
-    test('the first message names the entry skill and the mode, then the content', () => {
-        expect(firstMessage('autopilot', 'Add dark mode')).toBe(
-            'Follow clowdy:orchestrate. Mode: autopilot\n\nAdd dark mode'
-        );
-        expect(firstMessage('semi', 'Add dark mode')).toBe(
-            'Follow clowdy:orchestrate. Mode: semi-manual\n\nAdd dark mode'
-        );
+    test('the first message names the entry skill and no mode, then the content', () => {
+        expect(firstMessage('Add dark mode')).toBe('Follow clowdy:orchestrate.\n\nAdd dark mode');
     });
 
-    test('the system prompt points to the skill, states the mode and the project facts, and stays short', () => {
-        const prompt = systemPrompt('semi', project);
+    test('the system prompt points to the skill, says whether to ask the person and states the project facts, and stays short', () => {
+        const prompt = systemPrompt('default', project);
 
         expect(prompt).toContain('You are the orchestrator of a Clowdy chat. Follow clowdy:orchestrate');
-        expect(prompt).toContain('Mode: semi-manual.');
+        expect(prompt).toContain('Ask the user about significant unresolved product or scope decisions with ask_user;');
+        expect(prompt).not.toContain('Mode:');
         // Any folder can be a project's, so none is called a repository.
-        expect(prompt).toContain('Project: Car Rental, folder at /work/cars, task keys CAR-<number>.');
+        expect(prompt).toContain('Space: Car Rental, folder at /work/cars, task keys CAR-<number>.');
         expect(prompt).not.toContain('repository');
         expect(prompt.length).toBeLessThan(900);
-        expect(systemPrompt('autopilot', project)).toContain('Mode: autopilot.');
+        expect(systemPrompt('autopilot', project)).toContain('Decide within the user’s request');
     });
 
     test('both modes retain their instructions when the orchestrator skill is disabled', () => {
         const noSkills = tempDir();
-        const handsOn = systemPrompt('semi', project, undefined, undefined, undefined, noSkills);
+        const handsOn = systemPrompt('default', project, undefined, undefined, undefined, noSkills);
         const handsOff = systemPrompt('autopilot', project, undefined, undefined, undefined, noSkills);
 
         expect(handsOn).toContain('Ask the user about significant unresolved product or scope decisions with ask_user');
@@ -271,12 +266,12 @@ describe('the prompts of a run', () => {
 
     test('the system prompt names the terminal logs when it is told where they are', () => {
         const logs = '/data/terminals/prj_1';
-        const prompt = systemPrompt('semi', project, '/work/cars', undefined, logs);
+        const prompt = systemPrompt('default', project, '/work/cars', undefined, logs);
 
         expect(prompt).toContain(
-            `The app's terminal logs for this project are in ${logs}, one plain file per shell. Read one when the person mentions the terminal.`
+            `The app's terminal logs for this space are in ${logs}, one plain file per shell. Read one when the person mentions the terminal.`
         );
-        expect(systemPrompt('semi', project)).not.toContain('terminal logs');
+        expect(systemPrompt('default', project)).not.toContain('terminal logs');
     });
 
     test('a project of several folders names each by path, marks the main one and the one the run works in, and says where instructions and documents are', () => {
@@ -288,11 +283,11 @@ describe('the prompts of a run', () => {
                 { id: 'fld_3', path: '/notes/fleet' },
             ],
         };
-        const prompt = systemPrompt('semi', several);
+        const prompt = systemPrompt('default', several);
 
         expect(prompt).toContain(
             [
-                'Project: Car Rental, task keys CAR-<number>, folders (use absolute paths outside the folder you work in):',
+                'Space: Car Rental, task keys CAR-<number>, folders (use absolute paths outside the folder you work in):',
                 '- /work/cars (main, you work here)',
                 '- /work/cars-api',
                 '- /notes/fleet',
@@ -302,10 +297,10 @@ describe('the prompts of a run', () => {
         expect(prompt).not.toContain('repository');
         expect(prompt.length).toBeLessThan(1200);
         // A run whose `cwd` is another folder of the project works there, and one in a copy outside the project works in none of them.
-        expect(systemPrompt('semi', several, '/notes/fleet')).toContain(
+        expect(systemPrompt('default', several, '/notes/fleet')).toContain(
             '- /work/cars (main)\n- /work/cars-api\n- /notes/fleet (you work here)\n'
         );
-        expect(systemPrompt('semi', several, '/tmp/cars-copy')).toContain(
+        expect(systemPrompt('default', several, '/tmp/cars-copy')).toContain(
             '- /work/cars (main)\n- /work/cars-api\n- /notes/fleet\n'
         );
     });
@@ -431,13 +426,13 @@ describe('the prompts of a run', () => {
         );
     });
 
-    test("every turn of a run is told its system prompt, with the chat's mode", async () => {
+    test("every turn of a run is told its system prompt, with what the chat's mode says about asking", async () => {
         const { h, engine, project: opened } = await setup();
-        const { chat } = h.ok('chat.create', { projectId: opened.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: opened.id, mode: 'default' });
 
         h.ok('chat.send', { chatId: chat.id, text: 'Hello' });
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect(engine.turns[0].systemPrompt).toContain('Mode: semi-manual.');
+        expect(engine.turns[0].systemPrompt).toContain('Ask the user about significant unresolved product');
         expect(engine.turns[0].systemPrompt).toContain(`folder at ${opened.path}`);
         // A project of one folder has no other folder to hand the agent.
         expect(engine.turns[0].additionalDirectories).toEqual([]);

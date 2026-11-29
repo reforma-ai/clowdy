@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import { FIXTURE_PROJECT_ID, type FixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { hotkeys } from '../../hotkeys';
@@ -79,13 +79,21 @@ export interface MountOptions {
     projectId?: ProjectId;
     /** Sets the window up before the first draw: the scope, the view, the open task. */
     prepare?: (window: ProjectUi) => void;
+    /** What the fixture daemon holds, for a test that needs a project the demo data is not: more folders, a task that points at a folder that is gone. */
+    data?: FixtureData;
     /** Wraps the fixture daemon, for a test that changes how it answers (`overrideTransport`). */
     transport?: (base: FixtureTransport) => Transport;
 }
 
 /** A fresh store on the fixture daemon, with its project loaded, and the screen drawn on it. */
-export async function mountScreen({ storage = memoryStorage(), projectId, prepare, transport }: MountOptions = {}) {
-    const daemon = new FixtureTransport();
+export async function mountScreen({
+    storage = memoryStorage(),
+    projectId,
+    prepare,
+    data,
+    transport,
+}: MountOptions = {}) {
+    const daemon = new FixtureTransport(data && { data });
 
     page.store = new RootStore(transport ? transport(daemon) : daemon, { storage });
     await page.store.load();

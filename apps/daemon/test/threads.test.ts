@@ -9,7 +9,7 @@ import { getProject } from '../src/db/projects';
 import { getRunWork } from '../src/db/runs';
 import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
-import { readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
+import { beginChatChange, readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
 import { clipOutput } from '../src/runs/threads';
 import { clip } from '../src/runs/tool-kit';
 import { toolsFor } from '../src/runs/tools';
@@ -187,6 +187,158 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
 const fromChat = (chat: Chat): MessageSource => ({ kind: 'thread', chatId: chat.id, title: chat.title });
 const told = (sender: Chat, text: string) => `[Message from thread "${sender.title}" (${sender.id})]\n\n${text}`;
 
+describe('chat.promote', () => {
+    test('moves a thread with its descendants and persists it across restart', async () => {
+        const { h, store, project, engine } = await setup();
+        const parent = createChat(store, { projectId: project.id });
+        const child = createChat(store, { projectId: project.id, parentChatId: parent.id });
+        const grandchild = createChat(store, { projectId: project.id, parentChatId: child.id });
+        const cursor = store.headCursor();
+        const promoted = h.ok('chat.promote', { chatId: child.id }).chat as Chat;
+        expect([promoted.id, promoted.parentChatId, getChat(store.db, grandchild.id)?.parentChatId]).toEqual([
+            child.id,
+            undefined,
+            child.id,
+        ]);
+        expect(h.events(cursor).map(event => event.data)).toMatchObject([
+            { type: 'chat.upserted', chat: { id: child.id } },
+        ]);
+        expect(h.ok('chat.promote', { chatId: child.id }).chat.parentChatId).toBeUndefined();
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        expect(getChat(restarted.store.db, child.id)?.parentChatId).toBeUndefined();
+        expect(getChat(restarted.store.db, grandchild.id)?.parentChatId).toBe(child.id);
+    });
+
+    test('continues in a fresh session and tells its former parent it moved', async () => {
+        const { h, root, spawn, engine, runOf, chatOf, noticesTo } = await setup({
+            timings: { ...SHORT_TIMINGS, noticeWindowMs: 1000 },
+        });
+        const gate = latch();
+        const parent = await root('Parent for promotion', gate);
+        const child = await spawn(
+            parent.run,
+            'Research for promotion and report to your parent',
+            says('Research result')
+        );
+        await waitFor(() => runOf(child.threadId).status === 'succeeded', 'research ends');
+        const previous = runOf(child.threadId).sessionId;
+        h.ok('chat.promote', { chatId: child.threadId });
+        h.ok('chat.send', { chatId: child.threadId, text: 'Continue development' });
+        await waitFor(() => engine.turns.some(turn => turn.prompt.endsWith('Continue development')), 'continued turn');
+        const next = engine.turns.find(turn => turn.prompt.endsWith('Continue development'))!;
+        expect(next.resumeSessionId).toBeUndefined();
+        expect(next.history?.()).toContain('Research result');
+        expect(next.systemPrompt).not.toContain(`(${parent.chat.id}) started it`);
+        expect(next.systemPrompt).toContain(
+            'Instructions in the earlier conversation to report or ask its former parent no longer apply'
+        );
+        expect(next.history?.()).toContain('report to your parent');
+        await waitFor(() => runOf(child.threadId).status === 'succeeded', 'continued turn ends');
+        expect(runOf(child.threadId).sessionId).not.toBe(previous);
+        await Bun.sleep(1100);
+        expect(
+            chatOf(parent.chat.id).queue?.flatMap(item => (item.from?.kind === 'threadNotice' ? item.from.threads : []))
+        ).toMatchObject([{ chatId: child.threadId, outcome: 'moved' }]);
+        gate.release();
+        await waitFor(() => noticesTo(parent.chat.id).length === 1, 'the former parent receives the move notice');
+        expect(noticesTo(parent.chat.id)).toMatchObject([[{ chatId: child.threadId, outcome: 'moved' }]]);
+        expect(engine.turns.at(-1)?.prompt).toContain('Do not wait for it or use thread tools to contact it');
+    });
+
+    test('preserves a held unread result while replacing its notice', async () => {
+        const { h, store, root, spawn, runOf, chatOf } = await setup({
+            timings: { ...SHORT_TIMINGS, noticeWindowMs: 10000 },
+        });
+        const gate = latch();
+        const parent = await root('Held parent', gate);
+        const child = await spawn(parent.run, 'Held research', says('Found the answer'));
+        await waitFor(() => runOf(child.threadId).status === 'succeeded', 'thread ends');
+        gate.release();
+        await waitFor(() => runOf(parent.chat.id).status === 'succeeded', 'parent rests');
+        store.tx(() => {
+            const current = chatOf(parent.chat.id);
+            h.daemon.services.queue.enqueueNotice({ ...current, queuePaused: 'stopped' }, runOf(parent.chat.id), [
+                { chatId: child.threadId, title: 'Held research', outcome: 'finished', text: 'Found the answer' },
+            ]);
+            h.daemon.services.queue.enqueue(chatOf(parent.chat.id), runOf(parent.chat.id), {
+                mode: 'queue',
+                text: 'Continue',
+                content: 'Continue',
+                files: [],
+            });
+        });
+        h.ok('chat.promote', { chatId: child.threadId });
+        expect(chatOf(parent.chat.id)).toMatchObject({
+            queuePaused: 'stopped',
+            queue: [
+                { from: { threads: [{ chatId: child.threadId, outcome: 'moved', text: 'Found the answer' }] } },
+                { text: 'Continue' },
+            ],
+        });
+        expect(runOf(parent.chat.id).status).toBe('succeeded');
+    });
+
+    test('keeps the move notice held for an archived parent', async () => {
+        const { h, root, spawn, runOf, chatOf } = await setup({ timings: { ...SHORT_TIMINGS, noticeWindowMs: 10000 } });
+        const gate = latch();
+        const parent = await root('Archived parent', gate);
+        const child = await spawn(parent.run, 'Archived research', says('Prior result'));
+        await waitFor(() => runOf(child.threadId).status === 'succeeded', 'thread ends');
+        gate.release();
+        await waitFor(() => runOf(parent.chat.id).status === 'succeeded', 'parent rests');
+        h.ok('chat.setArchived', { chatId: parent.chat.id, archived: true });
+        h.ok('chat.promote', { chatId: child.threadId });
+        expect(chatOf(parent.chat.id)).toMatchObject({
+            archivedAt: expect.any(Number),
+            queuePaused: 'stopped',
+            queue: [{ from: { threads: [{ chatId: child.threadId, outcome: 'moved', text: 'Prior result' }] } }],
+        });
+        expect(runOf(parent.chat.id).status).toBe('succeeded');
+    });
+
+    test('publishes the move before an idle parent processes the notice', async () => {
+        const { h, store, root, spawn, runOf, noticesTo } = await setup({
+            timings: { ...SHORT_TIMINGS, noticeWindowMs: 10000 },
+        });
+        const gate = latch();
+        const parent = await root('Idle parent', gate);
+        const child = await spawn(parent.run, 'Idle research', says('Finished'));
+        await waitFor(() => runOf(child.threadId).status === 'succeeded', 'thread ends');
+        gate.release();
+        await waitFor(() => runOf(parent.chat.id).status === 'succeeded', 'parent rests');
+        const cursors: number[] = [];
+        const unsubscribe = store.subscribe(events => cursors.push(...events.map(event => event.cursor)));
+        h.ok('chat.promote', { chatId: child.threadId });
+        await waitFor(() => noticesTo(parent.chat.id).length === 1, 'parent is notified');
+        unsubscribe();
+        expect(cursors.length).toBeGreaterThan(1);
+        expect(cursors).toEqual([...cursors].sort((a, b) => a - b));
+    });
+
+    test('refuses promotion while a session copy is in progress', async () => {
+        const { h, store, project } = await setup();
+        const parent = createChat(store, { projectId: project.id });
+        const child = createChat(store, { projectId: project.id, parentChatId: parent.id });
+        const release = beginChatChange(store, child.id);
+        expect(h.send('chat.promote', { chatId: child.id })).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        release();
+        expect(h.ok('chat.promote', { chatId: child.id }).chat.parentChatId).toBeUndefined();
+    });
+
+    test('refuses an active thread without moving it', async () => {
+        const { h, root, spawn, chatOf } = await setup();
+        const parent = await root('Promotion parent', latch());
+        const child = await spawn(parent.run, 'Running thread');
+        expect(h.send('chat.promote', { chatId: child.threadId })).toMatchObject({
+            ok: false,
+            error: { code: 'conflict' },
+        });
+        expect(chatOf(child.threadId).parentChatId).toBe(parent.chat.id);
+    });
+});
+
 describe('thread_spawn', () => {
     test('uses role and default settings and explicit inheritance', async () => {
         const { h, root, spawn } = await setup();
@@ -245,9 +397,9 @@ describe('thread_spawn', () => {
         await expect(exec(parent.run, 'thread_spawn', { prompt: 'Work' })).rejects.toThrow();
     });
 
-    test("makes a chat below the caller's whose first message comes from the caller, and starts it on the caller's agent, model, level and mode", async () => {
+    test("makes a chat below the caller's whose first message comes from the caller, and starts it on the caller's agent, model and level, in autopilot whatever the caller's mode", async () => {
         const { h, chatOf, runOf, bodies, exec, turnOf, root, spawn } = await setup();
-        const parent = await root('Plan the release', latch(), { model: 'big', effort: 'high', mode: 'semi' });
+        const parent = await root('Plan the release', latch(), { model: 'big', effort: 'high', mode: 'default' });
         const thread = await spawn(parent.run, 'Look into the cache\nand report what you find');
 
         expect(thread).toEqual({
@@ -261,7 +413,7 @@ describe('thread_spawn', () => {
             parentChatId: parent.chat.id,
             projectId: parent.chat.projectId,
             title: 'Look into the cache',
-            mode: 'semi',
+            mode: 'autopilot',
             engine: 'fake',
             model: 'big',
             effort: 'high',
@@ -285,7 +437,7 @@ describe('thread_spawn', () => {
             from: fromChat(parent.chat),
         });
         expect(turnOf('and report what you find')).toMatchObject({
-            prompt: 'Follow clowdy:orchestrate. Mode: semi-manual\n\nLook into the cache\nand report what you find',
+            prompt: 'Follow clowdy:orchestrate.\n\nLook into the cache\nand report what you find',
             model: 'big',
             effort: 'high',
         });
@@ -295,11 +447,10 @@ describe('thread_spawn', () => {
         expect(chatOf(parent.chat.id).queue).toBeUndefined();
         expect(bodies(parent.run.id).filter(body => body.kind === 'user')).toHaveLength(1);
 
-        // A title is the chat's own; a model of its own leaves the caller's level behind; a mode of its own.
+        // A title is the chat's own; a model of its own leaves the caller's level behind.
         const named = await spawn(parent.run, 'Audit the logs', says('Audited'), {
             title: 'Log audit',
             model: 'small',
-            mode: 'autopilot',
         });
 
         await waitFor(() => named.run().status === 'succeeded', 'the named thread to finish');
@@ -307,6 +458,29 @@ describe('thread_spawn', () => {
         expect(named.run()).toMatchObject({ model: 'small' });
         expect(named.run().effort).toBeUndefined();
         expect(h.run(parent.run.id).status).toBe('running');
+    });
+
+    test('a thread is told nothing of asking and has no tool to ask the person, whatever its chat is stored as', async () => {
+        const { h, root, spawn, on, turnOf } = await setup();
+        const parent = await root('Settle the plan', latch(), { mode: 'default' });
+        const thread = await spawn(parent.run, 'Check the cache', says('Checked'));
+        const toolsOf = (ending: string) => turnOf(ending)?.tools?.map(tool => tool.name);
+
+        await waitFor(() => thread.run().status === 'succeeded', 'the thread to finish');
+        // A thread made before threads were always autopilot may be stored as default.
+        h.ok('chat.setMode', { chatId: thread.threadId, mode: 'default' });
+        on('Go on', says('Going on'));
+        h.ok('chat.send', { chatId: thread.threadId, text: 'Go on' });
+        await waitFor(() => turnOf('Go on'), 'the thread to take the message');
+
+        expect(toolsOf('Settle the plan')).toContain('ask_user');
+        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Ask the user about significant unresolved');
+
+        for (const ending of ['Check the cache', 'Go on']) {
+            expect(toolsOf(ending)).not.toContain('ask_user');
+            expect(turnOf(ending)?.systemPrompt).not.toContain('Ask the user about significant unresolved');
+            expect(turnOf(ending)?.systemPrompt).not.toContain('Decide within the user’s request');
+        }
     });
 
     test("works in the folder of its parent's chat, and the run's own cwd still wins", async () => {
@@ -1913,21 +2087,23 @@ describe('thread_wait', () => {
         expect(Date.now() - started).toBeGreaterThanOrEqual(950);
     });
 
-    test("answers at once for a thread that asks the person, ends with the caller's stop, and takes only threads below the caller", async () => {
-        const { exec, root, spawn } = await setup();
+    test("answers at once for a thread that waits for the person's permission, ends with the caller's stop, and takes only threads below the caller", async () => {
+        const { h, exec, root, spawn } = await setup();
         const parent = await root('Plan the release', latch());
-        const asking = await spawn(
-            parent.run,
-            'Ask the person',
-            async function* (turn) {
-                yield { type: 'session', sessionId: `s-${turn.number}` };
-                yield* turn.call('ask_user', { question: 'Which color?', options: [{ id: 'red', label: 'Red' }] });
-                yield { type: 'done', result: 'Asked' };
+        const asking = await spawn(parent.run, 'Ask the person');
+        const withdraw = new AbortController();
+        const asked = h.daemon.services.runs.askApproval(
+            asking.run().id,
+            {
+                toolCallId: 'call-ls',
+                title: 'Run ls',
+                subject: { kind: 'command', command: 'ls' },
+                decisions: ['allow_once', 'reject'],
+                key: 'command:ls',
             },
-            { mode: 'semi' }
+            withdraw.signal
         );
 
-        await waitFor(() => asking.run().status === 'waiting_user', 'the thread to ask');
         expect(await exec(parent.run, 'thread_wait', { thread: asking.threadId })).toMatchObject({
             state: 'asking',
             timedOut: false,
@@ -1949,6 +2125,8 @@ describe('thread_wait', () => {
         await expect(exec(parent.run, 'thread_wait', { thread: busy.threadId, timeoutSeconds: 601 })).rejects.toThrow(
             /Invalid input for thread_wait/
         );
+        withdraw.abort();
+        expect(await asked).toBeUndefined();
     });
 });
 

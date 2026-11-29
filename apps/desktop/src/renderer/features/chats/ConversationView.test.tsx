@@ -264,3 +264,49 @@ describe('ConversationView, the live line', () => {
         }
     });
 });
+
+describe('ConversationView, the idle line', () => {
+    const MINUTE = 60_000;
+    const idle = () => container.querySelector<HTMLElement>('[data-slot="idle-notice"]');
+
+    afterEach(() => vi.useRealTimers());
+
+    it("is drawn once the chat has rested as long as its agent's provider keeps the prompt cache: an hour for Claude, half an hour for Codex", async () => {
+        const stream = await streamOf('r-orch-2');
+        const lastAt = stream.items.at(-1)!.at;
+        const orchestrator = runOf('r-orch-2');
+
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(lastAt + 45 * MINUTE);
+
+        await draw({ run: orchestrator, stream });
+        expect(idle()).toBeNull();
+
+        await draw({ run: { ...orchestrator, engine: 'codex' }, stream });
+        expect(idle()?.textContent).toBe('Prompt cache likely expired (idle 45m)');
+
+        vi.setSystemTime(lastAt + 61 * MINUTE);
+        await draw({ run: orchestrator, stream });
+        expect(idle()?.textContent).toBe('Prompt cache likely expired (idle 1h 1m)');
+    });
+
+    it('is left out for an agent whose provider does not say, and for a native sub-agent, which lives in its parent’s session', async () => {
+        const stream = await streamOf('r-orch-2');
+        const orchestrator = runOf('r-orch-2');
+
+        await draw({ run: orchestrator, stream });
+        expect(idle()).not.toBeNull();
+
+        await draw({ run: { ...orchestrator, engine: 'cursor' }, stream });
+        expect(idle()).toBeNull();
+
+        await draw({ run: runOf('r-na-01'), stream: await streamOf('r-na-01') });
+        expect(idle()).toBeNull();
+    });
+
+    it('is left out while the run is going', async () => {
+        await draw({ run: runOf('r-orch-1'), stream: await streamOf('r-orch-1') });
+
+        expect(idle()).toBeNull();
+    });
+});

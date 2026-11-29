@@ -1,14 +1,17 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { getProject } from '../src/db/projects';
 import { upsertRun } from '../src/db/runs';
-import { getTask } from '../src/db/tasks';
+import { getTask, upsertTask } from '../src/db/tasks';
+import { insertWorkspace } from '../src/db/workspaces';
 import { appendItem } from '../src/domain/items';
 import { taskCommentsPage } from '../src/domain/taskComments';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { AgentRegistry } from '../src/engine/acp/registry';
+import { newId } from '../src/ids';
 import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
@@ -17,11 +20,12 @@ import {
     ScriptEngine,
     scriptEngines,
     startHarness,
+    tempDir,
     untilAborted,
     waitFor,
 } from './helpers';
 
-import type { Run } from '@clowdy/protocol';
+import type { Project, Run } from '@clowdy/protocol';
 import type { Harness, Script } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -47,7 +51,7 @@ function holding(hold = latch()): { script: Script; hold: ReturnType<typeof latc
 async function setup(
     script: Script = holding().script,
     overrides: Parameters<typeof startHarness>[0] = {},
-    mode?: 'semi'
+    mode?: 'default'
 ) {
     const engine = new ScriptEngine(script);
     const h = await startHarness(overrides, { engines: scriptEngines(engine) });
@@ -76,7 +80,7 @@ async function setup(
 }
 
 describe('the tool vocabulary', () => {
-    test('an orchestrator has the task, thread and chat tools, and ask_user only in semi-manual', async () => {
+    test('an orchestrator has the task, thread and chat tools, and ask_user only in the default mode', async () => {
         const { orchestrator, toolsOf } = await setup();
         const names = (run: Run) => toolsOf(run).map(tool => tool.name);
         const threads = [
@@ -102,9 +106,9 @@ describe('the tool vocabulary', () => {
             'chat_read',
         ]);
 
-        const semi = await setup(undefined, {}, 'semi');
+        const asking = await setup(undefined, {}, 'default');
 
-        expect(semi.toolsOf(semi.orchestrator).map(tool => tool.name)).toEqual([
+        expect(asking.toolsOf(asking.orchestrator).map(tool => tool.name)).toEqual([
             'task_get',
             'task_list',
             'task_comments',
@@ -129,7 +133,7 @@ describe('the tool vocabulary', () => {
     test('the task tools are shell commands unless the agent uses MCP; the thread and chat tools are always shell commands', async () => {
         const { h, orchestrator } = await setup();
         const { store, runs, threads } = h.daemon.services;
-        const tools = (channel?: 'cli' | 'mcp') => toolsFor({ store, runs, threads }, orchestrator, 'semi', channel);
+        const tools = (channel?: 'cli' | 'mcp') => toolsFor({ store, runs, threads }, orchestrator, 'default', channel);
         const shell = (channel?: 'cli' | 'mcp') =>
             tools(channel)
                 .filter(tool => tool.cli)
@@ -418,6 +422,156 @@ describe('the tool vocabulary', () => {
         ).rejects.toThrow(/do not combine it/);
     });
 
+    test('references point a task at files and folders of the space, spelled the way task_get shows them', async () => {
+        const { exec, orchestrator, task, project } = await setup();
+        const made = await task('Sync the cache', {
+            references: ['.briefback/cache/plan.md', './docs\\spec.md', 'src/'],
+        });
+
+        expect(made.references).toEqual(['.briefback/cache/plan.md', 'docs/spec.md', 'src/']);
+        // A full path inside the folder is the same file as the relative one.
+        expect(
+            (
+                await exec(orchestrator, 'task_update', {
+                    taskId: made.key,
+                    addReferences: [`${project.path}/.briefback/cache/plan.md`, `${project.path}/notes.md`],
+                })
+            ).task.references
+        ).toEqual(['.briefback/cache/plan.md', 'docs/spec.md', 'src/', 'notes.md']);
+        expect(
+            (await exec(orchestrator, 'task_update', { taskId: made.key, removeReferences: ['docs/spec.md', 'src/'] }))
+                .task.references
+        ).toEqual(['.briefback/cache/plan.md', 'notes.md']);
+        expect(
+            (
+                await exec(orchestrator, 'task_update', {
+                    taskId: made.key,
+                    addReferences: ['b.md'],
+                    removeReferences: ['notes.md'],
+                })
+            ).task.references
+        ).toEqual(['.briefback/cache/plan.md', 'b.md']);
+        expect(
+            (await exec(orchestrator, 'task_update', { taskId: made.key, references: ['only.md'] })).task.references
+        ).toEqual(['only.md']);
+        expect((await exec(orchestrator, 'task_get', { taskId: made.key })).task.references).toEqual(['only.md']);
+        expect((await exec(orchestrator, 'task_update', { taskId: made.key, references: [] })).task).not.toHaveProperty(
+            'references'
+        );
+        expect((await task('Plain')).references).toBeUndefined();
+        await expect(
+            exec(orchestrator, 'task_update', { taskId: made.key, references: ['a.md'], addReferences: ['b.md'] })
+        ).rejects.toThrow(/do not combine it/);
+        await expect(exec(orchestrator, 'task_update', { taskId: made.key, references: ['../a.md'] })).rejects.toThrow(
+            /leaves its folder/
+        );
+        await expect(task('Outside', { references: ['/etc/hosts'] })).rejects.toThrow(
+            /is not in a folder of this space/
+        );
+        await expect(task('Empty', { references: ['  '] })).rejects.toThrow(/cannot be empty/);
+    });
+
+    test('a reference in another folder is written with its full path, and a path in a worktree names the folder it was made from', async () => {
+        const { h, exec, orchestrator } = await setup();
+        const parent = tempDir();
+
+        for (const name of ['web', 'api']) {
+            mkdirSync(join(parent, name));
+        }
+
+        const { project } = h.ok('project.add', {
+            name: 'Shop',
+            folders: [join(parent, 'web'), join(parent, 'api')],
+        }) as {
+            project: Project;
+        };
+        const [web, api] = project.folders;
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { store, runs } = h.daemon.services;
+        const run = runs.createRun({ project, role: 'orchestrator', chatId: chat.id, summary: 'Plan' });
+        const worktree = join(h.config.workspacesDir, 'shop', 'x', 'api');
+
+        insertWorkspace(store.db, {
+            id: newId('wks'),
+            projectId: project.id,
+            folderId: api!.id,
+            path: worktree,
+            base: 'main',
+            managed: true,
+            ready: true,
+            createdAt: Date.now(),
+        });
+
+        const { task } = await exec(run, 'task_create', {
+            title: 'Both folders',
+            references: ['web-plan.md', `${api!.path}/schema.md`, `${worktree}/docs/api.md`],
+        });
+
+        // The main folder's are bare, the other folder's are full paths of its own checkout, whatever place the written path was in.
+        expect(task.references).toEqual(['web-plan.md', `${api!.path}/schema.md`, `${api!.path}/docs/api.md`]);
+        expect(getTask(store.db, task.id)!.references).toEqual([
+            { folderId: web!.id, path: 'web-plan.md' },
+            { folderId: api!.id, path: 'schema.md' },
+            { folderId: api!.id, path: 'docs/api.md' },
+        ]);
+        // What task_get shows can be written back: removing by that spelling finds the reference.
+        expect(
+            (await exec(run, 'task_update', { taskId: task.key, removeReferences: [`${api!.path}/schema.md`] })).task
+                .references
+        ).toEqual(['web-plan.md', `${api!.path}/docs/api.md`]);
+        // An orchestrator of the other space cannot name this one's folders.
+        await expect(
+            exec(orchestrator, 'task_create', { title: 'Wrong space', references: [`${api!.path}/x.md`] })
+        ).rejects.toThrow(/is not in a folder of this space/);
+    });
+
+    test('a reference to a folder that left the space is spelled by its bare path, and that spelling takes it off', async () => {
+        const { h, exec, orchestrator, task } = await setup();
+        const made = await task('Old plan', { references: ['a.md'] });
+        const { store } = h.daemon.services;
+        const stored = getTask(store.db, made.id)!;
+
+        // The folder was removed from the space after the reference was made.
+        upsertTask(store.db, {
+            ...stored,
+            references: [{ folderId: 'fld_gone', path: 'old/plan.md' }, ...stored.references!],
+        });
+
+        expect((await exec(orchestrator, 'task_get', { taskId: made.key })).task.references).toEqual([
+            'old/plan.md',
+            'a.md',
+        ]);
+        // Adding keeps what the task holds; taking off finds the reference by the spelling task_get gave it.
+        expect(
+            (await exec(orchestrator, 'task_update', { taskId: made.key, addReferences: ['b.md'] })).task.references
+        ).toEqual(['old/plan.md', 'a.md', 'b.md']);
+        expect(
+            (await exec(orchestrator, 'task_update', { taskId: made.key, removeReferences: ['old/plan.md'] })).task
+                .references
+        ).toEqual(['a.md', 'b.md']);
+        expect(getTask(store.db, made.id)!.references).toEqual([
+            { folderId: expect.any(String), path: 'a.md' },
+            { folderId: expect.any(String), path: 'b.md' },
+        ]);
+    });
+
+    test('a reference path longer than a command may carry is refused, and taking off a reference the task lacks changes nothing', async () => {
+        const { h, exec, orchestrator, task } = await setup();
+        const made = await task('Plan', { references: ['a.md'] });
+
+        await expect(task('Long', { references: [`${'x'.repeat(1001)}.md`] })).rejects.toThrow(
+            /at most 1000 characters/
+        );
+
+        const before = getTask(h.daemon.services.store.db, made.id)!;
+        const cursor = h.daemon.services.store.headCursor();
+
+        await exec(orchestrator, 'task_update', { taskId: made.key, removeReferences: ['elsewhere.md'] });
+
+        expect(getTask(h.daemon.services.store.db, made.id)!.updatedAt).toBe(before.updatedAt);
+        expect(h.events(cursor)).toEqual([]);
+    });
+
     test('blocks makes existing tasks wait for the new one, and a task that already feeds the new one is refused', async () => {
         const { exec, orchestrator, task } = await setup();
         const waiting = await task('Waiting');
@@ -517,7 +671,7 @@ describe('tasks inside tasks', () => {
         const foreign = h.ok('task.create', { projectId: other.id, title: 'Foreign' }).task;
 
         await expect(task('Orphan', { parent: foreign.key })).rejects.toThrow(/does not exist/);
-        await expect(task('Orphan', { parent: foreign.id })).rejects.toThrow(/belongs to another project/);
+        await expect(task('Orphan', { parent: foreign.id })).rejects.toThrow(/belongs to another space/);
         expect((await exec(orchestrator, 'task_list', { all: true })).total).toBe(0);
     });
 
@@ -746,7 +900,7 @@ describe('task comments', () => {
             /does not exist/
         );
         await expect(exec(orchestrator, 'task_comment', { taskId: foreign.id, body: 'x' })).rejects.toThrow(
-            /belongs to another project/
+            /belongs to another space/
         );
         await expect(exec(orchestrator, 'task_comment', { taskId: epic.key, text: 'x', body: 'y' })).rejects.toThrow(
             /Invalid input for task_comment.*text/s
@@ -1267,7 +1421,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the live question');
         await Bun.sleep(50);
@@ -1298,7 +1452,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         const readQuestion = () =>
             h.store.db
@@ -1338,7 +1492,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         const readQuestion = () =>
             h.store.db
@@ -1371,7 +1525,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the durable question');
         expect(engine.closed).toBe(1);
@@ -1411,7 +1565,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines, agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const question = h.store.db
@@ -1440,7 +1594,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines, agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'running', 'the agent');
         appendItem(h.store, runId, { kind: 'assistant', text: 'Partial answer', done: false });
@@ -1484,7 +1638,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines, agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'running', 'the agent');
         appendItem(h.store, runId, {
@@ -1533,7 +1687,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const readQuestion = () =>
@@ -1572,7 +1726,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const readQuestion = () =>
@@ -1604,7 +1758,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'running', 'the first turn');
         appendItem(h.store, runId, {
@@ -1647,7 +1801,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'failed', 'the failed stop');
         const question = h.store.db
@@ -1671,7 +1825,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         h.ok('run.cancel', { runId });
@@ -1708,7 +1862,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         const readQuestion = () =>
             h.store.db
@@ -1752,8 +1906,8 @@ describe('ask_user', () => {
         const h = await startHarness({ engineCaps: { fake: 1 } }, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const first = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
-        const second = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
+        const first = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
+        const second = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
         const firstRun = h.ok('chat.send', { chatId: first.id, text: 'ask' }).runId;
         await waitFor(() => h.run(firstRun).status === 'waiting_user', 'first question');
         const question = h.store.db
@@ -1787,8 +1941,8 @@ describe('ask_user', () => {
         const h = await startHarness({ engineCaps: { fake: 1 } }, { engines, agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const first = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
-        const second = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
+        const first = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
+        const second = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
         const firstRun = h.ok('chat.send', { chatId: first.id, text: 'ask' }).runId;
         await waitFor(() => h.run(firstRun).status === 'waiting_user', 'first question');
         const question = h.store.db
@@ -1823,7 +1977,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const items = h.store.db
@@ -1864,7 +2018,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine), agents });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const question = h.store.db
@@ -1900,8 +2054,8 @@ describe('ask_user', () => {
         const h = await startHarness({ engineCaps: { fake: 1 } }, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const first = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
-        const second = h.ok('chat.create', { projectId: project.id, mode: 'semi' }).chat;
+        const first = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
+        const second = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
         const firstRun = h.ok('chat.send', { chatId: first.id, text: 'ask' }).runId;
         await waitFor(() => h.run(firstRun).status === 'waiting_user', 'first question');
         const secondRun = h.ok('chat.send', { chatId: second.id, text: 'hold the slot' }).runId;
@@ -1936,7 +2090,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         gate.resolve();
@@ -1966,7 +2120,7 @@ describe('ask_user', () => {
         const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         withdrawal.abort();
@@ -2002,7 +2156,7 @@ describe('ask_user', () => {
         harnesses.push(h);
 
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'semi' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
 
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the first question');

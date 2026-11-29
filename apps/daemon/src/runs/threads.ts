@@ -19,16 +19,7 @@ import { clip, cut } from './tool-kit';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
 import type { Database } from 'bun:sqlite';
-import type {
-    Chat,
-    ChatMode,
-    MessageSource,
-    Project,
-    QueuedMessageMode,
-    Run,
-    StreamItem,
-    Task,
-} from '@clowdy/protocol';
+import type { Chat, MessageSource, Project, QueuedMessageMode, Run, StreamItem, Task } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { NewChat } from '../domain/chats';
@@ -158,7 +149,6 @@ export interface SpawnInput {
     engine?: string;
     model?: string;
     effort?: string;
-    mode?: ChatMode;
     /** Task keys or ids the thread's run is assigned to. */
     tasks?: readonly string[];
     cwd?: string;
@@ -209,10 +199,15 @@ export interface ThreadSummary {
 export class ThreadService {
     constructor(private deps: ThreadDeps) {}
 
+    /** Remove undelivered reports when a thread leaves its parent. */
+    forgetNotice(parentId: string, threadId: string): void {
+        this.deps.notices.detach(parentId, threadId);
+    }
+
     /**
      * Starts a thread below the caller's chat: a chat with the caller's chat as its parent, whose first message is `prompt`. It runs on the caller's
      * explicit agent, model and effort take precedence over the role's selection, then Default. With no selection or inherit selected it uses the caller's
-     * agent and, if it keeps that agent without naming a model, its model and effort. It uses the caller's mode unless it names one. Tasks assign its run, which waits for their unfinished
+     * agent and, if it keeps that agent without naming a model, its model and effort. It always runs in autopilot: it has no tool to ask the person and reports to its parent. Tasks assign its run, which waits for their unfinished
      * dependencies, and link its chat.
      *
      * Where it works: in its parent's worktree (the same row) when the parent has one, else in the folder its parent works in; `cwd` is a folder of its own,
@@ -304,7 +299,7 @@ export class ThreadService {
             const chat = this.createThreadChat(parent, project, input.worktree === true && { base, branch, start }, {
                 projectId: project.id,
                 title: input.title,
-                mode: input.mode ?? parent.mode,
+                mode: 'autopilot',
                 engine,
                 model: inherits ? current.model : preferredModel,
                 effort: preferredEffort ?? (inherits ? current.effort : undefined),

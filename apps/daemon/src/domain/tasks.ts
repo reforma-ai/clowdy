@@ -17,9 +17,18 @@ import { invalid, notFound } from '../errors';
 import { newId } from '../ids';
 import { requireChat } from './chats';
 import { requireProject, requireStatus, statusOfCategory } from './projects';
+import { checkReferences, sameReferences } from './taskReferences';
 import { TaskTree } from './taskTree';
 
-import type { Actor, ChatTaskLink, Project, RunTaskLink, Task, TaskStatusCategory } from '@clowdy/protocol';
+import type {
+    Actor,
+    ChatTaskLink,
+    Project,
+    RunTaskLink,
+    Task,
+    TaskReference,
+    TaskStatusCategory,
+} from '@clowdy/protocol';
 import type { Store } from '../store';
 
 export function requireTask(store: Store, taskId: string): Task {
@@ -45,7 +54,7 @@ export function resolveTask(store: Store, projectId: string, reference: string):
 
     if (byId) {
         if (byId.projectId !== projectId) {
-            throw invalid(`Task ${reference} belongs to another project`);
+            throw invalid(`Task ${reference} belongs to another space`);
         }
 
         return byId;
@@ -101,7 +110,7 @@ function checkDependencies(store: Store, projectId: string, taskId: string, refe
         const dependency = requireTask(store, id);
 
         if (dependency.projectId !== projectId) {
-            throw invalid(`Task ${dependency.key} belongs to another project`);
+            throw invalid(`Task ${dependency.key} belongs to another space`);
         }
 
         if (createsCycle(store, taskId, [id])) {
@@ -128,7 +137,7 @@ function checkParent(
     const parent = requireTask(store, parentId);
 
     if (parent.projectId !== task.projectId) {
-        throw invalid(`Task ${parent.key} belongs to another project`);
+        throw invalid(`Task ${parent.key} belongs to another space`);
     }
 
     if (parent.id === task.id) {
@@ -175,6 +184,8 @@ export interface NewTask {
     description?: string;
     statusId?: string;
     dependsOn?: string[];
+    /** The files and folders the task points at; checked by `checkReferences`. */
+    references?: TaskReference[];
     /** The id of the task this one is part of. */
     parentId?: string;
     createdBy: Actor;
@@ -188,7 +199,7 @@ export function createTask(store: Store, input: NewTask): Task {
         const chat = input.chatId ? requireChat(store, input.chatId) : undefined;
 
         if (chat && chat.projectId !== project.id) {
-            throw invalid('The chat belongs to another project');
+            throw invalid('The chat belongs to another space');
         }
 
         const status = input.statusId
@@ -214,6 +225,12 @@ export function createTask(store: Store, input: NewTask): Task {
 
         task.dependsOn = checkDependencies(store, project.id, id, input.dependsOn ?? []);
 
+        const references = checkReferences(project, input.references ?? []);
+
+        if (references.length > 0) {
+            task.references = references;
+        }
+
         if (input.parentId !== undefined) {
             task.parentId = checkParent(store, task, input.parentId);
         }
@@ -234,6 +251,8 @@ export interface TaskPatch {
     description?: string;
     statusId?: string;
     dependsOn?: string[];
+    /** The whole new list of references, checked by `checkReferences`; `[]` takes them all off, absent leaves them. */
+    references?: TaskReference[];
     /** The id of the new parent; `null` makes the task a root; absent leaves it where it is. */
     parentId?: string | null;
 }
@@ -251,6 +270,20 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
                 : task.dependsOn,
         };
 
+        if (patch.references !== undefined) {
+            const references = checkReferences(
+                requireProject(store, task.projectId),
+                patch.references,
+                task.references
+            );
+
+            if (references.length > 0) {
+                next.references = references;
+            } else {
+                delete next.references;
+            }
+        }
+
         // A parent that does not change is not checked again: an edit of something else must not be refused for a tree that was fine when it was made.
         if (patch.parentId === null) {
             delete next.parentId;
@@ -263,6 +296,7 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
             next.description === task.description &&
             next.statusId === task.statusId &&
             next.dependsOn.join() === task.dependsOn.join() &&
+            sameReferences(next.references, task.references) &&
             next.parentId === task.parentId
         ) {
             return task;

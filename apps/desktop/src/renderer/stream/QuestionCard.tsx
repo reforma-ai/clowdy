@@ -46,7 +46,7 @@ function SettledCard({ header, text, children }: { header: string; text: string;
 }
 
 /**
- * A question in the stream (semi-manual mode). While the run waits on it the box under the chat holds its form (`QuestionPanel`) and the card is
+ * A question in the stream (default mode). While the run waits on it the box under the chat holds its form (`QuestionPanel`) and the card is
  * a quiet line saying so; where the box cannot (a question nobody can answer any more, a chat that is read only) the card frames the form itself.
  * Once answered it shows the answer instead.
  */

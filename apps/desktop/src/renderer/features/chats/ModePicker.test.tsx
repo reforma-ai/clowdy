@@ -51,23 +51,22 @@ describe('ModePicker', () => {
 
         expect(pill().textContent).toBe('Hands-off');
 
-        await draw('semi');
+        await draw('default');
         expect(pill().textContent).toBe('Hands-on');
     });
 
     it('opens both modes, each with what it does, the chosen one ticked', async () => {
-        await draw('semi');
+        await draw('default');
         await open(pill());
 
         expect(rows().map(row => row.textContent)).toEqual([
             expect.stringContaining('Hands-off'),
             expect.stringContaining('Hands-on'),
         ]);
-        expect(rows()[0].textContent).toContain('Decides on its own');
-        expect(rows()[1].textContent).toContain('Asks you at key decisions');
+        expect(rows()[0].textContent).toContain('Decides on its own and reports what it chose');
+        expect(rows()[1].textContent).toContain('Settles decisions with you, then builds as agreed');
         expect(rows().map(row => row.getAttribute('aria-checked'))).toEqual(['false', 'true']);
-        expect(rows()[1].querySelector('svg')).not.toBeNull();
-        expect(rows()[0].querySelector('svg')).toBeNull();
+        expect(rows().map(row => row.querySelectorAll('svg').length)).toEqual([1, 2]);
     });
 
     it('picks the other mode, and says nothing when the chosen one is picked again', async () => {
@@ -80,7 +79,7 @@ describe('ModePicker', () => {
 
         await open(pill());
         await act(async () => rows()[1].click());
-        expect(onPick).toHaveBeenCalledWith('semi');
+        expect(onPick).toHaveBeenCalledWith('default');
     });
 
     it('stays shut when the mode cannot change', async () => {

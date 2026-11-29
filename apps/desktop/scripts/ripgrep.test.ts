@@ -7,10 +7,10 @@ import { layoutRipgrep, RG_ARCHIVES, RG_VERSION, rgExecutable, rgUrl, ripgrepLai
 
 import type { RuntimeTarget } from './bun-runtime';
 
-const TARGETS: RuntimeTarget[] = ['darwin-arm64', 'darwin-x64', 'win32-x64', 'win32-arm64'];
+const TARGETS: RuntimeTarget[] = ['darwin-arm64', 'darwin-x64', 'win32-x64', 'win32-arm64', 'linux-x64', 'linux-arm64'];
 
 describe('the pinned archives', () => {
-    test('cover every target the app ships for, and no other', () => {
+    test('cover every target with a Bun runtime, and no other', () => {
         expect(Object.keys(RG_ARCHIVES).sort()).toEqual([...TARGETS].sort());
     });
 
@@ -29,6 +29,9 @@ describe('the pinned archives', () => {
         // The MSVC builds carry their C runtime, so they run without a redistributable; the GNU ones need MinGW's DLLs.
         expect(RG_ARCHIVES['win32-x64'].file).toBe(`ripgrep-${RG_VERSION}-x86_64-pc-windows-msvc.zip`);
         expect(RG_ARCHIVES['win32-arm64'].file).toBe(`ripgrep-${RG_VERSION}-aarch64-pc-windows-msvc.zip`);
+        // The static builds run on any Linux, so the server package does not depend on the host's libc.
+        expect(RG_ARCHIVES['linux-x64'].file).toBe(`ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl.tar.gz`);
+        expect(RG_ARCHIVES['linux-arm64'].file).toBe(`ripgrep-${RG_VERSION}-aarch64-unknown-linux-musl.tar.gz`);
     });
 
     test('are downloaded from the release of the pinned version', () => {
@@ -42,7 +45,7 @@ describe('the pinned archives', () => {
 });
 
 test('the executable is rg.exe on Windows and rg elsewhere', () => {
-    expect(TARGETS.map(rgExecutable)).toEqual(['rg', 'rg', 'rg.exe', 'rg.exe']);
+    expect(TARGETS.map(rgExecutable)).toEqual(['rg', 'rg', 'rg.exe', 'rg.exe', 'rg', 'rg']);
 });
 
 describe('laying ripgrep out', () => {

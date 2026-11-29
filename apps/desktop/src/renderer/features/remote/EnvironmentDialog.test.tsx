@@ -1,0 +1,158 @@
+// @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { openEnvironmentDialog } from './EnvironmentDialog';
+import { BUILD, buttonNamed, mockBridge, press, settle, stateOf, type } from './testing';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const field = (label: string) => document.body.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+const errors = () => [...document.body.querySelectorAll('[role="alert"]')].map(node => node.textContent);
+const submit = () => press(document.body.querySelector('button[type="submit"]'));
+const open = async (props: Parameters<typeof openEnvironmentDialog>[0]) => {
+    act(() => openEnvironmentDialog(props));
+    await settle();
+};
+
+beforeEach(() => {
+    const create = Modal.create.bind(Modal);
+
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+});
+
+afterEach(async () => {
+    for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+});
+
+describe('Add environment', () => {
+    it('asks for the fields of an environment, with the server data folder behind Advanced', async () => {
+        await open({ bridge: mockBridge(stateOf(null)) });
+
+        expect(document.body.textContent).toContain('Add environment');
+        expect(['Name', 'Host', 'User', 'Port', 'Identity file'].map(label => field(label) !== null)).toEqual([
+            true,
+            true,
+            true,
+            true,
+            true,
+        ]);
+        expect(field('Server data folder')).toBeNull();
+
+        await press(buttonNamed(document.body, 'Advanced'));
+
+        expect(field('Server data folder')).not.toBeNull();
+    });
+
+    it('shows the error of every field that is wrong once a save is tried, and sends nothing', async () => {
+        const bridge = mockBridge(stateOf(null));
+
+        await open({ bridge });
+        await type(field('Host'), 'two words');
+        await type(field('Port'), '70000');
+        await submit();
+
+        expect(errors()).toEqual([
+            'Give it a name',
+            'Use a host name, an address or an ssh alias, without spaces',
+            'Use a number from 1 to 65535',
+        ]);
+        expect(bridge.save).not.toHaveBeenCalled();
+        expect(Modal.opened).toHaveLength(1);
+    });
+
+    it('shows a field error once the person has left the field, and takes it away when it is put right', async () => {
+        await open({ bridge: mockBridge(stateOf(null)) });
+        await type(field('Port'), 'abc');
+
+        expect(errors()).toEqual([]);
+
+        await act(async () => field('Port').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+
+        expect(errors()).toEqual(['Use a number from 1 to 65535']);
+
+        await type(field('Port'), '2222');
+
+        expect(errors()).toEqual([]);
+    });
+
+    it('saves what was typed, trimmed and with the port as a number, and closes', async () => {
+        const bridge = mockBridge(stateOf(null));
+
+        await open({ bridge });
+        await type(field('Name'), ' Build server ');
+        await type(field('Host'), 'build.example.com');
+        await type(field('User'), 'deploy');
+        await type(field('Port'), '2222');
+        await type(field('Identity file'), '~/.ssh/build_ed25519');
+        await submit();
+        await settle();
+
+        expect(bridge.save).toHaveBeenCalledExactlyOnceWith({
+            name: 'Build server',
+            host: 'build.example.com',
+            user: 'deploy',
+            port: 2222,
+            identityFile: '~/.ssh/build_ed25519',
+        });
+        expect(Modal.opened).toHaveLength(0);
+    });
+
+    it('keeps the form open with the words of the main process when it refuses what the form let through', async () => {
+        const bridge = mockBridge(stateOf(null));
+
+        bridge.save.mockRejectedValue(
+            new Error("Error invoking remote method 'desktop:remote-save': Error: The identity file does not exist")
+        );
+        await open({ bridge });
+        await type(field('Name'), 'Lab');
+        await type(field('Host'), 'lab');
+        await submit();
+        await settle();
+
+        expect(errors()).toEqual(['The identity file does not exist']);
+        expect(Modal.opened).toHaveLength(1);
+    });
+});
+
+describe('Edit environment', () => {
+    it('is filled in from the environment, and saves it under the same id', async () => {
+        const bridge = mockBridge(stateOf(null));
+
+        await open({ bridge, environment: BUILD });
+
+        expect(document.body.textContent).toContain('Edit environment');
+        expect(field('Name').value).toBe('Build server');
+        expect(field('Host').value).toBe('build.example.com');
+        expect(field('Port').value).toBe('22');
+
+        await type(field('Port'), '2200');
+        await submit();
+        await settle();
+
+        expect(bridge.save).toHaveBeenCalledExactlyOnceWith({
+            id: 'env_build',
+            name: 'Build server',
+            host: 'build.example.com',
+            user: 'deploy',
+            port: 2200,
+        });
+    });
+
+    it('closes without saving when nothing changed, and opens Advanced for an environment that has a data folder', async () => {
+        const bridge = mockBridge(stateOf(null));
+
+        await open({ bridge, environment: { ...BUILD, dataDir: '/srv/clowdy' } });
+
+        expect(field('Server data folder').value).toBe('/srv/clowdy');
+
+        await submit();
+        await settle();
+
+        expect(bridge.save).not.toHaveBeenCalled();
+        expect(Modal.opened).toHaveLength(0);
+    });
+});

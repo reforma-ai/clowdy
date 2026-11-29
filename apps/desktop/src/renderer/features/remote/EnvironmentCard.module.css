@@ -1,0 +1,37 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The row's title: the environment's mark, its name and its badge on one line. */
+.title {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+.icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* `user@host:port` in the code face, so what is typed to `ssh` reads as it is. */
+.address {
+    @ruleset typography-text-code-sm;
+
+    overflow-wrap: anywhere;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-md);
+}

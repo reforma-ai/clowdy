@@ -175,7 +175,7 @@ describe('task.create', () => {
         });
         expect(refusal(await send(create('Two', { statusId: 'nope' })))).toEqual({
             code: 'invalid',
-            message: 'Status nope does not belong to project p-car',
+            message: 'Status nope does not belong to space p-car',
         });
     });
 
@@ -220,7 +220,7 @@ describe('task.create', () => {
                     parentId: 't-24',
                 })
             )
-        ).toEqual({ code: 'invalid', message: 'Task CAR-24 belongs to another project' });
+        ).toEqual({ code: 'invalid', message: 'Task CAR-24 belongs to another space' });
         expect(refusal(await send(create('C', { parentId: 't-38' })))).toEqual({
             code: 'invalid',
             message: 'Task CAR-38 is archived: restore it before putting tasks inside it',
@@ -263,7 +263,52 @@ describe('task.create', () => {
                     dependsOn: ['t-24'],
                 })
             )
-        ).toEqual({ code: 'invalid', message: 'Task CAR-24 belongs to another project' });
+        ).toEqual({ code: 'invalid', message: 'Task CAR-24 belongs to another space' });
+    });
+
+    it('keeps the references of the new task as the daemon settles them: slashes, no `./` parts, no repeats, a folder keeping its slash', async () => {
+        const { send } = await connected();
+        const created = await send<{ task: Task }>(
+            create('Points at files', {
+                references: [
+                    { folderId: 'fld_car_rental', path: './src//booking\\price.ts' },
+                    { folderId: 'fld_car_rental', path: 'src/booking/price.ts' },
+                    { folderId: 'fld_car_rental', path: 'docs/' },
+                ],
+            })
+        );
+
+        expect(created).toMatchObject({
+            ok: true,
+            data: {
+                task: {
+                    references: [
+                        { folderId: 'fld_car_rental', path: 'src/booking/price.ts' },
+                        { folderId: 'fld_car_rental', path: 'docs/' },
+                    ],
+                },
+            },
+        });
+
+        const empty = await send<{ task: Task }>(create('Points at nothing', { references: [] }));
+
+        expect(empty.ok && 'references' in empty.data.task).toBe(false);
+    });
+
+    it('refuses a reference to a folder the space does not have, one that climbs out of its folder, and one with no path', async () => {
+        const { send } = await connected();
+
+        expect(refusal(await send(create('x', { references: [{ folderId: 'fld_nope', path: 'a.ts' }] })))).toEqual({
+            code: 'invalid',
+            message: 'The space has no folder fld_nope',
+        });
+        expect(
+            refusal(await send(create('x', { references: [{ folderId: 'fld_car_rental', path: 'a/../../b' }] })))
+        ).toEqual({ code: 'invalid', message: 'The path a/../../b climbs out of its folder' });
+        expect(refusal(await send(create('x', { references: [{ folderId: 'fld_car_rental', path: './' }] })))).toEqual({
+            code: 'invalid',
+            message: 'A reference needs a path inside its folder',
+        });
     });
 
     it('links the new task to the chat it is made in, after the task, and refuses a chat of another project', async () => {
@@ -280,7 +325,7 @@ describe('task.create', () => {
                     chatId: 'c-1',
                 })
             )
-        ).toEqual({ code: 'invalid', message: 'The chat belongs to another project' });
+        ).toEqual({ code: 'invalid', message: 'The chat belongs to another space' });
         expect(refusal(await send(create('Nowhere', { chatId: 'c-nope' })))).toEqual({
             code: 'not_found',
             message: 'Chat c-nope does not exist',
@@ -405,6 +450,51 @@ describe('task.update', () => {
         });
     });
 
+    it('replaces the whole list of references, clears it with [], leaves it with no field, and does not announce a list that is the same', async () => {
+        const { send, task, seen } = await connected();
+        const [price, docs] = [
+            { folderId: 'fld_car_rental', path: 'src/booking/price.ts' },
+            { folderId: 'fld_car_rental', path: 'docs/' },
+        ];
+
+        expect('references' in (await task('t-26'))).toBe(false);
+
+        await send({ type: 'task.update', taskId: 't-26', references: [price, docs] });
+        expect((await task('t-26')).references).toEqual([price, docs]);
+
+        await send({ type: 'task.update', taskId: 't-26', title: 'Renamed' });
+        expect((await task('t-26')).references).toEqual([price, docs]);
+
+        seen();
+        await send({ type: 'task.update', taskId: 't-26', references: [price, docs] });
+        expect(seen()).toEqual([]);
+
+        await send({ type: 'task.update', taskId: 't-26', references: [docs] });
+        expect((await task('t-26')).references).toEqual([docs]);
+
+        await send({ type: 'task.update', taskId: 't-26', references: [] });
+        expect('references' in (await task('t-26'))).toBe(false);
+        expect(seen()).toEqual(['task.upserted:CAR-26', 'task.upserted:CAR-26']);
+    });
+
+    it('refuses a list that has a folder the space does not have, and keeps the list it had', async () => {
+        const { send, task } = await connected();
+        const price = { folderId: 'fld_car_rental', path: 'src/booking/price.ts' };
+
+        await send({ type: 'task.update', taskId: 't-26', references: [price] });
+
+        expect(
+            refusal(
+                await send({
+                    type: 'task.update',
+                    taskId: 't-26',
+                    references: [price, { folderId: 'fld_nope', path: 'a.ts' }],
+                })
+            )
+        ).toEqual({ code: 'invalid', message: 'The space has no folder fld_nope' });
+        expect((await task('t-26')).references).toEqual([price]);
+    });
+
     it('checks the title, the status and the dependencies', async () => {
         const { send } = await connected();
 
@@ -414,7 +504,7 @@ describe('task.update', () => {
         });
         expect(refusal(await send({ type: 'task.update', taskId: 't-26', statusId: 'nope' }))).toEqual({
             code: 'invalid',
-            message: 'Status nope does not belong to project p-car',
+            message: 'Status nope does not belong to space p-car',
         });
         // CAR-22 already depends on CAR-21, so CAR-21 cannot depend on it.
         expect(refusal(await send({ type: 'task.update', taskId: 't-21', dependsOn: ['t-22'] }))).toEqual({

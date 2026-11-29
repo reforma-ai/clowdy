@@ -18,6 +18,7 @@ const OUTCOME_WORDS: Record<ThreadOutcome, string> = {
     finished: 'finished',
     failed: 'failed',
     interrupted: 'was interrupted',
+    moved: 'moved to root chats',
 };
 
 /** What a queued notice shows: `Thread "Fix login" finished`, or how many threads stopped. */
@@ -32,6 +33,13 @@ function noticeBlock(notice: ThreadNotice): string {
     const name = `Thread "${notice.title}" (${notice.chatId})`;
 
     switch (notice.outcome) {
+        case 'moved':
+            return [
+                `[${name} was moved to an independent root chat by the person. It is no longer your thread and will not report to you. Do not wait for it or use thread tools to contact it.]`,
+                notice.text,
+            ]
+                .filter(Boolean)
+                .join('\n\n');
         case 'failed':
             return [
                 `[${name} failed]`,
@@ -110,6 +118,32 @@ export class ThreadNotices {
     consume(parentChatId: string, threadId: string): void {
         this.pending.get(parentChatId)?.notices.delete(threadId);
         this.deps.queue.dropNotice(parentChatId, threadId);
+    }
+
+    /** Drop queued notices transactionally and forget the in-memory notice only after commit. */
+    detach(parentChatId: string, threadId: string): void {
+        const { store, queue } = this.deps;
+        const parent = getChat(store.db, parentChatId);
+        const thread = getChat(store.db, threadId);
+        const queued = parent?.queue
+            ?.flatMap(item => (item.from?.kind === 'threadNotice' ? item.from.threads : []))
+            .find(item => item.chatId === threadId);
+        const previous = this.pending.get(parentChatId)?.notices.get(threadId) ?? queued;
+        const run = parent?.orchestratorRunId ? getRun(store.db, parent.orchestratorRunId) : undefined;
+        if (parent && thread && run) {
+            const pause = parent.queuePaused ?? (parent.archivedAt !== undefined ? 'stopped' : undefined);
+            const held = { ...parent, ...(pause && { queuePaused: pause }) };
+            const notice: ThreadNotice = {
+                chatId: thread.id,
+                title: thread.title,
+                outcome: 'moved',
+                ...(previous?.text && { text: previous.text }),
+            };
+            if (!queue.replaceNotice(held, run, notice)) queue.enqueueNotice(held, run, [notice]);
+        } else {
+            queue.dropNotice(parentChatId, threadId);
+        }
+        store.afterCommit(() => this.pending.get(parentChatId)?.notices.delete(threadId));
     }
 
     /** The daemon stops: what waits in a window is lost, and nothing new is taken. */

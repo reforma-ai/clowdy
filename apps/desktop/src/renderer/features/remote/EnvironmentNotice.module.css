@@ -1,0 +1,38 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The part of an environment's card under its row: an alert and the fields that go with it, one gap apart. */
+.notice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    min-width: 0;
+}
+
+.facts {
+    @ruleset typography-text-sm;
+
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--spacing-xs) var(--spacing-xl);
+    margin: 0;
+}
+
+.facts dt {
+    color: var(--color-secondary-muted-text);
+}
+
+.facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-md);
+}
+
+/* The main process's own words for what failed: they may be long and carry a path. */
+.detail {
+    overflow-wrap: anywhere;
+}

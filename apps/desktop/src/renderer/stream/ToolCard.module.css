@@ -155,6 +155,40 @@
     gap: var(--spacing-xs);
 }
 
+.images {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    margin-left: var(--spacing-20);
+}
+
+.image {
+    display: block;
+    max-width: min(100%, 480px);
+    max-height: 400px;
+    object-fit: contain;
+    border-radius: var(--radius-md);
+}
+
+.retry {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.imageStatus,
+.imageError {
+    margin-left: var(--spacing-20);
+}
+
+.imageError {
+    color: var(--color-danger-text);
+}
+
 .pre {
     @ruleset typography-text-code-sm;
 

@@ -1,4 +1,4 @@
-export type ToolIcon = 'file' | 'search' | 'code' | 'terminal' | 'tool' | 'workspace';
+export type ToolIcon = 'file' | 'search' | 'edit' | 'terminal' | 'tool' | 'workspace' | 'web' | 'folder' | 'mcp';
 
 export interface ToolView {
     icon: ToolIcon;
@@ -22,8 +22,6 @@ export interface ToolStatus {
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const lineCount = (text: string) => (text === '' ? 0 : text.split('\n').length);
 
 /** The first of `keys` that holds a non-empty string. */
 export function firstString(value: unknown, keys: string[]): string | undefined {
@@ -49,19 +47,33 @@ function humanize(name: string): string {
     return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Lines added and removed: reported by the tool in its output, or counted from the edit it was asked to make. */
-function diffStat(input: unknown, output: unknown): ToolView['diff'] {
-    if (isRecord(output) && typeof output.added === 'number' && typeof output.removed === 'number') {
-        return { added: output.added, removed: output.removed };
+/** Counts supplied by the tool, never estimates from a requested edit or write. */
+function diffStat(output: unknown): ToolView['diff'] {
+    if (
+        isRecord(output) &&
+        Number.isSafeInteger(output.added) &&
+        Number.isSafeInteger(output.removed) &&
+        (output.added as number) >= 0 &&
+        (output.removed as number) >= 0
+    ) {
+        return { added: output.added as number, removed: output.removed as number };
     }
 
+    return undefined;
+}
+
+/** Commands may arrive as text or as an argument vector. Keep array boundaries visible. */
+export function commandOf(input: unknown): string | undefined {
+    if (typeof input === 'string' && input.trim()) return input;
     if (!isRecord(input)) return undefined;
-
-    if (typeof input.old_string === 'string' || typeof input.new_string === 'string') {
-        return { added: lineCount(String(input.new_string ?? '')), removed: lineCount(String(input.old_string ?? '')) };
+    for (const key of ['command', 'cmd']) {
+        const value = input[key];
+        if (typeof value === 'string' && value.trim()) return value;
+        if (Array.isArray(value) && value.length > 0 && value.every(part => typeof part === 'string')) {
+            return JSON.stringify(value);
+        }
     }
-
-    return typeof input.content === 'string' ? { added: lineCount(input.content), removed: 0 } : undefined;
+    return undefined;
 }
 
 const PATH_KEYS = ['file_path', 'path', 'file', 'filePath'];
@@ -73,7 +85,9 @@ const WRITE_TOOLS = ['write', 'writefile', 'createfile'];
 const SEARCH_TOOLS = ['grep', 'search', 'ripgrep', 'websearch'];
 const GLOB_TOOLS = ['glob'];
 const LIST_TOOLS = ['ls', 'list', 'listdir', 'listdirectory'];
-const COMMAND_TOOLS = ['bash', 'shell', 'run', 'runcommand', 'exec', 'terminal', 'command'];
+const COMMAND_TOOLS = ['bash', 'shell', 'run', 'runcommand', 'exec', 'execcommand', 'terminal', 'command'];
+const DELETE_TOOLS = ['delete', 'deletefile', 'remove', 'removefile'];
+const MOVE_TOOLS = ['move', 'movefile', 'rename', 'renamefile'];
 
 const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -109,21 +123,39 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
 
     if (EDIT_TOOLS.includes(key)) {
         return {
-            icon: 'code',
+            icon: 'edit',
             verb: 'Editing file',
             target: firstString(input, PATH_KEYS),
-            diff: diffStat(input, output),
+            diff: status && status.state !== 'done' ? undefined : diffStat(output),
         };
     }
 
     if (WRITE_TOOLS.includes(key)) {
         return {
-            icon: 'code',
+            icon: 'edit',
             verb: 'Writing file',
             target: firstString(input, PATH_KEYS),
-            diff: diffStat(input, output),
+            diff: status && status.state !== 'done' ? undefined : diffStat(output),
         };
     }
+
+    if (['webfetch', 'fetch'].includes(key))
+        return { icon: 'web', verb: 'Fetching page', target: firstString(input, ['url']) };
+
+    if (key === 'skill') return { icon: 'tool', verb: 'Using skill', target: firstString(input, ['skill', 'name']) };
+
+    if (DELETE_TOOLS.includes(key))
+        return { icon: 'file', verb: 'Removing file', target: firstString(input, PATH_KEYS) };
+
+    if (MOVE_TOOLS.includes(key))
+        return {
+            icon: 'file',
+            verb: 'Moving file',
+            target: firstString(input, [...PATH_KEYS, 'source', 'source_path']),
+        };
+
+    if (['createdirectory', 'mkdir'].includes(key))
+        return { icon: 'folder', verb: 'Creating folder', target: firstString(input, PATH_KEYS) };
 
     if (SEARCH_TOOLS.includes(key))
         return { icon: 'search', verb: 'Searching', target: firstString(input, ['pattern', 'query', 'q']) };
@@ -132,9 +164,13 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
         return { icon: 'search', verb: 'Finding files', target: firstString(input, ['pattern', 'path']) };
 
     if (COMMAND_TOOLS.includes(key)) {
-        const command = firstString(input, ['command', 'cmd']);
+        const command = commandOf(input);
 
-        return { icon: 'terminal', verb: commandTitle(input, command), target: command };
+        return {
+            icon: 'terminal',
+            verb: commandTitle(input, command) || (command ? '' : 'Running command'),
+            target: command,
+        };
     }
 
     const target = isRecord(input)
@@ -143,7 +179,10 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
           )
         : undefined;
 
-    return { icon: 'tool', verb: humanize(name), target };
+    const mcp = /^mcp(?:__|[/. :])/i.test(name);
+    const verb = humanize(name) || 'Tool';
+
+    return { icon: mcp ? 'mcp' : 'tool', verb: mcp ? verb.replace(/^Mcp\b/, 'MCP') : verb, target };
 }
 
 /** What a tool call does, in the terms a summary of many calls needs (`summarizeTools`). */
@@ -158,8 +197,8 @@ export function classifyTool(name: string, input: unknown): { activity: ToolActi
 
     if (READ_TOOLS.includes(key)) return { activity: 'read', target: firstString(input, PATH_KEYS) };
 
-    if ([...EDIT_TOOLS, ...WRITE_TOOLS, 'delete', 'remove', 'move'].includes(key))
-        return { activity: 'edit', target: firstString(input, PATH_KEYS) };
+    if ([...EDIT_TOOLS, ...WRITE_TOOLS, ...DELETE_TOOLS, ...MOVE_TOOLS].includes(key))
+        return { activity: 'edit', target: firstString(input, [...PATH_KEYS, 'source', 'source_path']) };
 
     if ([...SEARCH_TOOLS, ...GLOB_TOOLS, 'webfetch', 'fetch'].includes(key)) return { activity: 'search' };
 

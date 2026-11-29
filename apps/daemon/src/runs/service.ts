@@ -272,11 +272,12 @@ export class RunService {
         });
     }
 
-    /** The mode of the chat a run belongs to, which decides whether its orchestrator may ask the user. */
+    /** The mode of the chat a run belongs to, which decides whether its orchestrator may ask the user. A thread never asks, whatever its chat says: it reports to its parent. */
     modeOf(run: Run): ChatMode {
         const chatId = run.chatId ?? getRun(this.store.db, run.rootRunId)?.chatId;
+        const chat = chatId ? getChat(this.store.db, chatId) : undefined;
 
-        return (chatId ? getChat(this.store.db, chatId)?.mode : undefined) ?? 'autopilot';
+        return chat?.parentChatId ? 'autopilot' : (chat?.mode ?? 'autopilot');
     }
 
     /* ------------------------------ Status machine ----------------------------- */
@@ -1344,7 +1345,7 @@ export class RunService {
         const project = getProject(this.store.db, run.projectId);
 
         if (!project) {
-            throw invalid(`Project ${run.projectId} of run ${run.id} is gone`);
+            throw invalid(`Space ${run.projectId} of run ${run.id} is gone`);
         }
 
         return project;

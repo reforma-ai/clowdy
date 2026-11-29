@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { COMMIT_MESSAGE_PROVIDERS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
-import { LAST_USED, NO_PROJECT_ICON } from './domain';
+import { LAST_USED, MAX_TASK_REFERENCE_PATH, MAX_TASK_REFERENCES, NO_PROJECT_ICON } from './domain';
 
 /**
  * Everything a client may ask the daemon to do. Each command carries a `requestId`; sending the same id again
@@ -10,7 +10,7 @@ import { LAST_USED, NO_PROJECT_ICON } from './domain';
  */
 const base = { requestId: z.string().min(8).max(100) };
 
-const chatMode = z.enum(['autopilot', 'semi']);
+const chatMode = z.enum(['autopilot', 'default']);
 const engine = z.string().min(1).max(64);
 const model = z.string().min(1).max(200);
 const chatWorkspaceChoice = z.union([
@@ -28,6 +28,11 @@ const chatWorkspaceChoice = z.union([
     z.object({ mode: z.literal('main'), branch: z.string().max(1000) }).strict(),
 ]);
 const effort = z.string().min(1).max(64);
+/** A file or folder a task points at; the daemon settles the path (separators, `./`, `..`) and refuses a folder the space does not have. */
+const taskReference = z
+    .object({ folderId: z.string().min(1), path: z.string().min(1).max(MAX_TASK_REFERENCE_PATH) })
+    .strict();
+const taskReferences = z.array(taskReference).max(MAX_TASK_REFERENCES);
 export const delegationChoiceSchema = z.union([
     z.object({ kind: z.literal('inherit') }).strict(),
     z.object({ kind: z.literal('model'), engine, model, effort: effort.optional() }).strict(),
@@ -166,8 +171,7 @@ export const commandSchema = z.discriminatedUnion('type', [
      * with `deleteBranch`: without it the branch stays and no commit is lost. A worktree whose folder is gone has its record removed alone, and no other stale record of the
      * repository. With `chatDisposition` all linked chats and their descendants must be stopped; they are archived or permanently deleted only after the tree goes. `expectedChatIds` optionally pins the disposition to the exact set confirmed by the person.
      * `expectedBranch` pins a branch deletion to the confirmed checkout and full commit; a changed checkout or tip is refused. If the branch changes after removing the tree,
-     * the branch is kept and the partial result is reported. External Git processes can race the final checks. `tidy: true` requires a present, clean, merged, unused worktree,
-     * refuses discard and disposition, and protects the base branch. The command waits for git.
+     * the branch is kept and the partial result is reported. External Git processes can race the final checks. `tidy: true` requires a present, clean, merged worktree and protects the base branch. It refuses discard and chat deletion; optional chat archiving requires the exact confirmed chat IDs. The command waits for git.
      */
     z.object({
         ...base,
@@ -197,6 +201,7 @@ export const commandSchema = z.discriminatedUnion('type', [
      * switch, refused for a tree with any change, a merge or rebase under way, a chat working in the folder and a branch another worktree has: `conflict` with its short reason and `details.hint`; a
      * branch that does not exist or a name that is none is `invalid`), and the chat is made only when that is done: a refusal makes no chat and leaves the repository as it was. A branch the checkout
      * is on changes nothing. The answer is `{ chat }`, and `{ chat, warning }` when the switch was made and the person's `post-checkout` hook failed after it or a detached HEAD's commits are on no branch now.
+     * For a new worktree the answer also has `workspaceOrderPath`, its canonical path even before it exists, for retaining the list position if its workspace record is later removed.
      */
     z.object({
         ...base,
@@ -210,6 +215,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         folderId: z.string().min(1).optional(),
         workspace: chatWorkspaceChoice.optional(),
     }),
+    /** Move a stopped thread and its descendants to the root list. Repeating the command changes nothing. */
+    z.object({ ...base, type: z.literal('chat.promote'), chatId: z.string() }),
     z.object({ ...base, type: z.literal('chat.rename'), chatId: z.string(), title: z.string().min(1) }),
     z.object({ ...base, type: z.literal('chat.setMode'), chatId: z.string(), mode: chatMode }),
     /**
@@ -312,6 +319,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         description: z.string().optional(),
         statusId: z.string().optional(),
         dependsOn: z.array(z.string()).optional(),
+        /** The files and folders the new task points at (`TaskReference`). */
+        references: taskReferences.optional(),
         /** The task the new one is part of (same project, at most `MAX_TASK_DEPTH` levels deep, not an archived task: restore it first). */
         parentId: z.string().optional(),
         /** Link the new task to this chat, as if the orchestrator had created it there. */
@@ -326,6 +335,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         /** Refused (`invalid`) for an open status on an archived task, which stays closed until it is restored. */
         statusId: z.string().optional(),
         dependsOn: z.array(z.string()).optional(),
+        /** The whole new list of the task's references (`TaskReference`), in order: `[]` takes them all off, absent leaves them. Refused (`invalid`) for a folder the space does not have and a path that climbs out of its folder. */
+        references: taskReferences.optional(),
         /**
          * Moves the task, with everything inside it, under this task; `null` makes it a root. Refused (`invalid`) for a task of another project, the task
          * itself, one of its own descendants, a result deeper than `MAX_TASK_DEPTH` levels, counting the task's own subtree, and an archived parent for a task

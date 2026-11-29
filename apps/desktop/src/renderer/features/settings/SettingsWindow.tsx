@@ -1,9 +1,10 @@
 import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/SettingsLayout';
-import { Book, Folder, Info, Message, Page, PaintBucket, RobotMessage, Version } from '@clowdy/icons/14';
+import { Book, Cloud, Folder, Info, Message, Page, PaintBucket, RobotMessage, Version } from '@clowdy/icons/14';
 import { AiProviders, Keyboard } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
 import { type SettingsPage, useRootStore } from '../../stores';
+import { AddEnvironmentButton, EnvironmentsPage } from '../remote/EnvironmentsPage';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
 import { ChatPage } from './ChatPage';
@@ -47,7 +48,14 @@ const PAGES: readonly PageView[] = [
         icon: <Keyboard size={14} />,
         render: () => <ShortcutsPage />,
     },
-    { id: 'projects', label: 'Projects', group: 'Workspace', icon: <Folder />, render: () => <ProjectsPage /> },
+    { id: 'projects', label: 'Spaces', group: 'Workspace', icon: <Folder />, render: () => <ProjectsPage /> },
+    {
+        id: 'environments',
+        label: 'Environments',
+        group: 'Workspace',
+        icon: <Cloud />,
+        render: () => <EnvironmentsPage />,
+    },
     {
         id: 'providers',
         label: 'Providers',
@@ -65,6 +73,13 @@ const PAGES: readonly PageView[] = [
     { id: 'skills', label: 'Skills', group: 'Agents', icon: <Book />, render: () => <SkillsSection /> },
     { id: 'about', label: 'About', group: 'Clowdy', icon: <Info />, render: () => <AboutPage /> },
 ];
+
+/** The main action of a page, drawn at the end of the title's line. */
+function headerAction(page: SettingsPage, projectOpen: boolean): ReactNode {
+    if (page === 'projects' && !projectOpen) return <AddProjectButton />;
+
+    return page === 'environments' ? <AddEnvironmentButton /> : undefined;
+}
 
 /**
  * Global settings, drawn by the shared `SettingsLayout`: a sidebar of the pages in their groups (no title over it), the page chosen in it under its title, and, over Projects, the page of
@@ -89,8 +104,8 @@ export const SettingsWindow = observer(function SettingsWindow() {
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
             <SettingsLayout.Sidebar aria-label="Settings pages" />
-            {/* The page's own main action, at the end of the title's line: Projects has Add project, and not while a project's page is open over it. */}
-            <SettingsLayout.Content headerRight={page.id === 'projects' && !project ? <AddProjectButton /> : undefined}>
+            {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it; Environments has Add environment. */}
+            <SettingsLayout.Content headerRight={headerAction(page.id, project !== undefined)}>
                 {page.render()}
             </SettingsLayout.Content>
         </SettingsLayout>

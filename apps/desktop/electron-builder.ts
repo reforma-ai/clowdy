@@ -15,7 +15,7 @@ const [owner, repo] = releaseRepo?.split('/') ?? [];
 function daemonResources(platform: 'darwin' | 'win32'): FileSet[] {
     return [
         // electron-builder expands `${arch}`, not TypeScript.
-        { from: `runtime/${platform}-\${arch}`, to: 'bun' },
+        { from: `runtime/${platform}-\${arch}`, to: 'bun', filter: ['**/*', '!scroll.node'] },
     ];
 }
 
@@ -57,14 +57,19 @@ export default {
     // the .p8), APPLE_API_KEY_ID, and APPLE_API_ISSUER; without them the workflow signs ad hoc.
     mac: {
         category: 'public.app-category.developer-tools',
-        icon: 'build/icon.png',
+        // An Icon Composer asset: electron-builder compiles it with actool (Xcode 26 or newer) and also writes the
+        // icns that macOS before 26 reads. Windows keeps build/icon.png, which a .icon cannot feed.
+        icon: 'build/Clowdy.icon',
         hardenedRuntime: true,
         entitlements: 'build/entitlements.mac.plist',
         // Every other Mach-O in the bundle, Bun and ripgrep included, is signed with these.
         entitlementsInherit: 'build/entitlements.mac.inherit.plist',
         notarize: false,
         target: ['dmg', 'zip'],
-        extraResources: daemonResources('darwin'),
+        extraResources: [
+            ...daemonResources('darwin'),
+            { from: 'runtime/darwin-${arch}/scroll.node', to: 'scroll.node' },
+        ],
     },
 
     // Signed with the app's Developer ID (on a runner without one, the ad-hoc build leaves them unsigned). The release

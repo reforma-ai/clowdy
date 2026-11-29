@@ -22,7 +22,7 @@ afterEach(async () => {
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
 });
 
-async function setup(overrides: Parameters<typeof startHarness>[0] = {}, mode?: 'semi') {
+async function setup(overrides: Parameters<typeof startHarness>[0] = {}, mode?: 'default') {
     const h = await startHarness(overrides);
 
     harnesses.push(h);
@@ -350,9 +350,9 @@ describe('the scripted orchestrator', () => {
     });
 });
 
-describe('semi-manual mode', () => {
+describe('default mode', () => {
     test('asks one question before creating tasks and resumes on the answer', async () => {
-        const { h, project, chat } = await setup({}, 'semi');
+        const { h, project, chat } = await setup({}, 'default');
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Add dark mode' });
 
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
@@ -410,7 +410,7 @@ describe('semi-manual mode', () => {
     });
 
     test('cancelling a run that waits for an answer stops it', async () => {
-        const { h, chat } = await setup({}, 'semi');
+        const { h, chat } = await setup({}, 'default');
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Add dark mode' });
 
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');

@@ -28,7 +28,7 @@ export function ToolGroup({ items, live = false }: ToolGroupProps) {
         <>
             <Worked label={summarizeTools(calls)} open={open} onOpenChange={setOpen} ruled>
                 {items.map(item => {
-                    if (item.body.kind === 'tool') return <ToolCard key={item.id} call={item.body} />;
+                    if (item.body.kind === 'tool') return <ToolCard key={item.id} call={item.body} item={item} />;
 
                     return item.body.kind === 'reasoning' ? <ReasoningLine key={item.id} body={item.body} /> : null;
                 })}

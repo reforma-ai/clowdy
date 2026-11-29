@@ -137,11 +137,9 @@ describe('the title of a chat', () => {
                 expect(options.title.onTitle(options.prompt.replace(/\s+/g, ' '))).toBe(false);
                 expect(options.title.onTitle(`${options.prompt.replace(/\s+/g, ' ').slice(0, 59)}…`)).toBe(false);
                 // The first message of the conversation, when this turn is a later one.
-                expect(
-                    options.title.onTitle(
-                        'Follow clowdy:orchestrate. Mode: autopilot Something else the person said first'
-                    )
-                ).toBe(false);
+                expect(options.title.onTitle('Follow clowdy:orchestrate. Something else the person said first')).toBe(
+                    false
+                );
             }
 
             yield { type: 'done', result: 'ok' };

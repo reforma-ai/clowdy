@@ -2,16 +2,18 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
-import { Box, CodeBraces, Commit, Message, Page, Terminal, Tool, User } from '@clowdy/icons/14';
-import { type ComponentType, type ReactNode, type SVGProps, useEffect, useState } from 'react';
+import { Box, CodeBraces, Commit, Page, Terminal, Tool } from '@clowdy/icons/14';
+import { type ComponentType, type CSSProperties, type ReactNode, type SVGProps, useEffect, useState } from 'react';
 
-import { RunStatusPill, useRunLabel } from '../../shared';
+import { RunStatusPill, StatusDot } from '../../shared';
 import { AgentAvatar } from '../../stream';
+import { ChatIcon } from '../agents/ChatIcon';
 import styles from './DetailSections.module.css';
 import { type Activity, formatAgo, type ResultRow, resultRows } from './taskView';
 import { useTaskArtifacts } from './useTaskArtifacts';
 
-import type { Artifact, Chat, Run, TaskId } from '@clowdy/protocol';
+import type { Artifact, TaskId } from '@clowdy/protocol';
+import type { TaskChatRow } from './taskChats';
 
 export interface SectionProps {
     title: string;
@@ -54,55 +56,44 @@ export function InlineRetry({ message, onRetry, role }: { message: string; onRet
     );
 }
 
-/** The agents on the task, each with its status. A press selects the run in Agents. */
-export function Executors({ taskRuns, onOpen }: { taskRuns: readonly Run[]; onOpen: (runId: string) => void }) {
-    const labelOf = useRunLabel();
-
+/**
+ * The chats that made the task or work on it, a thread below the chat it came from. A chat whose agent works on the task (or did) carries that agent's status;
+ * a chat that only made the task says so. A press opens the chat.
+ */
+export function TaskChats({ rows, onOpen }: { rows: readonly TaskChatRow[]; onOpen: (chatId: string) => void }) {
     return (
-        <Section title="Executors" count={taskRuns.length}>
-            {taskRuns.length === 0 ? (
-                <None>No agent has worked on this task yet</None>
+        <Section title="Chats" count={rows.length}>
+            {rows.length === 0 ? (
+                <None>No chat has made or worked on this task yet</None>
             ) : (
                 <div className={styles.rows}>
-                    {taskRuns.map(run => (
+                    {rows.map(({ chat, run, depth }) => (
                         <button
-                            key={run.id}
+                            key={chat.id}
                             type="button"
                             className={styles.row}
-                            onClick={() => onOpen(run.id)}
-                            title={labelOf(run)}
+                            style={{ '--depth': depth } as CSSProperties}
+                            onClick={() => onOpen(chat.id)}
+                            title={chat.title}
                         >
                             <span aria-hidden className={styles.icon}>
-                                <User />
-                            </span>
-                            <span className={styles.rowText}>
-                                <span className={styles.rowName}>{labelOf(run)}</span>
-                            </span>
-                            <RunStatusPill run={run} />
-                        </button>
-                    ))}
-                </div>
-            )}
-        </Section>
-    );
-}
-
-/** The chats that discuss the task. A press opens the chat. */
-export function RelatedChats({ chats, onOpen }: { chats: readonly Chat[]; onOpen: (chatId: string) => void }) {
-    return (
-        <Section title="Related chats" count={chats.length}>
-            {chats.length === 0 ? (
-                <None>No chat is linked to this task</None>
-            ) : (
-                <div className={styles.rows}>
-                    {chats.map(chat => (
-                        <button key={chat.id} type="button" className={styles.row} onClick={() => onOpen(chat.id)}>
-                            <span aria-hidden className={styles.icon}>
-                                <Message />
+                                <ChatIcon chat={chat} run={run} showStatus={false} />
                             </span>
                             <span className={styles.rowText}>
                                 <span className={styles.rowTitle}>{chat.title}</span>
                             </span>
+                            {run ? (
+                                <RunStatusPill run={run} />
+                            ) : (
+                                <Chip
+                                    tone="neutral"
+                                    shape="pill"
+                                    icon={<StatusDot tone="neutral" />}
+                                    title="Created this task"
+                                >
+                                    Created
+                                </Chip>
+                            )}
                         </button>
                     ))}
                 </div>

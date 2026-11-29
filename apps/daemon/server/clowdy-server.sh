@@ -1,0 +1,1071 @@
+#!/bin/sh
+# clowdy-server: install, run and upgrade the Clowdy daemon on a Linux host, as the account that owns the work. No root, no dependency beyond
+# coreutils and systemd; the Bun that ships beside this script does the JSON, HTTP and SQLite work (lib/ctl.js).
+#
+# Layout (CLOWDY_SERVER_DIR, default ~/.local/share/clowdy/server):
+#   releases/<version>/   one unpacked package each (bun/, daemon/, system-skills/, rg, lib/, bin/, VERSION)
+#   current               link to the release the service runs; an upgrade swaps it in one step
+#   state                 previous=<version> and backup=<file> of the last upgrade, for `rollback`
+# The daemon keeps its data where it always does (~/.local/share/clowdy/daemon, or CLOWDY_DATA_DIR): this script never touches it except for
+# `backup`, `upgrade` (a backup first), `rollback --restore-backup` and `uninstall --purge`.
+#
+# Written for POSIX sh (dash, busybox ash, bash); `local` is the one extension, which all three have.
+set -eu
+
+PROG=clowdy-server
+UNIT=clowdy-daemon.service
+
+EXIT_ACTIVE_RUNS=3
+EXIT_ROLLED_BACK=4
+EXIT_ROLLBACK_FAILED=5
+
+HEALTH_WAIT=30
+
+die() {
+    printf '%s: %s\n' "$PROG" "$*" >&2
+    exit 1
+}
+
+say() {
+    printf '%s\n' "$*"
+}
+
+warn() {
+    printf 'warning: %s\n' "$*" >&2
+}
+
+usage_error() {
+    printf '%s: %s\nTry `%s help`.\n' "$PROG" "$*" "$PROG" >&2
+    exit 2
+}
+
+# ---- where things are -------------------------------------------------------------------------------------------------------------------------
+
+[ -n "${HOME:-}" ] || die 'HOME is not set'
+
+# The tests source this file to call its functions (CLOWDY_SERVER_SOURCE_ONLY): nothing runs, and any system will do.
+if [ -z "${CLOWDY_SERVER_SOURCE_ONLY:-}" ] && [ "$(uname -s)" != Linux ]; then
+    die 'this is the Linux server package'
+fi
+
+SERVER_DIR=${CLOWDY_SERVER_DIR:-$HOME/.local/share/clowdy/server}
+SERVER_DIR=${SERVER_DIR%/}
+case $SERVER_DIR in
+/*) ;;
+*) die "CLOWDY_SERVER_DIR must be an absolute path: $SERVER_DIR" ;;
+esac
+BIN_DIR=${CLOWDY_SERVER_BIN_DIR:-$HOME/.local/bin}
+UNIT_DIR=$HOME/.config/systemd/user
+ENV_FILE=${CLOWDY_SERVER_ENV_FILE:-$HOME/.config/clowdy/server.env}
+
+# The folder of the release this script belongs to, with every link resolved: `current` and ~/.local/bin/clowdy-server are links.
+SELF=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+RELEASE_DIR=$(dirname "$(dirname "$SELF")")
+BUN=$RELEASE_DIR/bun/bun
+CTL_JS=$RELEASE_DIR/lib/ctl.js
+
+ctl() {
+    "$BUN" "$CTL_JS" "$@"
+}
+
+# ---- small helpers ----------------------------------------------------------------------------------------------------------------------------
+
+# A version names a folder and a file: letters, digits and . _ + - only, and it does not start with a dot or a dash.
+valid_version() {
+    case $1 in
+    '' | .* | -* | *[!A-Za-z0-9._+-]*) return 1 ;;
+    esac
+}
+
+# The value of KEY in the environment file (the unit reads the same file), or nothing.
+env_file_get() {
+    [ -f "$ENV_FILE" ] || return 0
+    local line key val found=
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in '' | '#'* | ';'*) continue ;; esac
+        key=${line%%=*}
+        [ "$key" = "$1" ] || continue
+        val=${line#*=}
+        case $val in
+        \"*\") val=${val#\"}; val=${val%\"} ;;
+        \'*\') val=${val#\'}; val=${val%\'} ;;
+        esac
+        # The last assignment wins, as it does for systemd.
+        found=$val
+    done <"$ENV_FILE"
+    printf '%s' "$found"
+}
+
+# Where the daemon keeps its data: what it would pick itself. The service gets its environment from the settings file only, and `run` lets the
+# file override the shell, so the file comes first; a CLOWDY_DATA_DIR of the shell only fills in what the file leaves out.
+data_dir() {
+    local from_file
+    from_file=$(env_file_get CLOWDY_DATA_DIR)
+    if [ -n "$from_file" ]; then
+        printf '%s' "$from_file"
+        return
+    fi
+    if [ -n "${CLOWDY_DATA_DIR:-}" ]; then
+        printf '%s' "$CLOWDY_DATA_DIR"
+        return
+    fi
+    printf '%s' "$HOME/.local/share/clowdy/daemon"
+}
+
+# Exports the environment file's variables, for a daemon that runs in this shell's process (`run`).
+load_env_file() {
+    [ -f "$ENV_FILE" ] || return 0
+    local line key val
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in '' | '#'* | ';'*) continue ;; esac
+        key=${line%%=*}
+        val=${line#*=}
+        case $key in '' | [!A-Za-z_]* | *[!A-Za-z0-9_]*) continue ;; esac
+        case $val in
+        \"*\") val=${val#\"}; val=${val%\"} ;;
+        \'*\') val=${val#\'}; val=${val%\'} ;;
+        esac
+        export "$key=$val"
+    done <"$ENV_FILE"
+}
+
+# ---- systemd ----------------------------------------------------------------------------------------------------------------------------------
+
+# A shell that was not started by a login (su, a cron job) lacks the variables that point systemctl --user at the user's manager.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+    XDG_RUNTIME_DIR=/run/user/$(id -u)
+    export XDG_RUNTIME_DIR
+fi
+
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+    DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+    export DBUS_SESSION_BUS_ADDRESS
+fi
+
+SYSTEMD_STATE=
+have_systemd() {
+    if [ -z "$SYSTEMD_STATE" ]; then
+        if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+            SYSTEMD_STATE=yes
+        else
+            SYSTEMD_STATE=no
+        fi
+    fi
+    [ "$SYSTEMD_STATE" = yes ]
+}
+
+need_systemd() {
+    have_systemd || die "no systemd user manager here (no systemctl, or no user session bus): run the daemon in the foreground with \`$PROG run\` under your own supervisor"
+}
+
+sc() {
+    systemctl --user "$@"
+}
+
+# A unit that failed too often in a row refuses to start until it is reset.
+sc_start() {
+    sc reset-failed "$UNIT" >/dev/null 2>&1 || true
+    sc "$1" "$UNIT"
+}
+
+service_active() {
+    have_systemd && [ "$(sc is-active "$UNIT" 2>/dev/null || true)" = active ]
+}
+
+# The service is meant to run: running, or on its way (restarting after a crash, failed too often): everything but stopped.
+service_wanted() {
+    have_systemd || return 1
+    case $(sc is-active "$UNIT" 2>/dev/null || true) in
+    inactive | unknown | '') return 1 ;;
+    esac
+}
+
+# ---- one command at a time -------------------------------------------------------------------------------------------------------------------
+
+STAGING=
+
+# What a command that stops leaves behind: its unpacking folder.
+cleanup() {
+    [ -z "$STAGING" ] || rm -rf "$STAGING"
+}
+
+# install, upgrade, rollback and uninstall change the same folders and the same service, so a second one at the same time is refused rather
+# than interleaved (two upgrades would both place the release and write the backup under one name). The lock is flock's, held on a descriptor
+# for as long as this process lives: it goes with the process however it ends. Hosts without flock (util-linux and BusyBox have it) go without.
+acquire_lock() {
+    command -v flock >/dev/null 2>&1 || return 0
+    mkdir -p "$SERVER_DIR"
+    exec 9>"$SERVER_DIR/.lock"
+    flock -n 9 || die "another $PROG command is changing this installation: wait for it to finish"
+    # What a killed command left half done is ours to clear now.
+    rm -rf "$SERVER_DIR"/releases/.staging-*
+}
+
+# ---- releases and state -----------------------------------------------------------------------------------------------------------------------
+
+current_version() {
+    local target
+    target=$(readlink "$SERVER_DIR/current" 2>/dev/null || true)
+    [ -n "$target" ] && basename "$target"
+}
+
+state_get() {
+    [ -f "$SERVER_DIR/state" ] || return 0
+    sed -n "s/^$1=//p" "$SERVER_DIR/state" | head -n 1
+}
+
+state_set() {
+    local tmp="$SERVER_DIR/state.$$"
+    mkdir -p "$SERVER_DIR"
+    { [ -f "$SERVER_DIR/state" ] && grep -v "^$1=" "$SERVER_DIR/state" || true; printf '%s=%s\n' "$1" "$2"; } >"$tmp"
+    mv -f "$tmp" "$SERVER_DIR/state"
+}
+
+state_clear() {
+    [ -f "$SERVER_DIR/state" ] || return 0
+    local tmp="$SERVER_DIR/state.$$"
+    { grep -v "^$1=" "$SERVER_DIR/state" || true; } >"$tmp"
+    mv -f "$tmp" "$SERVER_DIR/state"
+}
+
+# The database copy of the last upgrade, and the release it was taken under: the one that can read it, which `rollback --restore-backup` needs to know.
+backup_state_set() {
+    state_set backup "$1"
+    state_set backup_from "$2"
+}
+
+backup_state_clear() {
+    state_clear backup
+    state_clear backup_from
+}
+
+# What this machine is called in a package name.
+host_arch() {
+    case $(uname -m) in
+    x86_64 | amd64) echo x64 ;;
+    aarch64 | arm64) echo arm64 ;;
+    *) uname -m ;;
+    esac
+}
+
+# A release folder that this machine can run: the files are there, it was built for this architecture, and its Bun starts.
+check_release_dir() {
+    local dir="$1" arch version
+    [ -f "$dir/VERSION" ] && [ -x "$dir/bun/bun" ] && [ -f "$dir/daemon/main.js" ] && [ -f "$dir/lib/ctl.js" ] || die "$dir is not a Clowdy server package (VERSION, bun/bun, daemon/main.js or lib/ctl.js is missing)"
+    version=$(cat "$dir/VERSION")
+    valid_version "$version" || die "$dir/VERSION is not a version: $version"
+    arch=$(cat "$dir/ARCH" 2>/dev/null || true)
+    [ "$arch" = "$(host_arch)" ] || die "this package is built for ${arch:-an unknown architecture} (linux-$arch), and this machine is linux-$(host_arch)"
+    "$dir/bun/bun" --version >/dev/null 2>&1 || die "the Bun of this package does not start on this machine (a musl distribution, or a kernel or glibc that is too old; see the documentation)"
+}
+
+# Whether the last place_release made the release folder, as opposed to finding it there: a failed upgrade removes only what it made.
+PLACED=0
+
+# Puts the package at `dir` in releases/<its version>. A version that is installed stays as it is: a release is not edited after it is placed.
+place_release() {
+    local src="$1" version="$2" dest staging
+    dest=$SERVER_DIR/releases/$version
+    PLACED=0
+    mkdir -p "$SERVER_DIR/releases"
+    if [ -d "$dest" ]; then
+        [ "$(cd "$src" && pwd -P)" = "$(cd "$dest" && pwd -P)" ] || say "release $version is installed already, keeping it"
+        return 0
+    fi
+    PLACED=1
+    case $src in
+    # Unpacked by `upgrade` into this very folder: moved, not copied again.
+    "$SERVER_DIR"/releases/.staging-unpack-*)
+        mv "$src" "$dest"
+        return 0
+        ;;
+    esac
+    staging=$SERVER_DIR/releases/.staging-$version-$$
+    rm -rf "$staging"
+    if ! cp -a "$src" "$staging"; then
+        rm -rf "$staging"
+        die "could not copy the package into $SERVER_DIR/releases (is the disk full?)"
+    fi
+    mv "$staging" "$dest"
+}
+
+# Points `current` at releases/<version> in one step: a rename over the old link, so it never points nowhere. (`mv -T` is GNU coreutils and BusyBox;
+# where it is missing the link is replaced in two steps.)
+switch_current() {
+    local tmp="$SERVER_DIR/.current.$$"
+    rm -f "$tmp"
+    ln -s "releases/$1" "$tmp"
+    if ! mv -Tf "$tmp" "$SERVER_DIR/current" 2>/dev/null; then
+        rm -f "$tmp"
+        ln -sfn "releases/$1" "$SERVER_DIR/current"
+    fi
+}
+
+# Everything but the current and the previous release, and the half-copied ones.
+prune_releases() {
+    local keep_a keep_b dir name
+    keep_a=$(current_version)
+    keep_b=$(state_get previous)
+    for dir in "$SERVER_DIR"/releases/* "$SERVER_DIR"/releases/.staging-*; do
+        [ -d "$dir" ] || continue
+        name=$(basename "$dir")
+        case $name in .staging-*) rm -rf "$dir"; continue ;; esac
+        [ "$name" = "$keep_a" ] || [ "$name" = "$keep_b" ] || rm -rf "$dir"
+    done
+}
+
+# The pre-upgrade backups older than the two newest go, except the one `rollback --restore-backup` would put back. Backups the person made
+# (`backup`) are never deleted here.
+prune_backups() {
+    local dir="$1/backups" count=0 name keep
+    [ -d "$dir" ] || return 0
+    keep=$(state_get backup)
+    # The names are ours (a UTC time stamp and a version, no white space), so the newest sort first in reverse order; the folder is the one place
+    # a path can hold spaces, which is why the loop is over names inside it.
+    for name in $(cd "$dir" && ls -1r pre-upgrade-*.db 2>/dev/null || true); do
+        count=$((count + 1))
+        [ "$count" -le 2 ] || [ "$dir/$name" = "$keep" ] || rm -f "$dir/$name"
+    done
+}
+
+# ---- the daemon's own answer ------------------------------------------------------------------------------------------------------------------
+
+HEALTH=
+# Fills HEALTH with the key=value lines of the running daemon's /v1/health; false when it does not answer.
+read_health() {
+    HEALTH=$(ctl health "$(data_dir)" 2>/dev/null) || { HEALTH=; return 1; }
+}
+
+health_value() {
+    printf '%s\n' "$HEALTH" | sed -n "s/^$1=//p" | head -n 1
+}
+
+# Waits for a daemon that answers, as `version` and not as process `not_pid` when they are given; prints nothing, sets HEALTH.
+wait_healthy() {
+    local seconds="$1" version="${2:-}" not_pid="${3:-}"
+    set -- "$(data_dir)" "$seconds"
+    [ -z "$version" ] || set -- "$@" --version "$version"
+    [ -z "$not_pid" ] || set -- "$@" --not-pid "$not_pid"
+    HEALTH=$(ctl wait "$@" 2>/dev/null) || { HEALTH=; return 1; }
+}
+
+describe_wait_failure() {
+    # The reason is on stderr: the success lines of stdout are dropped.
+    # shellcheck disable=SC2069
+    ctl wait "$(data_dir)" 0 2>&1 >/dev/null || true
+}
+
+# ---- unit and service -------------------------------------------------------------------------------------------------------------------------
+
+# Writes the unit that the release at `dir` describes; true when the file changed.
+write_unit() {
+    local dir="$1" text current_text=
+    text=$("$dir/bun/bun" "$dir/lib/ctl.js" unit "$HOME" "$SERVER_DIR" "$ENV_FILE")
+    [ ! -f "$UNIT_DIR/$UNIT" ] || current_text=$(cat "$UNIT_DIR/$UNIT")
+    [ "$text" != "$current_text" ] || return 1
+    mkdir -p "$UNIT_DIR"
+    printf '%s\n' "$text" >"$UNIT_DIR/$UNIT.new"
+    mv -f "$UNIT_DIR/$UNIT.new" "$UNIT_DIR/$UNIT"
+    return 0
+}
+
+# The daemon makes its data folder with the account's umask, which on most hosts lets the group in. Its database holds the person's chats, so
+# the folder is closed to everyone else before every start (the unit's ExecStartPre; the files inside keep the modes the daemon gives them,
+# `daemon.json` 0600). Only a folder that is plainly the daemon's own: never the root or the home folder, whatever CLOWDY_DATA_DIR says.
+secure_data_dir() {
+    local data
+    data=$(data_dir)
+    case $data in
+    '' | / | "$HOME" | "$HOME"/) return 0 ;;
+    /*) ;;
+    *) return 0 ;;
+    esac
+    mkdir -p "$data"
+    chmod 700 "$data" 2>/dev/null || warn "could not make $data private"
+}
+
+# An environment file the account edits: it survives upgrades, the unit does not. Mode 0600, because API keys go there.
+write_env_template() {
+    [ ! -e "$ENV_FILE" ] || return 0
+    mkdir -p "$(dirname "$ENV_FILE")"
+    (
+        umask 077
+        cat >"$ENV_FILE" <<'EOF'
+# Settings of the Clowdy daemon service, one KEY=value per line, read by systemd (and by `clowdy-server run`) at every start.
+# Restart after a change: clowdy-server restart
+#
+# The agent a chat uses when neither the chat nor its project names one (claude, codex, ...):
+# CLOWDY_ENGINE=claude
+# Where the daemon keeps its database and its token (default: ~/.local/share/clowdy/daemon):
+# CLOWDY_DATA_DIR=/srv/clowdy/data
+# Where projects and chat workspaces are made (default: ~/Clowdy/projects and ~/Clowdy/workspaces):
+# CLOWDY_PROJECTS_DIR=/srv/clowdy/projects
+# CLOWDY_WORKSPACES_DIR=/srv/clowdy/workspaces
+# Folders of the account's tools that agents need on their PATH, ahead of the service's own:
+# PATH=/home/me/.nvm/versions/node/v22.0.0/bin:/usr/local/bin:/usr/bin:/bin
+EOF
+    )
+}
+
+# Lingering keeps the user's systemd manager, and so the daemon, alive after the last session logs out. Switching it on is an ordinary
+# request of the account itself on most distributions, but a host with a stricter policy wants root.
+ensure_linger() {
+    local user
+    user=$(id -un)
+    command -v loginctl >/dev/null 2>&1 || {
+        warn "loginctl is missing: the service may stop when you log out"
+        return 0
+    }
+    if loginctl show-user "$user" -p Linger 2>/dev/null | grep -q '=yes'; then
+        say "lingering:  on (the service keeps running after you log out)"
+        return 0
+    fi
+    if loginctl enable-linger "$user" >/dev/null 2>&1; then
+        say "lingering:  switched on (the service keeps running after you log out)"
+        return 0
+    fi
+    warn "lingering is off and this account may not switch it on: the service stops when your last session ends"
+    warn "ask someone with root to run:  loginctl enable-linger $user"
+}
+
+# ---- commands ---------------------------------------------------------------------------------------------------------------------------------
+
+cmd_version() {
+    cat "$RELEASE_DIR/VERSION" 2>/dev/null || die "no VERSION beside this script"
+}
+
+cmd_help() {
+    cat <<EOF
+Usage: $PROG <command>
+
+Commands:
+  install [--force]            Install this package for the current user (no root) and start the service
+  status                       The service, and what the running daemon answers (version, protocol, active runs)
+  start | stop | restart       Control the service
+  logs [-f] [-n <lines>]       The daemon's log (journalctl --user -u clowdy-daemon)
+  run                          Run the daemon in the foreground, for a host without systemd or a container
+  upgrade <tarball> [--force] [--sha256 <hex>]
+                               Install a newer package beside this one and switch to it, with a database backup first;
+                               refused (exit 3) while runs are active, unless --force
+  rollback [--restore-backup] [--force]
+                               Switch back to the previous release; --restore-backup also puts back the database as it was before the upgrade
+  backup [<file>]              A consistent copy of the database, while the daemon runs
+  uninstall [--purge --yes]    Remove the service and the releases; --purge also removes the daemon's data
+  --version                    The version of this package
+
+Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back,
+5 the old version did not start either.
+
+Files: releases under $SERVER_DIR
+       data in $(data_dir)
+       settings in $ENV_FILE (read at every start)
+EOF
+}
+
+# Run by the unit before every start.
+cmd_prepare_data() {
+    secure_data_dir
+}
+
+cmd_print_unit() {
+    ctl unit "$HOME" "$SERVER_DIR" "$ENV_FILE"
+}
+
+# Installs the package this script belongs to. With nothing installed yet that is a fresh install; with another version current it is an upgrade
+# (backup, active-run check, health check, roll back on failure), so one command serves both.
+cmd_install() {
+    local force=0 no_service=0 unit_changed=0 version current
+    while [ $# -gt 0 ]; do
+        case $1 in
+        --force) force=1 ;;
+        --no-service) no_service=1 ;;
+        *) usage_error "install: unknown option $1" ;;
+        esac
+        shift
+    done
+    check_release_dir "$RELEASE_DIR"
+    acquire_lock
+    version=$(cat "$RELEASE_DIR/VERSION")
+    current=$(current_version || true)
+    command -v git >/dev/null 2>&1 || warn 'git is not installed: the daemon needs it for projects, worktrees and commits (apt install git)'
+
+    if [ -n "$current" ] && [ "$current" != "$version" ] && [ -d "$SERVER_DIR/releases/$current" ]; then
+        say "Clowdy server $current is installed: upgrading to $version"
+        upgrade_from_dir "$RELEASE_DIR" "$force"
+        return
+    fi
+
+    say "Installing Clowdy server $version for $(id -un)"
+    place_release "$RELEASE_DIR" "$version"
+    switch_current "$version"
+    mkdir -p "$BIN_DIR"
+    ln -sfn "$SERVER_DIR/current/bin/clowdy-server" "$BIN_DIR/clowdy-server"
+    say "command:    $BIN_DIR/clowdy-server"
+    case ":$PATH:" in
+    *":$BIN_DIR:"*) ;;
+    *) warn "$BIN_DIR is not on the PATH of this shell: open a new login (or add it to your shell profile) to run \`$PROG\` by name, or run $BIN_DIR/$PROG status" ;;
+    esac
+    write_env_template
+    say "settings:   $ENV_FILE"
+    secure_data_dir
+
+    if [ "$no_service" = 1 ] || ! have_systemd; then
+        [ "$no_service" = 1 ] || warn "no systemd user manager here: the service is not installed"
+        say "Run the daemon in the foreground with:  $BIN_DIR/clowdy-server run"
+        return 0
+    fi
+
+    write_unit "$RELEASE_DIR" && unit_changed=1
+    sc daemon-reload
+    sc cat "$UNIT" >/dev/null 2>&1 || die "systemd does not see $UNIT_DIR/$UNIT"
+    sc enable "$UNIT" >/dev/null 2>&1 || die "could not enable $UNIT"
+    if service_active; then
+        if [ "$unit_changed" = 1 ]; then
+            sc_start restart || die "could not restart $UNIT"
+            say "service:    $UNIT restarted with the new unit"
+        else
+            say "service:    $UNIT is running already"
+        fi
+    else
+        sc_start start || die "could not start $UNIT (see: $PROG logs)"
+        say "service:    $UNIT started"
+    fi
+    ensure_linger
+
+    if wait_healthy "$HEALTH_WAIT"; then
+        report_healthy
+    else
+        warn "the daemon did not answer within ${HEALTH_WAIT}s ($(describe_wait_failure)); see: $PROG logs"
+        exit 1
+    fi
+}
+
+report_healthy() {
+    say "daemon:     healthy, pid $(health_value pid), listening on 127.0.0.1:$(health_value port), protocol $(health_value protocol), version $(health_value version)"
+    say "data:       $(data_dir)"
+}
+
+cmd_status() {
+    local current previous state enabled linger
+    current=$(current_version || true)
+    previous=$(state_get previous)
+    say "Clowdy server ${current:-$(cat "$RELEASE_DIR/VERSION" 2>/dev/null || echo unknown)}  (linux-$(host_arch))"
+    say "install:  $SERVER_DIR${previous:+  (previous release: $previous)}"
+    say "data:     $(data_dir)"
+    if have_systemd; then
+        state=$(sc is-active "$UNIT" 2>/dev/null || true)
+        enabled=$(sc is-enabled "$UNIT" 2>/dev/null || true)
+        linger=$(loginctl show-user "$(id -un)" -p Linger 2>/dev/null | sed 's/^Linger=//' || true)
+        say "service:  ${state:-unknown}, ${enabled:-not installed}, lingering ${linger:-unknown}"
+    else
+        say "service:  no systemd user manager here"
+    fi
+    if read_health; then
+        say "daemon:   healthy"
+        say "  pid $(health_value pid), port $(health_value port) (127.0.0.1), protocol $(health_value protocol), version $(health_value version)"
+        say "  started $(health_value started), active runs $(health_value activeRuns)"
+    else
+        say "daemon:   not answering ($(describe_wait_failure))"
+        return 1
+    fi
+}
+
+warn_active_runs() {
+    if read_health && [ "$(health_value activeRuns)" -gt 0 ] 2>/dev/null; then
+        warn "$(health_value activeRuns) run(s) are active and will be interrupted"
+    fi
+}
+
+cmd_start() {
+    need_systemd
+    sc_start start || die "could not start $UNIT (is it installed? run \`$PROG install\`)"
+    if wait_healthy "$HEALTH_WAIT"; then
+        report_healthy
+    else
+        warn "the daemon did not answer within ${HEALTH_WAIT}s ($(describe_wait_failure)); see: $PROG logs"
+        exit 1
+    fi
+}
+
+cmd_stop() {
+    need_systemd
+    warn_active_runs
+    sc stop "$UNIT"
+    say "stopped"
+}
+
+cmd_restart() {
+    local old_pid=''
+    need_systemd
+    warn_active_runs
+    old_pid=$(health_value pid)
+    sc_start restart || die "could not restart $UNIT"
+    if wait_healthy "$HEALTH_WAIT" "" "$old_pid"; then
+        report_healthy
+    else
+        warn "the daemon did not answer within ${HEALTH_WAIT}s ($(describe_wait_failure)); see: $PROG logs"
+        exit 1
+    fi
+}
+
+cmd_logs() {
+    local follow=0 lines=200
+    while [ $# -gt 0 ]; do
+        case $1 in
+        -f | --follow) follow=1 ;;
+        -n)
+            [ $# -ge 2 ] || usage_error 'logs: -n needs a number'
+            lines=$2
+            shift
+            ;;
+        *) usage_error "logs: unknown option $1" ;;
+        esac
+        shift
+    done
+    case $lines in '' | *[!0-9]*) usage_error 'logs: -n needs a number' ;; esac
+    need_systemd
+    command -v journalctl >/dev/null 2>&1 || die 'journalctl is missing'
+    if [ "$follow" = 1 ]; then
+        exec journalctl --user -u "$UNIT" -n "$lines" -f
+    fi
+    journalctl --user -u "$UNIT" -n "$lines" --no-pager
+}
+
+# The daemon in this process, with the environment the unit gives it. For a container, a host without systemd, or a supervisor of your own.
+cmd_run() {
+    local current_dir
+    [ $# -eq 0 ] || usage_error 'run takes no arguments'
+    check_release_dir "$RELEASE_DIR"
+    if service_active; then
+        die "the service is running: stop it first (\`$PROG stop\`), or use \`$PROG status\`"
+    fi
+    current_dir=$RELEASE_DIR
+    CLOWDY_SYSTEM_SKILLS_DIR=$current_dir/system-skills
+    CLOWDY_RG=$current_dir/rg
+    PATH=$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.npm-global/bin:$HOME/.claude/local:$PATH
+    export CLOWDY_SYSTEM_SKILLS_DIR CLOWDY_RG PATH
+    load_env_file
+    exec "$BUN" "$current_dir/daemon/main.js"
+}
+
+cmd_backup() {
+    local dest dir
+    [ $# -le 1 ] || usage_error 'backup takes one file name at most'
+    dir=$(data_dir)
+    dest=${1:-$dir/backups/manual-$(cat "$RELEASE_DIR/VERSION")-$(date -u +%Y%m%dT%H%M%SZ).db}
+    ctl backup "$dir" "$dest" || exit 1
+    say "$dest"
+}
+
+# Unpacks `tarball` beside the installed releases and upgrades to it.
+cmd_upgrade() {
+    local tarball='' force=0 sha=''
+    while [ $# -gt 0 ]; do
+        case $1 in
+        --force) force=1 ;;
+        --sha256)
+            [ $# -ge 2 ] || usage_error 'upgrade: --sha256 needs a value'
+            sha=$2
+            shift
+            ;;
+        -*) usage_error "upgrade: unknown option $1" ;;
+        *)
+            [ -z "$tarball" ] || usage_error 'upgrade takes one tarball'
+            tarball=$1
+            ;;
+        esac
+        shift
+    done
+    [ -n "$tarball" ] || usage_error 'upgrade needs the package: upgrade <clowdy-server-...tar.gz>'
+    [ -f "$tarball" ] || die "no such file: $tarball"
+    [ -n "$(current_version || true)" ] || die "nothing is installed: unpack the package and run its install.sh"
+
+    acquire_lock
+    verify_checksum "$tarball" "$sha"
+    # Before anything is unpacked or changed: a refused upgrade leaves no trace.
+    refuse_active_runs "$force" upgrade
+
+    mkdir -p "$SERVER_DIR/releases"
+    STAGING=$(mktemp -d "$SERVER_DIR/releases/.staging-unpack-XXXXXX")
+    trap cleanup EXIT
+    # From standard input: a file name with a colon in it would be a remote host to tar.
+    tar -xzf - -C "$STAGING" <"$tarball" || die "could not unpack $tarball: it is not a package of this server, or the disk is full (tar's message is above)"
+    set -- "$STAGING"/*/
+    [ $# -eq 1 ] && [ -d "$1" ] || die "$tarball does not hold one package folder"
+    upgrade_from_dir "${1%/}" "$force"
+}
+
+# Checks the tarball against `<tarball>.sha256` (sha256sum format) or an explicit hash, when there is one.
+verify_checksum() {
+    local tarball="$1" given="$2" expected actual
+    if [ -n "$given" ]; then
+        expected=$given
+    elif [ -f "$tarball.sha256" ]; then
+        expected=$(awk '{print $1; exit}' "$tarball.sha256")
+    else
+        warn "no $(basename "$tarball").sha256 beside the package: its checksum was not verified"
+        return 0
+    fi
+    command -v sha256sum >/dev/null 2>&1 || die 'sha256sum is missing, so the checksum cannot be verified'
+    actual=$(sha256sum <"$tarball" | awk '{print $1}')
+    [ "$actual" = "$expected" ] || die "checksum mismatch for $tarball: expected $expected, got $actual"
+    say "checksum:  verified"
+}
+
+# Exit 3 when the daemon reports active runs, unless `force`: stopping it interrupts them. Asked once per command.
+ACTIVE_RUNS_CHECKED=0
+refuse_active_runs() {
+    local force="$1" what="$2" runs
+    [ "$ACTIVE_RUNS_CHECKED" = 0 ] || return 0
+    ACTIVE_RUNS_CHECKED=1
+    read_health || return 0
+    runs=$(health_value activeRuns)
+    if [ "${runs:-0}" -gt 0 ] 2>/dev/null; then
+        if [ "$force" = 1 ]; then
+            warn "$runs run(s) are active and will be interrupted (--force)"
+        else
+            refuse_runs "$runs" "$what"
+        fi
+    fi
+}
+
+refuse_runs() {
+    printf '%s: %s refused: %s run(s) are active, and restarting the daemon would interrupt them.\nWait for them to finish, or run again with --force.\n' "$PROG" "$2" "$1" >&2
+    exit "$EXIT_ACTIVE_RUNS"
+}
+
+PREVIOUS_BEFORE=
+BACKUP_BEFORE=
+BACKUP_FROM_BEFORE=
+
+# The upgrade proper, from an unpacked package: backup, switch, restart, and back again when the new daemon does not come up.
+upgrade_from_dir() {
+    local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' stamp unit_changed=0 data placed
+    check_release_dir "$src"
+    new_ver=$(cat "$src/VERSION")
+    old_ver=$(current_version)
+    if [ "$new_ver" = "$old_ver" ]; then
+        say "Clowdy server $new_ver is installed and current already"
+        return 0
+    fi
+    refuse_active_runs "$force" upgrade
+    data=$(data_dir)
+
+    place_release "$src" "$new_ver"
+    placed=$PLACED
+    if read_health; then
+        old_pid=$(health_value pid)
+    fi
+    service_active && was_active=1
+
+    # A consistent copy of the database before anything changes. A new version may migrate it, and an old one cannot read a migrated database.
+    if [ -f "$data/clowdy.db" ]; then
+        stamp=$(date -u +%Y%m%dT%H%M%SZ)
+        backup_file=$data/backups/pre-upgrade-$stamp-from-$old_ver.db
+        if ! ctl backup "$data" "$backup_file"; then
+            [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
+            die "the database could not be backed up, so nothing was changed"
+        fi
+        say "backup:    $backup_file"
+        # Runs may have started while the package was unpacked and the database copied: look again just before the switch.
+        if [ "$force" != 1 ] && read_health && [ "$(health_value activeRuns)" -gt 0 ] 2>/dev/null; then
+            rm -f "$backup_file"
+            [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
+            refuse_runs "$(health_value activeRuns)" upgrade
+        fi
+    else
+        say "backup:    none (no database yet)"
+    fi
+
+    PREVIOUS_BEFORE=$(state_get previous)
+    BACKUP_BEFORE=$(state_get backup)
+    BACKUP_FROM_BEFORE=$(state_get backup_from)
+    state_set previous "$old_ver"
+    if [ -n "$backup_file" ]; then
+        backup_state_set "$backup_file" "$old_ver"
+    else
+        backup_state_clear
+    fi
+    switch_current "$new_ver"
+    say "release:   $old_ver -> $new_ver"
+
+    if have_systemd; then
+        if write_unit "$SERVER_DIR/releases/$new_ver"; then
+            unit_changed=1
+            sc daemon-reload
+        fi
+        if [ "$was_active" = 1 ]; then
+            sc_start restart || true
+            if wait_healthy "$HEALTH_WAIT" "$new_ver" "$old_pid"; then
+                say "daemon:    healthy as $new_ver (pid $(health_value pid), protocol $(health_value protocol))"
+            else
+                warn "the new daemon did not become healthy within ${HEALTH_WAIT}s ($(describe_wait_failure))"
+                roll_back_failed_upgrade "$old_ver" "$new_ver" "$backup_file" "$unit_changed" "$placed"
+                exit $?
+            fi
+        else
+            say "service:   was not running, left stopped (start it with \`$PROG start\`)"
+        fi
+    else
+        say "The daemon does not run under systemd here: restart it to use the new release (\`$PROG run\`)"
+    fi
+    prune_releases
+    prune_backups "$data"
+    say "Upgraded to $new_ver. The previous release $old_ver is kept: \`$PROG rollback\` goes back."
+}
+
+# The new daemon did not start: the old release is back in place, and the database too when the old one cannot read it. Never returns 0.
+roll_back_failed_upgrade() {
+    local old_ver="$1" new_ver="$2" backup_file="$3" unit_changed="$4" placed="$5" data
+    data=$(data_dir)
+    warn "going back to $old_ver"
+    switch_current "$old_ver"
+    # What `rollback` knew before this attempt stays true.
+    if [ -n "$PREVIOUS_BEFORE" ]; then state_set previous "$PREVIOUS_BEFORE"; else state_clear previous; fi
+    if [ -n "$BACKUP_BEFORE" ]; then backup_state_set "$BACKUP_BEFORE" "$BACKUP_FROM_BEFORE"; else backup_state_clear; fi
+    if [ "$unit_changed" = 1 ]; then
+        write_unit "$SERVER_DIR/releases/$old_ver" || true
+        sc daemon-reload
+    fi
+    sc_start restart || true
+    if wait_healthy "$HEALTH_WAIT" "$old_ver"; then
+        [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
+        prune_backups "$data"
+        say "daemon:    healthy again as $old_ver"
+        say "The upgrade to $new_ver failed and $old_ver is running as before: see \`$PROG logs\`"
+        return "$EXIT_ROLLED_BACK"
+    fi
+    if [ -n "$backup_file" ] && [ -f "$backup_file" ]; then
+        warn "$old_ver does not start either: restoring the database copy $backup_file"
+        sc stop "$UNIT" || true
+        restore_database "$backup_file" "$data"
+        sc_start start || true
+        if wait_healthy "$HEALTH_WAIT" "$old_ver"; then
+            [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
+            say "daemon:    healthy again as $old_ver, on the database copy taken before the upgrade"
+            return "$EXIT_ROLLED_BACK"
+        fi
+    fi
+    warn "$old_ver does not start either: see \`$PROG logs\`"
+    return "$EXIT_ROLLBACK_FAILED"
+}
+
+# Puts a backup in place of the database of a daemon that is stopped. The write-ahead files belong to the database being replaced.
+restore_database() {
+    local backup_file="$1" data="$2"
+    [ -f "$backup_file" ] || die "no backup file $backup_file"
+    cp "$backup_file" "$data/clowdy.db.restoring"
+    chmod 600 "$data/clowdy.db.restoring"
+    rm -f "$data/clowdy.db-wal" "$data/clowdy.db-shm"
+    mv -f "$data/clowdy.db.restoring" "$data/clowdy.db"
+}
+
+cmd_rollback() {
+    local force=0 restore=0 previous current target backup_file backup_from data was_active=0 old_pid=0 switch=1
+    while [ $# -gt 0 ]; do
+        case $1 in
+        --force) force=1 ;;
+        --restore-backup) restore=1 ;;
+        *) usage_error "rollback: unknown option $1" ;;
+        esac
+        shift
+    done
+    [ -d "$SERVER_DIR" ] || die 'nothing is installed'
+    acquire_lock
+    current=$(current_version || true)
+    previous=$(state_get previous)
+    [ -n "$current" ] || die 'nothing is installed'
+    [ -n "$previous" ] && [ -d "$SERVER_DIR/releases/$previous" ] || die 'there is no previous release to go back to'
+    backup_file=$(state_get backup)
+    backup_from=$(state_get backup_from)
+    data=$(data_dir)
+    target=$previous
+    if [ "$restore" = 1 ]; then
+        [ -n "$backup_file" ] && [ -f "$backup_file" ] || die 'there is no database backup of the last upgrade to restore'
+        # A rollback that was made without the copy and left the old release unable to open the database: the release is the right one already.
+        if [ -n "$backup_from" ] && [ "$backup_from" = "$current" ]; then
+            switch=0
+            target=$current
+        elif [ -n "$backup_from" ] && [ "$backup_from" != "$previous" ]; then
+            die "the database copy $backup_file was taken under $backup_from, which is neither the running release ($current) nor the previous one ($previous)"
+        fi
+    fi
+    check_release_dir "$SERVER_DIR/releases/$target"
+    refuse_active_runs "$force" rollback
+
+    service_wanted && was_active=1
+    if read_health; then
+        old_pid=$(health_value pid)
+    fi
+    # A copy cannot be put under a daemon that is running outside the service: it would be writing to the file that is replaced.
+    if [ "$restore" = 1 ] && [ "$was_active" = 0 ] && [ "$old_pid" != 0 ]; then
+        die "a daemon runs outside the service (pid $old_pid): stop it first, then run this again"
+    fi
+
+    if [ "$switch" = 1 ]; then
+        say "Rolling back $current -> $previous"
+    else
+        say "Putting back the database copy of $backup_from, on $current"
+    fi
+    if [ "$restore" = 0 ]; then
+        warn "if $current migrated the database, $previous may not be able to open it: then run \`$PROG rollback --restore-backup\`, which puts back the copy taken before the upgrade (changes made since are lost)"
+    fi
+    if [ "$restore" = 1 ]; then
+        # Stopped first, also when it is restarting after a crash: nothing may hold the database while it is replaced.
+        ! have_systemd || sc stop "$UNIT" || true
+        mkdir -p "$data/backups"
+        # What is there now stays recoverable too.
+        if [ -f "$data/clowdy.db" ]; then
+            ctl backup "$data" "$data/backups/before-rollback-$(date -u +%Y%m%dT%H%M%SZ)-from-$current.db" || warn 'the current database could not be copied first'
+        fi
+        restore_database "$backup_file" "$data"
+        say "database:  restored from $backup_file"
+    fi
+    if [ "$switch" = 1 ]; then
+        switch_current "$previous"
+        state_set previous "$current"
+        # The copy stays: it is the way back when the release that was rolled back to cannot open the database.
+        [ "$restore" = 0 ] || backup_state_clear
+    else
+        backup_state_clear
+    fi
+    if have_systemd; then
+        if write_unit "$SERVER_DIR/releases/$target"; then
+            sc daemon-reload
+        fi
+        if [ "$was_active" = 1 ]; then
+            if [ "$restore" = 1 ]; then
+                sc_start start || true
+            else
+                sc_start restart || true
+            fi
+            if wait_healthy "$HEALTH_WAIT" "$target" "$old_pid"; then
+                say "daemon:    healthy as $target (pid $(health_value pid))"
+            else
+                warn "the daemon did not become healthy within ${HEALTH_WAIT}s ($(describe_wait_failure)); see: $PROG logs"
+                if [ "$restore" = 0 ] && [ -n "$backup_file" ] && [ -f "$backup_file" ] && [ "$backup_from" = "$target" ]; then
+                    warn "if it cannot open the database, \`$PROG rollback --restore-backup\` puts back the copy taken before the upgrade"
+                fi
+                exit 1
+            fi
+        else
+            say "service:   was not running, left stopped"
+        fi
+    else
+        say "Start the daemon with \`$PROG run\`"
+    fi
+    if [ "$switch" = 1 ]; then
+        say "Rolled back to $previous."
+    else
+        say "Restored."
+    fi
+}
+
+cmd_uninstall() {
+    local purge=0 yes=0 data answer
+    while [ $# -gt 0 ]; do
+        case $1 in
+        --purge) purge=1 ;;
+        --yes) yes=1 ;;
+        *) usage_error "uninstall: unknown option $1" ;;
+        esac
+        shift
+    done
+    data=$(data_dir)
+    # Only what this script made is removed: CLOWDY_SERVER_DIR may name any folder.
+    case $SERVER_DIR in
+    '' | / | "$HOME") die "refusing to remove $SERVER_DIR" ;;
+    esac
+    case $HOME/ in
+    "$SERVER_DIR"/*) die "refusing to remove $SERVER_DIR: your home folder is inside it" ;;
+    esac
+    if [ -d "$SERVER_DIR" ] && [ ! -d "$SERVER_DIR/releases" ] && [ ! -L "$SERVER_DIR/current" ]; then
+        die "$SERVER_DIR is not a Clowdy server folder (no releases folder and no current link): not removing it"
+    fi
+    if [ "$purge" = 0 ]; then
+        case $data/ in
+        "$SERVER_DIR"/*) die "the data folder $data is inside $SERVER_DIR, which would go with it: move CLOWDY_DATA_DIR out of it, or run \`uninstall --purge\` to delete both" ;;
+        esac
+    fi
+    if [ "$purge" = 1 ]; then
+        case $data in
+        '' | / | "$HOME" | "$HOME"/) die "refusing to purge $data" ;;
+        /*) ;;
+        *) die "the data folder is not an absolute path: $data" ;;
+        esac
+        [ -f "$data/clowdy.db" ] || [ -f "$data/daemon.json" ] || [ -f "$data/daemon.lock" ] || die "$data does not look like a Clowdy data folder (no clowdy.db or daemon.json): not purging it"
+        if [ "$yes" = 0 ]; then
+            [ -t 0 ] || die "--purge deletes every chat, task and token in $data: run it with --yes to confirm"
+            printf 'This deletes everything in %s (chats, tasks, settings, the access token).\nType "purge" to continue: ' "$data"
+            read -r answer
+            [ "$answer" = purge ] || die 'not purged'
+        fi
+    fi
+
+    [ ! -d "$SERVER_DIR" ] || acquire_lock
+    if have_systemd; then
+        warn_active_runs
+        sc disable --now "$UNIT" >/dev/null 2>&1 || true
+        sc reset-failed "$UNIT" >/dev/null 2>&1 || true
+    fi
+    if [ -f "$UNIT_DIR/$UNIT" ]; then
+        rm -f "$UNIT_DIR/$UNIT"
+        have_systemd && sc daemon-reload
+        say "removed:   $UNIT_DIR/$UNIT"
+    fi
+    if [ -L "$BIN_DIR/clowdy-server" ]; then
+        case $(readlink "$BIN_DIR/clowdy-server") in
+        "$SERVER_DIR"/*)
+            rm -f "$BIN_DIR/clowdy-server"
+            say "removed:   $BIN_DIR/clowdy-server"
+            ;;
+        esac
+    fi
+    if [ -d "$SERVER_DIR" ]; then
+        rm -rf "$SERVER_DIR"
+        say "removed:   $SERVER_DIR"
+    fi
+
+    if [ "$purge" = 1 ]; then
+        rm -rf "$data"
+        rm -f "$ENV_FILE"
+        say "removed:   $data and $ENV_FILE"
+    else
+        say "kept:      $data (the database, the token and the chats), and $ENV_FILE"
+        say "           reinstall to pick them up again, or run \`uninstall --purge\` to delete them"
+    fi
+    # What this script made and nothing else: a folder that still holds something of the account's stays.
+    rmdir "$(dirname "$ENV_FILE")" "$HOME/.local/share/clowdy" 2>/dev/null || true
+    say "Your projects (~/Clowdy) are untouched. Lingering, if it was switched on, stays on: loginctl disable-linger $(id -un)"
+}
+
+# ---- main -------------------------------------------------------------------------------------------------------------------------------------
+
+main() {
+    [ $# -gt 0 ] || {
+        cmd_help
+        return 0
+    }
+    local command="$1"
+    shift
+    case $command in
+    install) cmd_install "$@" ;;
+    status) cmd_status "$@" ;;
+    start) cmd_start "$@" ;;
+    stop) cmd_stop "$@" ;;
+    restart) cmd_restart "$@" ;;
+    logs) cmd_logs "$@" ;;
+    run) cmd_run "$@" ;;
+    backup) cmd_backup "$@" ;;
+    upgrade) cmd_upgrade "$@" ;;
+    rollback) cmd_rollback "$@" ;;
+    uninstall) cmd_uninstall "$@" ;;
+    print-unit) cmd_print_unit "$@" ;;
+    prepare-data) cmd_prepare_data "$@" ;;
+    --version | version | -V) cmd_version ;;
+    help | --help | -h) cmd_help ;;
+    *) usage_error "unknown command: $command" ;;
+    esac
+}
+
+[ -n "${CLOWDY_SERVER_SOURCE_ONLY:-}" ] || main "$@"

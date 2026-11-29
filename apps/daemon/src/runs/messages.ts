@@ -40,8 +40,8 @@ export interface MessageInput {
     from?: MessageSource;
     /**
      * The message opens a session with no history behind it, though the chat's orchestrator exists already (an edit of the chat's first message cleared its
-     * session): it gets the first message's prefix (`firstMessage`), as the session's first message does, since nothing else tells the agent the entry skill
-     * and the mode. Only the path of an orchestrator at rest reads it: the first message of a chat has the prefix anyway, and a busy one has a session.
+     * session): it gets the first message's prefix (`firstMessage`), as the session's first message does, since nothing else tells the agent the entry skill.
+     * Only the path of an orchestrator at rest reads it: the first message of a chat has the prefix anyway, and a busy one has a session.
      */
     fresh?: boolean;
     /** For the first message of a chat: the folder its orchestrator works in and the tasks it is assigned to. A later message ignores it. */
@@ -120,7 +120,7 @@ export function sendMessage(
             effort: chat.effort,
             cwd: input.start?.cwd,
             assigned: input.start?.assigned,
-            nextPrompt: firstMessage(chat.mode, content),
+            nextPrompt: firstMessage(content),
         });
 
         attachments.markSent(files, chatId, run.id);
@@ -153,7 +153,7 @@ export function sendMessage(
     // thread told to try again still has its brief.
     const unsent = run.sessionId === undefined ? getRunWork(store.db, run.id).nextPrompt : undefined;
 
-    runs.resume(run.id, unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage(chat.mode, content) : content);
+    runs.resume(run.id, unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage(content) : content);
     driver.launch(run.id);
 
     return { chatId, runId: run.id, delivery: 'started' };

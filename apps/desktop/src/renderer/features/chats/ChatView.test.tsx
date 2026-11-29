@@ -579,11 +579,7 @@ describe('a chat whose orchestrator waits for background work', () => {
             [...container.querySelectorAll('[aria-label="Work in progress"] [class*="agentRows"] > div')].map(
                 row => row.textContent
             )
-        ).toEqual([
-            'Command: bun run testStop',
-            'Command: bun run typecheck',
-            "Some work can't be stopped separatelyStop run",
-        ]);
+        ).toEqual(['Command: bun run testStop', 'Command: bun run typecheck']);
         expect(container.textContent).not.toContain('Waiting for background work…');
         expect(notice()).toBeNull();
         expect(field()).not.toBeNull();
@@ -1404,8 +1400,9 @@ describe('Fork in a chat', () => {
 
             expect(divider()?.textContent).toBe('Forked from First version');
             expect(divider()?.previousElementSibling?.textContent).toContain(ANSWER);
-            // Nothing of its own yet: the divider is the end of the list.
-            expect(divider()?.nextElementSibling).toBeNull();
+            // Nothing of its own yet: the divider ends the history, and only the line about the old history's prompt cache follows it.
+            expect(divider()?.nextElementSibling?.getAttribute('data-slot')).toBe('idle-notice');
+            expect(divider()?.nextElementSibling?.nextElementSibling).toBeNull();
         });
     });
 });

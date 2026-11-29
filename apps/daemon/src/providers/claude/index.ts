@@ -26,6 +26,8 @@ export const claude: Provider = {
         // ACP v2: background commands, sub-agents and workflows are told as `state_update`s, and the agent's own turns come on the same session.
         protocol: 'v2',
         compact: '/compact',
+        // Anthropic keeps a cached prompt for an hour (the owner's figure of 2026-11-28).
+        promptCacheTtlMs: 60 * 60_000,
         // `claude-agent-acp@0.107.0` forks at an exact assistant message (the SDK's `forkSession` with `upToMessageId`), inclusive. Checked through the daemon
         // on 2026-11-20 against the pin: `.briefback/message-actions/research/real-checks.md`.
         fork: true,

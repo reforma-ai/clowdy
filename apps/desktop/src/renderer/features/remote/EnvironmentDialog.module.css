@@ -1,0 +1,6 @@
+/* User and port side by side: the port is a short number. */
+.pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7.5rem;
+    gap: var(--spacing-lg);
+}

@@ -582,6 +582,25 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect((await shell('clowdy task get REP-99')).code).toBe(1);
     });
 
+    test('points a task at files and folders with --references, and changes the list with --add-references and --remove-references', async () => {
+        const { shell, json } = await setup();
+
+        const made = await json('clowdy task create "Sync the cache" --references .briefback/cache/plan.md,src/');
+
+        expect(made.task.references).toEqual(['.briefback/cache/plan.md', 'src/']);
+        expect(
+            (await json('clowdy task update REP-1 --add-references notes.md --remove-references src/')).task.references
+        ).toEqual(['.briefback/cache/plan.md', 'notes.md']);
+        expect((await json('clowdy task get REP-1')).task.references).toEqual(['.briefback/cache/plan.md', 'notes.md']);
+        const combined = await shell('clowdy task update REP-1 --references plan.md --add-references b.md');
+
+        expect(combined.code).toBe(1);
+        expect(combined.stderr).toContain('do not combine it');
+        expect((await shell('clowdy task update REP-1 --references ../outside.md')).code).toBe(1);
+        expect((await shell('clowdy task create Plain')).code).toBe(0);
+        expect((await json('clowdy task get REP-2')).task).not.toHaveProperty('references');
+    });
+
     test('puts a task inside another with --parent, lists a part of the tree, and takes a task out again with --clear-parent', async () => {
         const { shell, json } = await setup();
         const keys = (answer: { tasks: { key: string }[] }) => answer.tasks.map(row => row.key);

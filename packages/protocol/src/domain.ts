@@ -12,7 +12,7 @@ export type RunId = string;
 export type ArtifactId = string;
 
 /** How a chat's orchestrator works: decides alone, or asks the user about significant forks. */
-export type ChatMode = 'autopilot' | 'semi';
+export type ChatMode = 'autopilot' | 'default';
 
 export interface Project {
     id: ProjectId;
@@ -364,7 +364,7 @@ export function branchNameProblem(text: string): string | undefined {
 }
 
 /** How a thread ended its turn, as its parent is told. */
-export type ThreadOutcome = 'finished' | 'failed' | 'interrupted';
+export type ThreadOutcome = 'finished' | 'failed' | 'interrupted' | 'moved';
 
 /** What a parent is told of one thread that stopped. Notices of the same thread that the parent has not read yet are merged: the latest wins. */
 export interface ThreadNotice {
@@ -442,6 +442,24 @@ export function isClosedCategory(category: TaskStatusCategory): boolean {
  */
 export const MAX_TASK_DEPTH = 8;
 
+/** How many references one task holds. */
+export const MAX_TASK_REFERENCES = 50;
+
+/** How long the path of one reference is, at most. */
+export const MAX_TASK_REFERENCE_PATH = 1000;
+
+/**
+ * A file or folder of the space that a task points at: the plan or research the work starts from, a spec, the code it changes. The task panel lists them and a press
+ * opens each, and an agent started on the task is told where they are. It names the folder, not a machine path, so it keeps working when the space is opened on another
+ * machine.
+ */
+export interface TaskReference {
+    /** The folder of the space that holds it. */
+    folderId: FolderId;
+    /** Where it is inside the folder: `/`-separated, with no leading slash and no `.` or `..` part; a trailing `/` marks a folder. */
+    path: string;
+}
+
 /** Where a task came from or is mirrored to. The internal list is the source of truth; providers are optional. */
 export interface TaskExternalRef {
     provider: string;
@@ -462,6 +480,8 @@ export interface Task {
     dependsOn: TaskId[];
     /** The task this one is part of; absent for a root. A task may hold tasks down to `MAX_TASK_DEPTH` levels. */
     parentId?: TaskId;
+    /** The files and folders the task points at, in the order they were added; absent when it has none. */
+    references?: TaskReference[];
     createdBy: Actor;
     external?: TaskExternalRef;
     createdAt: number;
@@ -716,6 +736,19 @@ export interface Attachment {
     size: number;
 }
 
+/** Image bytes on an engine event; never included in stream items or events. */
+export type ToolImageMime = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export interface ToolImageData {
+    mimeType: ToolImageMime;
+    data: string;
+}
+export interface ToolImageRef {
+    id: string;
+    mimeType: ToolImageMime;
+}
+export const MAX_TOOL_IMAGES = 4;
+export const MAX_TOOL_IMAGE_BYTES = 4 * 1024 * 1024;
+
 export type StreamItemBody =
     /** `text` is what the person wrote, and may be empty when files are attached; the line that tells the agent where the files are is not part of it. */
     | { kind: 'user'; text: string; attachments?: Attachment[]; from?: MessageSource }
@@ -733,10 +766,12 @@ export type StreamItemBody =
           state: ToolState;
           output?: unknown;
           error?: string;
+          images?: ToolImageRef[];
+          imageError?: string;
       }
     /** A system line such as "Background command finished: bun test". */
     | { kind: 'note'; text: string }
-    /** A question the run is waiting on (semi-manual mode); `answer` is set once the user replied. */
+    /** A question the run is waiting on (default mode); `answer` is set once the user replied. */
     | {
           kind: 'question';
           questionId: string;

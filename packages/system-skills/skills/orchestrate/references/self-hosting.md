@@ -28,7 +28,7 @@ Careful: <stored data changes, anything that cannot be undone>, or "nothing"
 
 ## Example
 
-Manager: "Make the Agents screen show how long each run has been going." Mode: autopilot.
+Manager: "Make the Agents screen show how long each run has been going.".
 
 1. This is Clowdy's own repo. Create the copy next to it, `/work/clowdy-run-timer`, with `git worktree add /work/clowdy-run-timer -b run-timer`; install there.
 2. Plan: CLW-41 renderer change (Owns `apps/desktop/src/renderer/agents/**`), CLW-42 a daemon field if needed (Owns `apps/daemon/src/runs/**`).

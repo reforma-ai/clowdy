@@ -15,6 +15,7 @@ import type {
     TaskComment,
     TaskCommentsPage,
     TaskId,
+    TaskReference,
     TaskStatus,
     TaskStatusCategory,
 } from '@clowdy/protocol';
@@ -193,7 +194,7 @@ export class FixtureTasks {
     #requireProject(projectId: ProjectId): Project {
         const project = this.data.projects.find(candidate => candidate.id === projectId);
 
-        if (!project) throw notFound('Project', projectId);
+        if (!project) throw notFound('Space', projectId);
 
         return project;
     }
@@ -230,7 +231,7 @@ export class FixtureTasks {
     #requireStatus(projectId: ProjectId, statusId: string): TaskStatus {
         const status = this.#statuses(projectId).find(candidate => candidate.id === statusId);
 
-        if (!status) throw invalid(`Status ${statusId} does not belong to project ${projectId}`);
+        if (!status) throw invalid(`Status ${statusId} does not belong to space ${projectId}`);
 
         return status;
     }
@@ -239,7 +240,7 @@ export class FixtureTasks {
     #statusOfCategory(projectId: ProjectId, category: TaskStatusCategory): TaskStatus {
         const status = this.#statuses(projectId).find(candidate => candidate.category === category);
 
-        if (!status) throw invalid(`Project ${projectId} has no status in the ${category} category`);
+        if (!status) throw invalid(`Space ${projectId} has no status in the ${category} category`);
 
         return status;
     }
@@ -305,7 +306,7 @@ export class FixtureTasks {
         for (const id of ids) {
             const dependency = this.#requireTask(id);
 
-            if (dependency.projectId !== projectId) throw invalid(`Task ${dependency.key} belongs to another project`);
+            if (dependency.projectId !== projectId) throw invalid(`Task ${dependency.key} belongs to another space`);
 
             if (this.#createsCycle(taskId, [id]))
                 throw invalid(
@@ -314,6 +315,37 @@ export class FixtureTasks {
         }
 
         return ids;
+    }
+
+    /* -------------------------------- References ------------------------------- */
+
+    /**
+     * Validates a reference list: folders the space has, paths settled as the daemon settles them (`/` separators, no empty or `.` parts, none that climbs out of its folder,
+     * a trailing slash kept for a folder), and no repeats.
+     */
+    #checkReferences(project: Project, references: readonly TaskReference[]): TaskReference[] {
+        const settled: TaskReference[] = [];
+
+        for (const { folderId, path } of references) {
+            if (!project.folders.some(folder => folder.id === folderId))
+                throw invalid(`The space has no folder ${folderId}`);
+
+            const parts = path
+                .replaceAll('\\', '/')
+                .split('/')
+                .filter(part => part !== '' && part !== '.');
+
+            if (parts.includes('..')) throw invalid(`The path ${path} climbs out of its folder`);
+
+            if (parts.length === 0) throw invalid('A reference needs a path inside its folder');
+
+            const reference = { folderId, path: `${parts.join('/')}${path.endsWith('/') ? '/' : ''}` };
+
+            if (!settled.some(candidate => candidate.folderId === folderId && candidate.path === reference.path))
+                settled.push(reference);
+        }
+
+        return settled;
     }
 
     /* ---------------------------------- Parent --------------------------------- */
@@ -325,7 +357,7 @@ export class FixtureTasks {
     #checkParent(task: Pick<Task, 'id' | 'key' | 'projectId' | 'archivedAt'>, parentId: TaskId): TaskId {
         const parent = this.#requireTask(parentId);
 
-        if (parent.projectId !== task.projectId) throw invalid(`Task ${parent.key} belongs to another project`);
+        if (parent.projectId !== task.projectId) throw invalid(`Task ${parent.key} belongs to another space`);
 
         if (parent.id === task.id) throw invalid(`Task ${task.key} cannot be its own parent`);
 
@@ -356,7 +388,7 @@ export class FixtureTasks {
             const project = this.#requireProject(command.projectId);
             const chat = command.chatId ? this.#requireChat(command.chatId) : undefined;
 
-            if (chat && chat.projectId !== project.id) throw invalid('The chat belongs to another project');
+            if (chat && chat.projectId !== project.id) throw invalid('The chat belongs to another space');
 
             const status = command.statusId
                 ? this.#requireStatus(project.id, command.statusId)
@@ -382,6 +414,10 @@ export class FixtureTasks {
             task.dependsOn = this.#checkDependencies(project.id, id, command.dependsOn ?? []);
 
             if (command.parentId !== undefined) task.parentId = this.#checkParent(task, command.parentId);
+
+            const references = this.#checkReferences(project, command.references ?? []);
+
+            if (references.length > 0) task.references = references;
 
             this.data.tasks.push(task);
             // Only a task that was made takes its number, as the daemon's counter is part of the transaction that makes it.
@@ -419,12 +455,21 @@ export class FixtureTasks {
                 next.parentId = this.#checkParent(task, command.parentId);
             }
 
+            // The whole list is replaced; none at all leaves the task without the field.
+            if (command.references !== undefined) {
+                const references = this.#checkReferences(this.#requireProject(task.projectId), command.references);
+
+                if (references.length > 0) next.references = references;
+                else delete next.references;
+            }
+
             if (
                 next.title === task.title &&
                 next.description === task.description &&
                 next.statusId === task.statusId &&
                 next.dependsOn.join() === task.dependsOn.join() &&
-                next.parentId === task.parentId
+                next.parentId === task.parentId &&
+                JSON.stringify(next.references ?? []) === JSON.stringify(task.references ?? [])
             ) {
                 return { task };
             }

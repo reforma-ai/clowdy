@@ -19,7 +19,6 @@ Choose direct work, sub-agents or threads when the gain in speed, quality or con
 The thread does not see this conversation or your plan.<!-- skill:orchestrate --> It has clowdy:orchestrate of its own.<!-- /skill --><!-- skill:thread --> It has clowdy:thread of its own.<!-- /skill --> The brief is everything it knows:
 
 ```text
-Mode: <autopilot | semi-manual>.
 Goal: <one sentence, in product terms>.
 Tasks: CLW-21 (read it with `clowdy task get CLW-21`; it is assigned to you).
 Read first: the project guide (AGENTS.md or similar), <relevant project documents>, <code paths>.
@@ -31,6 +30,8 @@ Where: work in <cwd>. Documents: <relevant paths>; coordinate shared files. Comm
 Report: end your turn with the verdict first, then the commands you ran and what they showed, then what is left.
 ```
 
+A thread cannot ask the person: settle the forks it may meet before you write the brief and list them under Decisions already made. What it still cannot decide it reports to you, as blocked or under Left.
+
 Name the role for the work and leave the agent and model unset unless the person asked for a specific choice or there is a strong reason. Clowdy applies the configured role or Default; when no choice is configured, the thread inherits yours.
 
 ## 3. Start, then end your turn
@@ -39,14 +40,13 @@ Name the role for the work and leave the agent and model unset unless the person
 
    ```bash
    clowdy thread spawn --title "CSV export endpoint" --tasks CLW-21 --prompt-file - <<'EOF'
-   Mode: autopilot.
    Goal: ...
    EOF
    ```
 
 2. Tell the manager in one line what runs, and end your turn. Do not wait, and never poll with `list`, `output` or `wait` in a loop.
 3. The daemon wakes you each time a thread stops, with its report. The same thread may report again: after a message of yours, after work it still had running in the background, or when it fails later. Notices of threads that stop close together arrive in one message.
-4. Handle every notice. `finished`: read the report, check the claim (section 5), set tasks, start what became ready. Finished with background work still running: not final yet, it reports again. `failed`: look with `clowdy thread log <thread>`, then retry once with the reason (`clowdy thread tell` it, or a new thread), do it yourself, or report it. `interrupted` (the daemon restarted): `clowdy thread tell` it to continue, or start it again. A thread of a semi-manual chat may wait at a question card in its own chat; it shows as `asking` until the person answers there, then goes on and reports.
+4. Handle every notice. `finished`: read the report, check the claim (section 5), set tasks, start what became ready. Finished with background work still running: not final yet, it reports again. `failed`: look with `clowdy thread log <thread>`, then retry once with the reason (`clowdy thread tell` it, or a new thread), do it yourself, or report it. `interrupted` (the daemon restarted): `clowdy thread tell` it to continue, or start it again. A thread may wait at a permission request in its own chat; it shows as `asking` until the person answers there, then goes on and reports.
 5. Do not answer notices just to acknowledge them, and never message a thread for an acknowledgement, thanks or "how is it going".
 
 ## 4. Steer, stop, read
@@ -93,7 +93,7 @@ Read-only work uses the main checkout. When a worktree piece is verified, merge 
 
 ## Example
 
-Manager, `Mode: autopilot`: "Customers want to export the invoices list as CSV." Two tasks, CLW-21 (endpoint, owns `apps/api/src/invoices/export*`) and CLW-22 (button, owns `apps/web/src/invoices/`), the contract `GET /invoices/export.csv?status=` written in both.
+Manager, with no `ask_user`: "Customers want to export the invoices list as CSV." Two tasks, CLW-21 (endpoint, owns `apps/api/src/invoices/export*`) and CLW-22 (button, owns `apps/web/src/invoices/`), the contract `GET /invoices/export.csv?status=` written in both.
 
 1. Two `clowdy thread spawn` calls in one step, each with its brief, `--tasks` and the contract. One line to the manager, end the turn.
 2. Woken: CLW-22's thread finished, both checks green. Set it to Review. End the turn.

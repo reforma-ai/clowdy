@@ -34,6 +34,7 @@ export interface RunPromptSuggestion {
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)
+ * GET  /v1/runs/:id/items/:itemId/images/:imageId -> image bytes (bearer authentication required)
  * GET  /v1/chats/:id/items?after=SEQ      -> StreamItem[] (the chat's orchestrator stream)
  * GET  /v1/chats/:id/workspace            -> ChatWorkspaceRemoval (whether the chat's worktree can be removed together with the chat, which is what `chat.delete`'s
  *                                            `removeWorkspace` asks for; `removable` is false for a chat with no worktree; `not_found` for no such chat)
@@ -140,6 +141,8 @@ export const ROUTES = {
     commands: '/v1/commands',
     runPromptSuggestion: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/prompt-suggestion`,
     runItems: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/items`,
+    toolImage: (runId: string, itemId: string, imageId: string) =>
+        `/v1/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/images/${encodeURIComponent(imageId)}`,
     chatItems: (chatId: string) => `/v1/chats/${encodeURIComponent(chatId)}/items`,
     chatWorkspace: (chatId: string) => `/v1/chats/${encodeURIComponent(chatId)}/workspace`,
     taskDetail: (taskId: string) => `/v1/tasks/${encodeURIComponent(taskId)}/detail`,
@@ -260,8 +263,8 @@ export type FolderGit =
           worktrees: GitWorktree[];
       };
 
-/** Why a worktree has no Remove: it is the folder's own checkout (or the repository's primary working tree, which git never removes, or another folder of the project), git has it locked, or an unarchived chat works in it. The first that holds, in that order. */
-export type WorktreeBlock = 'main' | 'locked' | 'chats';
+/** Why a worktree has no Remove: it is the folder's own checkout (or the repository's primary working tree, which git never removes, or another folder of the project), git has it locked, another workspace has linked chats at or below it, or an unarchived chat works in it. The first that holds, in that order. */
+export type WorktreeBlock = 'main' | 'locked' | 'other-space' | 'chats';
 
 /** A chat that works in a worktree, as the Manage dialog lists it. */
 export interface WorktreeChat {
@@ -299,6 +302,8 @@ export interface WorktreeInfo {
     base?: string;
     /** The record Clowdy keeps of it (`Chat.workspace.id`), when a chat has worked in it or the new-chat page opened it. */
     workspaceId?: WorkspaceId;
+    /** A nonterminal run has its working directory in this worktree, including an explicit thread directory. */
+    active?: boolean;
     /** Clowdy made it, under its workspaces folder. */
     managed: boolean;
     /** The chats that work in it, archived ones too, oldest first. */

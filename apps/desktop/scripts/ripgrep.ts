@@ -20,7 +20,10 @@ import type { RuntimeTarget } from './bun-runtime';
 
 export const RG_VERSION = '15.2.0';
 
-/** ripgrep's archive per target: the tarball on macOS, the zip on Windows. */
+/**
+ * ripgrep's archive per target: the tarball on macOS and Linux, the zip on Windows. The Linux ones are the static musl builds, which run on any
+ * distribution whatever its libc (the server package, `apps/daemon/scripts/server-bundle.ts`).
+ */
 export const RG_ARCHIVES: Record<RuntimeTarget, { file: string; sha256: string }> = {
     'darwin-arm64': {
         file: `ripgrep-${RG_VERSION}-aarch64-apple-darwin.tar.gz`,
@@ -37,6 +40,14 @@ export const RG_ARCHIVES: Record<RuntimeTarget, { file: string; sha256: string }
     'win32-arm64': {
         file: `ripgrep-${RG_VERSION}-aarch64-pc-windows-msvc.zip`,
         sha256: 'e4abca10c3a64ebea742667dd7009449d49403db5460dd6873e389fa2945360f',
+    },
+    'linux-x64': {
+        file: `ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl.tar.gz`,
+        sha256: '33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c',
+    },
+    'linux-arm64': {
+        file: `ripgrep-${RG_VERSION}-aarch64-unknown-linux-musl.tar.gz`,
+        sha256: '800b1e7206afe799dfb5a6901f23147cfaabe0e52210538100f61e86e1740915',
     },
 };
 

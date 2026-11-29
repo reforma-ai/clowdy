@@ -1,0 +1,53 @@
+import { describe, expect, test } from 'vitest';
+
+import { parseRemoteState } from './remoteState';
+
+const ENVIRONMENT = {
+    id: 'env_aaaaaaaaaaaaaaaa',
+    name: 'Build',
+    host: 'build.example.com',
+    user: 'clowdy',
+    port: 2222,
+};
+
+describe('parseRemoteState', () => {
+    test.each([
+        { state: 'idle' },
+        { state: 'connecting' },
+        { state: 'needs-trust', keyType: 'ssh-ed25519', fingerprint: 'SHA256:abc' },
+        { state: 'connected', serverVersion: '1.2.3', protocol: 1 },
+        { state: 'connected', serverVersion: '1.2.3', protocol: 1, notice: 'Restarted' },
+        { state: 'reconnecting', since: 1, reason: 'Dropped' },
+        { state: 'failed', failure: 'auth', message: 'Refused' },
+    ])('takes the status %j as it is', status => {
+        const state = { environments: [ENVIRONMENT], activeId: ENVIRONMENT.id, status };
+
+        expect(parseRemoteState(state)).toEqual(state);
+    });
+
+    test('leaves out fields the contract does not have, so nothing extra reaches the page', () => {
+        const parsed = parseRemoteState({
+            environments: [{ ...ENVIRONMENT, token: 'secret' }],
+            activeId: null,
+            status: { state: 'idle', extra: true },
+            token: 'secret',
+        });
+
+        expect(JSON.stringify(parsed)).not.toContain('secret');
+        expect(parsed?.status).toEqual({ state: 'idle' });
+    });
+
+    test.each([
+        null,
+        'x',
+        {},
+        { environments: [], activeId: null },
+        { environments: [], activeId: null, status: { state: 'nope' } },
+        { environments: [], activeId: null, status: { state: 'failed', failure: 'made-up', message: 'x' } },
+        { environments: [], activeId: null, status: { state: 'connected', serverVersion: 1, protocol: 1 } },
+        { environments: [{ id: 5 }], activeId: null, status: { state: 'idle' } },
+        { environments: [ENVIRONMENT], activeId: 7, status: { state: 'idle' } },
+    ])('refuses %j', value => {
+        expect(parseRemoteState(value)).toBeUndefined();
+    });
+});

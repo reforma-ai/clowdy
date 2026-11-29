@@ -13,7 +13,7 @@ import {
 import { basename, dirname, join } from 'node:path';
 
 import { getChat } from '../src/db/chats';
-import { chatsOfWorkspace, listWorkspacesOfProject } from '../src/db/workspaces';
+import { chatsOfWorkspace, insertWorkspace, listWorkspacesOfProject } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
 import { isBeingRemoved } from '../src/domain/workspaceRemoval';
 import { exclusive, pathKey } from '../src/domain/workspaces';
@@ -527,7 +527,7 @@ describe('workspace.remove', () => {
 
             expect(refusal(await remove(second, { discard: true, deleteBranch: true }))).toEqual({
                 code: 'conflict',
-                message: 'That is another folder of the project',
+                message: 'That is another folder of the space',
             });
             expect(existsSync(second)).toBe(true);
             expect(hasBranch('second-folder')).toBe(true);
@@ -539,7 +539,7 @@ describe('workspace.remove', () => {
             const inner = join(outer, 'inner');
             const nested = {
                 code: 'conflict',
-                message: 'Another worktree or a folder of the project is inside this one',
+                message: 'Another worktree or a folder of the space is inside this one',
             };
 
             writeFileSync(join(outer, '.gitignore'), 'inner/\n');
@@ -579,7 +579,7 @@ describe('workspace.remove', () => {
             expect(git(outer, 'status', '--porcelain')).toBe('');
             expect(refusal(await remove(outer, { discard: true }))).toEqual({
                 code: 'conflict',
-                message: 'Another worktree or a folder of the project is inside this one',
+                message: 'Another worktree or a folder of the space is inside this one',
             });
             expect(existsSync(join(outer, 'vendor', 'library', 'README.md'))).toBe(true);
         });
@@ -695,7 +695,7 @@ describe('workspace.remove', () => {
             });
             expect(refusal(await remove(path, {}, 'fld_nowhere'))).toEqual({
                 code: 'invalid',
-                message: `Folder fld_nowhere does not belong to project ${project.id}`,
+                message: `Folder fld_nowhere does not belong to space ${project.id}`,
             });
             expect(
                 refusal(await h.sendAsync('workspace.remove', { projectId: 'prj_missing', folderId: 'f', path }))?.code
@@ -1012,6 +1012,25 @@ describe('workspace.remove', () => {
     });
 });
 
+test('an archived promoted thread protects its shared worktree from parent deletion', async () => {
+    const { h, store, project, start, chatOf } = await setup();
+    const parent = await start();
+    const child = createChat(store, {
+        projectId: project.id,
+        parentChatId: parent.id,
+        workspaceId: parent.workspace!.id,
+    });
+    h.ok('chat.setArchived', { chatId: child.id, archived: true });
+    h.ok('chat.promote', { chatId: child.id });
+    const result = await h.sendAsync('chat.delete', { chatId: parent.id, removeWorkspace: true });
+    expect(result).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect([existsSync(parent.workspace!.path), chatOf(child.id).workspace?.id, chatOf(child.id).archivedAt]).toEqual([
+        true,
+        parent.workspace!.id,
+        expect.any(Number),
+    ]);
+});
+
 describe('explicit worktree disposition', () => {
     test.each(['archive', 'delete'] as const)(
         '%s affects linked chats and their descendants once, preserving unrelated chats and branches',
@@ -1246,7 +1265,7 @@ describe('explicit worktree disposition', () => {
     });
 
     test('refuses a worktree shared with a different project even if its chat is archived', async () => {
-        const { h, root, repo, project, start, remove, chatOf } = await setup();
+        const { h, root, repo, project, start, remove, chatOf, worktrees } = await setup();
         const first = await start();
         const path = first.workspace!.path;
         const secondFolder = join(root, 'second-project-folder');
@@ -1262,6 +1281,9 @@ describe('explicit worktree disposition', () => {
         };
         h.ok('chat.setArchived', { chatId: chat.id, archived: true });
         expect(other.id).not.toBe(project.id);
+        const listed = (await worktrees())[0]!.worktrees.find(row => row.workspaceId === first.workspace!.id)!;
+        expect(listed.blocked).toBe('other-space');
+        expect(listed.chats.map(link => link.id)).toEqual([first.id]);
         expect(await remove(path, { chatDisposition: 'delete', expectedChatIds: [first.id] })).toMatchObject({
             ok: false,
             error: { code: 'conflict' },
@@ -1277,34 +1299,77 @@ describe('explicit worktree disposition', () => {
         ]);
     });
 
-    test('refuses an active explicit-cwd thread in a worktree with no linked chat', async () => {
-        const gate = latch();
-        const script: Script = async function* ({ number, signal }) {
-            yield { type: 'session', sessionId: `s${number}` };
-            await gate.wait(signal);
-            yield { type: 'done', result: 'Done' };
+    test('marks nested workspaces with archived chats as other-space without exposing their chats', async () => {
+        const { h, store, project, root, repo, start, worktrees, remove } = await setup();
+        const first = await start();
+        const path = first.workspace!.path;
+        const secondFolder = join(root, 'nested-space');
+        mkdirSync(secondFolder);
+        const { project: other } = h.ok('project.add', { name: 'Other', folders: [repo, secondFolder] }) as {
+            project: Project;
         };
-        const { h, project, found, runOf, remove, engine } = await setup({ script });
-        const path = found('explicit-cwd');
-        const { chat } = h.ok('chat.create', { projectId: project.id }) as { chat: Chat };
-        h.ok('chat.send', { chatId: chat.id, text: 'Parent' });
-        try {
-            await waitFor(() => runOf(chat.id).status === 'running', 'the parent to run');
-            const thread = await h.daemon.services.threads.spawn(runOf(chat.id), { prompt: 'Work here', cwd: path });
-            await waitFor(
-                () => engine.turns.some(turn => turn.cwd === path) && runOf(thread.threadId).status === 'running',
-                'the thread to run in the external worktree'
-            );
-            expect(await remove(path, { tidy: true })).toMatchObject({ ok: false, error: { code: 'conflict' } });
-            expect(await remove(path, { chatDisposition: 'delete', expectedChatIds: [] })).toMatchObject({
-                ok: false,
-                error: { code: 'conflict' },
-            });
-            expect([existsSync(path), runOf(thread.threadId).status]).toEqual([true, 'running']);
-        } finally {
-            gate.release();
-        }
+        const nestedPath = join(path, 'nested');
+        mkdirSync(nestedPath);
+        insertWorkspace(store.db, {
+            id: 'nested-workspace',
+            projectId: other.id,
+            folderId: other.folders[0]!.id,
+            path: nestedPath,
+            managed: false,
+            ready: true,
+            createdAt: Date.now(),
+        });
+        const foreignChat = createChat(store, { projectId: other.id, workspaceId: 'nested-workspace' });
+        h.ok('chat.setArchived', { chatId: foreignChat.id, archived: true });
+        const listed = (await worktrees())[0]!.worktrees.find(row => row.workspaceId === first.workspace!.id)!;
+        expect(listed.blocked).toBe('other-space');
+        expect(listed.chats.map(link => link.id)).toEqual([first.id]);
+        expect(await remove(path, { chatDisposition: 'archive', expectedChatIds: [first.id] })).toMatchObject({
+            ok: false,
+            error: { code: 'conflict' },
+        });
+        expect(existsSync(path)).toBe(true);
+        expect(first.projectId).toBe(project.id);
     });
+
+    test.each(['', 'nested'] as const)(
+        'refuses an active explicit-cwd thread in a worktree with no linked chat (%s)',
+        async subdir => {
+            const gate = latch();
+            const script: Script = async function* ({ number, signal }) {
+                yield { type: 'session', sessionId: `s${number}` };
+                await gate.wait(signal);
+                yield { type: 'done', result: 'Done' };
+            };
+            const { h, project, found, runOf, remove, engine, worktrees } = await setup({ script });
+            const path = found('explicit-cwd');
+            const cwd = join(path, subdir);
+            if (subdir) mkdirSync(cwd);
+            const { chat } = h.ok('chat.create', { projectId: project.id }) as { chat: Chat };
+            h.ok('chat.send', { chatId: chat.id, text: 'Parent' });
+            try {
+                await waitFor(() => runOf(chat.id).status === 'running', 'the parent to run');
+                const thread = await h.daemon.services.threads.spawn(runOf(chat.id), { prompt: 'Work here', cwd });
+                await waitFor(
+                    () => engine.turns.some(turn => turn.cwd === cwd) && runOf(thread.threadId).status === 'running',
+                    'the thread to run in the external worktree'
+                );
+                expect(
+                    (await worktrees())[0]!.worktrees.find(
+                        row => !row.missing && realpathSync(row.path) === realpathSync(path)
+                    )?.active
+                ).toBe(true);
+                expect(await remove(path, { tidy: true })).toMatchObject({ ok: false, error: { code: 'conflict' } });
+                expect(await remove(path, { chatDisposition: 'delete', expectedChatIds: [] })).toMatchObject({
+                    ok: false,
+                    error: { code: 'conflict' },
+                });
+                expect([existsSync(path), runOf(thread.threadId).status]).toEqual([true, 'running']);
+            } finally {
+                gate.release();
+            }
+        }
+    );
 
     test('a chat attached after disposition starts is not silently archived or deleted', async () => {
         const { store, found, make, remove, chatOf } = await setup();
@@ -1337,6 +1402,176 @@ describe('tidy removal', () => {
             data: { branchDeleted: true },
         });
         expect([existsSync(path), hasBranch('tidy'), chatOf(chat.id)]).toEqual([false, false, before]);
+    });
+
+    test('archives idle linked chats and their descendants after guarded tidy removal', async () => {
+        const { h, store, project, found, make, remove, chatOf } = await setup();
+        const path = found('tidy-idle');
+        const chat = await make({ mode: 'existing', path });
+        const thread = createChat(store, { projectId: project.id, parentChatId: chat.id });
+        const archived = await make({ mode: 'existing', path });
+        h.ok('chat.setArchived', { chatId: archived.id, archived: true });
+        const timestamp = chatOf(archived.id).archivedAt;
+        const fields = {
+            tidy: true,
+            chatDisposition: 'archive' as const,
+            expectedChatIds: [chat.id, thread.id, archived.id],
+        };
+        expect(await remove(path, { ...fields, expectedChatIds: [chat.id] })).toMatchObject({
+            ok: false,
+            error: { code: 'conflict' },
+        });
+        expect(existsSync(path)).toBe(true);
+        expect(await remove(path, fields)).toMatchObject({ ok: true });
+        expect([chatOf(chat.id).archivedAt, chatOf(thread.id).archivedAt, chatOf(archived.id).archivedAt]).toEqual([
+            expect.any(Number),
+            expect.any(Number),
+            timestamp,
+        ]);
+        expect(existsSync(path)).toBe(false);
+    });
+
+    test('tidy with archiving still refuses dirty or unmerged worktrees', async () => {
+        const { found, make, remove, chatOf } = await setup();
+        const path = found('tidy-archive-risk');
+        const chat = await make({ mode: 'existing', path });
+        const fields = { tidy: true, chatDisposition: 'archive' as const, expectedChatIds: [chat.id] };
+        writeFileSync(join(path, 'unsaved.txt'), 'unsaved');
+        expect(await remove(path, fields)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        rmSync(join(path, 'unsaved.txt'));
+        commit(path);
+        expect(await remove(path, fields)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        expect([existsSync(path), chatOf(chat.id).archivedAt]).toEqual([true, undefined]);
+    });
+
+    test('tidy with archiving refuses a running descendant in another place', async () => {
+        const gate = latch();
+        const script: Script = async function* ({ number, signal }) {
+            yield { type: 'session', sessionId: `s${number}` };
+            await gate.wait(signal);
+            yield { type: 'done', result: 'Done' };
+        };
+        const { h, store, project, found, make, runOf, remove, chatOf } = await setup({ script });
+        const path = found('tidy-active');
+        const chat = await make({ mode: 'existing', path });
+        const thread = createChat(store, { projectId: project.id, parentChatId: chat.id });
+        h.ok('chat.send', { chatId: thread.id, text: 'Working' });
+        try {
+            await waitFor(() => runOf(thread.id).status === 'running', 'the descendant to run');
+            expect(
+                await remove(path, { tidy: true, chatDisposition: 'archive', expectedChatIds: [chat.id, thread.id] })
+            ).toMatchObject({ ok: false, error: { code: 'conflict' } });
+            expect([existsSync(path), chatOf(chat.id).archivedAt, chatOf(thread.id).archivedAt]).toEqual([
+                true,
+                undefined,
+                undefined,
+            ]);
+        } finally {
+            gate.release();
+        }
+    });
+
+    test('uses the folder base for a deleted recorded base only when the work is merged', async () => {
+        const { store, found, make, remove, worktrees, chatOf, hasBranch } = await setup();
+        const merged = found('fallback-merged');
+        const mergedChat = await make({ mode: 'existing', path: merged });
+        store.db.query('UPDATE workspaces SET base = ? WHERE id = ?').run('deleted-parent', mergedChat.workspace!.id);
+        const unmerged = found('fallback-unmerged');
+        const unmergedChat = await make({ mode: 'existing', path: unmerged });
+        store.db.query('UPDATE workspaces SET base = ? WHERE id = ?').run('deleted-parent', unmergedChat.workspace!.id);
+        commit(unmerged);
+        const listed = (await worktrees())[0]!.worktrees;
+        expect(listed.find(row => row.workspaceId === mergedChat.workspace!.id)).toMatchObject({
+            base: 'main',
+            merged: true,
+        });
+        expect(listed.find(row => row.workspaceId === unmergedChat.workspace!.id)).toMatchObject({
+            base: 'main',
+            merged: false,
+        });
+        expect(
+            await remove(unmerged, { tidy: true, chatDisposition: 'archive', expectedChatIds: [unmergedChat.id] })
+        ).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        expect([existsSync(unmerged), chatOf(unmergedChat.id).archivedAt]).toEqual([true, undefined]);
+        expect(
+            await remove(merged, {
+                tidy: true,
+                deleteBranch: true,
+                chatDisposition: 'archive',
+                expectedChatIds: [mergedChat.id],
+            })
+        ).toMatchObject({ ok: true, data: { branchDeleted: true } });
+        expect([existsSync(merged), hasBranch('fallback-merged'), chatOf(mergedChat.id).archivedAt]).toEqual([
+            false,
+            false,
+            expect.any(Number),
+        ]);
+    });
+
+    test('does not substitute a merged folder base when the recorded base still exists but is behind', async () => {
+        const { store, repo, found, make, remove, worktrees } = await setup();
+        git(repo, 'branch', 'older-base');
+        commit(repo, 'new-main.txt', 'New on main');
+        const path = found('recorded-behind');
+        const chat = await make({ mode: 'existing', path });
+        store.db.query('UPDATE workspaces SET base = ? WHERE id = ?').run('older-base', chat.workspace!.id);
+        expect((await worktrees())[0]!.worktrees.find(row => row.workspaceId === chat.workspace!.id)).toMatchObject({
+            base: 'older-base',
+            merged: false,
+        });
+        expect(
+            await remove(path, { tidy: true, chatDisposition: 'archive', expectedChatIds: [chat.id] })
+        ).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        expect(existsSync(path)).toBe(true);
+    });
+
+    test('keeps the branch if the recorded base reappears while the worktree is removed', async () => {
+        if (process.platform === 'win32') return;
+        const { h, store, root, repo, found, make, remove, hasBranch } = await setup();
+        const path = found('fallback-race');
+        const chat = await make({ mode: 'existing', path });
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        store.db.query('UPDATE workspaces SET base = ? WHERE id = ?').run('deleted-parent', chat.workspace!.id);
+        const bin = join(root, 'tidy-gate');
+        mkdirSync(bin);
+        writeFileSync(
+            join(bin, 'git'),
+            [
+                '#!/bin/sh',
+                'if [ "$1" = -c ] && [ "$2" = core.longpaths=true ] && [ "$3" = worktree ] && [ "$4" = remove ]; then',
+                '  "$REMOVAL_TEST_GIT" "$@"',
+                '  result=$?',
+                '  touch "$REMOVAL_TEST_GATE/ready"',
+                '  while [ ! -f "$REMOVAL_TEST_GATE/go" ]; do sleep 0.02; done',
+                '  exit "$result"',
+                'fi',
+                'exec "$REMOVAL_TEST_GIT" "$@"',
+            ].join('\n'),
+            { mode: 0o755 }
+        );
+        const previousPath = process.env.PATH;
+        process.env.REMOVAL_TEST_GIT = Bun.which('git')!;
+        process.env.REMOVAL_TEST_GATE = bin;
+        process.env.PATH = `${bin}:${previousPath}`;
+        const removing = remove(path, { tidy: true, deleteBranch: true });
+        try {
+            await waitFor(() => existsSync(join(bin, 'ready')), 'worktree removal to reach the gate');
+            git(repo, 'branch', 'deleted-parent');
+        } finally {
+            writeFileSync(join(bin, 'go'), '');
+            await removing;
+            process.env.PATH = previousPath;
+            delete process.env.REMOVAL_TEST_GIT;
+            delete process.env.REMOVAL_TEST_GATE;
+        }
+        expect(await removing).toMatchObject({
+            ok: false,
+            error: {
+                code: 'conflict',
+                message: 'The worktree was removed, but the branch or base changed. The branch was kept',
+            },
+        });
+        expect([existsSync(path), hasBranch('fallback-race')]).toEqual([false, true]);
     });
 
     test('rechecks merged state after a change to the branch', async () => {
@@ -1388,7 +1623,7 @@ describe('tidy removal', () => {
         expect([existsSync(path), getChat(store.db, chat.id)?.archivedAt]).toEqual([true, undefined]);
     });
 
-    test('refuses discard, disposition, dirty, locked, missing and in-use worktrees', async () => {
+    test('refuses discard, chat deletion, unconfirmed archiving, dirty, locked, missing and in-use worktrees', async () => {
         const { repo, found, make, remove } = await setup();
         const path = found('tidy-invalid');
         expect(await remove(path, { tidy: true, discard: true })).toMatchObject({
@@ -1396,6 +1631,10 @@ describe('tidy removal', () => {
             error: { code: 'invalid' },
         });
         expect(await remove(path, { tidy: true, chatDisposition: 'archive' })).toMatchObject({
+            ok: false,
+            error: { code: 'invalid' },
+        });
+        expect(await remove(path, { tidy: true, chatDisposition: 'delete', expectedChatIds: [] })).toMatchObject({
             ok: false,
             error: { code: 'invalid' },
         });

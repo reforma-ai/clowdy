@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import { getRun } from '../db/runs';
+import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readDocsTree } from '../docs/tree';
 import { requireChat } from '../domain/chats';
@@ -414,6 +415,21 @@ export function createRoutes(context: RouteContext): Route[] {
                 }
 
                 return json(streamItems(store, id, integerParam(url.searchParams.get('after'), 'after', 0)));
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/runs\/([^/]+)\/items\/([^/]+)\/images\/([^/]+)$/,
+            handle: (_request, _url, [runId, itemId, imageId]) => {
+                const image = getToolImage(store.db, runId, itemId, imageId);
+                if (!image) throw notFound('Image', imageId);
+                return new Response(new Blob([Uint8Array.from(image.data)]), {
+                    headers: {
+                        'content-type': image.mimeType,
+                        'x-content-type-options': 'nosniff',
+                        'cache-control': 'private, no-store',
+                    },
+                });
             },
         },
         {

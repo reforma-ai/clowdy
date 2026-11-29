@@ -1,0 +1,110 @@
+# Clowdy server for Linux
+
+The Clowdy daemon as a per-user service on a Linux host you control. It keeps your chats, tasks, agents and terminals running when your laptop is closed. The desktop app reaches it through an SSH tunnel; the daemon itself listens only on `127.0.0.1` of the host.
+
+Everything here installs for one account, without root. The package is a tarball with the daemon, the Bun it runs on, ripgrep, the system skills, an installer and the `clowdy-server` command.
+
+## What the host needs
+
+- Linux with glibc and a systemd user manager: Ubuntu 22.04+ or Debian 12+ on x64 or arm64. Musl distributions (Alpine) and hosts without systemd are not tested; `clowdy-server run` starts the daemon in the foreground there, under whatever supervisor you have.
+- `tar`, `git` and coreutils. Agents (`claude`, `codex` and the rest) are installed and signed in by you, as the same account. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders.
+- Lingering for the account, so the service survives logout. The installer tries `loginctl enable-linger` itself and, if the host refuses, prints the exact command for someone with root.
+
+## Install
+
+From a checkout of this repository, with key or agent login to the host (no password prompts):
+
+```sh
+./clowdy server install me@build-host
+./clowdy server install me@build-host --port 2200 --identity ~/.ssh/id_ed25519
+```
+
+It asks the host for its architecture, builds the matching package, copies it over `scp`, and runs the installer there. The host key must already be in your `known_hosts`, because the login is in batch mode and ssh cannot ask. Trust a new host first: run `ssh me@build-host` once and check the fingerprint it shows against the host's own, or pass `--ssh-option StrictHostKeyChecking=accept-new`, which records the key at the first connection without asking. Both are trust on first use: whoever answers at that moment is the host you trust from then on, so accept-new suits a throwaway host or a network you trust. A key that later changes is refused with a warning, and accept-new does not override that. Run it again with another `--version`, or `--tarball <file> --version <v>` for a package you built earlier, and it upgrades.
+
+By hand, with a package from `./clowdy server build [linux-x64|linux-arm64]` (written to `apps/daemon/dist/server`):
+
+```sh
+tar -xzf clowdy-server-<version>-linux-<arch>.tar.gz
+./clowdy-server-<version>-linux-<arch>/install.sh
+```
+
+The installer puts the `clowdy-server` command in `~/.local/bin`. If that folder is not on the `PATH` of the shell that ran the installer, it says so: open a new login (the default `~/.profile` adds the folder once it exists), or run `~/.local/bin/clowdy-server status`.
+
+The installer is idempotent. It copies the release to `~/.local/share/clowdy/server/releases/<version>/`, points `current` at it, links `~/.local/bin/clowdy-server`, writes `~/.config/systemd/user/clowdy-daemon.service`, starts the service, and waits until the daemon answers `/v1/health`.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `clowdy-server status` | The service state, and what the running daemon answers: process, port, protocol, version, active runs. Exit code 0 when the daemon is healthy. It never prints the token. |
+| `clowdy-server start`, `stop`, `restart` | Control the systemd service. `stop` and `restart` warn when runs are active, because they are interrupted. |
+| `clowdy-server logs [-f] [-n <lines>]` | The daemon's output, from `journalctl --user -u clowdy-daemon`. |
+| `clowdy-server run` | The daemon in the foreground, with the environment the unit gives it. Refuses while the service runs. |
+| `clowdy-server upgrade <tarball> [--force]` | Install a newer package beside this one and switch to it. See below. |
+| `clowdy-server rollback [--restore-backup] [--force]` | Switch to the previous release. |
+| `clowdy-server backup [<file>]` | A consistent copy of the database (`VACUUM INTO`), while the daemon runs. |
+| `clowdy-server uninstall [--purge]` | Remove the service and the releases. |
+| `clowdy-server --version`, `help` | The version of this package; the command list. |
+
+Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back, 5 the old version did not start either.
+
+## Upgrade and roll back
+
+```sh
+clowdy-server upgrade clowdy-server-<version>-linux-<arch>.tar.gz
+```
+
+If a `.sha256` file sits beside the tarball, it is checked first. Then:
+
+1. With runs active the upgrade stops here (exit 3), before anything is unpacked. `--force` goes on and interrupts them; the daemon marks them interrupted at its next start, as after any restart.
+2. The new release is unpacked beside the old one and its Bun is started once, to catch the wrong architecture or libc.
+3. The database is copied to `<data>/backups/pre-upgrade-<time>-from-<old>.db`.
+4. `current` moves to the new release in one step, the unit is rewritten if the new release changes it, and the service restarts.
+5. The daemon has 30 seconds to answer as the new version. If it does not, `current` goes back, the old release restarts, and the command exits 4. If the old release cannot start either, the copy from step 3 is put back and it is tried once more (exit 5 if that fails too).
+6. The previous release and the two newest pre-upgrade backups are kept. Backups you made with `backup` are never deleted.
+
+`clowdy-server rollback` switches to the previous release and restarts. A newer release may have migrated the database in a way the older one cannot read; `rollback --restore-backup` puts back the copy taken before the last upgrade (what is in the database now is saved first as `before-rollback-*.db`), and loses the changes made since the upgrade. A plain `rollback` keeps the record of that copy, so when the release it went back to cannot open the database, running `rollback --restore-backup` next puts the copy back under that release without switching again.
+
+`install`, `upgrade`, `rollback` and `uninstall` take a lock on the installation (`flock` on `server/.lock`, held for as long as the command runs), so a second one at the same time is refused instead of racing the first. A command that was killed leaves its half-unpacked folders behind; the next one clears them.
+
+## Settings
+
+The unit is rewritten at every install and upgrade, so keep your own settings in `~/.config/clowdy/server.env` (mode 0600, created by the installer), one `KEY=value` per line, read at every start. Examples: `CLOWDY_ENGINE=claude`, `CLOWDY_DATA_DIR=/srv/clowdy/data`, `PATH=...`, an API key an agent needs. The variables are the daemon's (see `apps/daemon/AGENTS.md`, Environment). Restart the service after a change.
+
+## Where things are
+
+| Path | What |
+| --- | --- |
+| `~/.local/share/clowdy/server/releases/<version>/` | One unpacked package each |
+| `~/.local/share/clowdy/server/current` | The release the service runs |
+| `~/.local/share/clowdy/server/state` | The previous release, and the last upgrade's database copy with the release it was taken under, for `rollback` |
+| `~/.local/share/clowdy/server/.lock` | The lock of the commands above |
+| `~/.local/share/clowdy/daemon/` | The daemon's data: `clowdy.db`, `daemon.json` (port and token, 0600), `backups/` |
+| `~/.config/systemd/user/clowdy-daemon.service` | The unit |
+| `~/.config/clowdy/server.env` | Your settings |
+
+## What it exposes
+
+The daemon binds `127.0.0.1` on a random port at every start; nothing else listens. The access token is generated at every start and lives in `daemon.json`, readable by the account only. The unit also runs `clowdy-server prepare-data` before every start, which closes the data folder to everyone else (mode 0700), wherever `CLOWDY_DATA_DIR` in the settings file puts it (never the home folder or `/`). The desktop reads the port and token over the same SSH login that carries the tunnel. The control script talks to `/v1/health`, which needs no token, and does not read the token at all.
+
+The service runs in the account's cgroup: stopping or restarting it ends its agents and terminals too. That matches what a daemon restart means anyway, since runs are interrupted and terminals closed.
+
+## Uninstall
+
+`clowdy-server uninstall` stops and disables the service (and warns when that interrupts runs) and deletes the unit, the link and the releases. It removes the server folder only when it holds a `releases` folder or a `current` link, and refuses one that holds your home folder or, without `--purge`, the data folder. The data folder, the settings file and your projects stay, so installing again picks them up. `uninstall --purge` also deletes the data folder and the settings file; it asks you to type `purge`, or takes `--yes` when there is no terminal. Lingering is left as it is: `loginctl disable-linger <user>` switches it off.
+
+## Build and release
+
+`bun apps/daemon/scripts/server-bundle.ts <outdir> <version> <linux-x64|linux-arm64>` writes `clowdy-server-<version>-linux-<arch>.tar.gz` and its `.sha256` (`sha256sum -c` format). It downloads the pinned Bun and ripgrep once, checks them against the hashes in `apps/desktop/scripts/bun-runtime.ts` and `ripgrep.ts`, and reuses `apps/desktop/runtime/<target>`. The x64 package carries Bun's baseline build, which runs on CPUs without AVX2. Publishing the tarballs in the release workflow is not done yet.
+
+The files of the package:
+
+| File | What |
+| --- | --- |
+| `clowdy-server.sh` | The control script, shipped as `bin/clowdy-server` (POSIX `sh`) |
+| `install.sh` | Calls `bin/clowdy-server install` |
+| `ctl.ts` | The helper the script runs with the bundled Bun, shipped as `lib/ctl.js`: unit text, health, backup |
+| `unit.ts` | The systemd unit as text, with the escaping systemd needs |
+| `test-host/` | A Docker host with systemd and sshd for trying all of this, see `test-host/host.sh` |
+
+Tests: `bun test server` in `apps/daemon`.

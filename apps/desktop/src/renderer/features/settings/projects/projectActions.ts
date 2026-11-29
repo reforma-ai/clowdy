@@ -4,6 +4,7 @@ import { folderNames, mainFolder, NO_PROJECT_ICON } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
 
 import { perform } from '../../chats/commands';
+import { nativeFolderDialog } from '../../remote/useRemoteMode';
 import { newMainMessage, removalMessage, removedFolderMessage } from './projectView';
 import { MAX_ICON_SOURCE_BYTES, squareIcon } from './squareIcon';
 
@@ -237,7 +238,7 @@ export async function locateFolder(
  * to whether it was moved: false when the person closed the dialog, the window has none (a page outside the desktop app), or the daemon refused.
  */
 export async function locateFolderByDialog(root: RootStore, project: Project, folder: ProjectFolder): Promise<boolean> {
-    const choose = window.desktop?.chooseDirectories;
+    const choose = nativeFolderDialog();
 
     if (!choose) return false;
 
@@ -255,7 +256,7 @@ export function removeProject(root: RootStore, project: Project, info: ProjectIn
             project.folders.map(folder => folder.path),
             info
         ),
-        confirmLabel: 'Remove project',
+        confirmLabel: 'Remove space',
         destructive: true,
         onConfirm: async () => {
             const result = await root.command({ type: 'project.delete', projectId: project.id });

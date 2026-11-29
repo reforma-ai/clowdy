@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import { ToastRegion, toast } from '@clowdy/components/Toast';
 import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     createFixtureData,
+    FIXTURE_EMPTY_PROJECT_ID,
     FIXTURE_PROJECT_ID,
     type FixtureData,
     withFixtureWorktrees,
@@ -124,7 +127,18 @@ async function confirm(label: string) {
     await settle();
 }
 
+/** A failure must not open a modal until the person asks for details. */
+async function checkTidyFailure(path: string) {
+    expect(Modal.opened).toHaveLength(0);
+    const result = toast.queue.visibleToasts.find(item => item.content.title === 'Worktree cleanup finished');
+    expect(result?.content.message).toContain('refused or incomplete');
+    act(() => result?.content.action?.onPress());
+    await settle();
+    expect(confirmation().textContent).toContain(path);
+}
+
 beforeEach(() => {
+    toast.queue.clear();
     // The windows animate by themselves, whatever the motion setting; a test that ends while one moves leaves a cancelled animation behind.
     const create = Modal.create.bind(Modal);
 
@@ -147,6 +161,7 @@ beforeEach(() => {
 afterEach(async () => {
     for (const modal of [...Modal.opened].reverse()) await modal.close(false);
 
+    toast.queue.clear();
     vi.restoreAllMocks();
     store.dispose();
     document.body.innerHTML = '';
@@ -685,18 +700,59 @@ describe('Remove in Manage worktrees', () => {
             expect(removals()).toEqual([]);
         });
 
+        it('identifies an already archived linked thread and describes both removal choices', async () => {
+            const data = dataWithKinds();
+            const archived = data.chats.find(chat => chat.id === 'c-10')!;
+            archived.workspace = {
+                id: 'archived-only',
+                path: CLEAN_MERGED,
+                folderId: 'fld_car_rental',
+                ready: true,
+                managed: false,
+            };
+            await open({ data });
+            await askToRemove(CLEAN_MERGED);
+            expect(confirmation().textContent).toContain(archived.title);
+            expect(confirmation().textContent).toContain('Already archived');
+            expect(confirmation().textContent).not.toContain('will be archived');
+            await click(deleteChats()!);
+            expect(confirmation().textContent).toContain('permanently deleted');
+        });
+
+        it.each(['unarchive', 'rename'] as const)(
+            'refuses removal when an archived linked chat changes after confirmation: %s',
+            async change => {
+                const data = dataWithKinds();
+                const archived = data.chats.find(chat => chat.id === 'c-10')!;
+                archived.workspace = {
+                    id: 'archived-only',
+                    path: CLEAN_MERGED,
+                    folderId: 'fld_car_rental',
+                    ready: true,
+                    managed: false,
+                };
+                await open({ data });
+                await askToRemove(CLEAN_MERGED);
+                if (change === 'unarchive') archived.archivedAt = undefined;
+                else archived.title = 'Renamed chat';
+                await confirm('Remove worktree');
+                expect(removals()).toEqual([]);
+                expect(confirmation().textContent).toContain('The linked chats changed');
+            }
+        );
+
         it('explains that linked chats will be archived, and updates that consequence when deletion is chosen', async () => {
             await open();
             await askToRemove(CLOWDY_WORKTREE);
 
-            expect(confirmation().textContent).toContain('2 linked chats will be archived');
+            expect(confirmation().textContent).toContain('1 chat will be archived; 1 already archived');
             expect(deleteChats()!.checked).toBe(false);
             expect(deleteChats()!.getAttribute('role')).toBe('switch');
             await click(deleteChats()!);
-            expect(confirmation().textContent).toContain('2 linked chats will be permanently deleted');
+            expect(confirmation().textContent).toContain('All linked chats will be permanently deleted');
             expect(deleteChats()!.checked).toBe(true);
             await click(deleteChats()!);
-            expect(confirmation().textContent).toContain('2 linked chats will be archived');
+            expect(confirmation().textContent).toContain('1 chat will be archived; 1 already archived');
         });
 
         it.each(['archive', 'delete'] as const)(
@@ -912,87 +968,380 @@ describe('Remove in Manage worktrees', () => {
         expect({ commands: removals(), present: Boolean(row(ONE_CHANGE)) }).toEqual({ commands: [], present: true });
     });
 
-    it('tidies selected clean unused trees only, refusing one that acquired changes after preview', async () => {
+    it('keeps the existing rows and data when entering and leaving cleanup', async () => {
+        await open({ data: dataWithKinds() });
+        const existing = row(CLEAN_MERGED);
+        const before = getProjectWorktrees.mock.calls.length;
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        expect(row(CLEAN_MERGED)).toBe(existing);
+        expect(existing?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+        await click(confirmation().querySelector<HTMLButtonElement>('button[aria-label="Back to worktrees"]')!);
+        expect(row(CLEAN_MERGED)).toBe(existing);
+        expect(existing?.querySelector('input[type="checkbox"]')).toBeNull();
+        expect(getProjectWorktrees.mock.calls.length).toBe(before);
+    });
+
+    it('cleans eligible selections across folders and reports a worktree that changed', async () => {
         const data = dataWithKinds();
-        const second = '/Users/dev/worktrees/car-rental/second';
-        const kept = '/Users/dev/worktrees/car-rental/kept';
-        data.worktrees![CAR_RENTAL]!.push(
-            { path: second, branch: 'second', head: 'abcd123' },
-            { path: kept, branch: 'kept', head: 'defg123' }
-        );
         await open({ data });
         await click(textButton(confirmation(), 'Tidy up…')!);
         await settle();
-        const list = confirmation().querySelector('ul[aria-label="Worktrees to remove"]')!;
-        expect(
-            [...list.querySelectorAll('li')].map(row => [
-                row.textContent,
-                row.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked,
-            ])
-        ).toEqual([
-            ['feature/doneMerged', true],
-            ['secondMerged', true],
-            ['keptMerged', true],
+        const main = confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove main: ${CAR_RENTAL}"]`)!;
+        const clean = confirmation().querySelector<HTMLInputElement>(
+            `input[aria-label="Remove feature/done: ${CLEAN_MERGED}"]`
+        )!;
+        const api = confirmation().querySelector<HTMLInputElement>(
+            `input[aria-label^="Remove "][aria-label$="${DETACHED_MERGED}"]`
+        )!;
+        expect([main.disabled, clean.checked, api.checked]).toEqual([true, true, true]);
+        data.worktrees![CAR_RENTAL]!.find(row => row.path === CLEAN_MERGED)!.changes = 1;
+        await click(textButton(confirmation(), 'Remove 2 worktrees…')!);
+        await settle();
+        await confirm('Remove 2 worktrees');
+        expect(removals()).toEqual([
+            expect.objectContaining({ folderId: 'fld_api', path: DETACHED_MERGED, tidy: true }),
         ]);
-        expect(confirmation().querySelectorAll('input[type="checkbox"]')).toHaveLength(4);
-        const choices = [...confirmation().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-        expect(choices.map(choice => choice.getAttribute('aria-label')).filter(Boolean)).toEqual([
-            `Remove feature/done: ${CLEAN_MERGED}`,
-            `Remove second: ${second}`,
-            `Remove kept: ${kept}`,
-        ]);
-        await click(
-            [...list.querySelectorAll('li')]
-                .find(item => item.textContent?.startsWith('kept'))!
-                .querySelector<HTMLElement>('[title]')!
-        );
-        data.worktrees![CAR_RENTAL]!.find(row => row.path === second)!.changes = 1;
-        await confirm('Remove 2 workspaces');
-        expect(confirmation().textContent).toContain(second);
-        expect({
-            commands: removals(),
-            present: [CLEAN_MERGED, second, kept].map(path => Boolean(row(path))),
-            readCount: getProjectWorktrees.mock.calls.length,
-        }).toEqual({
-            commands: [
-                {
-                    type: 'workspace.remove',
-                    projectId: FIXTURE_PROJECT_ID,
-                    folderId: 'fld_car_rental',
-                    path: CLEAN_MERGED,
-                    tidy: true,
-                    deleteBranch: true,
-                },
-                {
-                    type: 'workspace.remove',
-                    projectId: FIXTURE_PROJECT_ID,
-                    folderId: 'fld_car_rental',
-                    path: second,
-                    tidy: true,
-                    deleteBranch: true,
-                },
-            ],
-            present: [false, true, true],
-            readCount: 3,
-        });
+        await checkTidyFailure(CLEAN_MERGED);
     });
 
-    it('disables removal when nothing is selected and closes without removing', async () => {
+    it('cleans dependent worktrees before deleting their selected base branches', async () => {
+        const data = dataWithKinds();
+        const child = '/Users/dev/worktrees/car-rental/child';
+        const grandchild = '/Users/dev/worktrees/car-rental/grandchild';
+        data.worktrees![CAR_RENTAL]!.push(
+            { path: child, branch: 'feature/child', base: 'feature/done', head: 'fff1111' },
+            { path: grandchild, branch: 'feature/grandchild', base: 'feature/child', head: 'fff2222' }
+        );
+        await open({ data });
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Remove 4 worktrees…')!);
+        await settle();
+        await confirm('Remove 4 worktrees');
+        expect(removals()).toEqual([
+            expect.objectContaining({ path: grandchild, tidy: true, deleteBranch: true }),
+            expect.objectContaining({ path: child, tidy: true, deleteBranch: true }),
+            expect.objectContaining({ path: CLEAN_MERGED, tidy: true, deleteBranch: true }),
+            expect.objectContaining({ path: DETACHED_MERGED, tidy: true }),
+        ]);
+        expect(data.worktreeEdits?.[CAR_RENTAL]?.deleted).toEqual([
+            'feature/grandchild',
+            'feature/child',
+            'feature/done',
+        ]);
+        expect(toast.queue.visibleToasts.some(item => item.content.message === 'Removed 4 worktrees')).toBe(true);
+    });
+
+    it('keeps each folder’s dependency order when branch names in separate repositories form a cycle', async () => {
+        const data = dataWithKinds();
+        const child = '/Users/dev/worktrees/car-rental/child';
+        const apiBase = '/Users/dev/worktrees/car-rental-api/base';
+        const apiChild = '/Users/dev/worktrees/car-rental-api/child';
+        data.worktrees![CAR_RENTAL]!.push({
+            path: child,
+            branch: 'feature/child',
+            base: 'feature/done',
+            head: 'fff1111',
+        });
+        data.worktrees!['/Users/dev/car-rental-api']!.push(
+            { path: apiBase, branch: 'feature/child', head: 'fff2222' },
+            { path: apiChild, branch: 'feature/done', base: 'feature/child', head: 'fff3333' }
+        );
+        await open({ data });
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        await click(textButton(confirmation(), 'Remove 5 worktrees…')!);
+        await settle();
+        await confirm('Remove 5 worktrees');
+        expect(data.worktreeEdits?.[CAR_RENTAL]?.deleted).toEqual(['feature/child', 'feature/done']);
+        expect(data.worktreeEdits?.['/Users/dev/car-rental-api']?.deleted).toEqual(['feature/done', 'feature/child']);
+        expect(toast.queue.visibleToasts.some(item => item.content.message === 'Removed 5 worktrees')).toBe(true);
+    });
+
+    it.each(['another space', 'another folder'] as const)('protects archived chats linked from %s', async owner => {
+        const data = dataWithKinds();
+        const project = data.projects.find(
+            candidate => candidate.id === (owner === 'another space' ? FIXTURE_EMPTY_PROJECT_ID : FIXTURE_PROJECT_ID)
+        )!;
+        const folder =
+            owner === 'another space'
+                ? project.folders[0]
+                : project.folders.find(candidate => candidate.id === 'fld_api')!;
+        const chat = data.chats.find(item => item.id === 'c-10')!;
+        data.chats.push({
+            ...chat,
+            id: 'foreign-chat',
+            projectId: project.id,
+            title: 'Foreign archive history',
+            parentChatId: undefined,
+            orchestratorRunId: undefined,
+            archivedAt: 1234,
+            workspace: {
+                id: 'foreign-workspace',
+                path: CLEAN_MERGED,
+                folderId: folder.id,
+                ready: true,
+                managed: false,
+            },
+        });
+        await open({ data });
+        expect(row(CLEAN_MERGED)?.textContent).toContain('Used elsewhere');
+        expect(row(CLEAN_MERGED)?.textContent).not.toContain('Foreign archive history');
+        const remove = await removeItem(CLEAN_MERGED);
+        expect(remove.getAttribute('aria-disabled')).toBe('true');
+        expect(remove.textContent).toContain('Another space or folder has chats in this worktree');
+        await click(row(CLEAN_MERGED)!.querySelector<HTMLElement>('button[aria-label^="More for"]')!);
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        const selected = row(CLEAN_MERGED)?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        expect([selected?.disabled, selected?.checked]).toEqual([true, false]);
+        await click(textButton(confirmation(), 'Remove 1 worktree…')!);
+        await settle();
+        await confirm('Remove 1 worktree');
+        expect(removals()).toEqual([expect.objectContaining({ path: DETACHED_MERGED, tidy: true })]);
+        expect(data.chats.find(item => item.id === 'foreign-chat')?.archivedAt).toBe(1234);
+    });
+
+    it('lets the person select changed and unmerged worktrees after showing their consequences', async () => {
         await open({ data: dataWithKinds() });
         await click(textButton(confirmation(), 'Tidy up…')!);
         await settle();
-        const choice = confirmation().querySelector<HTMLInputElement>(
-            `input[aria-label="Remove feature/done: ${CLEAN_MERGED}"]`
+        const choices = [
+            ...confirmation().querySelectorAll<HTMLInputElement>(
+                'input[type="checkbox"][aria-label^="Remove "]:checked'
+            ),
+        ];
+        for (const choice of choices) await click(choice);
+        const dirty = confirmation().querySelector<HTMLInputElement>(
+            `input[aria-label="Remove one-change: ${ONE_CHANGE}"]`
         )!;
-        await click(choice);
-        expect(textButton(confirmation(), 'Remove 0 workspaces')?.disabled).toBe(true);
-        await click(cancelButton());
+        const unmerged = confirmation().querySelector<HTMLInputElement>(
+            `input[aria-label="Remove wip/pricing: ${CLEAN_UNMERGED}"]`
+        )!;
+        expect([dirty.disabled, dirty.checked, unmerged.disabled, unmerged.checked]).toEqual([
+            false,
+            false,
+            false,
+            false,
+        ]);
+        await click(dirty);
+        await click(unmerged);
+        await click(textButton(confirmation(), 'Remove 2 worktrees…')!);
         await settle();
-        expect(removals()).toEqual([]);
-        expect(row(CLEAN_MERGED)).not.toBeNull();
+        expect(confirmation().textContent).toContain('Uncommitted changes will be lost');
+        await confirm('Remove 2 worktrees');
+        expect(removals()).toEqual([
+            expect.objectContaining({ path: CLEAN_UNMERGED }),
+            expect.objectContaining({ path: ONE_CHANGE, discard: true }),
+        ]);
+        expect(removals().every(command => !('deleteBranch' in command))).toBe(true);
     });
 
-    it('tidies an archived-only worktree without disposing of its history or an unarchived thread elsewhere', async () => {
+    it('preselects and archives an idle linked chat and its thread in another worktree', async () => {
+        const data = dataWithKinds();
+        const chat = data.chats.find(item => item.id === 'c-10')!;
+        chat.archivedAt = undefined;
+        chat.workspace = { id: 'linked', path: CLEAN_MERGED, folderId: 'fld_car_rental', ready: true, managed: false };
+        const thread = {
+            ...chat,
+            id: 'linked-thread',
+            parentChatId: chat.id,
+            workspace: undefined,
+            orchestratorRunId: undefined,
+        };
+        data.chats.push(thread);
+        await open({ data });
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        await settle();
+        const linked = confirmation().querySelector<HTMLInputElement>(
+            `input[aria-label="Remove feature/done: ${CLEAN_MERGED}"]`
+        )!;
+        expect([linked.checked, linked.disabled]).toEqual([true, false]);
+        const api = confirmation().querySelector<HTMLInputElement>(
+            `input[aria-label^="Remove "][aria-label$="${DETACHED_MERGED}"]`
+        )!;
+        await click(api);
+        await click(textButton(confirmation(), 'Remove 1 worktree…')!);
+        await settle();
+        expect(confirmation().textContent).toContain('Linked chats and their threads will be archived');
+        await confirm('Remove 1 worktree');
+        expect(removals()).toEqual([
+            expect.objectContaining({
+                path: CLEAN_MERGED,
+                tidy: true,
+                chatDisposition: 'archive',
+                expectedChatIds: expect.arrayContaining([chat.id, thread.id]),
+            }),
+        ]);
+        const snapshot = await store.transport.getProjectSnapshot(FIXTURE_PROJECT_ID);
+        expect(
+            snapshot.chats
+                .filter(item => item.id === chat.id || item.id === thread.id)
+                .every(item => item.archivedAt !== undefined)
+        ).toBe(true);
+    });
+
+    it('does not preselect worktrees with a running descendant, changes or unmerged commits', async () => {
+        const data = dataWithKinds();
+        const chat = data.chats.find(item => item.id === 'c-10')!;
+        chat.archivedAt = undefined;
+        chat.workspace = { id: 'linked', path: CLEAN_MERGED, folderId: 'fld_car_rental', ready: true, managed: false };
+        const thread = {
+            ...chat,
+            id: 'running-child',
+            parentChatId: chat.id,
+            workspace: undefined,
+            orchestratorRunId: 'running-child-run',
+        };
+        data.chats.push(thread);
+        data.worktrees!['/Users/dev/car-rental-api']![0]!.active = true;
+        const template = data.runs.find(run => run.id === 'r-orch-10')!;
+        data.runs.push({
+            ...template,
+            id: 'running-child-run',
+            rootRunId: 'running-child-run',
+            chatId: thread.id,
+            status: 'running',
+        });
+        await open({ data });
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        const checked = (label: string, path: string) =>
+            confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove ${label}: ${path}"]`)!.checked;
+        expect([
+            checked('feature/done', CLEAN_MERGED),
+            checked('one-change', ONE_CHANGE),
+            checked('wip/pricing', CLEAN_UNMERGED),
+            confirmation().querySelector<HTMLInputElement>(
+                `input[aria-label^="Remove "][aria-label$="${DETACHED_MERGED}"]`
+            )!.checked,
+        ]).toEqual([false, false, false, false]);
+    });
+
+    it('removes two selected worktrees when the first archives a thread linked to the second', async () => {
+        const data = dataWithKinds();
+        const chat = data.chats.find(item => item.id === 'c-10')!;
+        chat.archivedAt = undefined;
+        chat.workspace = {
+            id: 'linked-parent',
+            path: CLEAN_MERGED,
+            folderId: 'fld_car_rental',
+            ready: true,
+            managed: false,
+        };
+        const thread = {
+            ...chat,
+            id: 'linked-thread',
+            parentChatId: chat.id,
+            workspace: {
+                id: 'linked-child',
+                path: CLEAN_UNMERGED,
+                folderId: 'fld_car_rental',
+                ready: true,
+                managed: false,
+            },
+            orchestratorRunId: undefined,
+        };
+        data.chats.push(thread);
+        await open({ data });
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        await settle();
+        const choices = [
+            ...confirmation().querySelectorAll<HTMLInputElement>(
+                'input[type="checkbox"][aria-label^="Remove "]:checked'
+            ),
+        ];
+        for (const choice of choices) await click(choice);
+        await click(
+            confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove feature/done: ${CLEAN_MERGED}"]`)!
+        );
+        await click(
+            confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove wip/pricing: ${CLEAN_UNMERGED}"]`)!
+        );
+        await click(textButton(confirmation(), 'Remove 2 worktrees…')!);
+        await settle();
+        await confirm('Remove 2 worktrees');
+        expect(removals()).toEqual([
+            expect.objectContaining({ path: CLEAN_MERGED, chatDisposition: 'archive' }),
+            expect.objectContaining({ path: CLEAN_UNMERGED, chatDisposition: 'archive' }),
+        ]);
+    });
+
+    it('refuses a selected worktree while a linked chat is working', async () => {
+        const data = dataWithKinds();
+        const chat = data.chats.find(item => item.id === 'c-10')!;
+        chat.archivedAt = undefined;
+        chat.workspace = { id: 'linked', path: CLEAN_MERGED, folderId: 'fld_car_rental', ready: true, managed: false };
+        data.runs.find(run => run.id === chat.orchestratorRunId)!.status = 'running';
+        await open({ data });
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        await settle();
+        const choices = [
+            ...confirmation().querySelectorAll<HTMLInputElement>(
+                'input[type="checkbox"][aria-label^="Remove "]:checked'
+            ),
+        ];
+        for (const choice of choices) await click(choice);
+        await click(
+            confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove feature/done: ${CLEAN_MERGED}"]`)!
+        );
+        await click(textButton(confirmation(), 'Remove 1 worktree…')!);
+        await settle();
+        expect(confirmation().textContent).toContain('Worktrees with running chats will be skipped');
+        await confirm('Remove 1 worktree');
+        expect(removals()).toEqual([]);
+        await checkTidyFailure(CLEAN_MERGED);
+    });
+
+    it('refuses a changed workspace identity during the final safety check', async () => {
+        const data = dataWithKinds();
+        const base = new FixtureTransport({ data });
+        await open({ data });
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        await settle();
+        const choices = [
+            ...confirmation().querySelectorAll<HTMLInputElement>(
+                'input[type="checkbox"][aria-label^="Remove "]:checked'
+            ),
+        ];
+        for (const choice of choices) await click(choice);
+        await click(
+            confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove one-change: ${ONE_CHANGE}"]`)!
+        );
+        await click(textButton(confirmation(), 'Remove 1 worktree…')!);
+        await settle();
+        getProjectWorktrees.mockImplementationOnce(projectId => base.getProjectWorktrees(projectId));
+        getProjectWorktrees.mockImplementationOnce(async projectId => {
+            const groups = await base.getProjectWorktrees(projectId);
+            groups
+                .find(group => group.folderId === 'fld_car_rental')!
+                .worktrees.find(row => row.path === ONE_CHANGE)!.workspaceId = 'replacement';
+            return groups;
+        });
+        await confirm('Remove 1 worktree');
+        expect(removals()).toEqual([]);
+        await checkTidyFailure(ONE_CHANGE);
+    });
+
+    it('refuses to discard changes added after the selection preview', async () => {
+        const data = dataWithKinds();
+        await open({ data });
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        await settle();
+        const choices = [
+            ...confirmation().querySelectorAll<HTMLInputElement>(
+                'input[type="checkbox"][aria-label^="Remove "]:checked'
+            ),
+        ];
+        for (const choice of choices) await click(choice);
+        await click(
+            confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove one-change: ${ONE_CHANGE}"]`)!
+        );
+        await click(textButton(confirmation(), 'Remove 1 worktree…')!);
+        await settle();
+        data.worktrees![CAR_RENTAL]!.find(row => row.path === ONE_CHANGE)!.changes = 2;
+        await confirm('Remove 1 worktree');
+        expect(removals()).toEqual([]);
+        await checkTidyFailure(ONE_CHANGE);
+    });
+
+    it('keeps already archived chats archived with a compact cleanup confirmation', async () => {
         const data = dataWithKinds();
         const archived = data.chats.find(chat => chat.id === 'c-10')!;
         archived.workspace = {
@@ -1002,15 +1351,7 @@ describe('Remove in Manage worktrees', () => {
             ready: true,
             managed: false,
         };
-        const outside = {
-            ...archived,
-            id: 'outside-thread',
-            parentChatId: archived.id,
-            workspace: undefined,
-            archivedAt: undefined,
-            orchestratorRunId: undefined,
-        };
-        data.chats.push(outside);
+        data.worktrees!['/Users/dev/car-rental-api'] = [];
         await open({ data });
         await click(textButton(confirmation(), 'Tidy up…')!);
         await settle();
@@ -1018,28 +1359,120 @@ describe('Remove in Manage worktrees', () => {
             confirmation().querySelector<HTMLInputElement>(`input[aria-label="Remove feature/done: ${CLEAN_MERGED}"]`)
                 ?.checked
         ).toBe(true);
-        await confirm('Remove 1 workspace');
+        await click(textButton(confirmation(), 'Remove 1 worktree…')!);
+        await settle();
+        expect(confirmation().textContent).toContain('Remove 1 worktree?');
+        expect(confirmation().textContent).toContain('Also delete merged branches');
+        expect(confirmation().textContent).not.toContain(archived.title);
+        expect(confirmation().textContent).not.toContain(CLEAN_MERGED);
+        await confirm('Remove 1 worktree');
         const snapshot = await store.transport.getProjectSnapshot(FIXTURE_PROJECT_ID);
-        expect({
-            commands: removals(),
-            present: Boolean(row(CLEAN_MERGED)),
-            archived: snapshot.chats.find(chat => chat.id === archived.id),
-            outside: snapshot.chats.find(chat => chat.id === outside.id),
-        }).toEqual({
-            commands: [
-                {
-                    type: 'workspace.remove',
-                    projectId: FIXTURE_PROJECT_ID,
-                    folderId: 'fld_car_rental',
-                    path: CLEAN_MERGED,
-                    tidy: true,
-                    deleteBranch: true,
-                },
-            ],
-            present: false,
-            archived,
-            outside,
+        expect(snapshot.chats.find(chat => chat.id === archived.id)?.archivedAt).toBe(archived.archivedAt);
+    });
+
+    it('closes both windows immediately and reports progress while cleanup is running', async () => {
+        const data = dataWithKinds();
+        const base = new FixtureTransport({ data });
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
         });
+        const delayed = vi.fn<Transport['command']>(async input => {
+            if (input.type === 'workspace.remove' && input.path === DETACHED_MERGED) await gate;
+            return base.command(input);
+        });
+        await open({ data, overrides: { command: delayed } });
+        const host = document.createElement('div');
+        document.body.append(host);
+        const region = createRoot(host);
+        act(() => region.render(<ToastRegion />));
+        try {
+            await click(textButton(confirmation(), 'Tidy up…')!);
+            await click(textButton(confirmation(), 'Remove 2 worktrees…')!);
+            await settle();
+            const branch = confirmation().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+            await click(branch);
+            expect(branch.checked).toBe(false);
+            await confirm('Remove 2 worktrees');
+            expect(Modal.opened).toHaveLength(0);
+            expect(document.body.textContent).toContain('1 of 2 processed');
+            expect(document.body.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('1');
+            await act(async () => release());
+            await settle();
+            expect(Modal.opened).toHaveLength(0);
+            expect(document.body.textContent).toContain('Removed 2 worktrees');
+            expect(document.body.querySelector('[role="progressbar"]')).toBeNull();
+            expect(delayed.mock.calls.filter(([input]) => input.type === 'workspace.remove')).toEqual([
+                [expect.not.objectContaining({ deleteBranch: true })],
+                [expect.not.objectContaining({ deleteBranch: true })],
+            ]);
+        } finally {
+            await act(async () => release());
+            act(() => region.unmount());
+            host.remove();
+        }
+    });
+
+    it('prevents overlapping cleanup and refreshes a reopened selection after completion', async () => {
+        const data = dataWithKinds();
+        const base = new FixtureTransport({ data });
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const delayed = vi.fn<Transport['command']>(async input => {
+            if (input.type === 'workspace.remove' && input.path === DETACHED_MERGED) await gate;
+            return base.command(input);
+        });
+        await open({ data, overrides: { command: delayed } });
+        try {
+            await click(textButton(confirmation(), 'Tidy up…')!);
+            await click(textButton(confirmation(), 'Remove 2 worktrees…')!);
+            await confirm('Remove 2 worktrees');
+            expect(Modal.opened).toHaveLength(0);
+            act(() => openManageWorktrees({ root: store, projectId: FIXTURE_PROJECT_ID }));
+            await settle();
+            await click(textButton(confirmation(), 'Tidy up…')!);
+            await click(textButton(confirmation(), 'Remove 1 worktree…')!);
+            expect(Modal.opened).toHaveLength(1);
+            expect(
+                toast.queue.visibleToasts.some(item => item.content.message === 'Worktree cleanup is already running')
+            ).toBe(true);
+            await act(async () => release());
+            await settle();
+            expect(row(DETACHED_MERGED)).toBeNull();
+            expect(confirmation().querySelector('input[aria-label^="Remove "]')).toBeNull();
+            expect(textButton(confirmation(), 'Tidy up…')).toBeDefined();
+        } finally {
+            await act(async () => release());
+        }
+    });
+
+    it('clears cleanup selection after an individual removal', async () => {
+        await open();
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        expect(confirmation().querySelector('input[aria-label^="Remove "]')).not.toBeNull();
+        await askToRemove(ONE_CHANGE);
+        await confirm('Remove worktree');
+        expect(row(ONE_CHANGE)).toBeNull();
+        expect(confirmation().querySelector('input[aria-label^="Remove "]')).toBeNull();
+        expect(textButton(confirmation(), 'Tidy up…')).toBeDefined();
+    });
+
+    it('does not remove anything when the selection is cleared', async () => {
+        await open({ data: dataWithKinds() });
+        await click(textButton(confirmation(), 'Tidy up…')!);
+        await settle();
+        const choices = [
+            ...confirmation().querySelectorAll<HTMLInputElement>(
+                'input[type="checkbox"][aria-label^="Remove "]:checked'
+            ),
+        ];
+        for (const choice of choices) await click(choice);
+        expect(textButton(confirmation(), 'Remove 0 worktrees…')?.disabled).toBe(true);
+        await click(confirmation().querySelector<HTMLButtonElement>('button[aria-label="Back to worktrees"]')!);
+        expect(document.activeElement).toBe(textButton(confirmation(), 'Tidy up…'));
+        expect(removals()).toEqual([]);
     });
 
     describe('a list that cannot be read after the removal', () => {

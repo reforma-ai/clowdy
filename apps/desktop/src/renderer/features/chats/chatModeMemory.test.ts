@@ -21,8 +21,8 @@ describe('chatModeMemory', () => {
 
         expect(readRememberedMode(storage)).toBeUndefined();
 
-        writeRememberedMode('semi', storage);
-        expect(readRememberedMode(storage)).toBe('semi');
+        writeRememberedMode('default', storage);
+        expect(readRememberedMode(storage)).toBe('default');
 
         writeRememberedMode('autopilot', storage);
         expect(readRememberedMode(storage)).toBe('autopilot');
@@ -50,8 +50,8 @@ describe('chatModeMemory', () => {
     });
 
     it('starts a chat in the mode its project asks for, else the last one picked, else Hands-off', () => {
-        expect(startingMode('semi', 'autopilot')).toBe('semi');
-        expect(startingMode(undefined, 'semi')).toBe('semi');
+        expect(startingMode('default', 'autopilot')).toBe('default');
+        expect(startingMode(undefined, 'default')).toBe('default');
         expect(startingMode(undefined, undefined)).toBe('autopilot');
     });
 });

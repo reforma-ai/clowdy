@@ -56,7 +56,7 @@ function WithRecommendedMark({ label }: { label: string }) {
 }
 
 /**
- * The form of a question the run waits on (semi-manual mode), without a frame of its own: the title, the facts, the options as numbered
+ * The form of a question the run waits on (default mode), without a frame of its own: the title, the facts, the options as numbered
  * rows with what each one means, the recommended one preselected, a row with a field for another answer, Skip at the start of the line under
  * them and the send button at its end. The box under the chat draws it in place of the message field; `QuestionCard` frames it in the stream
  * where the box cannot.

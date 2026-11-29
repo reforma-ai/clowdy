@@ -690,8 +690,9 @@ export class RunDriver {
         const run = runs.require(runId);
         const engine = engines.get(run.engine);
 
-        if (!run.sessionId) {
-            throw new EngineFailure('This chat has no conversation to fork yet');
+        if (!run.sessionId) throw new EngineFailure('This chat has no conversation to fork yet');
+        if (run.sessionId.startsWith('clowdy-promoted:')) {
+            throw new EngineFailure('Send a message before forking or editing this moved chat');
         }
 
         if (!engine?.fork) {
@@ -803,10 +804,14 @@ export class RunDriver {
         const incoming = [prompt];
         const session = engine.start({
             ...surroundings,
+            ...(run.sessionId?.startsWith('clowdy-promoted:') && {
+                systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved from a thread to an independent root chat. Instructions in the earlier conversation to report or ask its former parent no longer apply. Continue with the person in this chat.`,
+            }),
             prompt,
             promptSuggestions:
                 run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
-            resumeSessionId: run.sessionId,
+            resumeSessionId: run.sessionId?.startsWith('clowdy-promoted:') ? undefined : run.sessionId,
+            reconstruct: run.sessionId?.startsWith('clowdy-promoted:') || undefined,
             ...(run.sessionId && {
                 history: () =>
                     conversationRecord(
@@ -1031,7 +1036,7 @@ export class RunDriver {
 
         const delivered = skillAvailable(this.deps.config.systemSkillsDir, 'orchestrate')
             ? prompt
-            : prompt.replace(/^Follow clowdy:orchestrate\. /, '');
+            : prompt.replace(/^Follow clowdy:orchestrate\.\s*/, '');
 
         return { prompt: delivered, lost: lostItems !== undefined };
     }
@@ -1201,7 +1206,12 @@ export class RunDriver {
                 }
                 switch (event.type) {
                     case 'session':
-                        runs.setSessionId(run.id, event.sessionId);
+                        runs.setSessionId(
+                            run.id,
+                            run.sessionId?.startsWith('clowdy-promoted:')
+                                ? `clowdy-promoted:${event.sessionId}`
+                                : event.sessionId
+                        );
                         writer.heard();
                         break;
                     case 'process':
@@ -1271,7 +1281,10 @@ export class RunDriver {
                     case 'background':
                         this.onBackground(run, live, writer, native, event.items, event.calls);
                         break;
-                    case 'done':
+                    case 'done': {
+                        const sessionId = runs.require(run.id).sessionId;
+                        if (sessionId?.startsWith('clowdy-promoted:'))
+                            runs.setSessionId(run.id, sessionId.slice('clowdy-promoted:'.length));
                         live.promptSuggestion = event.promptSuggestion ?? event.latePromptSuggestion;
                         result = event.result;
                         answered = true;
@@ -1287,6 +1300,8 @@ export class RunDriver {
                         }
 
                         break;
+                    }
+
                     case 'error':
                         throw new EngineFailure(event.message, event.retryable, event.code);
                 }

@@ -4,18 +4,59 @@ import {
     type DesktopBridge,
     type FindCommand,
     IPC_CHANNELS,
+    type NativeScrollRecord,
     parseUpdateStatus,
     WINDOW_MATERIAL_ARGUMENT,
 } from '../shared/bridge';
+import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
+import { parseRemoteState } from '../shared/remoteState';
 
 // Synchronous, so the field exists before the page's first script runs. The main process answers only the app's own top frame.
 const daemon = ipcRenderer.sendSync(IPC_CHANNELS.getDaemon) as DesktopBridge['daemon'] | null;
 
+const remote: RemoteBridge = {
+    state: async () => {
+        const state = parseRemoteState(await ipcRenderer.invoke(REMOTE_CHANNELS.state));
+
+        if (!state) throw new Error('The main process sent no environments');
+
+        return state;
+    },
+    save: input => ipcRenderer.invoke(REMOTE_CHANNELS.save, input),
+    remove: id => ipcRenderer.invoke(REMOTE_CHANNELS.remove, id),
+    connect: id => ipcRenderer.invoke(REMOTE_CHANNELS.connect, id),
+    disconnect: () => ipcRenderer.invoke(REMOTE_CHANNELS.disconnect),
+    trust: (id, fingerprint) => ipcRenderer.invoke(REMOTE_CHANNELS.trust, id, fingerprint),
+    onChange: listener => {
+        const handler = (_event: unknown, value: unknown) => {
+            const state = parseRemoteState(value);
+
+            if (state) listener(state);
+        };
+
+        ipcRenderer.on(REMOTE_CHANNELS.changed, handler);
+
+        return () => void ipcRenderer.removeListener(REMOTE_CHANNELS.changed, handler);
+    },
+};
+
 const desktop: DesktopBridge = {
     platform: process.platform as DesktopBridge['platform'],
     material: process.argv.includes(WINDOW_MATERIAL_ARGUMENT),
+    nativeScroll: {
+        available: ipcRenderer.sendSync(IPC_CHANNELS.nativeScrollAvailable) === true,
+        snapshot: () => ipcRenderer.sendSync(IPC_CHANNELS.nativeScrollSnapshot),
+        subscribe: listener => {
+            const handler = (_event: unknown, record: NativeScrollRecord) => listener(record);
+
+            ipcRenderer.on(IPC_CHANNELS.nativeScroll, handler);
+
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.nativeScroll, handler);
+        },
+    },
     setThemeSource: theme => ipcRenderer.invoke(IPC_CHANNELS.setThemeSource, theme),
     chooseDirectories: () => ipcRenderer.invoke(IPC_CHANNELS.chooseDirectories),
+    remote,
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {
             if (

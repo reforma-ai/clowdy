@@ -1,20 +1,39 @@
 import { Button } from '@clowdy/components/Button';
 import { CollapsibleContent } from '@clowdy/components/Collapsible';
 import { GridList } from '@clowdy/components/List';
+import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { ChevronDown } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
+import { createContext, use } from 'react';
 
 import styles from './ComposerBanner.module.css';
 
 import type { ButtonProps } from '@clowdy/components/Button';
-import type { HTMLAttributes, ReactNode } from 'react';
+import type { DragEvent, HTMLAttributes, ReactNode } from 'react';
+
+/**
+ * Where the plates are drawn: above the message box, on a surface of their own tucked under the box's corners, or in the summary popover, where the popover is the
+ * surface and a plate has no frame, margin or fill of its own.
+ */
+export type ComposerBannerVariant = 'composer' | 'popover';
+
+export const ComposerBannerVariantContext = createContext<ComposerBannerVariant>('composer');
+
+/** Shuts the summary popover a plate stands in, for a press that opens something else beside it; above the message box there is nothing to shut. */
+export function useCloseSummary(): () => void {
+    const overlay = use(OverlayTriggerStateContext);
+
+    return () => overlay?.close();
+}
 
 /** The plate above the message box that status rows sit on (Reforma's `ComposerBanner`, dense form): one tight line per row, no rules between. */
 export function ComposerBanner({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
+    const variant = use(ComposerBannerVariantContext);
+
     return (
-        <div className={cn(styles.root, className)} {...props}>
+        <div className={cn(styles.root, className)} data-variant={variant} {...props}>
             {children}
         </div>
     );
@@ -30,10 +49,12 @@ export function ComposerBannerList({
     label,
     onAction,
     children,
+    onDragStart,
 }: {
     label: string;
     onAction: (id: string) => void;
     children: ReactNode;
+    onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
 }) {
     return (
         <CollapsibleContent asChild>
@@ -42,9 +63,16 @@ export function ComposerBannerList({
                 containerClass={styles.listScroll}
                 contentClass={styles.listRows}
             >
-                <GridList aria-label={label} size="sm" className={styles.list} onAction={key => onAction(String(key))}>
-                    {children}
-                </GridList>
+                <div onDragStartCapture={onDragStart}>
+                    <GridList
+                        aria-label={label}
+                        size="sm"
+                        className={styles.list}
+                        onAction={key => onAction(String(key))}
+                    >
+                        {children}
+                    </GridList>
+                </div>
             </Scrollable>
         </CollapsibleContent>
     );

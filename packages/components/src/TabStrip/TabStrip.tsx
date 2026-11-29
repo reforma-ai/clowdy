@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { Button } from '../Button';
 import { Scrollable } from '../Scrollable';
 import { Text } from '../Text';
+import { Tooltip } from '../Tooltip';
 import styles from './TabStrip.module.css';
 
 import type { ReactNode } from 'react';
@@ -44,6 +45,8 @@ export function TabStrip({ children, end, className, 'aria-label': label }: TabS
 
 export interface TabProps {
     label: string;
+    /** Optional description shown when hovering over the tab name. */
+    tooltip?: string;
     /** Before the label, 14px. */
     icon?: ReactNode;
     active?: boolean;
@@ -60,7 +63,18 @@ export interface TabProps {
 }
 
 /** One tab of a `TabStrip`: the whole of it up to the close button selects it, and an opened or chosen one scrolls into view. */
-export function Tab({ label, icon, active, dirty, deleted, closeLabel, className, onSelect, onClose }: TabProps) {
+export function Tab({
+    label,
+    tooltip,
+    icon,
+    active,
+    dirty,
+    deleted,
+    closeLabel,
+    className,
+    onSelect,
+    onClose,
+}: TabProps) {
     const tab = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -88,10 +102,18 @@ export function Tab({ label, icon, active, dirty, deleted, closeLabel, className
                 }
             }}
         >
-            <button type="button" role="tab" aria-selected={Boolean(active)} className={styles.name} onClick={onSelect}>
-                {icon}
-                <Text truncate>{label}</Text>
-            </button>
+            <Tooltip content={tooltip} isDisabled={!tooltip} delay={2000} placement="bottom">
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={Boolean(active)}
+                    className={styles.name}
+                    onClick={onSelect}
+                >
+                    {icon}
+                    <Text truncate>{label}</Text>
+                </button>
+            </Tooltip>
             <Button
                 variant="filling"
                 color="secondary"
