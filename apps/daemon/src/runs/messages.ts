@@ -1,12 +1,14 @@
 import { messageWithFiles } from '../attachments/message';
 import { toAttachment } from '../attachments/service';
-import { getRunWork } from '../db/runs';
+import { taskIdsOfChat } from '../db/chats';
+import { getRunWork, linksOfRun } from '../db/runs';
 import { choiceOf, DEFAULT_CHAT_TITLE, firstWords, requireChat, saveChat } from '../domain/chats';
 import { appendItem } from '../domain/items';
 import { requireProject } from '../domain/projects';
+import { requireStartableTask, requireTask } from '../domain/tasks';
 import { assertChatAvailable } from '../domain/workspaces';
 import { invalid, unavailable } from '../errors';
-import { firstMessage } from './prompts';
+import { boundNote, firstMessage } from './prompts';
 import { isAtRest } from './queue';
 
 import type { MessageSource, QueuedMessageMode, StreamItemBody, Task } from '@clowdy/protocol';
@@ -110,6 +112,11 @@ export function sendMessage(
 
     if (!chat.orchestratorRunId) {
         const title = chat.title === DEFAULT_CHAT_TITLE ? firstWords({ text, attachments: attached }) : chat.title;
+        // A chat made for a task (`chat.create` with a `taskId`) has the link before its first message: the orchestrator is assigned to the task and told so, as `task.start` does.
+        // The task is judged again, since time passed between the two: no agent may work on it by now, nor may it be archived. A thread names its tasks itself (`start.assigned`) in its own brief.
+        const bound = input.start?.assigned
+            ? []
+            : taskIdsOfChat(store.db, chatId).map(taskId => requireStartableTask(store, runs, taskId));
         const run = runs.createRun({
             project,
             role: 'orchestrator',
@@ -119,8 +126,8 @@ export function sendMessage(
             model: chat.model,
             effort: chat.effort,
             cwd: input.start?.cwd,
-            assigned: input.start?.assigned,
-            nextPrompt: firstMessage(content),
+            assigned: input.start?.assigned ?? bound,
+            nextPrompt: firstMessage([content, ...bound.map(boundNote)].join('\n\n')),
         });
 
         attachments.markSent(files, chatId, run.id);
@@ -153,7 +160,17 @@ export function sendMessage(
     // thread told to try again still has its brief.
     const unsent = run.sessionId === undefined ? getRunWork(store.db, run.id).nextPrompt : undefined;
 
-    runs.resume(run.id, unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage(content) : content);
+    // A first message that was rewritten opens a session with nothing behind it: it is told again which tasks the chat is bound to.
+    const notes = input.fresh
+        ? linksOfRun(store.db, run.id)
+              .filter(link => link.relation === 'assigned')
+              .map(link => boundNote(requireTask(store, link.taskId)))
+        : [];
+
+    runs.resume(
+        run.id,
+        unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage([content, ...notes].join('\n\n')) : content
+    );
     driver.launch(run.id);
 
     return { chatId, runId: run.id, delivery: 'started' };

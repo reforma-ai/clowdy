@@ -5,8 +5,7 @@ import { appendItem } from '../domain/items';
 import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
 import { addTaskComment, deleteTaskComment, editTaskComment } from '../domain/taskComments';
-import { createTask, deleteTask, linkChatTask, requireNotArchived, requireTask, updateTask } from '../domain/tasks';
-import { CommandError } from '../errors';
+import { createTask, deleteTask, linkChatTask, requireStartableTask, updateTask } from '../domain/tasks';
 import { requireEnabled } from '../runs/messages';
 import { firstMessage, taskMessage } from '../runs/prompts';
 
@@ -52,16 +51,8 @@ export const taskHandlers: Pick<
      * refused: it comes back first.
      */
     'task.start': ({ store, runs, driver, agents }, command) => {
-        const task = requireTask(store, command.taskId);
-
-        requireNotArchived(task);
-
+        const task = requireStartableTask(store, runs, command.taskId, { force: command.force });
         const project = requireProject(store, task.projectId);
-        const [active] = runs.activeRunsOfTask(task.id);
-
-        if (active && !command.force) {
-            throw new CommandError('already_running', `Task ${task.key} already has an active run (${active.name})`);
-        }
 
         requireEnabled(agents, runs.resolveEngine(project, command.engine));
 

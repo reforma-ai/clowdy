@@ -203,6 +203,11 @@ export function firstMessage(content: string): string {
     return `${FIRST_MESSAGE_START}${ENTRY_SKILL}.\n\n${content}`;
 }
 
+/** What the orchestrator of a chat made for a task is told besides the person's words: the chat is bound to the task, and what to hand back. */
+export function boundNote(task: Task): string {
+    return `This chat is bound to ${task.key}; read it with \`clowdy task get ${task.key}\`, do the work, and finish with a short report.`;
+}
+
 /**
  * What a task started from the task list says to its new chat's orchestrator: the task, its description and the files and folders it points at, each spelled as
  * `task_get` spells it (`folders` are the space's, to spell a path of a folder that is not the main one).
@@ -215,7 +220,7 @@ export function taskMessage(task: Task, folders: readonly ProjectFolder[] = []):
         `Complete task ${task.key}: ${task.title}`,
         description && `Description:\n${description}`,
         references.length > 0 && `References (read them before you start):\n${references.join('\n')}`,
-        `This chat is bound to ${task.key}; read it with \`clowdy task get ${task.key}\`, do the work, and finish with a short report.`,
+        boundNote(task),
     ]
         .filter(Boolean)
         .join('\n\n');

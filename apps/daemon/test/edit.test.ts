@@ -316,6 +316,28 @@ describe('chat.edit', () => {
         expect(engine.turns[4]).toMatchObject({ prompt: 'next', resumeSessionId: 's4' });
     });
 
+    test('tells the new session again that the chat is bound to its task when the first message is rewritten', async () => {
+        const { h, engine, project } = await setup();
+        const task = h.ok('task.create', { projectId: project.id, title: 'Fix it' }).task as { id: string };
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'fake', taskId: task.id }) as {
+            chat: Chat;
+        };
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Complete task REP-1' }) as { runId: string };
+
+        await waitFor(() => engine.turns.length === 1 && h.run(runId).status === 'succeeded', 'the first turn to end');
+
+        const [first] = (await (await h.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
+        const bound =
+            'This chat is bound to REP-1; read it with `clowdy task get REP-1`, do the work, and finish with a short report.';
+
+        expect(engine.turns[0].prompt).toEndWith(`Complete task REP-1\n\n${bound}`);
+        expect((await edit(h, chat.id, first.id, 'Complete task REP-1, quickly')).ok).toBe(true);
+        await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'succeeded', 'the new turn to end');
+        expect(engine.turns[1].resumeSessionId).toBeUndefined();
+        expect(engine.turns[1].prompt).toStartWith('Follow clowdy:orchestrate.');
+        expect(engine.turns[1].prompt).toEndWith(`Complete task REP-1, quickly\n\n${bound}`);
+    });
+
     test('takes the first words of the new first message as the title when the chat was named for the old one, and keeps a title the person chose', async () => {
         const { h, chat, items } = await threeTurns();
 

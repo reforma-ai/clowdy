@@ -13,7 +13,7 @@ import {
     listAllTasks,
     upsertTask,
 } from '../db/tasks';
-import { invalid, notFound } from '../errors';
+import { CommandError, invalid, notFound } from '../errors';
 import { newId } from '../ids';
 import { requireChat } from './chats';
 import { requireProject, requireStatus, statusOfCategory } from './projects';
@@ -46,6 +46,33 @@ export function requireNotArchived(task: Task): void {
     if (task.archivedAt !== undefined) {
         throw invalid(`Task ${task.key} is archived: restore it first`);
     }
+}
+
+/**
+ * The task a chat is started for (`task.start`, or `chat.create` with a `taskId`): one that exists and is not archived, and that no agent works on unless `force`.
+ * `projectId` is the space the chat is made in, which the task must belong to.
+ */
+export function requireStartableTask(
+    store: Store,
+    runs: { activeRunsOfTask(taskId: string): readonly { name: string }[] },
+    taskId: string,
+    { projectId, force }: { projectId?: string; force?: boolean } = {}
+): Task {
+    const task = requireTask(store, taskId);
+
+    if (projectId !== undefined && task.projectId !== projectId) {
+        throw invalid(`Task ${task.key} belongs to another space`);
+    }
+
+    requireNotArchived(task);
+
+    const [active] = runs.activeRunsOfTask(task.id);
+
+    if (active && !force) {
+        throw new CommandError('already_running', `Task ${task.key} already has an active run (${active.name})`);
+    }
+
+    return task;
 }
 
 /** Accepts a task id or a key such as `CLW-12` within the project; the orchestrator sees keys. */

@@ -202,11 +202,16 @@ export const commandSchema = z.discriminatedUnion('type', [
      * branch that does not exist or a name that is none is `invalid`), and the chat is made only when that is done: a refusal makes no chat and leaves the repository as it was. A branch the checkout
      * is on changes nothing. The answer is `{ chat }`, and `{ chat, warning }` when the switch was made and the person's `post-checkout` hook failed after it or a detached HEAD's commits are on no branch now.
      * For a new worktree the answer also has `workspaceOrderPath`, its canonical path even before it exists, for retaining the list position if its workspace record is later removed.
+     * `taskId` makes the chat the one for that task of the project, as `task.start` does but without running anything yet: the chat is linked to the task and titled after it when `title` is left out,
+     * and its first message assigns the orchestrator to the task (it waits while the task's dependencies are open, and the agent is told the chat is bound to it). Refused (`invalid`) for an
+     * archived task or one of another project, `already_running` while an agent works on the task. The first `chat.send` to the chat judges the task again, since time passed: it is refused
+     * the same way when an agent took the task or it was archived meanwhile, and a task that was deleted meanwhile leaves an ordinary chat.
      */
     z.object({
         ...base,
         type: z.literal('chat.create'),
         projectId: z.string(),
+        taskId: z.string().min(1).optional(),
         title: z.string().optional(),
         mode: chatMode.optional(),
         engine: engine.optional(),
