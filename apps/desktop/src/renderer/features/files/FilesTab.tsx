@@ -1,6 +1,7 @@
 import { FileManagerView } from '@clowdy/file-manager/react';
 import { Message } from '@clowdy/icons/14';
-import { useEffect } from 'react';
+import { observer } from 'mobx-react-lite';
+import { useEffect, useRef } from 'react';
 
 import { useCommands, useHotkeyScope } from '../../hotkeys';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -28,12 +29,15 @@ import { treeLayout } from './treeLayout';
 import { useFilesStore } from './useFilesStore';
 
 /** The tab's view over one place that is ready: its file manager, its tree and its tabs. */
-function PlaceFiles({ place, variant }: { place: Place; variant: 'files' | 'docs' }) {
+const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Place; variant: 'files' | 'docs' }) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
     const files = useFilesStore();
     const manager = files.managerOf(project.project.id, place, variant);
+    const openCount = manager.tabs.documents.length;
+    // The count at the previous render of this same manager. A different manager is another place, or Files against Docs.
+    const seen = useRef({ manager, openCount });
     const apps = useOpenApps();
     const git = useFolderGit(project.id, place.folder.id, place.workspace);
     // Add to chat over words selected in the open file's source; the file is read when the words are quoted, since the one editor shows every tab.
@@ -52,6 +56,16 @@ function PlaceFiles({ place, variant }: { place: Place; variant: 'files' | 'docs
 
     // The tree of every place follows the one choice of the window; a place that was not on show when it changed catches up here.
     useEffect(() => manager.tree.setShowHidden(treeLayout.showHidden), [manager, treeLayout.showHidden]);
+
+    // Closing the last file, or the last document, shuts the panel the way the last shell does. Opening it again shows the empty editor; nothing is opened for the person.
+    // An empty manager that just came on show (another place, or the other of Files and Docs) is that view's own state, so the panel stays.
+    useEffect(() => {
+        const previous = seen.current;
+
+        seen.current = { manager, openCount };
+        if (previous.manager !== manager) return;
+        if (previous.openCount > 0 && openCount === 0) ui.closeSidePanel();
+    }, [manager, openCount, ui]);
 
     useHotkeyScope(FILES_SCOPE);
     useCommands(FILES_SCOPE, filesCommands({ toggleHidden: () => treeLayout.setShowHidden(!treeLayout.showHidden) }));
@@ -96,7 +110,7 @@ function PlaceFiles({ place, variant }: { place: Place; variant: 'files' | 'docs
             onSidebarWidthChange={width => treeLayout.setWidth(width)}
         />
     );
-}
+});
 
 /**
  * The side panel's Files tab: the editor with the files that are open in tabs, and at its right the tree of the place the window is working in: the folder, or the worktree
@@ -106,7 +120,8 @@ function PlaceFiles({ place, variant }: { place: Place; variant: 'files' | 'docs
  *
  * The Docs tab is this same view over a file manager of its own for the place: the tabs, the editor and the buffers are the Docs tab's, so the documents open there
  * are not the files open in the Files tab, and the tree at the right draws the place's document sources (`docsScopeOf`: Briefback, `.clowdy/docs`, Spec Kit, OpenSpec, Kiro) in place of every file. The component stays mounted when
- * the panel moves between the two tabs, and the view is made again for the manager of the one that comes on show.
+ * the panel moves between the two tabs, and the view is made again for the manager of the one that comes on show. Closing the last file or the last document shuts the panel.
+ * Opening it again shows the empty editor and the tree, and does not open a file the way the Terminal tab starts a shell.
  */
 export default function FilesTab({ variant = 'files' }: { variant?: 'files' | 'docs' }) {
     const project = useProjectState();
