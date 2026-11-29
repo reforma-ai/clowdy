@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
+    cpSync,
     lstatSync,
     mkdirSync,
     mkdtempSync,
@@ -476,5 +477,222 @@ describe('symlinked Briefback installations', () => {
         mkdirSync(roots[0]!, { recursive: true });
         symlinkSync('briefback', join(roots[0]!, 'briefback'), 'dir');
         expect(briefbackStatus(roots).copies[0]).toEqual({ exists: true, installed: false });
+    });
+});
+
+test('rejects a changed lock and retains the linked copy during CLI installation', async () => {
+    const { source } = setup();
+    const home = mkdtempSync(join(tmpdir(), 'briefback-home-'));
+    dirs.push(home);
+    const oldHome = process.env.HOME;
+    const oldState = process.env.XDG_STATE_HOME;
+    process.env.HOME = home;
+    process.env.XDG_STATE_HOME = join(home, 'state');
+    try {
+        const roots = [join(home, '.claude', 'skills'), join(home, '.agents', 'skills')];
+        const lock = join(home, 'state', 'skills', '.skill-lock.json');
+        mkdirSync(join(home, 'state', 'skills'), { recursive: true });
+        mkdirSync(join(roots[1]!, 'briefback'), { recursive: true });
+        mkdirSync(roots[0]!, { recursive: true });
+        writeFileSync(join(roots[1]!, 'briefback', 'SKILL.md'), 'old copy');
+        symlinkSync(join(roots[1]!, 'briefback'), join(roots[0]!, 'briefback'));
+        writeFileSync(lock, JSON.stringify({ version: 3, skills: { other: { source: 'other' } } }));
+        const runCli = async (staging: string) => {
+            const dest = join(staging, '.agents', 'skills', 'briefback');
+            mkdirSync(join(dest, 'references'), { recursive: true });
+            writeFileSync(join(dest, 'SKILL.md'), readFileSync(join(source, 'SKILL.md')));
+            writeFileSync(join(dest, 'references', 'review.md'), 'Review');
+            mkdirSync(join(staging, 'state', 'skills'), { recursive: true });
+            writeFileSync(
+                join(staging, 'state', 'skills', '.skill-lock.json'),
+                JSON.stringify({
+                    version: 3,
+                    skills: {
+                        briefback: {
+                            source: 'reforma-ai/briefback',
+                            commit: 'a'.repeat(40),
+                            skillFolderHash: 'c869d0e5a210d6c306a5a07ea95636be75ab062a171c2f21cc59e62a42fd116d',
+                        },
+                    },
+                })
+            );
+        };
+        await expect(
+            installBriefback(roots, briefbackStatus(roots).fingerprint, {
+                testHome: home,
+                recordedTree: async () => 'b0b510a1a8a6c904ec6628c64fa208bd2f6a2747',
+                async runCli(staging) {
+                    await runCli(staging);
+                    writeFileSync(lock, JSON.stringify({ version: 3, skills: { other: { source: 'changed' } } }));
+                },
+            })
+        ).rejects.toMatchObject({ code: 'conflict' });
+        expect(readFileSync(join(roots[1]!, 'briefback', 'SKILL.md'), 'utf8')).toBe('old copy');
+        expect(JSON.parse(readFileSync(lock, 'utf8')).skills.other.source).toBe('changed');
+        await installBriefback(roots, briefbackStatus(roots).fingerprint, {
+            runCli,
+            testHome: home,
+            recordedTree: async () => 'b0b510a1a8a6c904ec6628c64fa208bd2f6a2747',
+        });
+        expect(lstatSync(join(roots[0]!, 'briefback')).isSymbolicLink()).toBe(true);
+        expect(JSON.parse(readFileSync(lock, 'utf8')).skills).toMatchObject({
+            other: { source: 'changed' },
+            briefback: { source: 'reforma-ai/briefback', skillFolderHash: 'b0b510a1a8a6c904ec6628c64fa208bd2f6a2747' },
+        });
+    } finally {
+        if (oldHome === undefined) delete process.env.HOME;
+        else process.env.HOME = oldHome;
+        if (oldState === undefined) delete process.env.XDG_STATE_HOME;
+        else process.env.XDG_STATE_HOME = oldState;
+    }
+});
+
+describe('CLI-managed Briefback update checks', () => {
+    const tree = 'b0b510a1a8a6c904ec6628c64fa208bd2f6a2747';
+    const commit = 'c'.repeat(40);
+    function cliSetup() {
+        const { roots, source } = setup();
+        mkdirSync(roots[0]!, { recursive: true });
+        mkdirSync(roots[1]!, { recursive: true });
+        cpSync(source, join(roots[1]!, 'briefback'), { recursive: true });
+        symlinkSync(join(roots[1]!, 'briefback'), join(roots[0]!, 'briefback'));
+        const lock = join(roots[1]!, '..', '.skill-lock.json');
+        const entry = {
+            source: 'reforma-ai/briefback',
+            sourceType: 'github',
+            sourceUrl: 'https://github.com/reforma-ai/briefback.git',
+            skillPath: 'skills/briefback/SKILL.md',
+            commit,
+            skillFolderHash: tree,
+        };
+        const save = () => writeFileSync(lock, JSON.stringify({ version: 3, skills: { briefback: entry } }));
+        save();
+        return { roots, lock, entry, save };
+    }
+    const current = {
+        recordedTree: async () => tree,
+        upstream: async () => ({ tree, relationship: 'identical' as const }),
+    };
+    test('recognizes matching files, CLI lock and commit', async () => {
+        const { roots, lock } = cliSetup();
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, { ...current, lockPath: lock })
+        ).toBe('up-to-date');
+    });
+    test('recognizes the CLI SHA-256 fallback only when the commit tree matches', async () => {
+        const { roots, lock, entry, save } = cliSetup();
+        entry.skillFolderHash = 'c869d0e5a210d6c306a5a07ea95636be75ab062a171c2f21cc59e62a42fd116d';
+        save();
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, { ...current, lockPath: lock })
+        ).toBe('up-to-date');
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, {
+                ...current,
+                lockPath: lock,
+                recordedTree: async () => 'f'.repeat(40),
+            })
+        ).toBe('unknown');
+    });
+    test('does not trust an excluded extra file with a matching SHA-256 fallback', async () => {
+        const { roots, lock, entry, save } = cliSetup();
+        entry.skillFolderHash = 'c869d0e5a210d6c306a5a07ea95636be75ab062a171c2f21cc59e62a42fd116d';
+        save();
+        writeFileSync(join(roots[1]!, 'briefback', 'metadata.json'), 'local edit');
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, { ...current, lockPath: lock })
+        ).toBe('unknown');
+    });
+    test('recognizes an update after a verified installed commit', async () => {
+        const { roots, lock } = cliSetup();
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, {
+                ...current,
+                lockPath: lock,
+                upstream: async () => ({ tree: 'd'.repeat(40), relationship: 'ahead' }),
+            })
+        ).toBe('update-available');
+    });
+    test('does not trust locally modified content', async () => {
+        const { roots, lock } = cliSetup();
+        writeFileSync(join(roots[1]!, 'briefback', 'references', 'review.md'), 'edited');
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, { ...current, lockPath: lock })
+        ).toBe('unknown');
+    });
+    test('does not trust a lock without a commit', async () => {
+        const { roots, lock, entry, save } = cliSetup();
+        entry.commit = '';
+        save();
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, { ...current, lockPath: lock })
+        ).toBe('unknown');
+    });
+    test('rejects a lock whose commit does not contain the installed tree', async () => {
+        const { roots, lock } = cliSetup();
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, {
+                ...current,
+                lockPath: lock,
+                recordedTree: async () => 'e'.repeat(40),
+            })
+        ).toBe('unknown');
+    });
+    test('returns unknown if the lock changes during the check', async () => {
+        const { roots, lock } = cliSetup();
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, {
+                ...current,
+                lockPath: lock,
+                upstream: async () => {
+                    writeFileSync(lock, '{}');
+                    return { tree, relationship: 'identical' };
+                },
+            })
+        ).toBe('unknown');
+    });
+    test('returns unknown for an offline commit verification', async () => {
+        const { roots, lock } = cliSetup();
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, {
+                ...current,
+                lockPath: lock,
+                recordedTree: async () => {
+                    throw Error('offline');
+                },
+            })
+        ).toBe('unknown');
+    });
+    test('returns unknown for a Claude link to another directory', async () => {
+        const { roots, lock } = cliSetup();
+        const target = join(roots[1]!, '..', 'elsewhere');
+        mkdirSync(target);
+        unlinkSync(join(roots[0]!, 'briefback'));
+        symlinkSync(target, join(roots[0]!, 'briefback'));
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, { ...current, lockPath: lock })
+        ).toBe('unknown');
+    });
+    test('returns unknown for incomplete installed files', async () => {
+        const { roots, lock } = cliSetup();
+        unlinkSync(join(roots[1]!, 'briefback', 'SKILL.md'));
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, { ...current, lockPath: lock })
+        ).toBe('unknown');
+    });
+    test('returns unknown for a malformed lock', async () => {
+        const { roots, lock } = cliSetup();
+        writeFileSync(lock, '{');
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, { ...current, lockPath: lock })
+        ).toBe('unknown');
+    });
+    test('returns unknown for a foreign source', async () => {
+        const { roots, lock, entry, save } = cliSetup();
+        entry.source = 'elsewhere/briefback';
+        save();
+        expect(
+            await checkBriefbackUpdate(roots, briefbackStatus(roots).fingerprint, { ...current, lockPath: lock })
+        ).toBe('unknown');
     });
 });
