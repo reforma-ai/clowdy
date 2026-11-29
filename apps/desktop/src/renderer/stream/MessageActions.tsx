@@ -4,7 +4,7 @@ import { Show } from '@clowdy/components/Show';
 import { EditPen, Reply } from '@clowdy/icons/14';
 
 import { formatFullTime, formatMessageTime } from '../shared/time';
-import { type ForkAgent, ForkMenu } from './ForkMenu';
+import { ForkMenu } from './ForkMenu';
 import styles from './MessageActions.module.css';
 
 /** A whole message handed to Reply: who wrote it (the person, or the agent whose answer it is), and its source Markdown. */
@@ -35,10 +35,8 @@ export interface MessageActionsConfig {
     onFork?: () => void;
     /** A fork is being made: `pending` on the button that started it, `blocked` on the others, so there is one at a time. */
     forkState?: 'pending' | 'blocked';
-    /** Hand the conversation up to this message to another agent (the id of the one picked): the Fork menu's `Hand off to…`, drawn only where it is given, beside `onFork`. */
-    onHandoff?: (agentId: string) => void;
-    /** The agents `onHandoff` can take, in the order the list shows them: none disables the item, with the reason. */
-    handoffAgents?: readonly ForkAgent[];
+    /** Open an unsent handoff draft through this answer. */
+    onHandoff?: () => void;
 }
 
 export interface MessageActionsProps {
@@ -58,7 +56,7 @@ export interface MessageActionsProps {
  * pointer or the focus has to be on (see the stylesheet).
  */
 export function MessageActions({ text, at, align, actions }: MessageActionsProps) {
-    const { show, onReply, onEdit, onFork, forkState, onHandoff, handoffAgents } = actions;
+    const { show, onReply, onEdit, onFork, forkState, onHandoff } = actions;
     const time = (
         <time className={styles.time} dateTime={new Date(at).toISOString()} title={formatFullTime(at)}>
             {formatMessageTime(at)}
@@ -113,9 +111,7 @@ export function MessageActions({ text, at, align, actions }: MessageActionsProps
                         />
                     </Show>
                     <Show when={onFork}>
-                        {fork => (
-                            <ForkMenu onFork={fork} state={forkState} onHandoff={onHandoff} agents={handoffAgents} />
-                        )}
+                        {fork => <ForkMenu onFork={fork} state={forkState} onHandoff={onHandoff} />}
                     </Show>
                 </div>
             </Show>

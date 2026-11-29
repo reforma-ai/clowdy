@@ -43,8 +43,8 @@ export interface StreamMessageActions
     ownAgent?: string;
     /** The answer a fork is being made at: its button spins and the others of the stream wait. */
     forkingId?: string;
-    /** Hand the conversation up to an answer (the id of its item) to another agent (the id of the one picked): the second item of the Fork menu, drawn beside `onFork` with `handoffAgents`. */
-    onHandoff?: (itemId: string, agentId: string) => void;
+    /** Open an unsent handoff draft through the answer identified by its item id. */
+    onHandoff?: (itemId: string) => void;
     /** Edit a message of the person's (the id of its item): drawn under one that the daemon marked `canEdit`, and under none while a message is being edited (`StreamView` `editing`). */
     onEdit?: (itemId: string) => void;
     /** The agent is working: Edit is not drawn at all, since the chat can be rewritten only at rest. */

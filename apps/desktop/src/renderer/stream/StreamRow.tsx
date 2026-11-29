@@ -188,14 +188,14 @@ function rowActions(
     if (onFork && canFork && answer) {
         actions.onFork = () => onFork(id);
 
-        if (onHandoff) actions.onHandoff = agentId => onHandoff(id, agentId);
+        if (onHandoff) actions.onHandoff = () => onHandoff(id);
 
         if (forkingId !== undefined) actions.forkState = forkingId === id ? 'pending' : 'blocked';
     } else if (onHandoff && ownAgent && answer) {
         // The agent cannot cut its session at this answer, so Fork does what a hand-off does: a new-chat page on the same agent with the conversation attached. It asks nothing
         // of the daemon, so it waits for no fork that is being made.
-        actions.onFork = () => onHandoff(id, ownAgent);
-        actions.onHandoff = agentId => onHandoff(id, agentId);
+        actions.onFork = () => onHandoff(id);
+        actions.onHandoff = () => onHandoff(id);
     }
 
     // One message is edited at a time: while its frame is open the others offer no Edit. None while the agent works either: a button that cannot be pressed is only noise.

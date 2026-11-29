@@ -3,6 +3,7 @@
 import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
+import { toast } from '@clowdy/components/Toast';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -194,6 +195,71 @@ const drag = async (from: string, to: string, before = false) => {
     });
     await draw();
 };
+
+describe('chat row handoff', () => {
+    it('loads an unselected chat and opens its latest answer as an unsent draft', async () => {
+        await draw(() => ui().openChat('c-1'));
+        const command = vi.spyOn(store, 'command');
+        await press(rowOf('c-2').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+        await press(menuItem('Hand off to a new chat'));
+        await vi.waitFor(() => expect(ui().draft).toBe(true));
+        expect(ui().draftEngine).toBe('claude');
+        expect(ui().pendingFiles).toHaveLength(1);
+        expect(await ui().pendingFiles[0].text()).toContain('Build the first version');
+        expect(
+            command.mock.calls.filter(([input]) => input.type === 'chat.send' || input.type === 'chat.fork')
+        ).toEqual([]);
+    });
+
+    it('hands off a thread from its context menu', async () => {
+        await draw(() => ui().toggleChatExpanded('c-6'));
+        await act(async () => {
+            rowOf('c-6b').dispatchEvent(
+                new MouseEvent('contextmenu', {
+                    bubbles: true,
+                    cancelable: true,
+                    button: 2,
+                    clientX: 120,
+                    clientY: 120,
+                })
+            );
+        });
+        await press(menuItem('Hand off to a new chat'));
+        await vi.waitFor(() => expect(ui().draft).toBe(true));
+        expect(await ui().pendingFiles[0].text()).toContain('refund');
+    });
+
+    it('offers handoff while a session is active', async () => {
+        await draw(() => project().runs.set('r-orch-2', { ...project().runs.get('r-orch-2')!, status: 'running' }));
+        await press(rowOf('c-2').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+        expect(menuItem('Hand off to a new chat').getAttribute('aria-disabled')).not.toBe('true');
+    });
+
+    it('does not fork an unmarked answer without a known agent', async () => {
+        const notice = vi.spyOn(toast, 'error').mockReturnValue('notice');
+        const stream = store.streams.of('r-orch-2');
+        await stream.load();
+        runInAction(() => {
+            for (const item of stream.items) stream.upsert({ ...item, canFork: false });
+            project().chats.set('c-2', { ...project().chats.get('c-2')!, engine: undefined });
+            project().runs.delete('r-orch-2');
+        });
+        await draw();
+        const command = vi.spyOn(store, 'command');
+        await press(rowOf('c-2').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+        await press(menuItem('Fork'));
+        await vi.waitFor(() => expect(notice).toHaveBeenCalled());
+        expect(ui().draft).toBe(false);
+        expect(command.mock.calls.some(([input]) => input.type === 'chat.fork')).toBe(false);
+        notice.mockRestore();
+    });
+
+    it('disables actions for an empty chat', async () => {
+        await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+        expect(menuItem('Fork').getAttribute('aria-disabled')).toBe('true');
+        expect(menuItem('Hand off to a new chat').getAttribute('aria-disabled')).toBe('true');
+    });
+});
 
 describe('the list', () => {
     it('keeps the chat panel from becoming a scroll container', () => {

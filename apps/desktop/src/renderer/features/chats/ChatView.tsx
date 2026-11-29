@@ -4,7 +4,6 @@ import { useCallback, useMemo, useRef } from 'react';
 
 import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import {
-    type ForkAgent,
     openQuestion,
     QuestionPanel,
     type StreamEditing,
@@ -12,14 +11,13 @@ import {
     type StreamViewHandle,
 } from '../../stream';
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
-import { ProviderIcon } from '../settings/providers/ProviderIcon';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
 import styles from './ChatView.module.css';
 import { Composer, type ComposerHandle } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
 import { ConversationView } from './ConversationView';
-import { canCompactChat, chatProvider, chatWritability, handoffAgents } from './chatProvider';
+import { canCompactChat, chatProvider, chatWritability } from './chatProvider';
 import { isRunActive, overflowed } from './chatRun';
 import { chatScrollMemory } from './chatScrollMemory';
 import { perform } from './commands';
@@ -71,18 +69,6 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     // The git facts of the chat's place are read again when its run ends, whichever tab shows them.
     useRefreshGitFactsAtRunEnd(chat, run);
     const { agents, status: agentsStatus } = useAgents();
-    // The agents an answer's Fork menu can hand the conversation to: the signed-in ones other than this chat's own.
-    const handoffTargets = useMemo(
-        () =>
-            handoffAgents(agents, chat, run).map(
-                (agent): ForkAgent => ({
-                    id: agent.id,
-                    name: agent.name,
-                    icon: <ProviderIcon agentId={agent.id} size={14} />,
-                })
-            ),
-        [agents, chat, run]
-    );
     const writability = chatWritability(chat, run, agents, agentsStatus);
     const { writable } = writability;
     const places = composerBannerPreferences;
@@ -109,14 +95,13 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                       swipeToReply: swipes,
                       onFork: fork,
                       forkingId: forking,
-                      onHandoff: (itemId, engine) => void handOff({ itemId, engine }),
+                      onHandoff: itemId => void handOff({ itemId, engine: ownAgent }),
                       ownAgent,
-                      handoffAgents: handoffTargets,
                       onEdit: edit.begin,
                       editBusy,
                   }
                 : {},
-        [writable, swipes, fork, forking, handOff, ownAgent, handoffTargets, edit.begin, editBusy]
+        [writable, swipes, fork, forking, handOff, ownAgent, edit.begin, editBusy]
     );
     const editedId = writable ? edit.session?.itemId : undefined;
     const editDraftKey = edit.session?.draftKey;

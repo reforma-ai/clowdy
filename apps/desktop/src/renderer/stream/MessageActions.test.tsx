@@ -207,10 +207,6 @@ describe('MessageActions', () => {
         const menu = () => document.body.querySelector('[role="menu"][aria-label="Fork"]');
         const items = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
         const itemNamed = (name: string) => items().find(item => item.textContent?.startsWith(name))!;
-        const agents = [
-            { id: 'codex', name: 'Codex' },
-            { id: 'cursor', name: 'Cursor' },
-        ];
 
         /** A press with a mouse: what React Aria opens a menu on and picks an item with. */
         const press = (target: HTMLElement) =>
@@ -286,44 +282,29 @@ describe('MessageActions', () => {
                         text="Done."
                         at={at}
                         align="start"
-                        actions={{ show: 'hover', onFork: vi.fn(), onHandoff: vi.fn(), handoffAgents: agents }}
+                        actions={{ show: 'hover', onFork: vi.fn(), onHandoff: vi.fn() }}
                     />
                 )
             );
 
-            expect(items().map(item => item.textContent)).toEqual(['Fork', 'Hand off to…']);
+            expect(items().map(item => item.textContent)).toEqual(['Fork', 'Hand off to a new chat']);
         });
 
-        it('lists the other agents under Hand off to… and hands the conversation to the one picked', async () => {
-            const onFork = vi.fn();
+        it('opens handoff directly when no other agents are available', async () => {
             const onHandoff = vi.fn();
-
             await act(async () =>
                 root.render(
                     <MessageActions
-                        text="Done."
+                        text="Done"
                         at={at}
                         align="start"
-                        actions={{ show: 'hover', onFork, onHandoff, handoffAgents: agents }}
+                        actions={{ show: 'hover', onFork: vi.fn(), onHandoff }}
                     />
                 )
             );
             await press(forkButton()!);
-            await press(itemNamed('Hand off to'));
-
-            expect(document.body.querySelector('[role="menu"][aria-label="Hand off to"]')).not.toBeNull();
-            expect(
-                [...document.body.querySelectorAll('[role="menu"][aria-label="Hand off to"] [role="menuitem"]')].map(
-                    item => item.textContent
-                )
-            ).toEqual(['Codex', 'Cursor']);
-
-            await press(itemNamed('Cursor'));
-
-            expect(onHandoff).toHaveBeenCalledExactlyOnceWith('cursor');
-            expect(onFork).not.toHaveBeenCalled();
-            // The whole menu goes once an agent is picked.
-            expect(items()).toEqual([]);
+            await press(itemNamed('Hand off to a new chat'));
+            expect(onHandoff).toHaveBeenCalledOnce();
         });
 
         it('says it is open while the menu is (the row stays drawn on it), and Escape shuts it with the focus back on the button', async () => {
@@ -333,7 +314,7 @@ describe('MessageActions', () => {
                         text="Done."
                         at={at}
                         align="start"
-                        actions={{ show: 'hover', onFork: vi.fn(), onHandoff: vi.fn(), handoffAgents: agents }}
+                        actions={{ show: 'hover', onFork: vi.fn(), onHandoff: vi.fn() }}
                     />
                 )
             );
@@ -349,62 +330,6 @@ describe('MessageActions', () => {
             expect(menu()).toBeNull();
             expect(forkButton()!.getAttribute('aria-expanded')).toBe('false');
             expect(document.activeElement).toBe(forkButton());
-        });
-
-        it('opens the agents with the arrow key, hands the conversation to the one chosen with Enter, and gives the focus back to the button', async () => {
-            const onHandoff = vi.fn();
-
-            await act(async () =>
-                root.render(
-                    <MessageActions
-                        text="Done."
-                        at={at}
-                        align="start"
-                        actions={{ show: 'hover', onFork: vi.fn(), onHandoff, handoffAgents: agents }}
-                    />
-                )
-            );
-            await press(forkButton()!);
-
-            const other = itemNamed('Hand off to');
-
-            expect(other.getAttribute('aria-haspopup')).toBe('menu');
-
-            await act(async () => other.focus());
-            await key(other, 'ArrowRight');
-
-            const codex = itemNamed('Codex');
-
-            await act(async () => codex.focus());
-            await key(codex, 'Enter');
-
-            expect(onHandoff).toHaveBeenCalledExactlyOnceWith('codex');
-            expect(items()).toEqual([]);
-            expect(document.activeElement).toBe(forkButton());
-        });
-
-        it('turns Hand off to… off, and says why under it, when there is no other agent', async () => {
-            const onHandoff = vi.fn();
-
-            await act(async () =>
-                root.render(
-                    <MessageActions
-                        text="Done."
-                        at={at}
-                        align="start"
-                        actions={{ show: 'hover', onFork: vi.fn(), onHandoff, handoffAgents: [] }}
-                    />
-                )
-            );
-            await press(forkButton()!);
-
-            expect(itemNamed('Hand off to').getAttribute('aria-disabled')).toBe('true');
-            expect(itemNamed('Hand off to').textContent).toContain('No other agent is ready');
-
-            await press(itemNamed('Hand off to'));
-
-            expect(document.body.querySelector('[role="menu"][aria-label="Hand off to"]')).toBeNull();
-            expect(onHandoff).not.toHaveBeenCalled();
         });
 
         it('sits after Copy and before the time on an answer, so the tab order is the reading order', async () => {

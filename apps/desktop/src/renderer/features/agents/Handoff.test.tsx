@@ -136,6 +136,65 @@ describe('handing a read-only chat off', () => {
         expect(upload.mock.calls[0]![0]).toBe(FIXTURE_PROJECT_ID);
     });
 
+    it('keeps the transcript and draft when the destination worktree changes', async () => {
+        await handOff();
+        const id = ui().draftId!;
+        const key = `${newChatDraftKey(FIXTURE_PROJECT_ID)}:${id}`;
+        const attached = filesOf(key)[0];
+
+        await act(async () => ui().setDraftWorkspace({ mode: 'existing', path: '/tmp/other-worktree' }));
+        await draw();
+        expect(ui().draftId).toBe(id);
+        expect(ui().draftWorkspace).toEqual({ mode: 'existing', path: '/tmp/other-worktree' });
+        expect(field()!.editor.getText()).toBe(SENTENCE);
+        expect(filesOf(key)[0]).toEqual(attached);
+        expect(
+            await (await store.transport.getAttachment(FIXTURE_PROJECT_ID, attached.attachment!.id)).text()
+        ).toContain('Simplify the booking flow: one form instead of three steps');
+
+        await act(async () => ui().setDraftWorkspace({ mode: 'new' }));
+        await draw();
+        expect(ui().draftId).toBe(id);
+        expect(field()!.editor.getText()).toBe(SENTENCE);
+        expect(filesOf(key)[0]).toEqual(attached);
+    });
+
+    it('shows a handoff added to the already open draft', async () => {
+        await act(async () => ui().openDraft());
+        await draw();
+        const row = container.querySelector<HTMLElement>('[role="row"][data-key="c-2"]')!;
+        const trigger = row.querySelector<HTMLElement>('button[aria-label="Chat actions"]')!;
+        await act(async () => {
+            trigger.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+            trigger.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+            trigger.click();
+        });
+        const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+            candidate => candidate.textContent?.trim() === 'Hand off to a new chat'
+        )!;
+        await act(async () => {
+            item.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+            item.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            item.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+            item.click();
+        });
+        await vi.waitFor(() => expect(ui().navigationVersion).toBeGreaterThan(2));
+        await draw();
+        expect(field()!.editor.getText()).toContain('First version');
+        expect(container.textContent).toContain('first-version-conversation.md');
+    });
+
     it('appends the sentence after a blank line to words already in the new-chat draft', async () => {
         const draft = ui().newChatDrafts.createOrOpen(null, null);
         ui().newChatDrafts.updateDoc(draft.id, plainTextToDoc('Also check the footer'));

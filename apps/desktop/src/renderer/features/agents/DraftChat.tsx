@@ -182,6 +182,23 @@ export function DraftChat({
                                     if (selected) ui.openChat(chatId);
                                 },
                                 defaults,
+                                onModelPick: choice => {
+                                    if (draftId)
+                                        ui.newChatDrafts.updateHandoffChoice(
+                                            draftId,
+                                            choice.engine,
+                                            choice.model,
+                                            choice.effort
+                                        );
+                                },
+                                initialModel:
+                                    savedDraft?.model && savedDraft.engine
+                                        ? {
+                                              engine: savedDraft.engine,
+                                              model: savedDraft.model,
+                                              effort: savedDraft.effort,
+                                          }
+                                        : undefined,
                             }}
                             controls={
                                 <>

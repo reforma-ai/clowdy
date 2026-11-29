@@ -1174,59 +1174,11 @@ describe('Fork in a chat', () => {
     });
 
     describe('to another agent', () => {
-        const agentRows = () =>
-            [
-                ...document.body.querySelectorAll<HTMLElement>(
-                    '[role="menu"][aria-label="Hand off to"] [role="menuitem"]'
-                ),
-            ].map(row => row.textContent);
         const openAgents = async (index = 0) => {
             await press(forkButtons()[index]);
             await press(menuItem('Hand off to'));
         };
-        const change =
-            (id: string, edit: (agent: FixtureData['agents'][number]) => void) => (agents: FixtureData['agents']) =>
-                edit(agents.find(agent => agent.id === id)!);
         const files = () => ui().pendingFiles;
-
-        it("lists the signed-in agents other than the chat's own, with their marks", async () => {
-            await start(undefined, withFork);
-            await draw('c-2');
-            await openAgents();
-
-            expect(agentRows()).toEqual(['Codex', 'Cursor']);
-            expect(
-                document.body.querySelectorAll('[role="menu"][aria-label="Hand off to"] svg').length
-            ).toBeGreaterThanOrEqual(2);
-        });
-
-        it('leaves out an agent that is signed out or switched off', async () => {
-            await start(agents => {
-                change('codex', codex => {
-                    codex.signIn = { status: 'signed-out', checkedAt: 0 };
-                })(agents);
-            }, withFork);
-            await draw('c-2');
-            await openAgents();
-
-            expect(agentRows()).toEqual(['Cursor']);
-        });
-
-        it('turns the item off, with the reason under it, when no other agent is ready', async () => {
-            await start(agents => {
-                for (const id of ['codex', 'cursor']) {
-                    change(id, agent => {
-                        agent.enabled = false;
-                        agent.status = 'disabled';
-                    })(agents);
-                }
-            }, withFork);
-            await draw('c-2');
-            await press(forkButtons()[0]);
-
-            expect(menuItem('Hand off to').getAttribute('aria-disabled')).toBe('true');
-            expect(menuItem('Hand off to').textContent).toContain('No other agent is ready');
-        });
 
         it('opens the new-chat page on the agent, with the conversation up to that answer attached, and sends nothing to the daemon', async () => {
             await start(undefined, withFork);
@@ -1238,10 +1190,9 @@ describe('Fork in a chat', () => {
             expect(forkButtons()).toHaveLength(2);
 
             await openAgents(0);
-            await press(menuItem('Codex'));
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
-            expect(ui().draftEngine).toBe('codex');
+            expect(ui().draftEngine).toBe('claude');
             expect(files().map(file => file.name)).toEqual(['1-first-version-conversation.md']);
 
             const transcript = await files()[0].text();
@@ -1257,10 +1208,9 @@ describe('Fork in a chat', () => {
             await start(undefined, withFork);
             await draw(FIXTURE_FORK_CHAT_ID);
             await openAgents(1);
-            await press(menuItem('Cursor'));
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
-            expect(ui().draftEngine).toBe('cursor');
+            expect(ui().draftEngine).toBe('claude');
             expect(await files()[0].text()).toContain('The weekend surcharge is in `src/booking/price.ts`.');
         });
 
@@ -1271,7 +1221,6 @@ describe('Fork in a chat', () => {
             const command = vi.spyOn(store, 'command');
 
             await openAgents();
-            await press(menuItem('Codex'));
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
             expect(command.mock.calls.filter(([input]) => input.type === 'chat.fork')).toEqual([]);
@@ -1296,7 +1245,7 @@ describe('Fork in a chat', () => {
 
             await press(forkButtons()[0]);
 
-            expect(menuItems().map(row => row.textContent)).toEqual(['Fork', 'Hand off to…']);
+            expect(menuItems().map(row => row.textContent)).toEqual(['Fork', 'Hand off to a new chat']);
 
             await press(menuItem('Fork'));
             await vi.waitFor(() => expect(ui().draft).toBe(true));
@@ -1306,21 +1255,6 @@ describe('Fork in a chat', () => {
             expect(await ui().pendingFiles[0].text()).toContain(ANSWER);
             // The daemon is asked for nothing: no chat exists until the first message of the page.
             expect(command).not.toHaveBeenCalled();
-        });
-
-        it('still offers the other agents', async () => {
-            await start(undefined, unflagged);
-            await draw('c-2');
-            await press(forkButtons()[0]);
-            await press(menuItem('Hand off to'));
-
-            expect(
-                [
-                    ...document.body.querySelectorAll<HTMLElement>(
-                        '[role="menu"][aria-label="Hand off to"] [role="menuitem"]'
-                    ),
-                ].map(row => row.textContent)
-            ).toEqual(['Codex', 'Cursor']);
         });
 
         it('draws none in a chat that is read only', async () => {

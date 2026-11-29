@@ -154,6 +154,8 @@ export interface ComposerProps {
         waiting?: string;
         onStarted: (chatId: ChatId, draftKey?: string) => void;
         defaults?: { engine?: string; mode?: ChatMode };
+        initialModel?: import('./modelSelection').ModelChoice;
+        onModelPick?: (choice: import('./modelSelection').ModelChoice) => void;
     };
     /** How many lines the empty field is tall (it still grows with the text). One by default. */
     minLines?: number;
@@ -227,7 +229,14 @@ export function Composer({
     const running = isRunActive(run);
     // A message to a busy orchestrator waits in the queue, where its up arrow steers the current turn.
     const busy = isRunBusy(run);
-    const model = useModelChoice({ chat, made, run, preferredEngine: start?.defaults?.engine });
+    const model = useModelChoice({
+        chat,
+        made,
+        run,
+        preferredEngine: start?.defaults?.engine,
+        initialModel: start?.initialModel,
+        onModelPick: start?.onModelPick,
+    });
     const attach = useComposerFiles(key, chat?.projectId ?? start?.projectId);
     const restoredAttachments = useRef(new Set<string>());
     useEffect(() => {

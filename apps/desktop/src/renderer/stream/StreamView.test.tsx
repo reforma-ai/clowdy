@@ -1355,26 +1355,25 @@ describe('StreamView', () => {
                 expect(onFork).toHaveBeenCalledExactlyOnceWith('i-5');
             });
 
-            it("hands over the answer's item and the agent picked to the hand-off, with the agents the caller listed", async () => {
+            it("hands over the answer's item", async () => {
                 const onFork = vi.fn();
                 const onHandoff = vi.fn();
 
                 await drawWith(forkable, {
                     active: false,
-                    messageActions: { onFork, onHandoff, handoffAgents: [{ id: 'codex', name: 'Codex' }] },
+                    messageActions: { onFork, onHandoff },
                 });
                 await press(forkButtons()[0]);
                 await press(itemNamed('Hand off to'));
-                await press(itemNamed('Codex'));
 
-                expect(onHandoff).toHaveBeenCalledExactlyOnceWith('i-3', 'codex');
+                expect(onHandoff).toHaveBeenCalledExactlyOnceWith('i-3');
                 expect(onFork).not.toHaveBeenCalled();
             });
 
             it('draws no hand-off item where no handler is given for it', async () => {
                 await drawWith(forkable, {
                     active: false,
-                    messageActions: { onFork: vi.fn(), handoffAgents: [{ id: 'codex', name: 'Codex' }] },
+                    messageActions: { onFork: vi.fn() },
                 });
                 await press(forkButtons()[0]);
 
@@ -1403,7 +1402,6 @@ describe('StreamView', () => {
                     twoTurns[4],
                     { ...twoTurns[5], canFork: true },
                 ];
-                const others = [{ id: 'codex', name: 'Codex' }];
 
                 it("draws the same Fork under an answer the daemon did not mark, which hands the conversation to the chat's own agent, and keeps the session fork under one it did", async () => {
                     const onFork = vi.fn();
@@ -1411,7 +1409,7 @@ describe('StreamView', () => {
 
                     await drawWith(oneMarked, {
                         active: false,
-                        messageActions: { onFork, onHandoff, ownAgent: 'cursor', handoffAgents: others },
+                        messageActions: { onFork, onHandoff, ownAgent: 'cursor' },
                     });
 
                     expect(forkButtons()).toHaveLength(2);
@@ -1420,11 +1418,11 @@ describe('StreamView', () => {
 
                     expect(
                         [...document.body.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)
-                    ).toEqual(['Fork', 'Hand off to…']);
+                    ).toEqual(['Fork', 'Hand off to a new chat']);
 
                     await press(itemNamed('Fork'));
 
-                    expect(onHandoff).toHaveBeenCalledExactlyOnceWith('i-3', 'cursor');
+                    expect(onHandoff).toHaveBeenCalledExactlyOnceWith('i-3');
                     expect(onFork).not.toHaveBeenCalled();
 
                     await press(forkButtons()[1]);
@@ -1434,12 +1432,12 @@ describe('StreamView', () => {
                     expect(onHandoff).toHaveBeenCalledOnce();
                 });
 
-                it('still lists the other agents under Hand off to… there', async () => {
+                it('offers handoff where the agent cannot cut its session', async () => {
                     const onHandoff = vi.fn();
 
                     await drawWith(twoTurns, {
                         active: false,
-                        messageActions: { onHandoff, ownAgent: 'cursor', handoffAgents: others },
+                        messageActions: { onHandoff, ownAgent: 'cursor' },
                     });
 
                     // No answer is marked and both have the menu.
@@ -1447,9 +1445,8 @@ describe('StreamView', () => {
 
                     await press(forkButtons()[1]);
                     await press(itemNamed('Hand off to'));
-                    await press(itemNamed('Codex'));
 
-                    expect(onHandoff).toHaveBeenCalledExactlyOnceWith('i-5', 'codex');
+                    expect(onHandoff).toHaveBeenCalledExactlyOnceWith('i-5');
                 });
 
                 it('draws none without a hand-off to make it with, or without the agent to make it on', async () => {
@@ -1459,7 +1456,7 @@ describe('StreamView', () => {
 
                     await drawWith(twoTurns, {
                         active: false,
-                        messageActions: { onHandoff: vi.fn(), handoffAgents: others },
+                        messageActions: { onHandoff: vi.fn() },
                     });
 
                     expect(forkButtons()).toHaveLength(0);

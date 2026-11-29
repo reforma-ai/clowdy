@@ -19,6 +19,8 @@ export interface NewChatDraft {
     readonly attachments?: readonly Attachment[];
     readonly reply?: ReplyMessage;
     readonly engine?: string;
+    readonly model?: string;
+    readonly effort?: string;
 }
 
 function sameWorkspace(a: ChatWorkspaceChoice | null, b: ChatWorkspaceChoice | null): boolean {
@@ -104,6 +106,8 @@ function restore(value: unknown): NewChatDraft[] {
                         !['user', 'assistant'].includes(String(item.reply.role)) ||
                         typeof item.reply.text !== 'string')) ||
                 (item.engine !== undefined && typeof item.engine !== 'string') ||
+                (item.model !== undefined && typeof item.model !== 'string') ||
+                (item.effort !== undefined && typeof item.effort !== 'string') ||
                 (item.attachments !== undefined &&
                     (!Array.isArray(item.attachments) ||
                         !item.attachments.every(
@@ -131,18 +135,35 @@ function restore(value: unknown): NewChatDraft[] {
             ids.add(item.id);
             return true;
         })
-        .map(({ id, folderId, workspace, doc, createdChat, operation, firstMessage, attachments, reply, engine }) => ({
-            id,
-            folderId,
-            workspace,
-            doc,
-            ...(createdChat && { createdChat }),
-            ...(operation && { operation }),
-            ...(firstMessage && { firstMessage }),
-            ...(attachments && { attachments }),
-            ...(reply && { reply }),
-            ...(engine && { engine }),
-        }));
+        .map(
+            ({
+                id,
+                folderId,
+                workspace,
+                doc,
+                createdChat,
+                operation,
+                firstMessage,
+                attachments,
+                reply,
+                engine,
+                model,
+                effort,
+            }) => ({
+                id,
+                folderId,
+                workspace,
+                doc,
+                ...(createdChat && { createdChat }),
+                ...(operation && { operation }),
+                ...(firstMessage && { firstMessage }),
+                ...(attachments && { attachments }),
+                ...(reply && { reply }),
+                ...(engine && { engine }),
+                ...(model && { model }),
+                ...(effort && { effort }),
+            })
+        );
 }
 
 export class NewChatDrafts {
@@ -167,7 +188,11 @@ export class NewChatDrafts {
     }
 
     findPlace(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null): NewChatDraft | undefined {
-        return this.drafts.find(draft => draft.folderId === folderId && sameWorkspace(draft.workspace, workspace));
+        return this.findPlaces(folderId, workspace)[0];
+    }
+
+    findPlaces(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null): readonly NewChatDraft[] {
+        return this.drafts.filter(draft => draft.folderId === folderId && sameWorkspace(draft.workspace, workspace));
     }
 
     get(id: string): NewChatDraft | undefined {
@@ -238,6 +263,16 @@ export class NewChatDrafts {
 
     updateEngine(id: string, engine: string | null): void {
         this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, engine: engine ?? undefined } : draft));
+        this.persist();
+    }
+
+    updateHandoffChoice(
+        id: string,
+        engine: string | undefined,
+        model: string | undefined,
+        effort: string | undefined
+    ): void {
+        this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, engine, model, effort } : draft));
         this.persist();
     }
 

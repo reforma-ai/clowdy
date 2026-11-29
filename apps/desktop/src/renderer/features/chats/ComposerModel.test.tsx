@@ -57,6 +57,7 @@ interface Page {
     projectId?: string;
     /** What the project asks a new chat to start with. */
     defaults?: { engine?: string; mode?: ChatMode };
+    initialModel?: { engine: string; model?: string; effort?: string };
 }
 
 /** A chat as the daemon makes it from `chat.create`. */
@@ -105,6 +106,7 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
                                 projectId: current.projectId ?? 'p',
                                 onStarted: chatId => started.push(chatId),
                                 defaults: current.defaults,
+                                initialModel: current.initialModel,
                             }}
                         />
                     )}
@@ -332,6 +334,28 @@ describe('where a new chat starts', () => {
         await send('Build the thing');
 
         expect(create()).toMatchObject({ engine: 'claude', model: 'opus' });
+    });
+
+    it('starts with the handoff model and effort without changing remembered defaults', async () => {
+        const before = stored();
+        await mount({
+            defaults: { engine: 'claude' },
+            initialModel: { engine: 'claude', model: 'sonnet', effort: 'low' },
+        });
+        await send('Continue');
+        expect(create()).toMatchObject({ engine: 'claude', model: 'sonnet', effort: 'low' });
+        expect(stored()).toBe(before);
+    });
+
+    it('uses the selected agent after changing from a handoff model', async () => {
+        await mount({
+            defaults: { engine: 'claude' },
+            initialModel: { engine: 'claude', model: 'sonnet', effort: 'low' },
+        });
+        await openPicker();
+        await pickModel('GPT-6.2 Sol', 'Codex');
+        await send('Continue');
+        expect(create()).toMatchObject({ engine: 'codex', model: 'gpt-6.2-sol' });
     });
 
     it('starts on the provider that was picked last when its project asks for none', async () => {

@@ -74,13 +74,12 @@ const field = () =>
 const modelLabel = () => container.querySelector('button[aria-label^="Model:"]')?.getAttribute('aria-label');
 
 /** Opens First version, presses Fork on its answer, and picks the agent in the second item. */
-async function forkTo(agent: string) {
+async function forkTo() {
     await act(async () => ui().openChat('c-2'));
     await draw();
     await draw();
     await press(container.querySelector('button[aria-label="Fork"]')!);
     await press(menuItem('Hand off to'));
-    await press(menuItem(agent));
     await vi.waitFor(() => expect(ui().draft).toBe(true));
     await draw();
     // The upload of the file ends after the page has drawn.
@@ -109,11 +108,11 @@ afterEach(() => {
 });
 
 describe('Hand off to', () => {
-    it('opens the new-chat page on the agent picked, on its default model, with the conversation attached and the draft filled', async () => {
-        await forkTo('Codex');
+    it('opens the new-chat page on the source agent, with the conversation attached and the draft filled', async () => {
+        await forkTo();
 
         expect(container.textContent).toContain('What should we work on?');
-        expect(modelLabel()).toBe('Model: GPT-6.2 Sol, Low');
+        expect(modelLabel()).toContain('Opus 5.5');
         expect(container.textContent).toContain(FILE_NAME);
         expect(filesOf(draftKey()).map(file => file.name)).toEqual([FILE_NAME]);
         expect(field()!.editor.getText()).toBe(
@@ -123,23 +122,23 @@ describe('Hand off to', () => {
         expect(ui().pendingFiles).toEqual([]);
     });
 
-    it('keeps the picked agent when the same draft is reopened', async () => {
+    it('keeps the source agent when the same draft is reopened', async () => {
         newChatDefaults.setEngine('claude');
-        await forkTo('Cursor');
+        await forkTo();
 
-        expect(ui().draftEngine).toBe('cursor');
-        expect(modelLabel()).toContain('Auto');
+        expect(ui().draftEngine).toBe('claude');
+        expect(modelLabel()).toContain('Opus');
 
         await act(async () => ui().openDraft());
         await draw();
 
-        expect(modelLabel()).toContain('Auto');
+        expect(modelLabel()).toContain('Opus');
     });
 
-    it('sends the first message to the agent picked, with the file, and that makes the chat', async () => {
+    it('sends the first message to the source agent, with the file, and that makes the chat', async () => {
         const command = vi.spyOn(store, 'command');
 
-        await forkTo('Codex');
+        await forkTo();
 
         const [held] = filesOf(draftKey());
 
@@ -154,8 +153,7 @@ describe('Hand off to', () => {
         const sent = command.mock.calls.map(([input]) => input);
 
         expect(sent.find(input => input.type === 'chat.create')).toMatchObject({
-            engine: 'codex',
-            model: 'gpt-6.2-sol',
+            engine: 'claude',
             projectId: FIXTURE_PROJECT_ID,
         });
         expect(sent.find(input => input.type === 'chat.send')).toMatchObject({ attachmentIds: [held!.attachment!.id] });
@@ -165,7 +163,7 @@ describe('Hand off to', () => {
         const command = vi.spyOn(store, 'command');
         const chats = [...store.selectedProject!.chats.keys()];
 
-        await forkTo('Codex');
+        await forkTo();
         await act(async () => ui().openChat('c-3'));
         await draw();
 
@@ -177,11 +175,11 @@ describe('Hand off to', () => {
         await act(async () => ui().openDraft());
         await draw();
 
-        expect(modelLabel()).toContain('GPT-6.2 Sol');
+        expect(modelLabel()).toContain('Opus');
     });
 
     it('brings the agent back with the page when the person goes back to it', async () => {
-        await forkTo('Cursor');
+        await forkTo();
         await act(async () => ui().openChat('c-3'));
         await draw();
         expect(ui().draftEngine).toBeNull();
@@ -190,7 +188,7 @@ describe('Hand off to', () => {
         await draw();
 
         expect(ui().draft).toBe(true);
-        expect(ui().draftEngine).toBe('cursor');
-        expect(modelLabel()).toContain('Auto');
+        expect(ui().draftEngine).toBe('claude');
+        expect(modelLabel()).toContain('Opus');
     });
 });
