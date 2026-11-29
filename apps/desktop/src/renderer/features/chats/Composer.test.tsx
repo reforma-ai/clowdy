@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+
+import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -772,6 +774,23 @@ describe('Composer', () => {
             await act(async () => button('Autopilot')!.click());
 
             expect(sent).toEqual([{ type: 'chat.setMode', chatId: chat.id, mode: 'default' }]);
+        });
+
+        it('says when a change of Autopilot applies, only while the orchestrator works', async () => {
+            const info = vi.spyOn(toast, 'info').mockReturnValue('toast-key');
+
+            try {
+                await mount(accepted, runWith('running'));
+                await act(async () => button('Autopilot')!.click());
+                expect(info).toHaveBeenCalledWith({ message: 'Autopilot turns off from the next message' });
+
+                info.mockClear();
+                await mount(accepted, runWith('succeeded'));
+                await act(async () => button('Autopilot')!.click());
+                expect(info).not.toHaveBeenCalled();
+            } finally {
+                info.mockRestore();
+            }
         });
 
         it('lets Autopilot change when it is not working', async () => {

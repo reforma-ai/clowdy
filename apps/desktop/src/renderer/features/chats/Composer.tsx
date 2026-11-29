@@ -793,9 +793,15 @@ export function Composer({
                                 // A chat made by a first message that failed keeps the mode it was made with.
                                 isDisabled={!chat && made !== undefined}
                                 onChange={picked => {
-                                    if (chat)
+                                    if (chat) {
                                         void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
-                                    else setPickedMode({ projectId: start?.projectId, mode: picked });
+
+                                        // The change is accepted while the orchestrator works, but its open session keeps the old mode: say when it applies.
+                                        if (running)
+                                            toast.info({
+                                                message: `Autopilot turns ${picked === 'autopilot' ? 'on' : 'off'} from the next message`,
+                                            });
+                                    } else setPickedMode({ projectId: start?.projectId, mode: picked });
 
                                     // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
                                     setRememberedMode(picked);
