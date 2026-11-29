@@ -231,6 +231,9 @@ export function createOpenWith(deps: OpenWithDeps): OpenWith {
 
         async openPath(target, app) {
             // The page asked, so nothing it sends is trusted: a path that is there, and one of the programs this machine has.
+            if (typeof target === 'string' && (target === '~' || target.startsWith('~/'))) {
+                target = (platform === 'win32' ? win32 : posix).resolve(home, target.slice(2));
+            }
             if (typeof target !== 'string' || !isAbsolute(target)) throw new Error('Not a path');
 
             if (typeof app !== 'object' || app === null) throw new Error('Unknown app');

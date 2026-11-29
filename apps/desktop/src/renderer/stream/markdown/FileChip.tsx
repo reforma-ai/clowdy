@@ -96,7 +96,7 @@ function MissingMenu({
 
     if (found && found.length > 1) return <MatchesMenu target={target} found={found} onClose={onClose} />;
 
-    return <AbsentMenu target={target} isLooking={found === undefined} onClose={onClose} />;
+    return <AbsentMenu target={target} isLooking={found === undefined} unavailable={!isHere} onClose={onClose} />;
 }
 
 /** The files that a written path could mean, one row each, the first few of them; pressing a row opens that file in the Files tab. */
@@ -132,15 +132,16 @@ function MatchesMenu({ target, found, onClose }: { target: OpenTarget; found: st
 
 /**
  * The menu of a path that is in no folder of the project: what does not need a folder. The copy of the path as it was written, and for a full path (a drive letter or a leading
- * slash) what leaves the app, as `Open in…` has it everywhere: the editor, the file manager (it shows a file), the terminal program (a folder only). The desktop app opens a path
+ * slash or `~/`) what leaves the app, as `Open in…` has it everywhere: the editor, the file manager (it shows a file), the terminal program (a folder only). The desktop app opens a path
  * that is on the disk wherever it is, and says so with a toast when it is not. A path written from the project's folder that climbs out of it (`../a`) is not a place on the disk
  * to open, so it has the copy only.
  */
 function OutsideMenu({ path, kind, onClose }: { path: string; kind: OpenTarget['kind']; onClose: () => void }) {
     const apps = useOpenApps();
+    const canOpen = isAbsolute(path) || path === '~' || path.startsWith('~/');
     const actions = openActions({
         target: { path, relative: '', kind },
-        programs: isAbsolute(path) ? chosenPrograms(apps) : {},
+        programs: canOpen ? chosenPrograms(apps) : {},
         effects: openEffects,
     });
     const run = (key: string) => {

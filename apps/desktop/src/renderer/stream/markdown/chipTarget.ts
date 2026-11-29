@@ -43,6 +43,7 @@ export function resolveChipTarget(
     folders: readonly ProjectFolder[],
     current: Place
 ): OpenTarget | undefined {
+    if (path === '~' || path.startsWith('~/')) return undefined;
     let { folder, workspace } = current;
     let parts: string[] | undefined;
 

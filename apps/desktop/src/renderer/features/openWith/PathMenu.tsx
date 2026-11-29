@@ -44,6 +44,8 @@ export interface AbsentMenuProps {
     extra?: readonly OpenMenuExtra[];
     /** The project is being searched for a file the path could mean: the menu says so in place of saying that the path is not there. */
     isLooking?: boolean;
+    /** The path is in a place other than the one currently shown. */
+    unavailable?: boolean;
     /** Called when an item is pressed: a menu that is not in a `MenuTrigger` shuts itself here. */
     onClose?: () => void;
 }
@@ -52,7 +54,7 @@ export interface AbsentMenuProps {
  * The menu of a path that is not on the disk (an agent named a file it has not made, a file that was deleted or moved): it says so, and keeps the copies of the path and the
  * caller's own items, the things that still work. While the project is searched for the file, it says that instead.
  */
-export function AbsentMenu({ target, extra = [], isLooking = false, onClose }: AbsentMenuProps) {
+export function AbsentMenu({ target, extra = [], isLooking = false, unavailable = false, onClose }: AbsentMenuProps) {
     return (
         <PopoverScroll>
             <Menu
@@ -71,7 +73,9 @@ export function AbsentMenu({ target, extra = [], isLooking = false, onClose }: A
                     <MenuHeader>
                         {isLooking
                             ? 'Looking for this file'
-                            : `This ${target.kind === 'directory' ? 'folder' : 'file'} doesn't exist`}
+                            : unavailable
+                              ? 'Not available in this view'
+                              : `This ${target.kind === 'directory' ? 'folder' : 'file'} doesn't exist`}
                     </MenuHeader>
                     <MenuItem id="copyPath" icon={<Copy aria-hidden="true" />} textValue="Copy path">
                         Copy path

@@ -521,6 +521,18 @@ describe('FileChip', () => {
             expect(openInFiles).not.toHaveBeenCalled();
         });
 
+        it('reveals a home path in the file manager', async () => {
+            await drawWithApps('~/.agents/.skill-lock.json');
+            await pressRow(item('Open in…'));
+            await pressRow(item('Show in Finder'));
+
+            expect(openPath).toHaveBeenCalledExactlyOnceWith('~/.agents/.skill-lock.json', {
+                kind: 'fileManager',
+                id: 'finder',
+            });
+            expect(openInFiles).not.toHaveBeenCalled();
+        });
+
         it('opens a folder in the file manager and the terminal program, and has no relative copy or GitHub', async () => {
             await drawWithApps('/tmp/qc-shots/');
             await pressRow(item('Open in…'));
