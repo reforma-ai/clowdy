@@ -122,11 +122,20 @@ export function ComposerBannerStatus({
             </Text>
             {(detail || progress) && (
                 <span className={styles.details}>
-                    {detail && (
+                    {detail && detailTooltip ? (
+                        <TooltipTrigger isOpen={tooltipOpen} onOpenChange={setTooltipOpen}>
+                            <Focusable>
+                                <span className={styles.detail} role="img" aria-label={detailTooltip} tabIndex={-1}>
+                                    <Text variant="xs">{detail}</Text>
+                                </span>
+                            </Focusable>
+                            <TooltipContent>{detailTooltip}</TooltipContent>
+                        </TooltipTrigger>
+                    ) : detail ? (
                         <Text variant="xs" className={styles.detail}>
                             {detail}
                         </Text>
-                    )}
+                    ) : null}
                     {progress && (
                         <Text variant="xs" className={styles.progress}>
                             {progress}
@@ -144,25 +153,17 @@ export function ComposerBannerStatus({
             data-has-action={action ? true : undefined}
         >
             {onPress ? (
-                <TooltipTrigger
-                    isOpen={!!detailTooltip && tooltipOpen}
-                    isDisabled={!detailTooltip}
-                    onOpenChange={setTooltipOpen}
+                <button
+                    type="button"
+                    className={styles.press}
+                    aria-label={pressLabel}
+                    aria-description={detailTooltip}
+                    onClick={onPress}
+                    onFocus={() => setTooltipOpen(true)}
+                    onBlur={() => setTooltipOpen(false)}
                 >
-                    <Focusable>
-                        <button
-                            type="button"
-                            className={styles.press}
-                            aria-label={pressLabel}
-                            onClick={onPress}
-                            onFocus={() => setTooltipOpen(true)}
-                            onBlur={() => setTooltipOpen(false)}
-                        >
-                            {message}
-                        </button>
-                    </Focusable>
-                    {detailTooltip && <TooltipContent>{detailTooltip}</TooltipContent>}
-                </TooltipTrigger>
+                    {message}
+                </button>
             ) : (
                 message
             )}

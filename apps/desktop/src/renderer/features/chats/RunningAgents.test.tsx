@@ -991,6 +991,11 @@ describe('the summary agents', () => {
         await act(async () => row.blur());
         await act(async () => {
             document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+            row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+            await new Promise(resolve => setTimeout(resolve, 600));
+        });
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+        await act(async () => {
             badge.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
             await new Promise(resolve => setTimeout(resolve, 600));
         });
@@ -1001,11 +1006,11 @@ describe('the summary agents', () => {
         );
         const tooltip = document.querySelector('[role="tooltip"]')!;
         await act(async () => {
-            row.dispatchEvent(
+            badge.dispatchEvent(
                 new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: tooltip })
             );
             tooltip.dispatchEvent(
-                new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: row })
+                new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: badge })
             );
             await new Promise(resolve => setTimeout(resolve, 200));
         });
