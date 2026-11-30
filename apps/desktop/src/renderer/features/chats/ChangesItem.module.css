@@ -17,3 +17,6 @@
     flex: none;
     color: var(--color-secondary-muted-text);
 }
+.readOnly {
+    cursor: default;
+}

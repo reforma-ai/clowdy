@@ -59,6 +59,19 @@ export type DelegationSettings = z.infer<typeof delegationSettingsSchema>;
 
 const actor = z.object({ kind: z.literal('user') });
 const queuedMode = z.enum(['steer', 'queue']);
+const editorContext = z
+    .object({
+        path: z.string().min(1).max(8192),
+        lines: z
+            .object({
+                kind: z.enum(['cursor', 'selection']),
+                from: z.number().int().positive(),
+                to: z.number().int().positive(),
+            })
+            .optional(),
+        dirty: z.boolean(),
+    })
+    .strict();
 
 export const commandSchema = z.discriminatedUnion('type', [
     /* Projects */
@@ -272,6 +285,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         text: z.string(),
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
         mode: queuedMode.optional(),
+        editorContext: editorContext.optional(),
     }),
     /**
      * Takes a message out of the chat's queue. Its files are deleted with it, or, with `keepFiles`, go back to being uploaded and not sent, so a message box

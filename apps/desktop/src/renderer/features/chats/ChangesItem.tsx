@@ -149,7 +149,7 @@ export function ChangesItem({
                       }
                     : onPress
             }
-            plateless={!menu && !onPress}
+            className={!menu && !onPress ? styles.readOnly : undefined}
             onPointerEnter={event => {
                 if (event.pointerType === 'touch') return;
                 cancelClose();

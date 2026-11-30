@@ -58,6 +58,7 @@ import type {
     GitSyncRequest,
     GitSyncResult,
     GitSyncTarget,
+    GitUpdateRequest,
     GitViewedMark,
     GitViewedSet,
     Health,
@@ -363,8 +364,11 @@ export class HttpTransport implements Transport {
         } satisfies GitPushRequest);
     }
 
-    updateGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {
-        return this.#write(ROUTES.projectGitRemote(projectId, 'update'), { ...place } satisfies GitRemoteRequest);
+    updateGit(projectId: ProjectId, place: PlaceRef, syncBase?: boolean): Promise<GitRemoteResult> {
+        return this.#write(ROUTES.projectGitRemote(projectId, 'update'), {
+            ...place,
+            syncBase,
+        } satisfies GitUpdateRequest);
     }
 
     abortGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {

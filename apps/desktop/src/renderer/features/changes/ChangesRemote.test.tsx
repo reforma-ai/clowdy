@@ -543,7 +543,7 @@ describe('the sync button in the sidebar', () => {
         await press(primary);
         await settle();
 
-        expect(update).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, place);
+        expect(update).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, place, true);
         const result = await update.mock.results[0]?.value;
         expect(result).toMatchObject({ state: 'done', updatedHead: { branch, commit: expect.any(String) } });
         expect(sync).toHaveBeenLastCalledWith(
@@ -588,6 +588,24 @@ describe('the sync button in the sidebar', () => {
         expect(await read()).toMatchObject({ upstream: { ahead: 1 }, base: { behind: 0 } });
         expect(syncButton().getAttribute('aria-label')).toBe('Push origin');
         expect(alert()?.textContent).toContain('Updated locally, sync failed: Network is offline');
+    });
+
+    it.each([false, true])('keeps the base warning when follow-up sync fails: %s', async fails => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        const applyUpdate = transport.updateGit.bind(transport);
+        vi.spyOn(transport, 'updateGit').mockImplementationOnce(async (...args) => {
+            const result = await applyUpdate(...args);
+            return result.state === 'done'
+                ? { ...result, baseWarning: { branch: 'main', reason: 'checked_out' } }
+                : result;
+        });
+        if (fails) vi.spyOn(transport, 'syncGit').mockRejectedValueOnce(new TransportError('Network is offline', 503));
+
+        await press(syncButton());
+        await settle();
+
+        expect((fails ? alert() : status())?.textContent).toContain("Couldn't update local main");
+        if (fails) expect(alert()?.textContent).toContain('Network is offline');
     });
 
     it.each([

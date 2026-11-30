@@ -6,6 +6,7 @@ import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Collapse, Copy, Merge } from '@clowdy/icons/14';
+import { Github } from '@clowdy/icons/logo';
 
 import { useAgents } from '../../stores';
 import { accessHint, accessHintTitle, PULL_REQUEST_STATE_LABEL } from '../changes/gitSummary';
@@ -89,7 +90,9 @@ function PullRequestMenu({ pr, done }: { pr: SummaryPullRequest; done: () => voi
                     else copyWithFeedback(pr.url, () => toast.success({ message: 'Link copied' }));
                 }}
             >
-                <MenuItem id="open">Open on GitHub</MenuItem>
+                <MenuItem id="open" icon={<Github size={14} aria-hidden="true" />} textValue="Open on GitHub">
+                    Open on GitHub
+                </MenuItem>
                 <MenuItem id="copyLink" icon={<Copy aria-hidden="true" />} textValue="Copy link">
                     Copy link
                 </MenuItem>

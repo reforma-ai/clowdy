@@ -140,7 +140,11 @@ export class RemoteActions {
         const { key, status } = this.facts;
         const place = placeRef(key);
         const autoSync = sourceControlPreferences.autoSync && syncBlock(status.value) === undefined;
-        const outcome = await this.#perform('update', () => this.transport.updateGit(key.projectId, place), report);
+        const outcome = await this.#perform(
+            'update',
+            () => this.transport.updateGit(key.projectId, place, autoSync),
+            report
+        );
 
         if (!autoSync || !outcome.ok || outcome.result.state !== 'done' || !outcome.result.pulled) return outcome;
 
@@ -163,12 +167,19 @@ export class RemoteActions {
             report
         );
         if (report && !synced.ok) {
+            const warning = remoteNotice(outcome.result)?.words;
+            const hint = [synced.failure.hint, warning].filter(Boolean).join('; ');
             runInAction(() => {
                 this.failure = {
                     ...synced.failure,
                     message: `Updated locally, sync failed: ${synced.failure.message}`,
+                    ...(hint && { hint }),
                 };
             });
+        }
+        if (report && synced.ok) {
+            const notice = remoteNotice(outcome.result);
+            if (notice) runInAction(() => this.#say(notice));
         }
         return outcome;
     }

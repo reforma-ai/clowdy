@@ -7,7 +7,7 @@ import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
 import { printedLines, shownLine, writeLine } from './commit';
 import { rememberFetch } from './lastFetch';
 import { checkoutOf, defaultBranchOf, workingTreeRoot } from './state';
-import { mergeBaseOf, parseStatus } from './status';
+import { commitAt, mergeBaseOf, parseStatus } from './status';
 import { operationUnderWay, switchRepositoryKey } from './switch';
 import { namesSigningKey, SIGNING_HINT, WriteEnvironment } from './writeEnv';
 
@@ -25,6 +25,7 @@ import type { Place } from '../domain/places';
 import type { RunOptions, RunResult } from '../process/run';
 import type { Store } from '../store';
 import type { GitWritesOptions } from './commit';
+import type { BaseOptions } from './status';
 
 /**
  * A push or a fetch over SSH may wait for the person's fingerprint (a key held by Secretive asks for Touch ID), or for a network that is slow to answer, so each git run gets about two
@@ -227,7 +228,11 @@ export class GitRemote {
     }
 
     /** `POST .../git/update`: fetches `origin` and merges the place's base into the branch. Already being that branch is `invalid`. */
-    update(place: Place): Promise<GitRemoteResult> {
+    update(
+        place: Place,
+        baseOptions: () => Promise<BaseOptions> = async () => ({}),
+        syncBase = false
+    ): Promise<GitRemoteResult> {
         return this.#alone(place, async () => {
             const { branch, born } = await this.#inspect(place);
 
@@ -245,7 +250,7 @@ export class GitRemote {
 
             if (underway !== undefined) return { state: 'conflicts', action: 'update', conflicts: underway };
 
-            const base = await mergeBaseOf(place);
+            const base = await mergeBaseOf(place, await baseOptions());
 
             if (base.state === 'no_base') throw invalid('There is no branch to update from');
 
@@ -256,6 +261,8 @@ export class GitRemote {
             const baseBranch = base.name.startsWith(`${ORIGIN}/`) ? base.name.slice(ORIGIN.length + 1) : base.name;
 
             if (branch === baseBranch || branch === base.name) throw invalid(`Already on ${branch}`);
+
+            const baseWarning = syncBase ? await this.#advanceUpdateBase(place, baseBranch, base.commit) : undefined;
 
             const counts = await gitAnswer(place.path, [
                 'rev-list',
@@ -301,9 +308,55 @@ export class GitRemote {
                 pulled: updatedHead ? behind : 0,
                 ...(updatedHead && ahead > 0 && { merged: true as const }),
                 ...(updatedHead && { updatedHead }),
+                ...(baseWarning && { baseWarning }),
                 ...(upstream && { upstream }),
             };
         });
+    }
+
+    /** Advance only an unchecked-out local base, and never send its commits to origin. */
+    async #advanceUpdateBase(
+        place: Place,
+        branch: string,
+        selected: string
+    ): Promise<Extract<GitRemoteResult, { state: 'done' }>['baseWarning']> {
+        const localRef = `${HEADS}${branch}`;
+        const remoteRef = `refs/remotes/${ORIGIN}/${branch}`;
+        const [local, remote] = await Promise.all([commitAt(place.path, localRef), commitAt(place.path, remoteRef)]);
+        // A plain fetch keeps deleted tracking refs. Verify the actual remote before treating one as current.
+        const advertised = await this.#git(place, ['ls-remote', '--exit-code', '--refs', ORIGIN, localRef]);
+        if (advertised.code === 2 && !advertised.timedOut && advertised.error === undefined)
+            throw conflict(`${ORIGIN}/${branch} no longer exists`);
+        this.#check(advertised, 'fetch');
+        const [tip, ref] = advertised.stdout.trim().split(/\s+/);
+        if (ref !== localRef || !remote || tip !== remote)
+            throw conflict(`${ORIGIN}/${branch} changed while updating; try again`);
+        if (!local || local === remote) {
+            if (selected !== remote) throw conflict(`${ORIGIN}/${branch} changed while updating; try again`);
+            return undefined;
+        }
+        const counts = await this.#apart(place, `${local}...${remote}`);
+        if (!counts) throw unavailable("Couldn't compare the base with origin");
+        if (counts.ahead && counts.behind) throw conflict(`${branch} and origin/${branch} have diverged`);
+        if (counts.ahead) throw conflict(`${branch} has local commits that have not been pushed`);
+        if (selected !== remote) throw conflict(`${ORIGIN}/${branch} changed while updating; try again`);
+        try {
+            if (await checkoutOf(place.path, branch)) return { branch, reason: 'checked_out' };
+            const run = await this.#git(place, [
+                'fetch',
+                ...NO_SUBMODULES,
+                '--no-tags',
+                '--no-prune',
+                '--no-prune-tags',
+                '--no-write-fetch-head',
+                '.',
+                `${remote}:${localRef}`,
+            ]);
+            if (run.code !== 0) return { branch, reason: 'unavailable' };
+        } catch {
+            return { branch, reason: 'unavailable' };
+        }
+        return undefined;
     }
 
     /** `POST .../git/abort`: `git merge --abort`, and only while a merge is in progress. */

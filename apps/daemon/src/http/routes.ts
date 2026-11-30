@@ -126,6 +126,7 @@ const gitRemoteBody = z.object({ folderId: z.string(), workspaceId: z.string().o
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const gitPushBody = gitRemoteBody.extend({
     expectedHead: z.object({ branch: z.string().min(1), commit: gitCommitHash }).optional(),
+    syncBase: z.boolean().optional(),
 });
 const gitCreatePullRequestBody = gitRemoteBody.extend({
     branch: z.string().min(1).max(250),
@@ -757,7 +758,9 @@ export function createRoutes(context: RouteContext): Route[] {
                         return json(
                             action === 'push'
                                 ? await remote.push(place, body.expectedHead)
-                                : await remote[action as Exclude<GitRemoteAction, 'push'>](place)
+                                : action === 'update'
+                                  ? await remote.update(place, () => gitBaseOf(place), body.syncBase === true)
+                                  : await remote[action as Exclude<GitRemoteAction, 'push'>](place)
                         );
                     } finally {
                         // What GitHub says of the branch moves with what was sent (a pull request opened, its checks started): the next read of it asks again, not after the short while it is kept.

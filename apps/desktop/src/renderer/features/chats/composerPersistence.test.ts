@@ -79,6 +79,7 @@ describe('chat draft persistence', () => {
                 chatId: 'chat-pending',
                 text: 'first',
                 attachmentIds: ['attachment-1'],
+                editorContext: { path: '/work/docs/plan.md', dirty: false },
             },
             doc: plainTextToDoc('first'),
             files: [

@@ -73,7 +73,9 @@
  *                                         branch of its own name: one that tracks another, as `git switch -c feat origin/main` does, is `invalid`, since it is not published). A fast-forward when the
  *                                         branch has nothing of its own, a merge commit when it does (`merged`). A merge that stops on conflicts answers `state: 'conflicts'` (not an error): the merge
  *                                         has started and is left for the person. Nothing is rebased, reset or discarded. `pulled` says how many commits came in (0: already up to date).
- * POST /v1/projects/:id/git/update   -> GitRemoteResult. Same body. Fetches `origin`, then merges the place's base (`git merge --no-edit <base>`, the same base a comparison uses) into the branch.
+ * POST /v1/projects/:id/git/update   -> GitRemoteResult. Body `GitUpdateRequest`. Fetches `origin`, then merges the place's base (`git merge --no-edit <base>`, the same base a comparison uses) into the branch.
+ *                                         When `syncBase` is true, checks the base on origin and fast-forwards an unchecked-out local base without pushing. Local-only or diverged commits refuse the update;
+ *                                         a checked-out base is left alone and reported in `baseWarning`.
  *                                         Refused when HEAD is that base branch, is detached or has no commit, and when there is no base. Already containing the base answers `pulled: 0`. Conflicts are
  *                                         `state: 'conflicts'`, as a pull's are.
  * POST /v1/projects/:id/git/abort    -> GitRemoteResult. Same body. `git merge --abort`, and only while a merge is in progress (`invalid` otherwise). Nothing else is touched.
@@ -500,6 +502,11 @@ export interface GitRemoteRequest {
     workspaceId?: string;
 }
 
+export interface GitUpdateRequest extends GitRemoteRequest {
+    /** Safely advance the local base from origin without publishing it. */
+    syncBase?: boolean;
+}
+
 /** A push following a commit can require the checkout to still be on that commit and branch. */
 export interface GitPushRequest extends GitRemoteRequest {
     expectedHead?: { branch: string; commit: string };
@@ -565,6 +572,8 @@ export interface GitRemoteDone {
     merged?: true;
     /** `update`: the updated branch and its new tip, for a guarded follow-up sync. Absent when the base was already integrated. */
     updatedHead?: { branch: string; commit: string };
+    /** The local base could not be advanced safely, although the current branch update completed. */
+    baseWarning?: { branch: string; reason: 'checked_out' | 'unavailable' };
     /** `push`: the branch was not on origin under its own name (no upstream, a gone one, or another branch's), so it was published and now tracks `origin/<name>`. */
     published?: true;
 }

@@ -19,7 +19,14 @@ import { GitRemote, remoteFailureLine } from '../src/git/remote';
 import { WriteEnvironment } from '../src/git/writeEnv';
 import { cleanTempDirs, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
 
-import type { GitPushRequest, GitRemoteAction, GitRemoteResult, GitSyncEvent, GitSyncTarget } from '@clowdy/protocol';
+import type {
+    GitPushRequest,
+    GitRemoteAction,
+    GitRemoteResult,
+    GitSyncEvent,
+    GitSyncTarget,
+    GitUpdateRequest,
+} from '@clowdy/protocol';
 import type { Place } from '../src/domain/places';
 import type { Harness } from './helpers';
 
@@ -689,19 +696,23 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
     async function open(path: string, h: Harness) {
         const { project } = h.ok('project.add', { folders: [path] });
         const folderId = project.folders[0].id as string;
-        const call = (action: GitRemoteAction, place: Partial<GitPushRequest> = {}) =>
+        const call = (action: GitRemoteAction, place: Partial<GitPushRequest & GitUpdateRequest> = {}) =>
             h.fetch(`/v1/projects/${project.id}/git/${action}`, {
                 method: 'POST',
                 body: JSON.stringify({ folderId, ...place }),
             });
-        const result = async (action: GitRemoteAction, place: Partial<GitPushRequest> = {}) => {
+        const result = async (action: GitRemoteAction, place: Partial<GitPushRequest & GitUpdateRequest> = {}) => {
             const response = await call(action, place);
 
             expect(response.status).toBe(200);
 
             return await json<GitRemoteResult>(response);
         };
-        const failure = async (action: GitRemoteAction, status: number, place: Partial<GitPushRequest> = {}) => {
+        const failure = async (
+            action: GitRemoteAction,
+            status: number,
+            place: Partial<GitPushRequest & GitUpdateRequest> = {}
+        ) => {
             const response = await call(action, place);
 
             expect(response.status).toBe(status);
@@ -1027,6 +1038,159 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
     });
 
     describe('update and abort', () => {
+        test('leaves the local base alone when automatic sync is off', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            git(path, 'switch', '-q', '-c', 'feature');
+            const before = git(path, 'rev-parse', 'main');
+            const other = neighbour(origin);
+            commitFile(other, 'base.txt');
+            git(other, 'push', '-q');
+            const { result } = await open(path, h);
+            await result('update', { syncBase: false });
+            expect(git(path, 'rev-parse', 'main')).toBe(before);
+        });
+
+        test('leaves a checked-out base unchanged and reports it', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            git(path, 'switch', '-q', '-c', 'feature');
+            const checkout = join(tempDir('base-checkout'), 'main');
+            git(path, 'worktree', 'add', '-q', checkout, 'main');
+            const before = git(checkout, 'rev-parse', 'HEAD');
+            const other = neighbour(origin);
+            commitFile(other, 'base.txt');
+            git(other, 'push', '-q');
+            const { result } = await open(path, h);
+            expect(await result('update', { syncBase: true })).toMatchObject({
+                baseWarning: { branch: 'main', reason: 'checked_out' },
+                pulled: 1,
+            });
+            expect(git(checkout, 'rev-parse', 'HEAD')).toBe(before);
+        });
+
+        test('refuses a diverged base without moving either branch or pushing', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            commitFile(path, 'local.txt');
+            git(path, 'switch', '-q', '-c', 'feature');
+            const before = git(path, 'rev-parse', 'HEAD');
+            const other = neighbour(origin);
+            const remote = commitFile(other, 'remote.txt');
+            git(other, 'push', '-q');
+            const { failure } = await open(path, h);
+            expect((await failure('update', 409, { syncBase: true })).message).toContain('diverged');
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
+            expect(git(path, 'rev-parse', 'main')).toBe(before);
+            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+        });
+
+        test('refuses an ahead base without publishing its local commits', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            git(path, 'branch', 'feature');
+            const remote = git(origin, 'rev-parse', 'refs/heads/main');
+            const local = commitFile(path, 'local.txt');
+            git(path, 'switch', '-q', 'feature');
+            const { failure } = await open(path, h);
+
+            expect((await failure('update', 409, { syncBase: true })).message).toContain('local commits');
+            expect(git(path, 'rev-parse', 'main')).toBe(local);
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(remote);
+            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+        });
+
+        test.each([true, false])('refuses a deleted origin base, local branch exists: %s', async keepLocal => {
+            class WithPullRequestBase extends PullRequests {
+                override async baseHint(): Promise<string> {
+                    return 'next';
+                }
+            }
+            const pullRequests = new WithPullRequestBase({
+                env: () => ({ PATH: tempDir('empty-path') }),
+                fallbackPaths: [],
+            });
+            const h = await startHarness({}, { gitEnvironment: isolated(), pullRequests });
+            harnesses.push(h);
+            const { path, origin } = repository();
+            git(path, 'branch', 'next');
+            git(path, 'push', '-q', 'origin', 'next');
+            git(path, 'fetch', '-q', 'origin');
+            git(path, 'switch', '-q', '-c', 'feature');
+            if (!keepLocal) git(path, 'branch', '-D', 'next');
+            git(origin, 'update-ref', '-d', 'refs/heads/next');
+            const before = git(path, 'rev-parse', 'HEAD');
+            const { failure } = await open(path, h);
+
+            expect((await failure('update', 409, { syncBase: true })).message).toContain('no longer exists');
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
+            expect(git(path, 'rev-parse', 'refs/remotes/origin/next')).toBe(before);
+            pullRequests.stop();
+        });
+
+        test('refuses when the origin base moves after fetching', async () => {
+            const { path, origin } = repository();
+            const other = neighbour(origin);
+            const next = commitFile(other, 'new-base.txt');
+            git(other, 'push', '-q', 'origin', 'HEAD:refs/heads/new-tip');
+            git(path, 'switch', '-q', '-c', 'feature');
+            const before = git(path, 'rev-parse', 'HEAD');
+            const bin = join(tempDir('git-wrapper'), 'bin');
+            mkdirSync(bin);
+            const real = Bun.which('git') as string;
+            writeFileSync(
+                join(bin, 'git'),
+                [
+                    '#!/bin/sh',
+                    `if [ "$1" = ls-remote ]; then '${real}' -C '${origin}' update-ref refs/heads/main '${next}'; fi`,
+                    `exec '${real}' "$@"`,
+                ].join('\n')
+            );
+            chmodSync(join(bin, 'git'), 0o755);
+            const h = await start(isolated({ PATH: `${bin}:${process.env.PATH}` }));
+            const { failure } = await open(path, h);
+
+            expect((await failure('update', 409, { syncBase: true })).message).toContain('changed while updating');
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
+            expect(git(path, 'rev-parse', 'main')).toBe(before);
+        });
+
+        test('updates from the pull request base after a squash merge and settles on repeat', async () => {
+            class WithPullRequestBase extends PullRequests {
+                override async baseHint(): Promise<string> {
+                    return 'next';
+                }
+            }
+            const pullRequests = new WithPullRequestBase({
+                env: () => ({ PATH: tempDir('empty-path') }),
+                fallbackPaths: [],
+            });
+            const h = await startHarness({}, { gitEnvironment: isolated(), pullRequests });
+            harnesses.push(h);
+            const { path, origin } = repository();
+            git(path, 'branch', 'next');
+            git(path, 'switch', '-q', '-c', 'feature');
+            commitFile(path, 'feature.txt');
+            const other = neighbour(origin);
+            git(other, 'switch', '-q', '-c', 'next');
+            git(other, 'fetch', '-q', path, 'feature');
+            git(other, 'merge', '--squash', 'FETCH_HEAD');
+            git(other, 'commit', '-q', '-m', 'Squash feature');
+            const base = git(other, 'rev-parse', 'HEAD');
+            git(other, 'push', '-q', 'origin', 'next');
+            const { result } = await open(path, h);
+
+            expect(await result('update', { syncBase: true })).toMatchObject({
+                state: 'done',
+                action: 'update',
+                pulled: 1,
+            });
+            expect(git(path, 'rev-parse', 'next')).toBe(base);
+            expect(git(path, 'merge-base', '--is-ancestor', base, 'HEAD')).toBe('');
+            expect(await result('update')).toMatchObject({ state: 'done', action: 'update', pulled: 0 });
+            pullRequests.stop();
+        });
+
         test('merges the base into a branch that fell behind it, and does nothing when the branch already has it', async () => {
             const h = await start();
             const { path, origin } = repository();

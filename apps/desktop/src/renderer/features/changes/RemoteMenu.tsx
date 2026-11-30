@@ -159,8 +159,9 @@ export function RemoteMenu({ facts, checkoutBranch }: { facts: PlaceFacts; check
                 spinnerPlacement="none"
                 aria-label={view.label}
                 aria-describedby={detail ? detailId : undefined}
-                // A tooltip that came and went would remount the button and drop the focus of the person who pressed it, so one with no tip says the label.
+                // Keep the tooltip wrapper mounted so changing the action does not drop button focus.
                 tooltip={tip ?? view.label}
+                tooltipDisabled
                 tooltipPlacement="bottom"
                 onPress={() => {
                     if (view.action === 'sync') sync();

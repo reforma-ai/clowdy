@@ -1,8 +1,7 @@
-import { Button } from '@clowdy/components/Button';
 import { RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
-import { Archive, Folder, NewChat, Version, WorktreeFolder } from '@clowdy/icons/14';
+import { Archive, Folder, More, NewChat, Version, WorktreeFolder } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -138,65 +137,19 @@ export function WorktreeCardHeader({
             onToggle={onToggle}
             icon={card.main ? <Folder aria-hidden="true" /> : <WorktreeFolder aria-hidden="true" />}
             name={
-                <PopoverTrigger
-                    isOpen={menuOpen}
-                    onOpenChange={open => {
-                        if (open) {
-                            previewGeneration++;
-                            setMenuOpen(true);
-                        } else if (openingPicker.current) {
-                            openingPicker.current = false;
-                        } else closePicker();
-                    }}
+                <span
+                    className={styles.worktreeTitle}
+                    draggable={!!onDragStart && !card.main}
+                    onDragStart={card.main ? undefined : onDragStart}
                 >
-                    <Button
-                        ref={actionsRef}
-                        variant="transparent"
-                        color="inherit"
-                        size="xs"
-                        truncate
-                        className={styles.groupName}
-                        aria-label={`Worktree actions: ${title}${status ? ` — ${status}` : ''}`}
-                    >
-                        <span
-                            className={styles.worktreeTitle}
-                            draggable={!!onDragStart && !card.main}
-                            onDragStart={card.main ? undefined : onDragStart}
-                        >
-                            <span className={`${styles.title} ${styles.worktreeFolder}`}>{card.folderName}</span>
-                            {branch && (
-                                <>
-                                    <span className={styles.worktreeDivider} aria-hidden="true" />
-                                    <span className={`${styles.title} ${styles.worktreeBranch}`}>{branch}</span>
-                                </>
-                            )}
-                        </span>
-                    </Button>
-                    <Popover
-                        placement="bottom end"
-                        spacing="xs"
-                        width={switchWorkspace !== undefined ? 288 : undefined}
-                        shouldCloseOnInteractOutside={element => !element.closest('[data-branch-context-menu]')}
-                    >
-                        {switchWorkspace !== undefined ? (
-                            <WorktreeBranchPicker
-                                projectId={project.id}
-                                folderId={card.folder.id}
-                                workspace={switchWorkspace ?? undefined}
-                                label={title}
-                                onClose={closePicker}
-                                beginPreview={beginPreview}
-                            />
-                        ) : (
-                            <WorktreeCardMenu
-                                card={card}
-                                onNewChat={newChat}
-                                onArchive={openArchive}
-                                onSwitch={() => void switchBranch()}
-                            />
-                        )}
-                    </Popover>
-                </PopoverTrigger>
+                    <span className={`${styles.title} ${styles.worktreeFolder}`}>{card.folderName}</span>
+                    {branch && (
+                        <>
+                            <span className={styles.worktreeDivider} aria-hidden="true" />
+                            <span className={`${styles.title} ${styles.worktreeBranch}`}>{branch}</span>
+                        </>
+                    )}
+                </span>
             }
             data-folder-boundary={folderBoundary || undefined}
             data-collapsed={collapsed || undefined}
@@ -232,6 +185,47 @@ export function WorktreeCardHeader({
                         >
                             <ArchiveList chats={archivedChats} onClose={() => setArchiveOpen(false)} showContext />
                         </Popover>
+                        <PopoverTrigger
+                            isOpen={menuOpen}
+                            onOpenChange={open => {
+                                if (open) {
+                                    previewGeneration++;
+                                    setMenuOpen(true);
+                                } else if (openingPicker.current) {
+                                    openingPicker.current = false;
+                                } else closePicker();
+                            }}
+                        >
+                            <RowActionButton
+                                ref={actionsRef}
+                                icon={<More />}
+                                label={`Worktree actions: ${title}${status ? ` — ${status}` : ''}`}
+                            />
+                            <Popover
+                                placement="bottom end"
+                                spacing="xs"
+                                width={switchWorkspace !== undefined ? 288 : undefined}
+                                shouldCloseOnInteractOutside={element => !element.closest('[data-branch-context-menu]')}
+                            >
+                                {switchWorkspace !== undefined ? (
+                                    <WorktreeBranchPicker
+                                        projectId={project.id}
+                                        folderId={card.folder.id}
+                                        workspace={switchWorkspace ?? undefined}
+                                        label={title}
+                                        onClose={closePicker}
+                                        beginPreview={beginPreview}
+                                    />
+                                ) : (
+                                    <WorktreeCardMenu
+                                        card={card}
+                                        onNewChat={newChat}
+                                        onArchive={openArchive}
+                                        onSwitch={() => void switchBranch()}
+                                    />
+                                )}
+                            </Popover>
+                        </PopoverTrigger>
                         <RowActionButton
                             icon={<NewChat />}
                             label={`New chat in ${title}`}

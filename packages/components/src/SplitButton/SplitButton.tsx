@@ -21,6 +21,7 @@ export interface SplitButtonProps
         | 'isPending'
         | 'spinnerPlacement'
         | 'tooltip'
+        | 'tooltipDisabled'
         | 'tooltipPlacement'
         | 'contentClassName'
         | 'aria-label'

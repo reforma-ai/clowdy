@@ -1,0 +1,25 @@
+.backgroundList {
+    width: auto;
+    margin: var(--spacing-2) var(--spacing-xs);
+    --clowdy-listbox-item-padding-inline: var(--spacing-md);
+}
+
+.status {
+    cursor: default;
+}
+
+@media (hover: hover) {
+    .backgroundAction {
+        position: absolute;
+        inset-inline-end: var(--spacing-2);
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    .status:is(:hover, :focus-within) .backgroundAction {
+        position: relative;
+        inset-inline-end: auto;
+        opacity: 1;
+        pointer-events: auto;
+    }
+}

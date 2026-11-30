@@ -405,19 +405,15 @@
         @ruleset typography-text-xs;
 
         color: var(--color-secondary-muted-text);
-        padding-block: var(--spacing-6) var(--spacing-4);
+        padding-block: var(--spacing-8) var(--spacing-4);
         padding-inline: var(--clowdy-listbox-item-padding-inline);
         font-weight: 500;
         cursor: default;
     }
 
-    /* Compact pickers already inset their rows vertically. Keep headings close to the group they label. */
+    /* Compact pickers keep their groups closer together. */
     .list[data-size='sm'] .section + .section {
         margin-top: var(--spacing-xs);
-    }
-
-    .list[data-size='sm'] .sectionHeader {
-        padding-block: var(--spacing-2) 0;
     }
 
     .sectionHeader[data-sticky] {

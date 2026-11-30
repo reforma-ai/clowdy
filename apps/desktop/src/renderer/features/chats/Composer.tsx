@@ -44,6 +44,7 @@ import {
     useReplyQuote,
 } from './composerQuotes';
 import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
+import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
 import { MentionChip } from './MentionChip';
 import { ModelPicker, ModelPickerOff } from './ModelPicker';
@@ -210,6 +211,7 @@ export function Composer({
     ref,
 }: ComposerProps) {
     const root = useRootStore();
+    const project = useProjectState();
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
     // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
@@ -491,6 +493,8 @@ export function Composer({
             return;
 
         if (validating.current) return;
+        const ui = root.ui?.forProject(project.project.id);
+        const editorContext = ui && visibleEditorContext(root, project, ui);
         if (!pending && held.length) {
             validating.current = true;
             let valid: boolean;
@@ -514,6 +518,7 @@ export function Composer({
                     attachmentIds: held.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
                 }),
                 mode: sendMode(busyEnter.mode, mod),
+                ...(editorContext && { editorContext }),
             };
             if (
                 !transitionExisting(key, {
@@ -585,6 +590,7 @@ export function Composer({
                     attachmentIds: files.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
                 }),
                 mode: sendMode(busyEnter.mode, mod),
+                ...(editorContext && { editorContext }),
             };
             const attachments = previous?.firstMessage
                 ? (previous.attachments ?? [])
