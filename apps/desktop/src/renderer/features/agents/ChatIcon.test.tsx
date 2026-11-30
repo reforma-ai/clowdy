@@ -19,6 +19,31 @@ const run = (background?: BackgroundItem[]): Run => ({
 });
 
 describe('chat activity status', () => {
+    it.each([
+        [{ status: 'running' as const }, undefined, false, false, 'Working'],
+        [{ status: 'waiting_user' as const }, undefined, false, false, 'Waiting for you'],
+        [{ status: 'waiting_background' as const }, undefined, false, false, 'Waiting for background work'],
+        [{ status: 'failed' as const }, 'asking' as const, false, false, 'Failed'],
+        [{ status: 'blocked' as const }, undefined, false, false, 'Blocked'],
+        [{ status: 'queued' as const }, undefined, false, false, 'Queued'],
+        [{ status: 'succeeded' as const }, undefined, false, true, 'Done'],
+        [undefined, 'working' as const, false, false, 'Agents work inside'],
+        [undefined, 'asking' as const, false, false, 'A thread is waiting for you'],
+        [undefined, undefined, true, false, 'Unsent draft'],
+    ])('provides a hover label for %s', (overrides, threads, draft, unread, label) => {
+        const markup = renderToStaticMarkup(
+            <ChatStatus
+                run={overrides ? { ...run(), ...overrides } : undefined}
+                threads={threads}
+                draft={draft}
+                unread={unread}
+            />
+        );
+
+        expect(markup).toContain(`title="${label}"`);
+        expect(markup).toContain(`aria-label="${label}"`);
+    });
+
     it.each(['command', 'task', 'subagent'] as const)('shows background work for a %s', kind => {
         const markup = renderToStaticMarkup(<ChatStatus run={run([{ id: 'item', kind, title: 'Work' }])} />);
 
@@ -36,7 +61,7 @@ describe('chat activity status', () => {
     it('gives a question for the user priority over background work', () => {
         const markup = renderToStaticMarkup(<ChatStatus run={{ ...run(), awaitingUser: true }} />);
 
-        expect(markup).toContain('aria-label="Waiting"');
+        expect(markup).toContain('aria-label="Waiting for you"');
         expect(markup).toContain('data-tone="accent"');
     });
 

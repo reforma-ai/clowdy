@@ -63,6 +63,10 @@
     pointer-events: none;
 }
 
+.actionControls {
+    gap: var(--spacing-xs);
+}
+
 .rowAction {
     pointer-events: auto;
 }
@@ -90,6 +94,7 @@
     flex-shrink: 0;
     width: var(--spacing-24);
     height: var(--spacing-24);
+    pointer-events: auto;
 }
 
 .archiveStatus > [data-tone] {
@@ -117,10 +122,6 @@
     & .chatActions:has(.archiveStatus, .pullRequests) .rowAction:not(.archiveAction) {
         inset-inline-end: calc(100% + var(--spacing-24) + 2 * var(--spacing-xs));
     }
-}
-
-.archivable:is(:hover, :focus-within, [data-hovered], [data-open]) .archiveStatus {
-    display: none;
 }
 
 /* A row's activity dot keeps the idle position; the place or PR is available beside the actions. */

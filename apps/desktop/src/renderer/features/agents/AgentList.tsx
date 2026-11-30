@@ -715,7 +715,7 @@ export function AgentList({
                     !draft.reply &&
                     filesOf(`@new-chat:${project.id}:${draft.id}`).length === 0 &&
                     ui.pendingFilesFor(draft.id).length === 0 ? (
-                        <RowControls>
+                        <RowControls className={styles.actionControls}>
                             <RowActionButton
                                 icon={<Close />}
                                 label="Close draft"
@@ -1098,15 +1098,17 @@ const SubagentItem = memo(function SubagentItem({
             icon={<Robot2 />}
             endAffix={
                 canArchive ? (
-                    <RowControls className={styles.chatActions}>
+                    <span className={styles.chatActions}>
                         <ChatStatus run={run} className={styles.archiveStatus} />
-                        <RowActionButton
-                            className={cn(styles.rowAction, styles.archiveAction)}
-                            icon={<Archive />}
-                            label="Archive"
-                            onPress={() => onArchive(run)}
-                        />
-                    </RowControls>
+                        <RowControls>
+                            <RowActionButton
+                                className={cn(styles.rowAction, styles.archiveAction)}
+                                icon={<Archive />}
+                                label="Archive"
+                                onPress={() => onArchive(run)}
+                            />
+                        </RowControls>
+                    </span>
                 ) : (
                     <span className={styles.agentStatus}>
                         <ChatStatus run={run} />
@@ -1151,41 +1153,43 @@ function RowEnd({
     const close = () => onOpenChange(false);
 
     return (
-        <RowControls className={styles.chatActions}>
-            <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
-                <RowActionButton className={styles.rowAction} icon={<More />} label="Chat actions" tooltip={null} />
-                <Popover placement="bottom end" spacing="xs">
-                    <ChatMenu
-                        busy={busy}
-                        onClose={close}
-                        canBranch={Boolean(chat.orchestratorRunId)}
-                        canFork={actions.canFork(chat)}
-                        onFork={() => actions.branch(chat, false)}
-                        onHandoff={() => actions.branch(chat, true)}
-                        onRename={() => actions.rename(chat)}
-                        onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
-                        onArchive={() => actions.archive(chat)}
-                        onDelete={() => actions.remove(chat)}
+        <span className={styles.chatActions}>
+            <RowControls className={styles.actionControls}>
+                <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
+                    <RowActionButton className={styles.rowAction} icon={<More />} label="Chat actions" tooltip={null} />
+                    <Popover placement="bottom end" spacing="xs">
+                        <ChatMenu
+                            busy={busy}
+                            onClose={close}
+                            canBranch={Boolean(chat.orchestratorRunId)}
+                            canFork={actions.canFork(chat)}
+                            onFork={() => actions.branch(chat, false)}
+                            onHandoff={() => actions.branch(chat, true)}
+                            onRename={() => actions.rename(chat)}
+                            onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
+                            onArchive={() => actions.archive(chat)}
+                            onDelete={() => actions.remove(chat)}
+                        />
+                    </Popover>
+                </PopoverTrigger>
+                {!busy && (
+                    <RowActionButton
+                        className={cn(styles.rowAction, styles.archiveAction)}
+                        icon={<Archive />}
+                        label="Archive"
+                        onPress={() => actions.archive(chat)}
                     />
-                </Popover>
-            </PopoverTrigger>
-            {!busy && (
-                <RowActionButton
-                    className={cn(styles.rowAction, styles.archiveAction)}
-                    icon={<Archive />}
-                    label="Archive"
-                    onPress={() => actions.archive(chat)}
+                )}
+                <BranchPullRequestBadge
+                    className={styles.pullRequests}
+                    branchKey={branchKey}
+                    visible
+                    hoverOnly={!showPullRequests}
+                    crossWorktree={crossWorktree}
                 />
-            )}
-            <BranchPullRequestBadge
-                className={styles.pullRequests}
-                branchKey={branchKey}
-                visible
-                hoverOnly={!showPullRequests}
-                crossWorktree={crossWorktree}
-            />
+            </RowControls>
             {status}
-        </RowControls>
+        </span>
     );
 }
 

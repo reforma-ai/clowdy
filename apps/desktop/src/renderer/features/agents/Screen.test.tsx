@@ -1714,7 +1714,7 @@ describe('the archive', () => {
         expect(rowOf('c-5').querySelector('[aria-label="Working"] [data-tone="success"]')).not.toBeNull();
 
         await draw(() => project().runs.set(run.id, { ...run, awaitingUser: true }));
-        expect(rowOf('c-5').querySelector('[aria-label="Waiting"] [data-tone="accent"]')).not.toBeNull();
+        expect(rowOf('c-5').querySelector('[aria-label="Waiting for you"] [data-tone="accent"]')).not.toBeNull();
 
         await draw(() => project().runs.set(run.id, { ...run, background: [] }));
         expect(rowOf('c-5').querySelector('[aria-label="Waiting for background work"] svg')).not.toBeNull();
@@ -1991,7 +1991,7 @@ describe('threads', () => {
         expect(['c-6', 'c-6e'].map(depthOf)).toEqual(['0', '1']);
         expect(foldOf('c-6')?.getAttribute('aria-expanded')).toBe('false');
         expect(dotOf('c-6')).toBe('A thread is waiting for you');
-        expect(dotOf('c-6e')).toBe('Waiting');
+        expect(dotOf('c-6e')).toBe('Waiting for you');
 
         // Opening the fold lists every thread, the asking one in its place.
         await act(async () => foldOf('c-6')!.click());

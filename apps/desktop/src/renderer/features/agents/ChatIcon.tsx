@@ -58,7 +58,9 @@ export function ChatStatus({
 
     // A thread's question takes priority over a completed or working run.
     const own =
-        run !== undefined && chatDotTone(run, undefined, false, unread) === tone && threads !== 'asking'
+        run !== undefined &&
+        chatDotTone(run, undefined, false, unread) === tone &&
+        (threads !== 'asking' || tone !== 'accent' || shownRunStatus(run) === 'waiting_user')
             ? run
             : undefined;
     const ownStatus = own && shownRunStatus(own);
@@ -72,14 +74,16 @@ export function ChatStatus({
             : 'Agents work inside'
         : showBackground
           ? 'Waiting for background work'
-          : ownStatus
-            ? RUN_STATUS_VIEW[ownStatus].label
-            : showDraft
-              ? 'Unsent draft'
-              : 'A thread is waiting for you';
+          : ownStatus === 'waiting_user'
+            ? 'Waiting for you'
+            : ownStatus
+              ? RUN_STATUS_VIEW[ownStatus].label
+              : showDraft
+                ? 'Unsent draft'
+                : 'A thread is waiting for you';
 
     return (
-        <span className={className} role="img" aria-label={label}>
+        <span className={className} role="img" aria-label={label} title={label}>
             {showAgents ? (
                 <Robot2 className={styles.agents} aria-hidden />
             ) : showDraft ? (
