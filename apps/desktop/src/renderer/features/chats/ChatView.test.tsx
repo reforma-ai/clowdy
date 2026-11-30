@@ -2224,10 +2224,12 @@ describe('a chat whose orchestrator waits for an answer', () => {
     });
 
     it('answers the run with the option that was picked, and gives the message box back', async () => {
-        await start();
+        await start(undefined, data => data.chatTaskLinks.push({ chatId: 'c-3', taskId: 't-20' }));
         await draw('c-3');
 
         const command = vi.spyOn(store, 'command');
+        const banner = container.querySelector('[aria-label="Chat tasks"]')!;
+        expect(banner.closest('[hidden]')).not.toBeNull();
 
         await act(async () => send()!.click());
 
@@ -2242,6 +2244,8 @@ describe('a chat whose orchestrator waits for an answer', () => {
 
         expect(form()).toBeNull();
         expect(messageBox()).toBeNull();
+        expect(container.querySelector('[aria-label="Chat tasks"]')).toBe(banner);
+        expect(banner.closest('[hidden]')).toBeNull();
         expect(container.textContent).toContain('SQLite');
     });
 

@@ -98,7 +98,7 @@ export function ConversationView({
         const bounds = element.getBoundingClientRect();
 
         setComposerInset(bounds.height);
-        setComposerSurfaceInset(bounds.bottom - stack.getBoundingClientRect().bottom);
+        setComposerSurfaceInset(stack.hidden ? 0 : bounds.bottom - stack.getBoundingClientRect().bottom);
     }, []);
     useLayoutEffect(() => {
         const element = overlay.current;
@@ -225,7 +225,9 @@ export function ConversationView({
                 }}
             >
                 <div ref={overlayContent}>
-                    <div ref={bannerStack}>{banners}</div>
+                    <div ref={bannerStack} hidden={ownAnswer !== undefined}>
+                        {banners}
+                    </div>
                     {bottom}
                 </div>
             </ContentColumn>
