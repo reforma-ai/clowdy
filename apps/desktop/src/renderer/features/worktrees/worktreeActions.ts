@@ -80,25 +80,76 @@ export function affectedChats(
     };
 }
 
-/** The archive outcome for the chats shown in a removal preview. */
-export function archiveConsequence(chats: readonly Chat[]): string {
-    const unarchived = chats.filter(chat => chat.archivedAt === undefined).length;
-    const archived = chats.length - unarchived;
-    const parts = [
-        ...(unarchived ? [`${unarchived} ${unarchived === 1 ? 'chat' : 'chats'} will be archived`] : []),
-        ...(archived ? [`${archived} already archived`] : []),
-    ];
-    return parts.join('; ');
+function countPhrase(count: number, one: string, many: string): string {
+    return `${count} ${count === 1 ? one : many}`;
 }
 
-/** A confirmation names chats and shows their archive state, which may change without changing their IDs. */
+/** Root chats and the threads under them, in the order a sentence reads them. */
+function chatsAndThreads(roots: number, threads: number): string {
+    return [
+        ...(roots ? [countPhrase(roots, 'chat', 'chats')] : []),
+        ...(threads ? [countPhrase(threads, 'thread', 'threads')] : []),
+    ].join(' and ');
+}
+
+function splitRoots(chats: readonly Chat[]): { roots: number; threads: number } {
+    let roots = 0;
+    let threads = 0;
+    for (const chat of chats) {
+        if (chat.parentChatId === undefined) roots++;
+        else threads++;
+    }
+    return { roots, threads };
+}
+
+/**
+ * How many linked chats and threads a removal takes, threads counted apart from the chats that started them.
+ * `outside` is the threads that work in another worktree and still go with this one.
+ */
+export function linkedRemovalLine(chats: readonly Chat[], outside: number, partial: boolean): string {
+    const { roots, threads } = splitRoots(chats);
+    const subject = chatsAndThreads(roots, threads);
+    const lead = partial ? `At least ${subject}` : subject;
+    if (!outside) return lead;
+    return `${lead}, including ${countPhrase(outside, 'thread', 'threads')} in other worktrees`;
+}
+
+/** The archive outcome, with threads counted apart from the chats that started them. */
+export function archiveConsequence(chats: readonly Chat[]): string {
+    const live = chats.filter(chat => chat.archivedAt === undefined);
+    const archived = chats.filter(chat => chat.archivedAt !== undefined);
+    const liveText = chatsAndThreads(splitRoots(live).roots, splitRoots(live).threads);
+    const archivedSplit = splitRoots(archived);
+    const archivedText =
+        archivedSplit.threads === 0
+            ? archivedSplit.roots
+                ? `${archivedSplit.roots} already archived`
+                : ''
+            : `${chatsAndThreads(archivedSplit.roots, archivedSplit.threads)} already archived`;
+    return [liveText && `${liveText} will be archived`, archivedText].filter(Boolean).join('; ');
+}
+
+/** What permanent deletion does to the same set. Chats alone keep the short warning. */
+export function deleteConsequence(chats: readonly Chat[]): string {
+    const { roots, threads } = splitRoots(chats);
+    if (!threads) return 'All linked chats will be permanently deleted';
+    return `${chatsAndThreads(roots, threads)} will be permanently deleted`;
+}
+
+/** The deletion switch, naming threads when the removal takes any. */
+export function deleteSwitchLabel(chats: readonly Chat[]): string {
+    const { roots, threads } = splitRoots(chats);
+    if (!threads) return roots === 1 ? 'Delete the chat permanently' : 'Delete the chats permanently';
+    if (!roots) return threads === 1 ? 'Delete the thread permanently' : 'Delete the threads permanently';
+    return roots === 1 ? 'Delete the chat and its threads permanently' : 'Delete the chats and threads permanently';
+}
+
+/** Archive state can change without the ids changing. Titles are not shown, so a rename does not refuse the removal. */
 export function chatPreviewChanged(shown: readonly Chat[], current: readonly Chat[]): boolean {
     const byId = new Map(current.map(chat => [chat.id, chat]));
     return shown.some(chat => {
         const now = byId.get(chat.id);
-        return (
-            !!now && (now.title !== chat.title || (now.archivedAt === undefined) !== (chat.archivedAt === undefined))
-        );
+        return !!now && (now.archivedAt === undefined) !== (chat.archivedAt === undefined);
     });
 }
 

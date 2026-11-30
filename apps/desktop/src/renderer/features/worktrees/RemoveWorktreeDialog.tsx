@@ -15,6 +15,9 @@ import { worktreeKey } from '../agents/worktreeCards';
 import {
     affectedChats,
     archiveConsequence,
+    deleteConsequence,
+    deleteSwitchLabel,
+    linkedRemovalLine,
     readRemoval,
     refreshWorktreeTarget,
     removeWorktree,
@@ -94,7 +97,7 @@ function RemoveMessage({
     const { deleteBranch, disposition } = choice;
     const warning = deleteBranch && plan.branch ? branchWarning(plan.branch) : undefined;
     const warningId = useId();
-    const subject = `${count} linked ${count === 1 ? 'chat' : 'chats'}`;
+    const summary = linkedRemovalLine(affected, outside, partialChats);
 
     return (
         <Box gap="xl">
@@ -123,22 +126,15 @@ function RemoveMessage({
                     {count > 0 && (
                         <>
                             <Text variant="md" color="secondary">
-                                {partialChats ? `At least ${subject}` : subject}
-                                {outside > 0 &&
-                                    `, including ${outside} ${outside === 1 ? 'thread' : 'threads'} in other worktrees`}
+                                {summary}
                             </Text>
                             {disposition === 'delete' ? (
-                                <Text color="warning">All linked chats will be permanently deleted</Text>
+                                <Text color="warning">{deleteConsequence(affected)}</Text>
                             ) : (
                                 <Text variant="sm" color="secondary">
                                     {archiveConsequence(affected)}
                                 </Text>
                             )}
-                            {affected.map(chat => (
-                                <Text key={chat.id} variant="sm" color="secondary" wrap="anywhere">
-                                    {chat.title} — {chat.archivedAt === undefined ? 'Not archived' : 'Already archived'}
-                                </Text>
-                            ))}
                         </>
                     )}
                 </Box>
@@ -159,7 +155,7 @@ function RemoveMessage({
                                 })
                             }
                         >
-                            {count === 1 ? 'Delete the chat permanently' : 'Delete the chats permanently'}
+                            {deleteSwitchLabel(affected)}
                         </Switch>
                     )}
                     <Show when={plan.branch}>
