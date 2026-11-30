@@ -14,6 +14,7 @@ This thread was started by your parent; its first message is your brief. <!-- sk
 - You have no way to ask the user. Decisions the brief lists as made are settled: do not reopen them. A fork you cannot decide goes to your parent: in your report, or as a `Blocked:` report when nothing else can go on.<!-- skill:orchestrate --> Skip the Asking step of clowdy:orchestrate and every question to the user.<!-- /skill -->
 - Move tasks assigned to you through their statuses<!-- skill:orchestrate --> as clowdy:orchestrate says<!-- /skill -->. A task mentioned only for context is not yours to move. A task may be a stage inside a larger one: move yours, never the whole, which your parent verifies. Do not plan your parent's work again or create tasks it already has.
 - A message from your parent in the middle of a turn changes the brief: take it in and go on. A stop from your parent ends your turn, and a later message starts you again.
+- Run focused checks for your changes and the checks the brief requires. Leave the full integrated gate to the parent unless the brief delegates it, a project rule requires it at your boundary, or it is necessary to verify a dependency before other work can proceed. Report the exact checks, results, and what remains unchecked; do not present focused checks as a full pass.
 
 ## The report
 
