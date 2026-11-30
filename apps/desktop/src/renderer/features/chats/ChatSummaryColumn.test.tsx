@@ -21,7 +21,6 @@ import { gitFactsOf } from '../changes/gitFacts';
 import columnStyles from './ChatSummaryColumn.module.css';
 import { ChatView } from './ChatView';
 import { summaryColumnPreferences } from './summaryColumnPreferences';
-import { SUMMARY_COLUMN_GAP } from './useSummaryColumn';
 
 import type { Editor } from '@tiptap/core';
 import type { ReactNode } from 'react';
@@ -322,7 +321,7 @@ describe('the composer context reading', () => {
 });
 
 describe('the column', () => {
-    it('is an aside named Chat summary beside the conversation, with its width, gap and own scroll', async () => {
+    it('is an aside named Chat summary beside the conversation, with its own scroll', async () => {
         await chatPage(CHAT_ID);
 
         const aside = column()!;
@@ -330,7 +329,6 @@ describe('the column', () => {
 
         expect(aside.tagName).toBe('ASIDE');
         expect(aside.getAttribute('aria-label')).toBe('Chat summary');
-        expect(aside.style.marginInlineStart).toBe(`${SUMMARY_COLUMN_GAP}px`);
         // A sibling after the conversation, not inside it.
         expect(aside.parentElement!.contains(conversation)).toBe(true);
         expect(aside.contains(conversation)).toBe(false);

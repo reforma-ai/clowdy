@@ -1,6 +1,6 @@
 @reference '@clowdy/styles/rulesets';
 
-/* The column beside the chat: its width and gap are set by `SUMMARY_COLUMN_WIDTH` and `SUMMARY_COLUMN_GAP`. */
+/* The column beside the chat: its width is set in ChatSummaryColumn. */
 .column {
     display: flex;
     flex: none;

@@ -4,12 +4,7 @@ import styles from './ChatSummaryColumn.module.css';
 import { SummaryContext } from './SummaryBlocks';
 import { SummaryContent } from './SummaryContent';
 import { ComposerBannerVariantContext } from './summaryContext';
-import {
-    SUMMARY_COLUMN_GAP,
-    SUMMARY_COLUMN_MIN_WIDTH,
-    SUMMARY_COLUMN_WIDTH,
-    SUMMARY_PREFERRED_CHAT_WIDTH,
-} from './useSummaryColumn';
+import { SUMMARY_COLUMN_MIN_WIDTH, SUMMARY_COLUMN_WIDTH, SUMMARY_PREFERRED_CHAT_WIDTH } from './useSummaryColumn';
 
 import type { Chat, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';
@@ -33,8 +28,7 @@ export function ChatSummaryColumn({
             aria-label="Chat summary"
             className={styles.column}
             style={{
-                width: `clamp(${SUMMARY_COLUMN_MIN_WIDTH}px, calc(100% - ${SUMMARY_PREFERRED_CHAT_WIDTH + SUMMARY_COLUMN_GAP}px), ${SUMMARY_COLUMN_WIDTH}px)`,
-                marginInlineStart: SUMMARY_COLUMN_GAP,
+                width: `clamp(${SUMMARY_COLUMN_MIN_WIDTH}px, calc(100% - ${SUMMARY_PREFERRED_CHAT_WIDTH}px), ${SUMMARY_COLUMN_WIDTH}px)`,
             }}
         >
             <ComposerBannerVariantContext value="popover">
