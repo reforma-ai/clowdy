@@ -1,23 +1,29 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
 import { Github } from '@clowdy/icons/logo';
+import { errorMessage } from '@clowdy/lib';
+import { runInAction } from 'mobx';
 
-import { openEffects } from '../openWith';
-import { compareLink } from '../openWith/openTarget';
+import { TransportError } from '../../daemon/transport';
+import { useRootStore } from '../../stores';
 import { CommitCountBadge } from './CommitCountBadge';
 import styles from './CreatePullRequest.module.css';
-import { canCreatePullRequest, commitsWords, githubBaseName } from './changesActions';
+import { canCreatePullRequest, commitsWords } from './changesActions';
+import { gitFactsOf, placeRef } from './gitFacts';
+import { useRemoteActions } from './useRemoteActions';
 
-import type { FolderGit } from '../openWith/openTarget';
 import type { PlaceFacts } from './gitFacts';
 
-/** Opens GitHub's compare page for a published branch that can be proposed and has no known pull request. */
-export function CreatePullRequest({ facts, git }: { facts: PlaceFacts; git: FolderGit | undefined }) {
+/** Creates a described PR for the published branch, and refreshes the place after the request. */
+export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
+    const { transport } = useRootStore();
+    const remote = useRemoteActions(facts);
     const status = facts.status.value;
 
     if (
         status?.isRepository !== true ||
         status.head.kind !== 'branch' ||
+        status.base.state !== 'ready' ||
         !facts.pullRequest.settled ||
         facts.access === 'no_remote' ||
         !canCreatePullRequest(status)
@@ -25,32 +31,76 @@ export function CreatePullRequest({ facts, git }: { facts: PlaceFacts; git: Fold
         return null;
     }
 
-    // An authenticated gh session identifies GitHub Enterprise hosts.
-    const enterprise = facts.access === 'ready' ? facts.repo?.host : undefined;
-    const link = compareLink(git, { head: status.head.name, base: githubBaseName(status.base) }, enterprise);
-
-    if (!link) return null;
-
-    const ahead = status.base.state === 'ready' ? status.base.ahead : 0;
+    const { name: branch, commit } = status.head;
+    const { name: baseName, commit: baseCommit, ahead } = status.base;
     const comparison = ahead ? `${commitsWords(ahead)} to include in the pull request` : undefined;
+    const create = async () => {
+        const current = facts.status.value;
+        if (
+            remote.busy ||
+            facts.creatingPullRequest ||
+            facts.status.stale ||
+            facts.status.loading ||
+            !current?.isRepository ||
+            current.head.kind !== 'branch' ||
+            current.head.name !== branch ||
+            current.head.commit !== commit ||
+            current.base.state !== 'ready' ||
+            current.base.name !== baseName ||
+            current.base.commit !== baseCommit
+        )
+            return;
+        runInAction(() => {
+            facts.creatingPullRequest = true;
+            facts.pullRequestFailure = undefined;
+        });
+        try {
+            await transport.createGitPullRequest(facts.key.projectId, placeRef(facts.key), {
+                branch,
+                commit,
+                base: { name: baseName, commit: baseCommit },
+            });
+        } catch (error) {
+            runInAction(() => {
+                facts.pullRequestFailure = {
+                    message: errorMessage(error),
+                    ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
+                };
+            });
+        } finally {
+            runInAction(() => {
+                facts.creatingPullRequest = false;
+            });
+            gitFactsOf(transport).refresh(facts.key);
+        }
+    };
 
     return (
-        <Button
-            variant="bordered"
-            color="secondary"
-            size="sm"
-            className={styles.button}
-            truncate
-            isDisabled={facts.switching}
-            aria-label="Create PR"
-            aria-description={comparison}
-            tooltip={comparison ?? 'Open GitHub to create a pull request'}
-            tooltipPlacement="bottom"
-            onPress={() => openEffects.openUrl(link)}
-        >
-            <Github size={14} aria-hidden="true" />
-            <Text truncate>Create PR</Text>
-            {ahead > 0 && <CommitCountBadge direction="up" count={ahead} />}
-        </Button>
+        <>
+            <Button
+                variant="bordered"
+                color="secondary"
+                size="sm"
+                className={styles.button}
+                truncate
+                isPending={facts.creatingPullRequest}
+                isDisabled={(remote.busy || facts.status.stale || facts.status.loading) && !facts.creatingPullRequest}
+                aria-label="Create PR"
+                aria-description={comparison}
+                tooltip={comparison ?? 'Create a pull request'}
+                tooltipPlacement="bottom"
+                onPress={() => void create()}
+            >
+                {!facts.creatingPullRequest && <Github size={14} aria-hidden="true" />}
+                <Text truncate>{facts.creatingPullRequest ? 'Creating PR' : 'Create PR'}</Text>
+                {!facts.creatingPullRequest && ahead > 0 && <CommitCountBadge direction="up" count={ahead} />}
+            </Button>
+            {facts.pullRequestFailure && (
+                <div role="alert">
+                    <Text variant="xs">{facts.pullRequestFailure.message}</Text>
+                    {facts.pullRequestFailure.hint && <Text variant="xs">{facts.pullRequestFailure.hint}</Text>}
+                </div>
+            )}
+        </>
     );
 }

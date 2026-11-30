@@ -40,6 +40,8 @@ export interface RunOptions {
     leftoverGraceMs?: number;
     /** Called with each piece of what the program prints on its error stream as it arrives (git's progress), cut anywhere; the output kept in the result is not changed by it. */
     onStderr?: (text: string) => void;
+    /** Called with each piece of standard output as it arrives, independently of the output kept in the result. */
+    onStdout?: (text: string) => void;
     /**
      * Answer only when the program is gone, also after it was stopped (`timeoutMs`, `signal`), where the answer otherwise comes at the stop. A caller that cleans up after the program
      * (a half-made clone) must not do it while the program is still writing; the wait is bounded: a program that was asked to stop is killed `STOP_GRACE_MS` later, and the answer comes `STOP_GRACE_MS` after it exited even if a descendant that left its group still holds the pipes. A stopped
@@ -80,6 +82,7 @@ export function runProgram(
         stopSignal = 'SIGKILL',
         leftoverGraceMs = 0,
         onStderr,
+        onStdout,
         untilGone = false,
     }: RunOptions
 ): Promise<RunResult> {
@@ -177,6 +180,11 @@ export function runProgram(
         child.stdout?.setEncoding('utf8').on('data', (text: string) => {
             if (stdout.length < maxChars) {
                 stdout += text;
+            }
+            try {
+                onStdout?.(text);
+            } catch {
+                // What reads the output must not take the daemon down with it.
             }
         });
         child.stderr?.setEncoding('utf8').on('data', (text: string) => {

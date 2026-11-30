@@ -128,7 +128,7 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
 
     return (
         <DialogLayout
-            title={environment ? 'Edit environment' : 'Add remote server'}
+            title={environment ? 'Edit remote server' : 'Add remote server'}
             description="Connect to a Linux server over SSH with a key that needs no prompt"
             onSubmit={() => void submit()}
             actions={
@@ -179,7 +179,7 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
             {advanced && (
                 <Field
                     label="Server data folder"
-                    description="Only when the server keeps its data somewhere else than the default"
+                    description="Only if the server uses a different data folder"
                     placeholder="~/.local/share/clowdy/daemon"
                     {...field('dataDir')}
                 />

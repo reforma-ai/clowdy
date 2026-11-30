@@ -187,6 +187,13 @@ export interface Transport {
         paths: string[],
         signal?: AbortSignal
     ) => Promise<GitMessage>;
+    /** Creates a described pull request for the specified published branch and commit. Never retried. */
+    createGitPullRequest: (
+        projectId: ProjectId,
+        place: PlaceRef,
+        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        signal?: AbortSignal
+    ) => Promise<{ url: string }>;
     /**
      * Discards the named files of a place (`POST git/discard`). A committed file returns to its last commit, including the index; a new file is removed. No recovery copy is made.
      * `paths` are `GitChangedFile.path`s of the place's uncommitted changes, at most `MAX_GIT_DISCARD_PATHS`; the UI sends one at a time. Answers what was discarded and any hook warning.

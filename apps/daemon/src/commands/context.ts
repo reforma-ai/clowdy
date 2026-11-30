@@ -7,6 +7,7 @@ import type { FsService } from '../fs/service';
 import type { GitBranchMerge } from '../git/branchMerge';
 import type { GitClone } from '../git/clone';
 import type { GitWrites } from '../git/commit';
+import type { CreatePullRequests } from '../git/createPullRequest';
 import type { GitDiscard } from '../git/discard';
 import type { CommitMessages } from '../git/message';
 import type { PullRequests } from '../git/pullRequest';
@@ -49,6 +50,7 @@ export interface Services {
     terminals: TerminalService;
     /** The pull request of a place's branch, read through the person's `gh`. */
     pullRequests: PullRequests;
+    createPullRequests: CreatePullRequests;
     /** What the daemon writes to a person's repository: the commit of the files they ticked. */
     gitWrites: GitWrites;
     /** What the daemon does between a person's branch and their `origin`: fetch, pull and push. */
