@@ -31,11 +31,13 @@ export class TtlCache<V> {
         if (!pending) {
             pending = load()
                 .then(({ value, keepMs }) => {
-                    if (keepMs > 0) this.set(key, value, keepMs);
+                    if (keepMs > 0 && this.#pending.get(key) === pending) this.set(key, value, keepMs);
 
                     return value;
                 })
-                .finally(() => this.#pending.delete(key));
+                .finally(() => {
+                    if (this.#pending.get(key) === pending) this.#pending.delete(key);
+                });
             this.#pending.set(key, pending);
         }
 
@@ -57,6 +59,7 @@ export class TtlCache<V> {
 
     delete(key: string): void {
         this.#kept.delete(key);
+        this.#pending.delete(key);
     }
 
     /** The entry kept for `key` while it is good; one that has run out is dropped. */

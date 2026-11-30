@@ -57,7 +57,7 @@ export class BranchSwitch {
 
     /** A branch write is running, including a deletion without switch progress. */
     get busy(): boolean {
-        return this.facts.switching;
+        return this.facts.switching || this.facts.creatingPullRequest;
     }
 
     /** Reads the branches of the place. An answer that comes after a newer read was started is dropped; a failed read keeps what was known and says why. */

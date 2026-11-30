@@ -53,6 +53,14 @@ afterEach(() => {
 });
 
 describe('the moves of a place to and from origin', () => {
+    it('does not sync while a pull request is being created', async () => {
+        const { actions, facts, transport } = setup();
+        facts.creatingPullRequest = true;
+
+        expect((await actions.sync(TARGET)).ok).toBe(false);
+        expect(transport.syncGit).not.toHaveBeenCalled();
+    });
+
     it('runs each action and refreshes the place without a success notice', async () => {
         const { actions, transport, refresh } = setup();
 

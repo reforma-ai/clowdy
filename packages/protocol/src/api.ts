@@ -158,6 +158,8 @@ export const ROUTES = {
     projectGitViewed: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/viewed`,
     projectWorktrees: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/worktrees`,
     projectGitPullRequest: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request`,
+    projectGitPullRequestCreate: (projectId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request/create`,
     projectGitPullRequests: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests`,
     projectGitPullRequestArchive: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests/archive`,

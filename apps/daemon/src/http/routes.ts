@@ -127,6 +127,11 @@ const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const gitPushBody = gitRemoteBody.extend({
     expectedHead: z.object({ branch: z.string().min(1), commit: gitCommitHash }).optional(),
 });
+const gitCreatePullRequestBody = gitRemoteBody.extend({
+    branch: z.string().min(1).max(250),
+    commit: gitCommitHash,
+    base: z.object({ name: z.string().min(1).max(250), commit: gitCommitHash }),
+});
 const gitSyncBase = gitRemoteBody.extend({ branch: z.string().min(1).max(250) });
 const gitSyncBody = z.union([
     gitSyncBase.extend({ destination: z.literal(false).optional(), commit: gitCommitHash.optional() }),
@@ -823,6 +828,36 @@ export function createRoutes(context: RouteContext): Route[] {
                         return json(await services.gitSwitch.deleteBranch(project, place, body));
                     } finally {
                         if (body.action === 'delete') await services.pullRequests.forget(place).catch(() => undefined);
+                    }
+                });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request\/create$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitCreatePullRequestBody);
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                context.keepOpen(request);
+                return gitOperation(async () => {
+                    await services.pullRequests.forget(place).catch(() => undefined);
+                    try {
+                        return json(
+                            await services.createPullRequests.create(place, body, request.signal, async () => {
+                                const latest = resolvePlace(
+                                    store,
+                                    requireProject(store, id),
+                                    body.folderId,
+                                    body.workspaceId
+                                );
+                                return { place: latest, options: await gitBaseOf(latest) };
+                            })
+                        );
+                    } catch (error) {
+                        if (request.signal.aborted) return new Response(null, { status: 499 });
+                        throw error;
+                    } finally {
+                        await services.pullRequests.forget(place).catch(() => undefined);
                     }
                 });
             },

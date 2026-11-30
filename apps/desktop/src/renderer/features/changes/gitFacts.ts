@@ -138,6 +138,9 @@ export class PlaceFacts {
      * act on the NEW branch once the switch ended: while this is set the buttons of those moves are off (`RemoteActions.busy`).
      */
     switching = false;
+    /** A pull request is being described and created for this place. */
+    creatingPullRequest = false;
+    pullRequestFailure: { message: string; hint?: string } | undefined;
 
     constructor(
         readonly key: GitPlaceKey,

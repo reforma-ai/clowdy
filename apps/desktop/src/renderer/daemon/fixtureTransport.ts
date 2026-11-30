@@ -984,6 +984,35 @@ export class FixtureTransport implements Transport {
         );
     }
 
+    async createGitPullRequest(
+        projectId: ProjectId,
+        place: PlaceRef,
+        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        signal?: AbortSignal
+    ): Promise<{ url: string }> {
+        signal?.throwIfAborted();
+        const status = await this.getGitStatus(projectId, place);
+        if (
+            !status.isRepository ||
+            status.head.kind !== 'branch' ||
+            status.head.name !== target.branch ||
+            status.head.commit !== target.commit ||
+            status.base.state !== 'ready' ||
+            status.base.name !== target.base.name ||
+            status.base.commit !== target.base.commit
+        )
+            throw new TransportError('The branch changed. Refresh and try again', 409);
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        const info = fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], workspace);
+        if (!info || !info.isRepository || info.access !== 'ready')
+            throw new TransportError('Sign in to GitHub with gh and try again', 503);
+        if (info.pullRequest?.state === 'open' || info.pullRequest?.state === 'draft')
+            throw new TransportError('A pull request already exists for this branch', 409);
+        const scripts = this.#data.pullRequests[folder.path] ?? {};
+        this.#data.pullRequests[folder.path] = { ...scripts, [workspace ? 'worktree' : 'checkout']: 'open' };
+        return { url: `https://${info.repo!.host}/${info.repo!.owner}/${info.repo!.name}/pull/128` };
+    }
+
     /** The paths the place's uncommitted changes list now (the fixture's checkout is clean; the worktree has files, less what was committed or discarded). */
     #uncommitted(projectId: ProjectId, place: PlaceRef): string[] {
         return this.#uncommittedFiles(projectId, place).map(file => file.path);

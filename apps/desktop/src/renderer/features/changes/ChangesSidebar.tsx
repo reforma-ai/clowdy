@@ -35,7 +35,7 @@ export function headName(status: GitStatus | undefined): string | undefined {
 
 /**
  * The sidebar of the tab, at the right of the diffs: the checked-out branch, sync and comparison actions, the pull request, and the commit box. The facts at the top open the menu
- * of Fetch, Pull and Push or Publish (`RemoteMenu`), and the pull request as the shared chip, or, while there is none, Create PR (`CreatePullRequest`), which opens GitHub's compare page
+ * of Fetch, Pull and Push or Publish (`RemoteMenu`), and the pull request as the shared chip, or, while there is none, Create PR (`CreatePullRequest`), which creates a described pull request
  * once the branch is on origin. `toggle` is the button that hides the sidebar, at the end of its header.
  */
 export function ChangesSidebar({
@@ -141,7 +141,7 @@ export function ChangesSidebar({
                 {(rows.length > 0 || hint || status?.isRepository === true) && (
                     <div className={styles.facts}>
                         {!git?.gone && <RemoteMenu facts={facts} checkoutBranch={git?.checkoutBranch} />}
-                        {!git?.gone && !pr && !hasOpen && <CreatePullRequest facts={facts} git={git} />}
+                        {!git?.gone && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
                         <BranchPullRequestList key={historyBranch} rows={rows} />
                         {hint && (
                             <Text

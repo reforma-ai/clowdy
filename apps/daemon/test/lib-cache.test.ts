@@ -24,4 +24,23 @@ describe('TtlCache', () => {
 
         expect([whileKept, loads]).toEqual([1, 2]);
     });
+    test('invalidating an in-flight read prevents it replacing a newer answer', async () => {
+        const cache = new TtlCache<string>();
+        let finish!: (value: { value: string; keepMs: number }) => void;
+        const old = cache.get(
+            'pr',
+            () =>
+                new Promise(resolve => {
+                    finish = resolve;
+                })
+        );
+        cache.delete('pr');
+        const fresh = await cache.get('pr', async () => ({ value: 'created', keepMs: 1000 }));
+        finish({ value: 'absent', keepMs: 1000 });
+        await old;
+        expect([fresh, await cache.get('pr', async () => ({ value: 'wrong', keepMs: 1000 }))]).toEqual([
+            'created',
+            'created',
+        ]);
+    });
 });
