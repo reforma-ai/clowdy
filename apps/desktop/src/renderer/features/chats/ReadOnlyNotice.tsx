@@ -20,7 +20,7 @@ export interface ReadOnlyNoticeProps {
 
 /**
  * Stands where the message box would be in a chat whose provider cannot run. It says what is wrong and that the conversation stays
- * readable, and offers the ways on: continue the work in a new chat (the conversation goes along as a file), or fix the provider in
+ * readable, and offers the ways on: continue the work in a new chat by reference, or fix the provider in
  * Settings. The message box has the Stop button, so while the orchestrator still works the notice carries one too.
  */
 export function ReadOnlyNotice({ chat, run, message }: ReadOnlyNoticeProps) {

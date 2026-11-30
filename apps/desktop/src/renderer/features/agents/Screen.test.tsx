@@ -25,7 +25,7 @@ import { hotkeys, installDispatcher } from '../../hotkeys';
 import { NEW_CHAT_COMMAND, shellCommands } from '../../shell/shellCommands';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
-import { dropDraft, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
+import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
@@ -204,8 +204,10 @@ describe('chat row handoff', () => {
         await press(menuItem('Hand off to a new chat'));
         await vi.waitFor(() => expect(ui().draft).toBe(true));
         expect(ui().draftEngine).toBe('claude');
-        expect(ui().pendingFiles).toHaveLength(1);
-        expect(await ui().pendingFiles[0].text()).toContain('Build the first version');
+        expect(ui().pendingFiles).toEqual([]);
+        const draft = ui().newChatDrafts.get(ui().draftId!)!;
+        expect(messageOf(draft.doc)).toContain('`chat:c-2`');
+        expect(messageOf(draft.doc)).toMatch(/--through \S+.*--checkpoint [a-f0-9]{64}/);
         expect(
             command.mock.calls.filter(([input]) => input.type === 'chat.send' || input.type === 'chat.fork')
         ).toEqual([]);
@@ -226,7 +228,8 @@ describe('chat row handoff', () => {
         });
         await press(menuItem('Hand off to a new chat'));
         await vi.waitFor(() => expect(ui().draft).toBe(true));
-        expect(await ui().pendingFiles[0].text()).toContain('refund');
+        expect(ui().pendingFiles).toEqual([]);
+        expect(messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc)).toContain('`chat:c-6b`');
     });
 
     it('offers handoff while a session is active', async () => {
