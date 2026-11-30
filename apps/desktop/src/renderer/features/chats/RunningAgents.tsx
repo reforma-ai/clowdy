@@ -1,5 +1,7 @@
+import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collapsible';
+import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Robot2, Terminal } from '@clowdy/icons/14';
@@ -15,6 +17,7 @@ import { openChat } from './archiveChat';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerRows, ComposerBannerStatus } from './ComposerBanner';
 import { isRunActive } from './chatRun';
 import { perform } from './commands';
+import styles from './RunningAgents.module.css';
 import {
     agentRowLabel,
     backgroundItemText,
@@ -258,22 +261,52 @@ function AgentsHeader({ chatId, count }: { chatId: ChatId; count: number }) {
 /**
  * A background command or task. Stop is offered only when the agent can cancel the item alone; it leaves the run and other work going.
  */
-function BackgroundItemRow({ runId, item }: { runId: RunId; item: BackgroundItem }) {
+function BackgroundItems({ runId, items }: { runId: RunId; items: BackgroundItem[] }) {
     const root = useRootStore();
-    const title = backgroundItemText(item);
-    const stoppable = item.kind !== 'subagent' && item.canStopAlone === true;
 
     return (
-        <ComposerBannerStatus
-            icon={<Terminal />}
-            action={stoppable ? 'Stop' : undefined}
-            actionLabel={stoppable ? `Stop ${title.charAt(0).toLowerCase()}${title.slice(1)}` : undefined}
-            onAction={
-                stoppable ? () => void perform(root, { type: 'run.stopBackground', runId, itemId: item.id }) : undefined
-            }
+        <GridList
+            aria-label="Background work"
+            size="sm"
+            keyboardNavigationBehavior="tab"
+            className={styles.backgroundList}
         >
-            <Shimmer duration={1}>{title}</Shimmer>
-        </ComposerBannerStatus>
+            {items.map(item => {
+                const title = backgroundItemText(item);
+                const stoppable = item.kind !== 'subagent' && item.canStopAlone === true;
+
+                return (
+                    <GridListItem
+                        key={item.id}
+                        id={item.id}
+                        className={styles.status}
+                        textValue={title}
+                        icon={<Terminal />}
+                        endAffix={
+                            stoppable && (
+                                <RowControls className={styles.backgroundAction}>
+                                    <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        color="secondary"
+                                        aria-label={`Stop ${title.charAt(0).toLowerCase()}${title.slice(1)}`}
+                                        onPress={() =>
+                                            void perform(root, { type: 'run.stopBackground', runId, itemId: item.id })
+                                        }
+                                    >
+                                        Stop
+                                    </Button>
+                                </RowControls>
+                            )
+                        }
+                    >
+                        <Text slot="label" variant="xs">
+                            <Shimmer duration={1}>{title}</Shimmer>
+                        </Text>
+                    </GridListItem>
+                );
+            })}
+        </GridList>
     );
 }
 
@@ -327,9 +360,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
                 )}
                 {summary.background.length > 0 && summary.orchestrator && (
                     <SummaryGroup title="Background work" summary={`${summary.background.length} running`}>
-                        {summary.background.map(item => (
-                            <BackgroundItemRow key={item.id} runId={summary.orchestrator!.id} item={item} />
-                        ))}
+                        <BackgroundItems runId={summary.orchestrator.id} items={summary.background} />
                     </SummaryGroup>
                 )}
             </SummaryStack>
@@ -364,9 +395,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
                     <Collapsible as="Fragment" open={commandsExpanded}>
                         <CollapsibleMotionContent>
                             <ComposerBannerRows>
-                                {background.map(item => (
-                                    <BackgroundItemRow key={item.id} runId={orchestrator.id} item={item} />
-                                ))}
+                                <BackgroundItems runId={orchestrator.id} items={background} />
                             </ComposerBannerRows>
                         </CollapsibleMotionContent>
                     </Collapsible>
