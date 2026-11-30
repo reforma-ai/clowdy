@@ -67,6 +67,16 @@ describe('Markdown', () => {
         expect(github).not.toContain('fill="#');
     });
 
+    it('draws the Figma mark in its five colours', () => {
+        const figma = html('[Figma](https://www.figma.com/design/abc)');
+
+        expect(figma).toContain('fill="#F24E1E"');
+        expect(figma).toContain('fill="#FF7262"');
+        expect(figma).toContain('fill="#A259FF"');
+        expect(figma).toContain('fill="#1ABCFE"');
+        expect(figma).toContain('fill="#0ACF83"');
+    });
+
     it('draws a known service mark on its link and none on another host', () => {
         const out = html('[PR #62](https://github.com/reforma-ai/clowdy/pull/62) and [site](https://example.com/docs)');
 
