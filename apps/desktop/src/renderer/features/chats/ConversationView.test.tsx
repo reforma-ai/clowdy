@@ -88,6 +88,19 @@ describe('ConversationView, its parts', () => {
         expect(container.querySelector('[data-turn]')).not.toBeNull();
     });
 
+    it('shows a marked first message with an entrance only on its first display', async () => {
+        const stream = await streamOf('r-orch-1');
+        const first = stream.items.find(item => item.body.kind === 'user')!;
+        stream.markFirstEntrance();
+
+        await draw({ run: runOf('r-orch-1'), stream });
+        expect(container.querySelector(`[data-turn="${first.id}"]`)?.hasAttribute('data-entering')).toBe(true);
+        expect(stream.entranceIds).toEqual([]);
+        await act(async () => reactRoot.render(null));
+        await draw({ run: runOf('r-orch-1'), stream });
+        expect(container.querySelector(`[data-turn="${first.id}"]`)?.hasAttribute('data-entering')).toBe(false);
+    });
+
     it('draws the stream of a chat that has no run yet, with its empty state', async () => {
         await draw({ emptyState: <span>Nothing here yet</span> });
 

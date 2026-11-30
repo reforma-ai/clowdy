@@ -216,6 +216,13 @@ export function Composer({
     const box = useRef<HTMLDivElement>(null);
     // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
     const key = editMode?.draftKey ?? chat?.id ?? start?.draftKey ?? newChatDraftKey(start?.projectId);
+    const activeKey = useRef<string | undefined>(key);
+    useEffect(() => {
+        activeKey.current = key;
+        return () => {
+            if (activeKey.current === key) activeKey.current = undefined;
+        };
+    }, [key]);
     // The new-chat page of another project is this same composer drawn again, with words of its own: the state holds the draft last
     // edited, with its key, and any other key is read from the store (which every edit writes first).
     const [shown, setShown] = useState({ key, doc: start?.draftDoc ?? draftOf(key) });
@@ -426,7 +433,7 @@ export function Composer({
               }
     );
 
-    const recoverExisting = async (chatKey: string) => {
+    const recoverExisting = async (chatKey: string, animateFirst = false) => {
         const pending = existingState(chatKey).pending;
         if (!pending || isDraftSending(chatKey)) return;
         setDraftSending(chatKey, true);
@@ -461,7 +468,13 @@ export function Composer({
             syncDraft(chatKey, restored);
             syncFiles(chatKey, files);
             syncReplyQuote();
-            if (result.ok) releaseFiles(pending.files);
+            if (result.ok) {
+                if (animateFirst && activeKey.current === chatKey) {
+                    const { runId } = result.data as { runId?: string };
+                    if (runId) root.streams.of(runId).markFirstEntrance();
+                }
+                releaseFiles(pending.files);
+            }
             setShown(previous => (previous.key === chatKey ? { key: chatKey, doc: restored } : previous));
         } catch {
             toast.error({ message: 'Could not recover the pending message' });
@@ -533,7 +546,7 @@ export function Composer({
             syncReplyQuote();
             setShown({ key, doc: emptyComposerDoc() });
             onSendMessage?.();
-            await recoverExisting(key);
+            await recoverExisting(key, !chat.orchestratorRunId);
             return;
         }
 
@@ -698,7 +711,12 @@ export function Composer({
                         release();
                     }
                 }
-                if (start?.onStarted(chatId, journal?.key) === false) return;
+                const entrance = runId && !pending && activeKey.current === key ? root.streams.of(runId) : undefined;
+                entrance?.markFirstEntrance();
+                if (start?.onStarted(chatId, journal?.key) === false) {
+                    entrance?.clearEntrances();
+                    return;
+                }
             }
             // The daemon keeps the files now; the message shows them.
             releaseFiles(files);

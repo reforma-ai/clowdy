@@ -44,6 +44,36 @@ const draw = (props: { active?: boolean; working?: boolean }) =>
 const worked = () =>
     [...container.querySelectorAll('button')].find(button => button.textContent?.startsWith('Worked for'));
 
+describe('user message entrance', () => {
+    it('animates marked messages once and leaves history and a message returning from edit still', async () => {
+        const first = item(1, { kind: 'user', text: 'Earlier' });
+        const next = item(2, { kind: 'user', text: 'Just sent' });
+        const shown = vi.fn();
+        const render = (messages: StreamItem[], entranceIds: string[] = [], editing?: StreamViewProps['editing']) =>
+            act(async () =>
+                root.render(
+                    <StreamView items={messages} entranceIds={entranceIds} onEntrancesShown={shown} editing={editing} />
+                )
+            );
+
+        await render([first]);
+        expect(container.querySelector('[data-turn="i-1"]')?.hasAttribute('data-entering')).toBe(false);
+        await render([first, next], [next.id]);
+        expect(container.querySelector('[data-turn="i-2"]')?.hasAttribute('data-entering')).toBe(true);
+        expect(shown).toHaveBeenCalledWith([next.id]);
+        await render([first, next], [], { itemId: next.id, editor: <div>Editing</div>, onCancel: () => {} });
+        await render([first, next]);
+        expect(container.querySelector('[data-turn="i-2"]')?.hasAttribute('data-entering')).toBe(false);
+    });
+
+    it('can animate the first message when its marker arrives after the bubble', async () => {
+        const first = item(1, { kind: 'user', text: 'First message' });
+        await act(async () => root.render(<StreamView items={[first]} />));
+        await act(async () => root.render(<StreamView items={[first]} entranceIds={[first.id]} />));
+        expect(container.querySelector('[data-turn="i-1"]')?.hasAttribute('data-entering')).toBe(true);
+    });
+});
+
 describe('composer overlay', () => {
     it('applies the measured inset and restores standalone behavior for zero or invalid heights', async () => {
         const render = (composerInset?: number, composerSurfaceInset?: number) =>

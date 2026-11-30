@@ -70,6 +70,9 @@ export interface StreamViewHandle {
 export interface StreamViewProps {
     ref?: Ref<StreamViewHandle>;
     items: StreamItem[];
+    /** Live user messages which should animate once when shown. */
+    entranceIds?: readonly string[];
+    onEntrancesShown?: (ids: readonly string[]) => void;
     /** Reading position for a chat that may be unmounted while the person reads another. */
     scrollMemory?: ScrollMemory;
     /** Height in pixels occupied by a composer overlaid on the bottom of the stream. */
@@ -127,6 +130,8 @@ export interface StreamViewProps {
  */
 export function StreamView({
     items,
+    entranceIds,
+    onEntrancesShown,
     scrollMemory,
     composerInset = 0,
     composerSurfaceInset = composerInset,
@@ -155,6 +160,11 @@ export function StreamView({
     const surfaceInsetRef = useRef(surfaceInset);
     surfaceInsetRef.current = surfaceInset;
     const [initialPosition] = useState(() => scrollMemory?.read());
+    useEffect(() => {
+        if (!entranceIds?.length) return;
+        const visible = entranceIds.filter(id => id !== editing?.itemId && items.some(item => item.id === id));
+        if (visible.length) onEntrancesShown?.(visible);
+    }, [entranceIds, onEntrancesShown, editing?.itemId, items]);
     const {
         scrollRef: stickScrollRef,
         contentRef,
@@ -286,6 +296,7 @@ export function StreamView({
                                             <Fragment key={block.item.id}>
                                                 <StreamRow
                                                     item={block.item}
+                                                    animateEntry={entranceIds?.includes(block.item.id)}
                                                     answer={block.answer}
                                                     show={
                                                         messageActions && hasMessageActions(block)

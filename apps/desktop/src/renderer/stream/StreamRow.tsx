@@ -41,11 +41,13 @@ export interface StreamRowContext {
 export function StreamRow({
     item,
     answer = false,
+    animateEntry = false,
     show,
     context,
 }: {
     item: StreamItem;
     answer?: boolean;
+    animateEntry?: boolean;
     show?: MessageActionsShow;
     context: StreamRowContext;
 }) {
@@ -84,6 +86,7 @@ export function StreamRow({
 
             return (
                 <UserBubble
+                    animateEntry={animateEntry}
                     turn={item.id}
                     text={body.text}
                     attachments={body.attachments}
