@@ -55,6 +55,7 @@ describe('QuestionCard', () => {
         await draw(undefined, vi.fn());
 
         expect(container.querySelector('[data-streamdown="strong"]')?.textContent).toBe('orders');
+        expect(container.querySelector('h4')?.textContent).toBe('Who can export orders?');
         expect(container.textContent).toContain('The orders page is visible to every signed-in user.');
         expect(container.textContent).toContain('My pick: Admins only.');
         expect(container.querySelector('form')).not.toBeNull();
@@ -63,6 +64,14 @@ describe('QuestionCard', () => {
         const form = container.querySelector('form') as HTMLElement;
 
         expect(words.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('keeps an existing Markdown heading and the following paragraphs', async () => {
+        await draw({ text: '### Choose **one**\n\nSome context' });
+
+        expect(container.querySelector('h3')?.textContent).toBe('Choose one');
+        expect(container.querySelector('h4')).toBeNull();
+        expect(container.textContent).toContain('Some context');
     });
 
     it('is a form that does nothing without a way to answer, as a question the run no longer waits on', async () => {

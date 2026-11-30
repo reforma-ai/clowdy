@@ -13,6 +13,19 @@ export function splitQuestion(text: string): { title: string; paragraphs: string
     return { title, paragraphs };
 }
 
+/** Render the first paragraph as a heading while leaving explicit Markdown blocks alone. */
+export function questionMarkdown(text: string): string {
+    const match = text.match(/^(\s*)([^\n]+(?:\n(?![ \t]*\n)[^\n]+)*)([\s\S]*)$/);
+
+    if (!match) return text;
+
+    const [, leading, title, rest] = match;
+
+    if (/^(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|```|~~~)/.test(title.trimStart())) return text;
+
+    return `${leading}#### ${title.replace(/\n/g, ' ')}${rest}`;
+}
+
 /** What the Skip button gives the agent: the person chose not to answer, and the agent decides the point itself. */
 export const SKIPPED_ANSWER = 'Skipped';
 
