@@ -100,7 +100,7 @@
         vertical-align: baseline;
     }
 
-    /* The service mark sits on the text line, in the link colour, and the underline stays under the words. */
+    /* The service mark sits on the text line. A black mark follows the link; a coloured one keeps its own colour. */
     [data-streamdown='link'] .clowdy-icon {
         width: 1em;
         height: 1em;

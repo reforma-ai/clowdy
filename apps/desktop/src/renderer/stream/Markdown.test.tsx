@@ -58,6 +58,15 @@ describe('Markdown', () => {
         expect(out).toContain('click');
     });
 
+    it('keeps a colourful service mark in its own colour, and a black one in the link colour', () => {
+        const gitlab = html('[GitLab](https://gitlab.com/gitlab-org/gitlab)');
+        const github = html('[PR #62](https://github.com/reforma-ai/clowdy/pull/62)');
+
+        expect(gitlab).toContain('fill="#FC6D26"');
+        expect(github).toContain('data-link-mark="GitHub"');
+        expect(github).not.toContain('fill="#');
+    });
+
     it('draws a known service mark on its link and none on another host', () => {
         const out = html('[PR #62](https://github.com/reforma-ai/clowdy/pull/62) and [site](https://example.com/docs)');
 
