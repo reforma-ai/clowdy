@@ -15,12 +15,14 @@ export function RowFold({
     icon,
     onToggle,
     revealOnFocus = false,
+    tabIndex = -1,
 }: {
     label: string;
     isExpanded: boolean;
     icon: ReactNode;
     onToggle: () => void;
     revealOnFocus?: boolean;
+    tabIndex?: number;
 }) {
     return (
         <span className={styles.foldIcon} data-reveal-on-focus={revealOnFocus || undefined}>
@@ -28,7 +30,7 @@ export function RowFold({
                 {icon}
             </span>
             <RowControls className={styles.fold} data-show={listBoxItemDataShow.itemHover}>
-                <FoldButton tabIndex={-1} label={label} isExpanded={isExpanded} onToggle={onToggle} />
+                <FoldButton tabIndex={tabIndex} label={label} isExpanded={isExpanded} onToggle={onToggle} />
             </RowControls>
         </span>
     );

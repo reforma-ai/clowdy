@@ -12,7 +12,6 @@ import {
     RowActionButton,
     RowControls,
 } from '@clowdy/components/List';
-import { FoldButton } from '@clowdy/components/Panel';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
@@ -27,6 +26,7 @@ import { deleteChat } from '../chats/deleteChat';
 import styles from './ArchiveButton.module.css';
 import { ancestorChats, archiveGroups, orchestratorOf } from './agentTree';
 import { ChatIcon } from './ChatIcon';
+import { RowFold } from './RowFold';
 
 import type { Chat, ChatId } from '@clowdy/protocol';
 import type { CSSProperties } from 'react';
@@ -153,6 +153,7 @@ export function ArchiveList({
                     <GridList
                         aria-label="Archived chats"
                         size="sm"
+                        className={styles.list}
                         onAction={key => {
                             onClose();
                             void openChat(root, project, ui, String(key));
@@ -182,27 +183,25 @@ export function ArchiveList({
                                                         className={styles.indent}
                                                         style={{ '--depth': depth } as CSSProperties}
                                                     >
-                                                        <span className={styles.fold}>
-                                                            {hasChildren && (
-                                                                <RowControls>
-                                                                    <FoldButton
-                                                                        size="xxs"
-                                                                        label={`${folded.has(chat.id) ? 'Expand' : 'Collapse'} ${chat.title}`}
-                                                                        isExpanded={!folded.has(chat.id)}
-                                                                        onToggle={() =>
-                                                                            setFolded(previous => {
-                                                                                const next = new Set(previous);
-                                                                                if (next.has(chat.id))
-                                                                                    next.delete(chat.id);
-                                                                                else next.add(chat.id);
-                                                                                return next;
-                                                                            })
-                                                                        }
-                                                                    />
-                                                                </RowControls>
-                                                            )}
-                                                        </span>
-                                                        {icon}
+                                                        {hasChildren ? (
+                                                            <RowFold
+                                                                label={`${folded.has(chat.id) ? 'Expand' : 'Collapse'} ${chat.title}`}
+                                                                isExpanded={!folded.has(chat.id)}
+                                                                icon={icon}
+                                                                revealOnFocus
+                                                                tabIndex={0}
+                                                                onToggle={() =>
+                                                                    setFolded(previous => {
+                                                                        const next = new Set(previous);
+                                                                        if (next.has(chat.id)) next.delete(chat.id);
+                                                                        else next.add(chat.id);
+                                                                        return next;
+                                                                    })
+                                                                }
+                                                            />
+                                                        ) : (
+                                                            icon
+                                                        )}
                                                     </span>
                                                 }
                                                 endAffix={
