@@ -1027,6 +1027,36 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
     });
 
     describe('update and abort', () => {
+        test('updates from the pull request base after a squash merge and settles on repeat', async () => {
+            class WithPullRequestBase extends PullRequests {
+                override async baseHint(): Promise<string> {
+                    return 'next';
+                }
+            }
+            const pullRequests = new WithPullRequestBase({
+                env: () => ({ PATH: tempDir('empty-path') }),
+                fallbackPaths: [],
+            });
+            const h = await startHarness({}, { gitEnvironment: isolated(), pullRequests });
+            harnesses.push(h);
+            const { path, origin } = repository();
+            git(path, 'switch', '-q', '-c', 'feature');
+            commitFile(path, 'feature.txt');
+            const other = neighbour(origin);
+            git(other, 'switch', '-q', '-c', 'next');
+            git(other, 'fetch', '-q', path, 'feature');
+            git(other, 'merge', '--squash', 'FETCH_HEAD');
+            git(other, 'commit', '-q', '-m', 'Squash feature');
+            const base = git(other, 'rev-parse', 'HEAD');
+            git(other, 'push', '-q', 'origin', 'next');
+            const { result } = await open(path, h);
+
+            expect(await result('update')).toMatchObject({ state: 'done', action: 'update', pulled: 1 });
+            expect(git(path, 'merge-base', '--is-ancestor', base, 'HEAD')).toBe('');
+            expect(await result('update')).toMatchObject({ state: 'done', action: 'update', pulled: 0 });
+            pullRequests.stop();
+        });
+
         test('merges the base into a branch that fell behind it, and does nothing when the branch already has it', async () => {
             const h = await start();
             const { path, origin } = repository();

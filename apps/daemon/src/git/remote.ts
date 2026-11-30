@@ -25,6 +25,7 @@ import type { Place } from '../domain/places';
 import type { RunOptions, RunResult } from '../process/run';
 import type { Store } from '../store';
 import type { GitWritesOptions } from './commit';
+import type { BaseOptions } from './status';
 
 /**
  * A push or a fetch over SSH may wait for the person's fingerprint (a key held by Secretive asks for Touch ID), or for a network that is slow to answer, so each git run gets about two
@@ -227,7 +228,7 @@ export class GitRemote {
     }
 
     /** `POST .../git/update`: fetches `origin` and merges the place's base into the branch. Already being that branch is `invalid`. */
-    update(place: Place): Promise<GitRemoteResult> {
+    update(place: Place, baseOptions: () => Promise<BaseOptions> = async () => ({})): Promise<GitRemoteResult> {
         return this.#alone(place, async () => {
             const { branch, born } = await this.#inspect(place);
 
@@ -245,7 +246,7 @@ export class GitRemote {
 
             if (underway !== undefined) return { state: 'conflicts', action: 'update', conflicts: underway };
 
-            const base = await mergeBaseOf(place);
+            const base = await mergeBaseOf(place, await baseOptions());
 
             if (base.state === 'no_base') throw invalid('There is no branch to update from');
 

@@ -757,7 +757,9 @@ export function createRoutes(context: RouteContext): Route[] {
                         return json(
                             action === 'push'
                                 ? await remote.push(place, body.expectedHead)
-                                : await remote[action as Exclude<GitRemoteAction, 'push'>](place)
+                                : action === 'update'
+                                  ? await remote.update(place, () => gitBaseOf(place))
+                                  : await remote[action as Exclude<GitRemoteAction, 'push'>](place)
                         );
                     } finally {
                         // What GitHub says of the branch moves with what was sent (a pull request opened, its checks started): the next read of it asks again, not after the short while it is kept.
