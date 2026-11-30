@@ -4,6 +4,7 @@
     flex-direction: column;
     gap: var(--spacing-md);
     min-width: 0;
+    padding-block-start: var(--spacing-sm);
 }
 
 /* Under the words, in line with them. */
