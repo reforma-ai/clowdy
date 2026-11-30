@@ -119,7 +119,6 @@ function Header({ call }: { call: ToolBody }) {
 export interface ToolCardProps {
     call: ToolBody;
     item?: StreamItem;
-    hideImages?: boolean;
 }
 
 type ImageResult = { id: string; mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' };
@@ -331,7 +330,7 @@ export function ToolImages({ call, item }: { call: ToolBody; item: StreamItem })
  * One tool call as a line of the turn: its icon and what it does, joined to the next call by a thin rule. Opening it
  * shows the input and output. Every tool looks the same for now; a tool that deserves its own view gets one later.
  */
-export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
+export function ToolCard({ call, item }: ToolCardProps) {
     if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
@@ -344,7 +343,7 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
     return (
         <Collapsible className={styles.root} data-state={call.state}>
             <Header call={call} />
-            {item && !hideImages && <ToolImages call={call} item={item} />}
+            {item && <ToolImages call={call} item={item} />}
             <CollapsibleMotionContent className={styles.collapse}>
                 <div className={styles.content}>
                     {typeof command === 'string' && <Section label="Command" text={payloadText(command)} />}

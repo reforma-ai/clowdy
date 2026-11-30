@@ -38,6 +38,19 @@ describe('viewed image calls', () => {
         expect(blocks[0]).toMatchObject({ items: [first, second] });
     });
 
+    it('keeps a failed image read without an image filename in the image phase', () => {
+        const item = view(1, 'Read', '/tmp/without-extension');
+        if (item.body.kind !== 'tool') throw new Error('Expected a tool');
+        item.body.imageError = 'Image unavailable';
+
+        expect(streamBlocks([item], true).map(block => block.kind)).toEqual(['imageViews']);
+    });
+
+    it('keeps an empty image result without an image filename in the image phase', () => {
+        const item = view(1, 'Read', '/tmp/without-extension', []);
+        expect(streamBlocks([item], true).map(block => block.kind)).toEqual(['imageViews']);
+    });
+
     it('shows stored results and matching chat attachments together', async () => {
         const transport = new FixtureTransport();
         vi.spyOn(transport, 'getToolImage').mockResolvedValue(new Blob(['result'], { type: 'image/png' }));
@@ -67,7 +80,8 @@ describe('viewed image calls', () => {
         await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
         expect(container.querySelectorAll('img')).toHaveLength(2);
         expect(getAttachment).toHaveBeenCalledWith(file);
-        expect(container.textContent).toContain('Details');
+        expect(container.textContent).not.toContain('Details');
+        expect(container.textContent).not.toContain('/attachments/');
         expect(container.textContent).not.toContain('Reading file');
         act(() => root.unmount());
         store.dispose();
@@ -80,7 +94,8 @@ describe('viewed image calls', () => {
         vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
         const item = view(1, 'Read', '/b.png', [{ id: 'image', mimeType: 'image/png' }]);
         if (item.body.kind !== 'tool') throw new Error('Expected a tool');
-        item.body.imageError = 'Some image results could not be displayed';
+        item.body.imageError = 'Some image results could not be displayed at /tmp/private.png';
+        item.body.output = 'Raw output for /tmp/private.png';
         const store = new RootStore(transport);
         const container = document.createElement('div');
         const root = createRoot(container);
@@ -94,7 +109,9 @@ describe('viewed image calls', () => {
         expect(container.textContent).toContain('1 failed');
         await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
         expect(container.querySelectorAll('img')).toHaveLength(1);
-        expect(container.textContent).toContain('Some image results could not be displayed');
+        expect(container.textContent).toContain("Some images couldn't be displayed");
+        expect(container.textContent).not.toContain('/tmp/private.png');
+        expect(container.textContent).not.toContain('Raw output');
         act(() => root.unmount());
         store.dispose();
     });

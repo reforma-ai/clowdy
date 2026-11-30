@@ -12,6 +12,8 @@ export function isImageView(call: ToolBody): boolean {
     return (
         name === 'viewimage' ||
         (['read', 'readfile', 'view'].includes(name) &&
-            (Boolean(call.images?.length) || Boolean(path && /\.(png|jpe?g|gif|webp)$/i.test(path))))
+            (call.images !== undefined ||
+                Boolean(call.imageError) ||
+                Boolean(path && /\.(png|jpe?g|gif|webp)$/i.test(path))))
     );
 }

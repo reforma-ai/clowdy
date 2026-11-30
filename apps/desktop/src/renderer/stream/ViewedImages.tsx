@@ -1,8 +1,9 @@
 import { Lightbox } from '@clowdy/components/Lightbox';
+import { Gallery } from '@clowdy/icons/14';
 import { use, useEffect, useMemo, useState } from 'react';
 
 import { ImageAttachmentsContext, StreamLinksContext } from './StreamLinks';
-import { ToolCard, ToolImage } from './ToolCard';
+import { ToolImage } from './ToolCard';
 import { firstString } from './toolView';
 import styles from './ViewedImages.module.css';
 import { Worked } from './Worked';
@@ -62,7 +63,7 @@ function FallbackThumbnail({ file, path }: { file?: Attachment; path?: string })
         );
     if (!src) return <span role="status">Loading image</span>;
     return (
-        <Lightbox src={src} alt={file?.name ?? path ?? 'Viewed image'}>
+        <Lightbox src={src} alt={file?.name ?? 'Viewed image'}>
             {open => (
                 <button
                     type="button"
@@ -103,7 +104,7 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
     const label = `${running ? 'Viewing' : 'Viewed'} ${count === 1 ? 'image' : `${count} images`}${failed ? `, ${failed} failed` : ''}`;
 
     return (
-        <Worked label={label} ruled>
+        <Worked label={label} icon={<Gallery aria-hidden />} ruled>
             <div className={styles.row}>
                 {items.flatMap((item, index) => {
                     if (item.body.kind !== 'tool') return [];
@@ -122,7 +123,9 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
                             ...(item.body.imageError || item.body.error
                                 ? [
                                       <span key={`${item.id}-error`} role="status">
-                                          {item.body.imageError || item.body.error}
+                                          {item.body.imageError
+                                              ? "Some images couldn't be displayed"
+                                              : 'Image view failed'}
                                       </span>,
                                   ]
                                 : []),
@@ -132,7 +135,7 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
                     return [
                         item.body.state === 'error' ? (
                             <span key={item.id} className={styles.unavailable} role="status">
-                                {item.body.error || item.body.imageError || 'Image view failed'}
+                                Image view failed
                             </span>
                         ) : item.body.state === 'running' ? (
                             <span key={item.id} role="status">
@@ -153,19 +156,13 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
                         ...(item.body.state !== 'error' && item.body.imageError
                             ? [
                                   <span key={`${item.id}-error`} role="status">
-                                      {item.body.imageError}
+                                      Some images couldn't be displayed
                                   </span>,
                               ]
                             : []),
                     ];
                 })}
             </div>
-            <Worked label="Details" ruled>
-                {items.map(
-                    item =>
-                        item.body.kind === 'tool' && <ToolCard key={item.id} item={item} call={item.body} hideImages />
-                )}
-            </Worked>
         </Worked>
     );
 }
