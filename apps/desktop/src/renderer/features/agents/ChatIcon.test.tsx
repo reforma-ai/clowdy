@@ -30,7 +30,7 @@ describe('chat activity status', () => {
         [undefined, 'working' as const, false, false, 'Agents work inside'],
         [undefined, 'asking' as const, false, false, 'A thread is waiting for you'],
         [undefined, undefined, true, false, 'Unsent draft'],
-    ])('provides a hover label for %s', (overrides, threads, draft, unread, label) => {
+    ])('labels the status without a native tooltip for %s', (overrides, threads, draft, unread, label) => {
         const markup = renderToStaticMarkup(
             <ChatStatus
                 run={overrides ? { ...run(), ...overrides } : undefined}
@@ -40,7 +40,7 @@ describe('chat activity status', () => {
             />
         );
 
-        expect(markup).toContain(`title="${label}"`);
+        expect(markup).not.toContain('title=');
         expect(markup).toContain(`aria-label="${label}"`);
     });
 

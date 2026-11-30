@@ -1,3 +1,4 @@
+import { Tooltip } from '@clowdy/components/Tooltip';
 import { BoltBordered, Edit } from '@clowdy/icons/12';
 import { Robot2 } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
@@ -83,16 +84,18 @@ export function ChatStatus({
                 : 'A thread is waiting for you';
 
     return (
-        <span className={className} role="img" aria-label={label} title={label}>
-            {showAgents ? (
-                <Robot2 className={styles.agents} aria-hidden />
-            ) : showDraft ? (
-                <Edit className={styles.draft} aria-hidden />
-            ) : showBackground ? (
-                <BoltBordered className={styles.command} aria-hidden />
-            ) : (
-                <StatusDot status={ownStatus} tone={tone} />
-            )}
-        </span>
+        <Tooltip content={label}>
+            <span className={className} role="img" aria-label={label} tabIndex={-1}>
+                {showAgents ? (
+                    <Robot2 className={styles.agents} aria-hidden />
+                ) : showDraft ? (
+                    <Edit className={styles.draft} aria-hidden />
+                ) : showBackground ? (
+                    <BoltBordered className={styles.command} aria-hidden />
+                ) : (
+                    <StatusDot status={ownStatus} tone={tone} />
+                )}
+            </span>
+        </Tooltip>
     );
 }
