@@ -67,6 +67,15 @@ describe('Markdown', () => {
         expect(github).not.toContain('fill="#');
     });
 
+    it('draws the Slack mark in its four colours', () => {
+        const slack = html('[Slack](https://clowdy.slack.com)');
+
+        expect(slack).toContain('fill="#E01E5A"');
+        expect(slack).toContain('fill="#36C5F0"');
+        expect(slack).toContain('fill="#2EB67D"');
+        expect(slack).toContain('fill="#ECB22E"');
+    });
+
     it('draws the Figma mark in its five colours', () => {
         const figma = html('[Figma](https://www.figma.com/design/abc)');
 
