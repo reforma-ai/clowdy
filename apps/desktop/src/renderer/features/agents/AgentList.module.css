@@ -183,11 +183,11 @@
     color: var(--color-warning-text);
 }
 
+/* The heading's one plate: it spans the row up to its actions, and the toggle inside fills it, so the whole of it presses and nothing is drawn twice. */
 .groupTitle {
     display: flex;
     align-items: center;
     min-width: 0;
-    padding-inline-start: var(--spacing-2);
     font-weight: 500;
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
@@ -200,12 +200,20 @@
 
 .groupToggle {
     --clowdy-button-size: var(--spacing-20);
+    --clowdy-button-bg--hover: transparent;
 
-    flex: none;
+    flex: 1 1 0;
     min-width: 0;
-    max-width: 100%;
     justify-content: flex-start;
+    padding-inline: var(--spacing-4) var(--spacing-8);
     font: inherit;
+}
+
+/* The button centres its content; the heading starts at the left, with the icon beside the name. */
+.groupToggleContent {
+    justify-content: flex-start;
+    gap: var(--spacing-xs);
+    min-width: 0;
 }
 
 .groupIcon,
