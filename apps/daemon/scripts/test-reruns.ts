@@ -18,6 +18,18 @@ const lock = resolve(stateDir, 'lock');
 const journal = resolve(stateDir, 'state.json');
 const mode = process.argv[2];
 
+if (mode === 'record' && process.argv.length > 3) {
+    console.error('Focused Bun invocation: previous failed-file journal is unchanged');
+    const child = Bun.spawn(
+        [process.execPath, 'test', '--timeout', '20000', '--parallel=2', ...process.argv.slice(3)],
+        {
+            stdin: 'inherit',
+            stdout: 'inherit',
+            stderr: 'inherit',
+        }
+    );
+    process.exit(await child.exited);
+}
 if ((mode !== 'record' && mode !== 'failed') || process.argv.length !== 3) {
     console.error('Usage: bun scripts/test-reruns.ts record|failed');
     process.exit(1);
@@ -33,6 +45,7 @@ try {
 
 try {
     let pending: string[] = [];
+    let unknown = false;
     if (existsSync(journal)) {
         const state: unknown = JSON.parse(readFileSync(journal, 'utf8'));
         if (
@@ -42,6 +55,7 @@ try {
             state.version !== 1 ||
             !('pending' in state) ||
             !Array.isArray(state.pending) ||
+            ('unknown' in state && typeof state.unknown !== 'boolean') ||
             !state.pending.every(
                 (file: unknown) =>
                     typeof file === 'string' &&
@@ -53,11 +67,22 @@ try {
         )
             throw new Error('Invalid previous state; inspect it before removing it');
         pending = [...new Set(state.pending as string[])];
+        unknown = 'unknown' in state && state.unknown === true;
     } else if (mode === 'failed') {
-        throw new Error('No previous recording exists; run bun run test:record first');
+        throw new Error('No previous recording exists; run bun run test first');
     }
 
+    const save = () => {
+        const temporary = `${journal}.tmp`;
+        writeFileSync(temporary, JSON.stringify({ version: 1, pending, unknown }, null, 2));
+        renameSync(temporary, journal);
+    };
+    if (mode === 'failed' && unknown)
+        throw new Error('The last full run could not discover its files; run bun run test again');
     if (mode === 'record') {
+        // Invalidate before discovery, so a failed or interrupted discovery cannot expose stale results.
+        unknown = true;
+        save();
         // Bun follows symlinks. Refuse them instead of silently omitting tests or
         // traversing outside the checkout, and keep hidden directories excluded.
         const inspect = (directory: string) => {
@@ -78,14 +103,11 @@ try {
             .map(file => relative(root, resolve(root, file)));
         if (!files.length) throw new Error('No test files discovered');
         pending = [...new Set([...pending, ...files])].sort();
+        unknown = false;
+        save();
     }
     if (!pending.length) throw new Error('No unresolved files to rerun; this is not a full verification');
 
-    const save = () => {
-        const temporary = `${journal}.tmp`;
-        writeFileSync(temporary, JSON.stringify({ version: 1, pending }, null, 2));
-        renameSync(temporary, journal);
-    };
     // Every file is unresolved until its own process exits successfully.
     save();
     const queue = [...pending];

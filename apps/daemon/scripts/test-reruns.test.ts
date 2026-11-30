@@ -137,3 +137,56 @@ test('refuses a concurrent run while another run is active', async () => {
     expect(await child.exited).toBe(0);
     expect(pending(dir)).toEqual([]);
 });
+
+test('ordinary package test records failures and a partial rerun clears them after repair', () => {
+    const dir = fixture();
+    write(
+        dir,
+        'package.json',
+        JSON.stringify({ scripts: { test: `bun "${script}" record`, 'test:failed': `bun "${script}" failed` } })
+    );
+    write(dir, 'a.test.ts', fail);
+    write(dir, 'b.test.ts', "throw new Error('collection')");
+    const first = Bun.spawnSync([process.execPath, 'run', 'test'], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
+    expect(first.exitCode).toBe(1);
+    expect(pending(dir)).toEqual(['a.test.ts', 'b.test.ts']);
+    write(dir, 'a.test.ts', pass);
+    write(dir, 'b.test.ts', pass);
+    const second = Bun.spawnSync([process.execPath, 'run', 'test:failed'], {
+        cwd: dir,
+        stdout: 'pipe',
+        stderr: 'pipe',
+    });
+    expect(second.exitCode).toBe(0);
+    expect(second.stdout.toString()).toContain('not a full verification');
+    expect(pending(dir)).toEqual([]);
+});
+
+test('focused package test keeps the previous failed journal unchanged', () => {
+    const dir = fixture();
+    write(dir, 'package.json', JSON.stringify({ scripts: { test: `bun "${script}" record` } }));
+    write(dir, 'a.test.ts', fail);
+    write(dir, 'b.test.ts', pass);
+    expect(
+        Bun.spawnSync([process.execPath, 'run', 'test'], { cwd: dir, stdout: 'pipe', stderr: 'pipe' }).exitCode
+    ).toBe(1);
+    const focused = Bun.spawnSync([process.execPath, 'run', 'test', './b.test.ts'], {
+        cwd: dir,
+        stdout: 'pipe',
+        stderr: 'pipe',
+    });
+    expect(focused.exitCode).toBe(0);
+    expect(focused.stderr.toString()).toContain('journal is unchanged');
+    expect(pending(dir)).toEqual(['a.test.ts']);
+});
+
+test.skipIf(process.platform === 'win32')('refuses stale failures after discovery fails', () => {
+    const dir = fixture();
+    write(dir, 'a.test.ts', fail);
+    expect(run(dir, 'record').exitCode).toBe(1);
+    symlinkSync('a.test.ts', join(dir, 'linked.test.ts'));
+    expect(run(dir, 'record').exitCode).toBe(1);
+    write(dir, 'a.test.ts', pass);
+    expect(run(dir, 'failed').exitCode).toBe(1);
+    expect(pending(dir)).toEqual(['a.test.ts']);
+});

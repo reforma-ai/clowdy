@@ -8,7 +8,7 @@
     "scripts": {
         "dev": "bun --watch src/main.ts",
         "start": "bun src/main.ts",
-        "test": "bun test --timeout 20000 --parallel=2",
+        "test": "bun scripts/test-reruns.ts record",
         "lint": "biome check",
         "lint:fix": "biome check --write",
         "typecheck": "tsc --noEmit",
@@ -16,7 +16,6 @@
         "stop": "bun src/stop.ts",
         "probe": "bun src/probe.ts",
         "bundle": "bun scripts/bundle.ts",
-        "test:record": "bun scripts/test-reruns.ts record",
         "test:failed": "bun scripts/test-reruns.ts failed"
     },
     "dependencies": {
