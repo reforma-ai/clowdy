@@ -58,6 +58,34 @@ describe('Markdown', () => {
         expect(out).toContain('click');
     });
 
+    it('keeps a colourful service mark in its own colour, and a black one in the link colour', () => {
+        const gitlab = html('[GitLab](https://gitlab.com/gitlab-org/gitlab)');
+        const github = html('[PR #62](https://github.com/reforma-ai/clowdy/pull/62)');
+
+        expect(gitlab).toContain('fill="#FC6D26"');
+        expect(github).toContain('data-link-mark="GitHub"');
+        expect(github).not.toContain('fill="#');
+    });
+
+    it('draws the Slack mark in its four colours', () => {
+        const slack = html('[Slack](https://clowdy.slack.com)');
+
+        expect(slack).toContain('fill="#E01E5A"');
+        expect(slack).toContain('fill="#36C5F0"');
+        expect(slack).toContain('fill="#2EB67D"');
+        expect(slack).toContain('fill="#ECB22E"');
+    });
+
+    it('draws the Figma mark in its five colours', () => {
+        const figma = html('[Figma](https://www.figma.com/design/abc)');
+
+        expect(figma).toContain('fill="#F24E1E"');
+        expect(figma).toContain('fill="#FF7262"');
+        expect(figma).toContain('fill="#A259FF"');
+        expect(figma).toContain('fill="#1ABCFE"');
+        expect(figma).toContain('fill="#0ACF83"');
+    });
+
     it('draws a known service mark on its link and none on another host', () => {
         const out = html('[PR #62](https://github.com/reforma-ai/clowdy/pull/62) and [site](https://example.com/docs)');
 
@@ -70,6 +98,8 @@ describe('Markdown', () => {
         const out = html('[docs](https://example.com/a), [plain](http://example.com/b) and [mail](mailto:a@b.co)');
 
         expect(out).toContain('href="https://example.com/a"');
+        expect(out).toContain('data-color="inherit"');
+        expect(out).not.toContain('data-color="primary"');
         expect(out).not.toContain('href="http://');
         expect(out).not.toContain('mailto:');
         expect(out).toContain('plain');

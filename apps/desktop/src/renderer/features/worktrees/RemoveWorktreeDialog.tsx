@@ -3,6 +3,7 @@ import { Box } from '@clowdy/components/Box';
 import { For } from '@clowdy/components/For';
 import { ConfirmModalContent, openFormDialog } from '@clowdy/components/modals';
 import { Show } from '@clowdy/components/Show';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { AttentionCircle } from '@clowdy/icons/14';
@@ -12,11 +13,13 @@ import { useEffect, useId, useState } from 'react';
 import { PathText } from '../../shared/PathText';
 import { worktreeLabel } from '../agents/workspaceChoice';
 import { worktreeKey } from '../agents/worktreeCards';
+import styles from './RemoveWorktreeDialog.module.css';
 import {
     affectedChats,
-    archiveConsequence,
+    deleteSwitchLabel,
     readRemoval,
     refreshWorktreeTarget,
+    removalConsequence,
     removeWorktree,
 } from './worktreeActions';
 import { branchWarning, deleteBranchByDefault, reconcileChoice, removalPlan, STRANDED_WARNING } from './worktreeView';
@@ -63,13 +66,11 @@ interface RemoveMessageProps {
     onChoice: (choice: RemoveChoice) => void;
     count: number;
     affected: readonly Chat[];
-    outside: number;
+    outsideUnarchived: number;
     locked: boolean;
     checking: boolean;
     readFailure?: string;
     changed: boolean;
-    chatsKnown: boolean;
-    partialChats: boolean;
 }
 
 /**
@@ -83,31 +84,23 @@ function RemoveMessage({
     onChoice,
     count,
     affected,
-    outside,
+    outsideUnarchived,
     locked,
     checking,
     readFailure,
     changed,
-    chatsKnown,
-    partialChats,
 }: RemoveMessageProps) {
     const { deleteBranch, disposition } = choice;
     const warning = deleteBranch && plan.branch ? branchWarning(plan.branch) : undefined;
     const warningId = useId();
-    const subject = `${count} linked ${count === 1 ? 'chat' : 'chats'}`;
+    const summary = removalConsequence(affected, disposition, outsideUnarchived);
 
     return (
         <Box gap="xl">
             <PathText path={worktree.path} variant="sm" color="secondary" />
 
-            {checking && (
-                <Text role="status" color="secondary">
-                    Checking worktree and chats…
-                </Text>
-            )}
-            {!chatsKnown && checking && <Text color="secondary">Checking linked chats…</Text>}
             {changed && <Risk>The worktree or linked chats changed. Review your choices again</Risk>}
-            {(plan.kind !== 'plain' || count > 0) && (
+            {plan.kind !== 'plain' && (
                 <Box gap="xs">
                     <For each={plan.notes}>
                         {note =>
@@ -120,28 +113,15 @@ function RemoveMessage({
                             ) : null
                         }
                     </For>
-                    {count > 0 && (
-                        <>
-                            <Text variant="md" color="secondary">
-                                {partialChats ? `At least ${subject}` : subject}
-                                {outside > 0 &&
-                                    `, including ${outside} ${outside === 1 ? 'thread' : 'threads'} in other worktrees`}
-                            </Text>
-                            {disposition === 'delete' ? (
-                                <Text color="warning">All linked chats will be permanently deleted</Text>
-                            ) : (
-                                <Text variant="sm" color="secondary">
-                                    {archiveConsequence(affected)}
-                                </Text>
-                            )}
-                            {affected.map(chat => (
-                                <Text key={chat.id} variant="sm" color="secondary" wrap="anywhere">
-                                    {chat.title} — {chat.archivedAt === undefined ? 'Not archived' : 'Already archived'}
-                                </Text>
-                            ))}
-                        </>
-                    )}
                 </Box>
+            )}
+            {(summary || checking) && (
+                <Text variant="sm" color={disposition === 'delete' ? 'warning' : 'secondary'}>
+                    {summary}
+                    {checking && (
+                        <Spinner size="xs" aria-label="Updating" className={summary ? styles.tail : undefined} />
+                    )}
+                </Text>
             )}
 
             {(count > 0 || plan.branch) && (
@@ -159,7 +139,7 @@ function RemoveMessage({
                                 })
                             }
                         >
-                            {count === 1 ? 'Delete the chat permanently' : 'Delete the chats permanently'}
+                            {deleteSwitchLabel(affected)}
                         </Switch>
                     )}
                     <Show when={plan.branch}>
@@ -266,13 +246,11 @@ function ReadRemoval({ target }: { target: WorktreeTarget }) {
                     onChoice={setChoice}
                     count={chats?.ids.size ?? 0}
                     affected={chats?.affected ?? []}
-                    outside={chats?.outside ?? 0}
+                    outsideUnarchived={chats?.outsideUnarchived ?? 0}
                     locked={phase !== 'choosing'}
                     checking={!read && !readFailure}
                     readFailure={readFailure}
                     changed={!!read && (read.drift.branch || read.drift.chats)}
-                    chatsKnown={!!chats}
-                    partialChats={!read && !target.preview}
                 />
             }
             confirmLabel={plan.confirmLabel}

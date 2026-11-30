@@ -182,7 +182,7 @@ describe('Remove in Manage worktrees', () => {
         await click(item);
         await settle();
         expect(isConfirming()).toBe(true);
-        expect(confirmation().querySelector('[role=status]')).not.toBeNull();
+        expect(confirmation().querySelector('[role=status][aria-label="Updating"]')).not.toBeNull();
         expect(confirmation().textContent).toContain('feature/done');
         expect(textButton(confirmation(), 'Remove worktree')?.disabled).toBe(true);
         await act(async () => checkbox()!.click());
@@ -712,47 +712,63 @@ describe('Remove in Manage worktrees', () => {
             };
             await open({ data });
             await askToRemove(CLEAN_MERGED);
-            expect(confirmation().textContent).toContain(archived.title);
-            expect(confirmation().textContent).toContain('Already archived');
+            expect(confirmation().textContent).not.toContain(archived.title);
             expect(confirmation().textContent).not.toContain('will be archived');
+            expect(confirmation().textContent).not.toContain('already archived');
+            expect(confirmation().textContent).not.toContain('Checking');
             await click(deleteChats()!);
-            expect(confirmation().textContent).toContain('permanently deleted');
+            expect(confirmation().textContent).toContain('1 chat will be permanently deleted');
         });
 
-        it.each(['unarchive', 'rename'] as const)(
-            'refuses removal when an archived linked chat changes after confirmation: %s',
-            async change => {
-                const data = dataWithKinds();
-                const archived = data.chats.find(chat => chat.id === 'c-10')!;
-                archived.workspace = {
-                    id: 'archived-only',
-                    path: CLEAN_MERGED,
-                    folderId: 'fld_car_rental',
-                    ready: true,
-                    managed: false,
-                };
-                await open({ data });
-                await askToRemove(CLEAN_MERGED);
-                if (change === 'unarchive') archived.archivedAt = undefined;
-                else archived.title = 'Renamed chat';
-                await confirm('Remove worktree');
-                expect(removals()).toEqual([]);
-                expect(confirmation().textContent).toContain('The linked chats changed');
-            }
-        );
+        it('refuses removal when an archived linked chat is brought back after confirmation', async () => {
+            const data = dataWithKinds();
+            const archived = data.chats.find(chat => chat.id === 'c-10')!;
+            archived.workspace = {
+                id: 'archived-only',
+                path: CLEAN_MERGED,
+                folderId: 'fld_car_rental',
+                ready: true,
+                managed: false,
+            };
+            await open({ data });
+            await askToRemove(CLEAN_MERGED);
+            archived.archivedAt = undefined;
+            await confirm('Remove worktree');
+            expect(removals()).toEqual([]);
+            expect(confirmation().textContent).toContain('The linked chats changed');
+        });
+
+        it('still removes when a linked chat is only renamed after confirmation', async () => {
+            const data = dataWithKinds();
+            const archived = data.chats.find(chat => chat.id === 'c-10')!;
+            archived.workspace = {
+                id: 'archived-only',
+                path: CLEAN_MERGED,
+                folderId: 'fld_car_rental',
+                ready: true,
+                managed: false,
+            };
+            await open({ data });
+            await askToRemove(CLEAN_MERGED);
+            archived.title = 'Renamed chat';
+            await confirm('Remove worktree');
+            expect(removals().some(input => input.type === 'workspace.remove')).toBe(true);
+        });
 
         it('explains that linked chats will be archived, and updates that consequence when deletion is chosen', async () => {
             await open();
             await askToRemove(CLOWDY_WORKTREE);
 
-            expect(confirmation().textContent).toContain('1 chat will be archived; 1 already archived');
+            expect(confirmation().textContent).toContain('1 chat will be archived');
+            expect(confirmation().textContent).not.toContain('already archived');
+            expect(confirmation().textContent).not.toContain('including');
             expect(deleteChats()!.checked).toBe(false);
             expect(deleteChats()!.getAttribute('role')).toBe('switch');
             await click(deleteChats()!);
-            expect(confirmation().textContent).toContain('All linked chats will be permanently deleted');
+            expect(confirmation().textContent).toContain('2 chats will be permanently deleted');
             expect(deleteChats()!.checked).toBe(true);
             await click(deleteChats()!);
-            expect(confirmation().textContent).toContain('1 chat will be archived; 1 already archived');
+            expect(confirmation().textContent).toContain('1 chat will be archived');
         });
 
         it.each(['archive', 'delete'] as const)(
@@ -770,8 +786,17 @@ describe('Remove in Manage worktrees', () => {
                 await open({ data });
                 store.ui.forProject(FIXTURE_PROJECT_ID).openChat('c-9');
                 await askToRemove(CLOWDY_WORKTREE);
-                expect(confirmation().textContent).toContain('including 1 thread in other worktrees');
-                if (disposition === 'delete') await click(deleteChats()!);
+                expect(confirmation().textContent).toContain(
+                    '1 chat and 1 thread will be archived, including 1 in another worktree'
+                );
+                expect(confirmation().textContent).not.toContain('already archived');
+                expect(confirmation().textContent).not.toContain('Not archived');
+                expect(confirmation().textContent).toContain('Delete the chats and threads permanently');
+                if (disposition === 'delete') {
+                    await click(deleteChats()!);
+                    expect(confirmation().textContent).toContain('2 chats and 1 thread will be permanently deleted');
+                    expect(confirmation().textContent).not.toContain('including');
+                }
                 await confirm('Remove worktree');
                 const snapshot = await store.transport.getProjectSnapshot(FIXTURE_PROJECT_ID);
                 expect({

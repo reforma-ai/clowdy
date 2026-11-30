@@ -76,29 +76,72 @@ export function affectedChats(
         affected,
         ids,
         outside: affected.filter(chat => !linked.has(chat.id)).length,
+        outsideUnarchived: affected.filter(chat => !linked.has(chat.id) && chat.archivedAt === undefined).length,
         blocker: busyChat && `The chat "${busyChat.title}" is still working`,
     };
 }
 
-/** The archive outcome for the chats shown in a removal preview. */
-export function archiveConsequence(chats: readonly Chat[]): string {
-    const unarchived = chats.filter(chat => chat.archivedAt === undefined).length;
-    const archived = chats.length - unarchived;
-    const parts = [
-        ...(unarchived ? [`${unarchived} ${unarchived === 1 ? 'chat' : 'chats'} will be archived`] : []),
-        ...(archived ? [`${archived} already archived`] : []),
-    ];
-    return parts.join('; ');
+function countPhrase(count: number, one: string, many: string): string {
+    return `${count} ${count === 1 ? one : many}`;
 }
 
-/** A confirmation names chats and shows their archive state, which may change without changing their IDs. */
+/** Root chats and the threads under them, in the order a sentence reads them. */
+function chatsAndThreads(roots: number, threads: number): string {
+    return [
+        ...(roots ? [countPhrase(roots, 'chat', 'chats')] : []),
+        ...(threads ? [countPhrase(threads, 'thread', 'threads')] : []),
+    ].join(' and ');
+}
+
+function splitRoots(chats: readonly Chat[]): { roots: number; threads: number } {
+    let roots = 0;
+    let threads = 0;
+    for (const chat of chats) {
+        if (chat.parentChatId === undefined) roots++;
+        else threads++;
+    }
+    return { roots, threads };
+}
+
+/**
+ * The one line for a removal. Archive names only what is still open, and `outsideUnarchived` is how many of those
+ * threads work in another worktree. Permanent deletion names everything the switch destroys, archived included.
+ */
+export function removalConsequence(
+    chats: readonly Chat[],
+    disposition: 'archive' | 'delete',
+    outsideUnarchived: number
+): string {
+    if (disposition === 'delete') {
+        const { roots, threads } = splitRoots(chats);
+        const subject = chatsAndThreads(roots, threads);
+        return subject ? `${subject} will be permanently deleted` : '';
+    }
+    const live = chats.filter(chat => chat.archivedAt === undefined);
+    const subject = chatsAndThreads(splitRoots(live).roots, splitRoots(live).threads);
+    if (!subject) return '';
+    if (!outsideUnarchived) return `${subject} will be archived`;
+    const where =
+        outsideUnarchived === 1
+            ? 'including 1 in another worktree'
+            : `including ${outsideUnarchived} in other worktrees`;
+    return `${subject} will be archived, ${where}`;
+}
+
+/** The deletion switch, naming threads when the removal takes any. */
+export function deleteSwitchLabel(chats: readonly Chat[]): string {
+    const { roots, threads } = splitRoots(chats);
+    if (!threads) return roots === 1 ? 'Delete the chat permanently' : 'Delete the chats permanently';
+    if (!roots) return threads === 1 ? 'Delete the thread permanently' : 'Delete the threads permanently';
+    return roots === 1 ? 'Delete the chat and its threads permanently' : 'Delete the chats and threads permanently';
+}
+
+/** Archive state can change without the ids changing. Titles are not shown, so a rename does not refuse the removal. */
 export function chatPreviewChanged(shown: readonly Chat[], current: readonly Chat[]): boolean {
     const byId = new Map(current.map(chat => [chat.id, chat]));
     return shown.some(chat => {
         const now = byId.get(chat.id);
-        return (
-            !!now && (now.title !== chat.title || (now.archivedAt === undefined) !== (chat.archivedAt === undefined))
-        );
+        return !!now && (now.archivedAt === undefined) !== (chat.archivedAt === undefined);
     });
 }
 

@@ -135,3 +135,16 @@ it('does not start the installer when cancellation arrives during a download', a
     ).rejects.toThrow();
     expect(run).toHaveBeenCalledTimes(2);
 });
+
+it('passes the update-only flag to the verified package', () => {
+    writeFileSync(path.join(dir, 'package/install.sh'), '#!/bin/sh\nprintf "%s" "$1" > "$TEST_RESULT"\n', {
+        mode: 0o755,
+    });
+    execFileSync('tar', ['-czf', path.join(dir, 'archive.tar.gz'), '-C', dir, 'package']);
+    const archive = readFileSync(path.join(dir, 'archive.tar.gz'));
+    const result = spawnSync('sh', ['-c', installCommand(sha256(archive), 'update')], {
+        input: archive,
+        env: { ...process.env, TEST_RESULT: path.join(dir, 'result'), TMPDIR: dir },
+    });
+    expect([result.status, readFileSync(path.join(dir, 'result'), 'utf8')]).toEqual([0, '--update-only']);
+});

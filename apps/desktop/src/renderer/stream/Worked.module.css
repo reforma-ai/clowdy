@@ -15,7 +15,15 @@
     font-weight: 500;
 }
 
+.collapse {
+    width: calc(100% + 2 * var(--spacing-sm));
+    min-width: 0;
+    margin: calc(-1 * var(--spacing-md)) calc(-1 * var(--spacing-sm)) 0;
+    padding-inline: var(--spacing-sm);
+}
+
 .panel {
+    padding-top: var(--spacing-md);
     /* The messages and calls inside carry their own side padding. */
     margin-inline: calc(var(--spacing-sm) * -1);
     display: flex;

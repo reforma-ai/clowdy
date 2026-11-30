@@ -129,7 +129,7 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
                                 Tasks
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
-                        {state.isExpanded && list}
+                        {list}
                     </>
                 )}
             </Collapsible>

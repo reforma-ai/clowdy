@@ -1,3 +1,6 @@
+import { ROUTES } from '@clowdy/protocol';
+
+import { parseHealth } from '../daemonProbe';
 import {
     type ConnectionDeps,
     type ConnectionTimings,
@@ -11,6 +14,7 @@ import { type DaemonSource, daemonSource, type WindowDaemon, windowsMustReload }
 import { RemoteError } from './ssh';
 import { type EnvironmentStore } from './store';
 import { confirmHostKey, type KnownHosts } from './trust';
+import { probeUpdateTarget } from './updateProbe';
 import { connectionKey, isRemoteId, parseFingerprint, parseRemoteId, RemoteInputError } from './validate';
 
 import type { RemoteEnvironment, RemoteState, RemoteStatus } from '../../shared/remote';
@@ -26,6 +30,8 @@ export interface RemoteActions {
     trust: (id: unknown, fingerprint: unknown) => Promise<void>;
     install: (id: unknown, operationId?: unknown) => Promise<void>;
     checkInstall: (id: unknown) => Promise<void>;
+    checkUpdate: (id: unknown) => Promise<{ version: number; available: boolean }>;
+    update: (id: unknown, operationId?: unknown) => Promise<void>;
 }
 
 export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
@@ -65,6 +71,8 @@ export class RemoteService implements RemoteActions {
     #pendingCheck?: { id: string; promise: Promise<void> };
     #disconnectGeneration = 0;
     #installingId?: string;
+    #updatingId?: string;
+    #updateResult?: NonNullable<RemoteState['updateResult']>;
 
     setPackageSource(source: PackageSource): void {
         this.#packageSource = source;
@@ -79,6 +87,8 @@ export class RemoteService implements RemoteActions {
         activeId: this.#deps.store.activeId,
         status: this.#status,
         ...(this.#installingId !== undefined && { installingId: this.#installingId }),
+        ...(this.#updatingId !== undefined && { updatingId: this.#updatingId }),
+        ...(this.#updateResult !== undefined && { updateResult: this.#updateResult }),
         ...(this.#installations.size > 0 && { installations: Object.fromEntries(this.#installations) }),
     });
 
@@ -178,7 +188,27 @@ export class RemoteService implements RemoteActions {
         return this.#serial(async () => void (await this.#activate(environmentId, { reload: true })));
     };
 
-    install = async (id: unknown, operationId?: unknown): Promise<void> => {
+    install = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'fresh');
+    update = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'update');
+
+    checkUpdate = (id: unknown): Promise<{ version: number; available: boolean }> =>
+        this.#serial(async () => {
+            const environmentId = parseRemoteId(id);
+            const environment = this.#deps.store.get(environmentId);
+            if (!environment || this.#deps.store.activeId !== environmentId || this.#status.state !== 'connected')
+                throw new RemoteInputError('Connect to the server before checking for updates');
+            if (!this.#packageSource) throw new Error('Server packages are unavailable in this build');
+            const { version, available } = await probeUpdateTarget(
+                environment,
+                this.#deps.runner,
+                this.#deps.paths,
+                this.#deps.known,
+                this.#packageSource.bundleVersion
+            );
+            return { version, available };
+        });
+
+    #runInstall = async (id: unknown, operationId: unknown, mode: 'fresh' | 'update'): Promise<void> => {
         if (operationId !== undefined && (typeof operationId !== 'string' || !/^[a-f0-9-]{36}$/i.test(operationId)))
             throw new RemoteInputError('Invalid installation request');
         const environmentId = parseRemoteId(id);
@@ -187,7 +217,11 @@ export class RemoteService implements RemoteActions {
         const busy = this.#installPending;
         if (!busy) {
             this.#installPending = true;
-            this.#installingId = environmentId;
+            if (mode === 'fresh') this.#installingId = environmentId;
+            else {
+                this.#updatingId = environmentId;
+                this.#updateResult = undefined;
+            }
         }
         if (typeof operationId === 'string') {
             if (this.#installations.size >= 64) {
@@ -207,13 +241,28 @@ export class RemoteService implements RemoteActions {
                 if (
                     !environment ||
                     this.#deps.store.activeId !== environmentId ||
-                    this.#status.state !== 'failed' ||
-                    this.#status.failure !== 'no-daemon'
+                    (mode === 'fresh'
+                        ? this.#status.state !== 'failed' || this.#status.failure !== 'no-daemon'
+                        : this.#status.state !== 'connected')
                 ) {
                     throw new RemoteInputError('Connect to the server and verify its host key before installing');
                 }
                 if (!this.#packageSource) throw new Error('Server packages are unavailable in this build');
                 if (this.#disposed) throw new Error('The app is closing');
+                if (mode === 'update') {
+                    const address = this.address();
+                    if (!address) throw new Error('Server health is unavailable. Reconnect and try again');
+                    const port = Number(new URL(address.url).port);
+                    const answer = await this.#deps.get(port, ROUTES.health, { timeoutMs: 2000 });
+                    const health =
+                        answer.kind === 'answer' && answer.status === 200 ? parseHealth(answer.body) : undefined;
+                    if (health?.activeRuns === undefined)
+                        throw new Error('Server health is unavailable. Reconnect and try again');
+                    if (health.activeRuns > 0)
+                        throw new Error('Chats are active on the server. Wait for them to finish and try again');
+                }
+                if (generation !== this.#disconnectGeneration || this.#disposed)
+                    throw new RemoteInputError('Operation was cancelled');
                 const abort = new AbortController();
                 this.#installAbort = abort;
                 this.#emit();
@@ -224,16 +273,21 @@ export class RemoteService implements RemoteActions {
                         this.#deps.paths,
                         this.#deps.known,
                         this.#packageSource,
-                        abort.signal
+                        abort.signal,
+                        mode
                     );
                     abort.signal.throwIfAborted();
                     const before = this.#windows();
-                    this.#installingId = undefined;
                     const status = await this.#activate(environmentId, { reload: false });
+                    abort.signal.throwIfAborted();
                     if (status.state !== 'connected')
                         throw new Error(
-                            'Installation finished, but the server did not connect. Check the server and try again'
+                            mode === 'update'
+                                ? 'Update finished, but the server did not connect. Check the server and try again'
+                                : 'Installation finished, but the server did not connect. Check the server and try again'
                         );
+                    if (mode === 'update')
+                        this.#updateResult = { id: environmentId, message: 'Server updated', failed: false };
                     if (typeof operationId === 'string') this.#installations.set(operationId, 'succeeded');
                     this.#emit();
                     if (windowsMustReload(before, this.#windows())) this.#deps.reloadWindows();
@@ -253,17 +307,25 @@ export class RemoteService implements RemoteActions {
                 } finally {
                     this.#installAbort = undefined;
                     this.#installingId = undefined;
+                    this.#updatingId = undefined;
                     this.#emit();
                 }
             });
         } catch (error) {
+            if (mode === 'update')
+                this.#updateResult = {
+                    id: environmentId,
+                    message: error instanceof Error ? error.message : 'Server update failed',
+                    failed: true,
+                };
             if (typeof operationId === 'string') this.#installations.set(operationId, 'failed');
             this.#emit();
             throw error;
         } finally {
             this.#installPending = false;
-            if (this.#installingId !== undefined) {
+            if (this.#installingId !== undefined || this.#updatingId !== undefined) {
                 this.#installingId = undefined;
+                this.#updatingId = undefined;
                 this.#emit();
             }
         }

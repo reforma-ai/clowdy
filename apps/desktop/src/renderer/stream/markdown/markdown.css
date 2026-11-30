@@ -98,9 +98,10 @@
         word-break: break-word;
         text-align: start;
         vertical-align: baseline;
+        font-weight: 500;
     }
 
-    /* The service mark sits on the text line, in the link colour, and the underline stays under the words. */
+    /* The service mark sits on the text line. A black mark follows the link; a coloured one keeps its own colour. */
     [data-streamdown='link'] .clowdy-icon {
         width: 1em;
         height: 1em;

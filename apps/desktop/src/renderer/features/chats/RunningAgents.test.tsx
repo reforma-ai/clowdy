@@ -55,13 +55,12 @@ afterEach(() => {
 
 const ui = () => store.ui.forProject(FIXTURE_PROJECT_ID);
 const lines = () =>
-    [...container.querySelectorAll('[aria-label="Work in progress"] > div')].flatMap(line =>
-        line.className.includes('agentRows')
-            ? [...line.children]
-            : line.textContent?.match(/^(Background commands|Background work)\d+ running$/)
-              ? []
-              : [line]
-    );
+    [...container.querySelectorAll('[aria-label="Work in progress"] > div')].flatMap(line => {
+        if (line.className.includes('agentRows') || !line.className) {
+            return [...line.querySelectorAll('[class*="status"]')].filter(row => !row.closest('[inert]'));
+        }
+        return line.textContent?.match(/^(Background commands|Background work)\d+ running$/) ? [] : [line];
+    });
 /** The line over the agents' rows, when there is one. */
 const header = () => lines().find(line => line.querySelector('button[aria-expanded]'));
 const toggle = () => header()!.querySelector<HTMLButtonElement>('button[aria-expanded]')!;

@@ -37,3 +37,9 @@
 .chevron.next[aria-expanded='true'] {
     transform: rotate(0deg);
 }
+
+@media (prefers-reduced-motion: reduce) {
+    .chevron {
+        transition: none;
+    }
+}

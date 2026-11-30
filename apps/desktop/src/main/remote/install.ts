@@ -2,12 +2,13 @@ import { sha256 } from '../bundleManifest';
 import { probeInstallTarget } from './installProbe';
 import { downloadServerPackage, type PackageSource } from './packages';
 import { baseArguments, classifySsh, type SshPaths, type SshRunner } from './ssh';
+import { probeUpdateTarget } from './updateProbe';
 
 import type { RemoteEnvironment } from '../../shared/remote';
 import type { KnownHosts } from './trust';
 
 // The hash comes from bytes already verified against the signed manifest in the main process.
-export function installCommand(hash: string): string {
+export function installCommand(hash: string, mode: 'fresh' | 'update' = 'fresh'): string {
     if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid server package hash');
     return `sh -c '
 set -eu
@@ -21,7 +22,7 @@ mkdir "$d/unpacked"
 tar -xzf "$d/archive.tar.gz" -C "$d/unpacked" || exit 1
 set -- "$d/unpacked"/*
 [ "$#" -eq 1 ] && [ -f "$1/install.sh" ] || exit 1
-"$1/install.sh" --fresh-only
+"$1/install.sh" --${mode === 'fresh' ? 'fresh-only' : 'update-only'}
 ' sh ${hash}`;
 }
 
@@ -31,15 +32,22 @@ export async function installServer(
     paths: SshPaths,
     known: KnownHosts,
     source: PackageSource,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    mode: 'fresh' | 'update' = 'fresh'
 ): Promise<void> {
-    const architecture = await probeInstallTarget(environment, runner, paths, known, signal);
+    let architecture;
+    if (mode === 'fresh') architecture = await probeInstallTarget(environment, runner, paths, known, signal);
+    else {
+        const target = await probeUpdateTarget(environment, runner, paths, known, source.bundleVersion, signal);
+        if (!target.available) throw new Error('The server is already up to date');
+        architecture = target.architecture;
+    }
     signal?.throwIfAborted();
     const bytes = await downloadServerPackage(source, architecture, signal);
     signal?.throwIfAborted();
     const result = await runner.run(
         'ssh',
-        [...baseArguments(environment, paths), '-T', '--', environment.host, installCommand(sha256(bytes))],
+        [...baseArguments(environment, paths), '-T', '--', environment.host, installCommand(sha256(bytes), mode)],
         {
             input: bytes,
             timeoutMs: 300_000,
@@ -50,9 +58,13 @@ export async function installServer(
     if (result.code === 255 || result.error || result.timedOut) {
         throw new Error(classifySsh(result, environment.host, environment.user).message);
     }
+    if (mode === 'update' && result.code === 3)
+        throw new Error('Chats are active on the server. Wait for them to finish and try again');
     if (result.code !== 0 || result.timedOut || result.truncated) {
         throw new Error(
-            'Server installation failed or the package does not support safe first installation. Check the server and try again'
+            mode === 'update'
+                ? 'Server update was refused or failed. Check the server version, health and service, then try again'
+                : 'Server installation failed or the package does not support safe first installation. Check the server and try again'
         );
     }
 }

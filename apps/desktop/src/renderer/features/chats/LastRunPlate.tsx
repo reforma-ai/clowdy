@@ -113,27 +113,24 @@ function RunPlate({
                                 Last run changes
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
-                        {state.isExpanded && (
-                            <ComposerBannerList
-                                label="Files the run changed"
-                                onAction={onOpen}
-                                onDragStart={event => {
-                                    const path = (event.target as HTMLElement).closest<HTMLElement>(
-                                        '[data-reference-path]'
-                                    )?.dataset.referencePath;
-                                    if (!path) return;
-                                    event.dataTransfer.setData(
-                                        FILE_REFERENCE_DRAG_TYPE,
-                                        JSON.stringify(fileReferences(place, [{ path, kind: 'file' }]))
-                                    );
-                                    event.dataTransfer.effectAllowed = 'copy';
-                                }}
-                            >
-                                {changes.files.map(file => (
-                                    <Row key={file.path} file={file} />
-                                ))}
-                            </ComposerBannerList>
-                        )}
+                        <ComposerBannerList
+                            label="Files the run changed"
+                            onAction={onOpen}
+                            onDragStart={event => {
+                                const path = (event.target as HTMLElement).closest<HTMLElement>('[data-reference-path]')
+                                    ?.dataset.referencePath;
+                                if (!path) return;
+                                event.dataTransfer.setData(
+                                    FILE_REFERENCE_DRAG_TYPE,
+                                    JSON.stringify(fileReferences(place, [{ path, kind: 'file' }]))
+                                );
+                                event.dataTransfer.effectAllowed = 'copy';
+                            }}
+                        >
+                            {changes.files.map(file => (
+                                <Row key={file.path} file={file} />
+                            ))}
+                        </ComposerBannerList>
                     </>
                 )}
             </Collapsible>

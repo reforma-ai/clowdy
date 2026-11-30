@@ -1,4 +1,5 @@
 import { Chip } from '@clowdy/components/Chip';
+import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collapsible';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Robot2, Terminal } from '@clowdy/icons/14';
@@ -301,7 +302,9 @@ export function RunningAgents({ chat }: { chat: Chat }) {
     const summary = summaryWork(project, chat);
     const folded = ui.agentsFolded(chat.id) && rows.length > 0;
     // A fold hides what goes on, not what waits for the person.
-    const drawn = drawnRows(rows, folded);
+    const waiting = drawnRows(rows, true);
+    const waitingIds = new Set(waiting.map(row => row.id));
+    const foldable = rows.filter(row => !waitingIds.has(row.id));
 
     if (variant === 'composer' && rows.length === 0 && background.length === 0) return null;
 
@@ -335,11 +338,18 @@ export function RunningAgents({ chat }: { chat: Chat }) {
     return (
         <ComposerBanner role="group" aria-label="Work in progress">
             {rows.length > 0 && <AgentsHeader chatId={chat.id} count={rows.length} />}
-            {drawn.length > 0 && (
+            {rows.length > 0 && (
                 <ComposerBannerRows>
-                    {drawn.map(row => (
+                    {waiting.map(row => (
                         <Row key={row.id} row={row} now={now} />
                     ))}
+                    <Collapsible as="Fragment" open={!folded}>
+                        <CollapsibleMotionContent>
+                            {foldable.map(row => (
+                                <Row key={row.id} row={row} now={now} />
+                            ))}
+                        </CollapsibleMotionContent>
+                    </Collapsible>
                 </ComposerBannerRows>
             )}
             {background.length > 0 && orchestrator && (
@@ -351,13 +361,15 @@ export function RunningAgents({ chat }: { chat: Chat }) {
                     >
                         Background work
                     </ComposerBannerHeader>
-                    {commandsExpanded && (
-                        <ComposerBannerRows>
-                            {background.map(item => (
-                                <BackgroundItemRow key={item.id} runId={orchestrator.id} item={item} />
-                            ))}
-                        </ComposerBannerRows>
-                    )}
+                    <Collapsible as="Fragment" open={commandsExpanded}>
+                        <CollapsibleMotionContent>
+                            <ComposerBannerRows>
+                                {background.map(item => (
+                                    <BackgroundItemRow key={item.id} runId={orchestrator.id} item={item} />
+                                ))}
+                            </ComposerBannerRows>
+                        </CollapsibleMotionContent>
+                    </Collapsible>
                 </>
             )}
         </ComposerBanner>

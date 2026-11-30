@@ -28,6 +28,8 @@ const remote: RemoteBridge = {
     disconnect: () => ipcRenderer.invoke(REMOTE_CHANNELS.disconnect),
     trust: (id, fingerprint) => ipcRenderer.invoke(REMOTE_CHANNELS.trust, id, fingerprint),
     install: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.install, id, operationId),
+    checkUpdate: id => ipcRenderer.invoke(REMOTE_CHANNELS.checkUpdate, id),
+    update: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.update, id, operationId),
     checkInstall: id => ipcRenderer.invoke(REMOTE_CHANNELS.checkInstall, id),
     onChange: listener => {
         const handler = (_event: unknown, value: unknown) => {

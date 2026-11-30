@@ -234,6 +234,16 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
         return remote.checkInstall(id);
     });
 
+    ipcMain.handle(REMOTE_CHANNELS.checkUpdate, (event, id: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return remote.checkUpdate(id);
+    });
+
+    ipcMain.handle(REMOTE_CHANNELS.update, (event, id: unknown, operationId: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return remote.update(id, operationId);
+    });
+
     ipcMain.handle(REMOTE_CHANNELS.install, (event, id: unknown, operationId: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         return remote.install(id, operationId);

@@ -85,6 +85,15 @@ export function parseRemoteState(value: unknown): RemoteState | undefined {
 
     if (value.activeId !== null && typeof value.activeId !== 'string') return undefined;
     if (value.installingId !== undefined && typeof value.installingId !== 'string') return undefined;
+    if (value.updatingId !== undefined && typeof value.updatingId !== 'string') return undefined;
+    if (
+        value.updateResult !== undefined &&
+        (!isObject(value.updateResult) ||
+            typeof value.updateResult.id !== 'string' ||
+            typeof value.updateResult.message !== 'string' ||
+            typeof value.updateResult.failed !== 'boolean')
+    )
+        return undefined;
     if (
         value.installations !== undefined &&
         (!isObject(value.installations) ||
@@ -99,6 +108,8 @@ export function parseRemoteState(value: unknown): RemoteState | undefined {
         activeId: value.activeId,
         status,
         ...(value.installingId !== undefined && { installingId: value.installingId }),
+        ...(value.updatingId !== undefined && { updatingId: value.updatingId }),
+        ...(value.updateResult !== undefined && { updateResult: value.updateResult as RemoteState['updateResult'] }),
         ...(value.installations !== undefined && {
             installations: value.installations as RemoteState['installations'],
         }),
