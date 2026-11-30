@@ -361,6 +361,61 @@ describe('the list', () => {
         expect(menuItem('Delete')).toBeDefined();
     });
 
+    it('shows progress and prevents another archive while a request is pending', async () => {
+        const command = store.command.bind(store);
+        let release!: () => void;
+        const pending = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const requests = vi.spyOn(store, 'command').mockImplementation(async input => {
+            if (input.type === 'chat.setArchived') {
+                await pending;
+                return { ok: true, requestId: 'archive', data: {} };
+            }
+            return command(input);
+        });
+
+        await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Archive"]')!);
+        expect(rowOf('c-4').querySelector('[role="status"][aria-label="Archiving chat"]')).not.toBeNull();
+        await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+        expect(menuItem('Archive').getAttribute('aria-disabled')).toBe('true');
+        await press(menuItem('Archive'));
+        expect(requests.mock.calls.filter(([input]) => input.type === 'chat.setArchived')).toHaveLength(1);
+
+        await act(async () => {
+            release();
+        });
+        expect(rowOf('c-4').querySelector('[role="status"][aria-label="Archiving chat"]')).not.toBeNull();
+        await act(async () => {
+            await command({ type: 'chat.setArchived', chatId: 'c-4', archived: true });
+        });
+        await vi.waitFor(() => expect(project().chats.get('c-4')?.archivedAt).toBeDefined());
+    });
+
+    it('allows retry when archiving is refused', async () => {
+        await draw(() => ui().openChat('c-4'));
+        let release!: () => void;
+        const pending = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const command = store.command.bind(store);
+        vi.spyOn(store, 'command').mockImplementation(async input => {
+            if (input.type !== 'chat.setArchived') return command(input);
+            await pending;
+            return { ok: false, requestId: 'archive', error: { code: 'unavailable', message: 'Unavailable' } };
+        });
+        const error = vi.spyOn(toast, 'error').mockImplementation(() => undefined as never);
+
+        await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Archive"]')!);
+        await act(async () => release());
+
+        expect(error).toHaveBeenCalledOnce();
+        expect(rowOf('c-4').querySelector('[role="status"][aria-label="Archiving chat"]')).toBeNull();
+        expect(rowOf('c-4').querySelector('button[aria-label="Archive"]')).not.toBeNull();
+        expect(ui().chatId).toBe('c-4');
+        error.mockRestore();
+    });
+
     it('keeps the row of an open `⋯` menu as if hovered, since the pointer is in the menu and not on the row', async () => {
         const menuButton = () => rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!;
 

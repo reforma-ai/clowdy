@@ -11,6 +11,7 @@ import {
 import { PanelContent } from '@clowdy/components/Panel';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
+import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import { Archive, Check, Close, Message, More, NewChat, Plus, Robot2, Summary } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
@@ -173,6 +174,8 @@ export function AgentList({
     const ui = useProjectUi();
     const runLabel = useRunLabel();
     const [archiveOpenKey, setArchiveOpenKey] = useState<string | null>(null);
+    const archiving = useRef(new Set<ChatId>());
+    const [archivingIds, setArchivingIds] = useState<ReadonlySet<ChatId>>(new Set());
     const [renamingId, setRenamingId] = useState<ChatId | null>(null);
     const saveRename = useRef<() => void>(() => {});
     const [menuChat, setMenuChat] = useState<Chat | null>(null);
@@ -249,10 +252,32 @@ export function AgentList({
         // The popover hands focus back to its trigger as it closes: starting at once would have that blur end the rename.
         rename: chat => void setTimeout(() => setRenamingId(chat.id), 150),
         promote: chat => void perform(root, { type: 'chat.promote', chatId: chat.id }),
-        archive: chat => void archiveChat(root, ui, chat, selection.chat?.id === chat.id),
+        archive: chat => {
+            if (archiving.current.has(chat.id)) return;
+            archiving.current.add(chat.id);
+            setArchivingIds(new Set(archiving.current));
+            void (async () => {
+                try {
+                    const archived = await archiveChat(root, ui, chat, selection.chat?.id === chat.id);
+                    if (archived) {
+                        // The command can finish before the event that removes the row. Do not hold it forever if the feed is interrupted.
+                        await when(
+                            () => !project.chats.has(chat.id) || project.chats.get(chat.id)?.archivedAt !== undefined,
+                            {
+                                timeout: 3000,
+                            }
+                        ).catch(() => {});
+                    }
+                } finally {
+                    archiving.current.delete(chat.id);
+                    setArchivingIds(new Set(archiving.current));
+                }
+            })();
+        },
         remove: chat => deleteChat(root, chat, runOf(chat) !== undefined, project.threadsBelow(chat.id).length),
         // The daemon refuses both while an agent of the chat works, or an agent of a thread that would go with it.
         busy: chat => {
+            if (archivingIds.has(chat.id)) return 'Archiving chat';
             if (isRunActive(runOf(chat))) return 'Stop the chat first';
 
             return project.threadsBelow(chat.id).some(thread => isActiveThread(thread, project.runs))
@@ -900,7 +925,11 @@ export function AgentList({
         const draft = messageOf(draftOf(chat.id)) !== '' || filesOf(chat.id).length > 0;
         const unread = ui.hasUnreadCompletion(run);
         const showPullRequests = !card || chatDotTone(run, threads, draft, unread) === undefined;
-        const status = (
+        const status = archivingIds.has(chat.id) ? (
+            <span className={styles.archiveStatus} role="status" aria-label="Archiving chat" title="Archiving chat">
+                <Spinner size="xxs" />
+            </span>
+        ) : (
             <ChatStatus
                 run={run}
                 threads={threads}

@@ -8,7 +8,7 @@ import type { ProjectState, ProjectUi, RootStore } from '../../stores';
  * Puts the chat in the archive and tells the person when the daemon refused (its agents are working). The daemon puts the chat's threads away with it.
  * The chat that is open goes out of sight with it, so the page moves on to the first chat that is still listed.
  */
-export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, isOpen: boolean): Promise<void> {
+export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, isOpen: boolean): Promise<boolean> {
     const navigationVersion = ui.navigationVersion;
     const result = await perform(root, { type: 'chat.setArchived', chatId: chat.id, archived: true });
 
@@ -23,6 +23,8 @@ export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, is
             : [];
         ui.openChat(visibleChats(remaining, ui.chatOrder)[0]?.id ?? null);
     }
+
+    return result.ok;
 }
 
 /** Brings the chat out of the archive, into the list: only the chat itself, its threads stay put away. False when the daemon refused (the person has been told). */
