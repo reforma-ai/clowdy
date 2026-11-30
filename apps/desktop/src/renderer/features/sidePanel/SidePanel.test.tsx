@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { ArrowDown, ArrowUp, Commit, Merge } from '@clowdy/icons/14';
-import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -505,34 +504,18 @@ describe('the side panel of the window', () => {
         expect(panel()).toBeNull();
     });
 
-    it('removes the panel immediately when the project disappears during closing', async () => {
-        const matchMedia = window.matchMedia.bind(window);
-        const mock = vi.spyOn(window, 'matchMedia').mockImplementation(query => {
-            const result = matchMedia(query);
-            Object.defineProperty(result, 'matches', { value: false });
-            return result;
-        });
-        try {
-            act(() => ui().toggleSidePanel());
-            await draw(
-                <Layout>
-                    <p>The page</p>
-                </Layout>
-            );
-            expect(panel()).not.toBeNull();
+    it('removes the panel immediately on close', async () => {
+        act(() => ui().toggleSidePanel());
+        await draw(
+            <Layout>
+                <p>The page</p>
+            </Layout>
+        );
+        expect(panel()).not.toBeNull();
 
-            act(() => ui().toggleSidePanel());
-            expect(panel()?.hasAttribute('inert')).toBe(true);
-            act(() =>
-                runInAction(() => {
-                    store.selectedProjectId = null;
-                })
-            );
-            expect(panel()).toBeNull();
-            expect(container.textContent).toContain('The page');
-        } finally {
-            mock.mockRestore();
-        }
+        act(() => ui().toggleSidePanel());
+        expect(panel()).toBeNull();
+        expect(container.textContent).toContain('The page');
     });
 
     it('is open for the project it was opened in, and not for another', async () => {

@@ -1,8 +1,7 @@
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
 import { cn } from '@clowdy/lib';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
-import { useRootStore } from '../../stores';
 import { browserStorage } from '../../stores/storage';
 import {
     readSidePanelWidth,
@@ -23,21 +22,12 @@ import type { ReactNode } from 'react';
  * the panel is open or not, so opening it moves nothing: no page is built again, and no draft or scroll position is lost.
  */
 export function SidePanelLayout({ children }: { children: ReactNode }) {
-    const { open, expanded, available } = useSidePanel();
-    const projectId = useRootStore().selectedProjectId;
+    const { open } = useSidePanel();
     const panel = usePanelRef();
-    const [retainedProject, setRetainedProject] = useState(open ? projectId : undefined);
     const initiallyOpen = useRef(open);
-    const lastExpanded = useRef(expanded);
-    if (open) lastExpanded.current = expanded;
-
     useEffect(() => {
         initiallyOpen.current = false;
     }, []);
-    useLayoutEffect(() => {
-        if (open) setRetainedProject(projectId);
-        else if (!available) setRetainedProject(undefined);
-    }, [open, available, projectId]);
 
     return (
         <ResizablePanelGroup
@@ -57,16 +47,7 @@ export function SidePanelLayout({ children }: { children: ReactNode }) {
                 {children}
             </ResizablePanel>
 
-            {available && (open || (projectId !== undefined && retainedProject === projectId)) && (
-                <SideColumn
-                    key={projectId}
-                    panel={panel}
-                    open={open}
-                    expanded={open ? expanded : lastExpanded.current}
-                    animateOnMount={!initiallyOpen.current}
-                    onClosed={() => setRetainedProject(current => (current === projectId ? undefined : current))}
-                />
-            )}
+            {open && <SideColumn panel={panel} animateOnMount={!initiallyOpen.current} />}
         </ResizablePanelGroup>
     );
 }
@@ -76,36 +57,10 @@ export function SidePanelLayout({ children }: { children: ReactNode }) {
  * Each opening has an id of its own, because the panel library keeps the last layout of every set of ids, in percentages, and would bring it back in place
  * of the stored width, which is a different size when the window was resized while the panel was shut.
  */
-function SideColumn({
-    panel,
-    open,
-    expanded,
-    animateOnMount,
-    onClosed,
-}: {
-    panel: ReturnType<typeof usePanelRef>;
-    open: boolean;
-    expanded: boolean;
-    animateOnMount: boolean;
-    onClosed: () => void;
-}) {
+function SideColumn({ panel, animateOnMount }: { panel: ReturnType<typeof usePanelRef>; animateOnMount: boolean }) {
     const [width] = useState(() => readSidePanelWidth(browserStorage()));
     const id = useId();
-    const { tabHasTree } = useSidePanel();
-    const [animateInitially] = useState(animateOnMount);
-    const closed = useRef(onClosed);
-    closed.current = onClosed;
-
-    useLayoutEffect(() => {
-        if (open) return;
-        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            closed.current();
-            return;
-        }
-        // Keep the final layout while the panel fades; remove the column in one step afterwards.
-        const timer = window.setTimeout(() => closed.current(), 180);
-        return () => window.clearTimeout(timer);
-    }, [open]);
+    const { expanded, tabHasTree } = useSidePanel();
     // A tree beside a view needs its own least while it is beside the chat. Where it is in the chat's place the column is only kept, under it, and any window has room for the least of the others.
     const minSize = tabHasTree && !expanded ? TREE_PANEL_MIN_WIDTH : SIDE_PANEL_MIN_WIDTH;
 
@@ -113,7 +68,7 @@ function SideColumn({
         <>
             <ResizableHandle
                 aria-label="Resize the side panel"
-                className={cn(styles.edge, (expanded || !open) && styles.edgeCovered)}
+                className={cn(styles.edge, expanded && styles.edgeCovered)}
             />
 
             <ResizablePanel
@@ -124,7 +79,7 @@ function SideColumn({
                 minSize={minSize}
                 groupResizeBehavior="preserve-pixel-size"
             >
-                <SidePanel expanded={expanded} open={open} animateOnMount={animateInitially} />
+                <SidePanel expanded={expanded} animateOnMount={animateOnMount} />
             </ResizablePanel>
         </>
     );

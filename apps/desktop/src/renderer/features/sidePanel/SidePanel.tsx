@@ -21,15 +21,7 @@ const ChangesTab = lazy(() => import('../changes/ChangesTab'));
  * right one and as tall as the column (CSS anchors): the layout does not change, so the chat keeps its width, its scroll and its draft under it, and the column keeps its
  * width for the panel to come back to.
  */
-export function SidePanel({
-    expanded,
-    open,
-    animateOnMount,
-}: {
-    expanded: boolean;
-    open: boolean;
-    animateOnMount: boolean;
-}) {
+export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; animateOnMount: boolean }) {
     const { sidePanelTab: chosen } = useProjectUi();
 
     return (
@@ -39,9 +31,6 @@ export function SidePanel({
             data-side-panel=""
             data-expanded={expanded || undefined}
             data-opening={animateOnMount || undefined}
-            data-closing={!open || undefined}
-            inert={!open || undefined}
-            aria-hidden={!open || undefined}
         >
             <section className={styles.plate} data-tab={chosen} aria-label={SIDE_PANEL_TAB_LABELS[chosen]}>
                 <div className={styles.content}>
