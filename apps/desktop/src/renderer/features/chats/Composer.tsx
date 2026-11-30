@@ -686,7 +686,20 @@ export function Composer({
                 return;
             }
 
-            if (!chat && start?.onStarted(chatId, journal?.key) === false) return;
+            if (!chat) {
+                // Keep the send indicator until the new conversation is ready to show its first message.
+                const { runId } = result.data as { runId?: string };
+                if (runId) {
+                    const stream = root.streams.of(runId);
+                    const release = root.streams.hold(stream);
+                    try {
+                        await stream.load();
+                    } finally {
+                        release();
+                    }
+                }
+                if (start?.onStarted(chatId, journal?.key) === false) return;
+            }
             // The daemon keeps the files now; the message shows them.
             releaseFiles(files);
             if (journal) syncFiles(sendKey, []);
