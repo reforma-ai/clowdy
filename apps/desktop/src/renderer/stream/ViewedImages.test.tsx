@@ -26,7 +26,22 @@ const view = (
     body: { kind: 'tool', toolCallId: `t-${seq}`, name, input: { path }, state: 'done', ...(images && { images }) },
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
+
+function decodeImages() {
+    vi.stubGlobal(
+        'Image',
+        class {
+            onload?: () => void;
+            set src(_value: string) {
+                queueMicrotask(() => this.onload?.());
+            }
+        }
+    );
+}
 
 describe('viewed image calls', () => {
     it('folds viewed images into finished work while keeping intervening actions in order', () => {
@@ -229,6 +244,7 @@ describe('viewed image calls', () => {
     });
 
     it('shows stored results and matching chat attachments together', async () => {
+        decodeImages();
         const transport = new FixtureTransport();
         vi.spyOn(transport, 'getToolImage').mockResolvedValue(new Blob(['result'], { type: 'image/png' }));
         vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:image');
@@ -264,7 +280,8 @@ describe('viewed image calls', () => {
         store.dispose();
     });
 
-    it('shows failures alongside returned images', async () => {
+    it('shows returned images without displaying preview errors or raw output', async () => {
+        decodeImages();
         const transport = new FixtureTransport();
         vi.spyOn(transport, 'getToolImage').mockResolvedValue(new Blob(['result'], { type: 'image/png' }));
         vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:image');
@@ -283,10 +300,9 @@ describe('viewed image calls', () => {
                 </RootStoreProvider>
             )
         );
-        expect(container.textContent).toContain('1 failed');
         await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
         expect(container.querySelectorAll('img')).toHaveLength(1);
-        expect(container.textContent).toContain("Some images couldn't be displayed");
+        expect(container.textContent).not.toContain("Some images couldn't be displayed");
         expect(container.textContent).not.toContain('/tmp/private.png');
         expect(container.textContent).not.toContain('Raw output');
         act(() => root.unmount());
@@ -311,8 +327,7 @@ describe('viewed image calls', () => {
             )
         );
         expect(container.textContent).toContain('Viewing image');
-        await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
-        expect(container.textContent).toContain('Viewing image');
+        expect(container.querySelector('button')).toBeNull();
         expect(read).not.toHaveBeenCalled();
         act(() => root.unmount());
         store.dispose();
@@ -338,9 +353,137 @@ describe('viewed image calls', () => {
                 </RootStoreProvider>
             )
         );
-        await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
         expect(attachmentBlob).not.toHaveBeenCalled();
-        expect(container.textContent).toContain('Image preview unavailable');
+        expect(imagePathBlob).toHaveBeenCalled();
+        expect(container.textContent).toContain('Viewed image');
+        expect(container.textContent).not.toContain('Image preview unavailable');
+        expect(container.querySelector('button')).toBeNull();
+        act(() => root.unmount());
+        store.dispose();
+    });
+
+    it('offers only available previews when some images cannot be loaded', async () => {
+        decodeImages();
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:image');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const imagePathBlob = vi.fn(async (path: string) => {
+            if (path.includes('missing')) throw new Error('missing');
+            return new Blob(['image']);
+        });
+        const store = new RootStore(new FixtureTransport());
+        const container = document.createElement('div');
+        const root = createRoot(container);
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={{ imagePathBlob }}>
+                        <ViewedImages
+                            items={[view(1, 'view_image', '/missing.png'), view(2, 'view_image', '/ok.png')]}
+                        />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).toContain('Viewed 2 images');
+        await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+        expect(container.querySelectorAll('img')).toHaveLength(1);
+        expect(container.textContent).not.toContain('unavailable');
+        act(() => root.unmount());
+        store.dispose();
+    });
+
+    it('does not offer a disclosure when an image cannot be decoded', async () => {
+        vi.stubGlobal(
+            'Image',
+            class {
+                onerror?: () => void;
+                set src(_value: string) {
+                    queueMicrotask(() => this.onerror?.());
+                }
+            }
+        );
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:invalid');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const store = new RootStore(new FixtureTransport());
+        const container = document.createElement('div');
+        const root = createRoot(container);
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={{ imagePathBlob: async () => new Blob(['invalid']) }}>
+                        <ViewedImages items={[view(1, 'view_image', '/invalid.png')]} />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).toContain('Viewed image');
+        expect(container.querySelector('button')).toBeNull();
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:invalid');
+        act(() => root.unmount());
+        store.dispose();
+    });
+
+    it('shows returned images from running and failed calls', async () => {
+        decodeImages();
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:image');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getToolImage').mockResolvedValue(new Blob(['image'], { type: 'image/png' }));
+        const running = view(1, 'Read', '/one.png', [{ id: 'one', mimeType: 'image/png' }]);
+        const failed = view(2, 'Read', '/two.png', [{ id: 'two', mimeType: 'image/png' }]);
+        if (running.body.kind !== 'tool' || failed.body.kind !== 'tool') throw new Error('Expected tools');
+        running.body.state = 'running';
+        failed.body.state = 'error';
+        const store = new RootStore(transport);
+        const container = document.createElement('div');
+        const root = createRoot(container);
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <ViewedImages items={[running, failed]} />
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).toContain('Viewing 2 images, 1 failed');
+        await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+        expect(container.querySelectorAll('img')).toHaveLength(2);
+        expect(container.querySelector('button[title]')).toBeNull();
+        act(() => root.unmount());
+        store.dispose();
+    });
+
+    it('keeps the group open without reloading old previews when another image arrives', async () => {
+        decodeImages();
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:image');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        let resolveSecond!: (blob: Blob) => void;
+        const imagePathBlob = vi.fn((path: string) =>
+            path.includes('second')
+                ? new Promise<Blob>(resolve => {
+                      resolveSecond = resolve;
+                  })
+                : Promise.resolve(new Blob(['image']))
+        );
+        const store = new RootStore(new FixtureTransport());
+        const container = document.createElement('div');
+        const root = createRoot(container);
+        const first = view(1, 'view_image', '/first.png');
+        const second = view(2, 'view_image', '/second.png');
+        const draw = (items: StreamItem[]) => (
+            <RootStoreProvider value={store}>
+                <StreamLinksContext value={{ imagePathBlob }}>
+                    <ViewedImages items={items} />
+                </StreamLinksContext>
+            </RootStoreProvider>
+        );
+        await act(async () => root.render(draw([first])));
+        await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+        expect(container.querySelectorAll('img')).toHaveLength(1);
+        await act(async () => root.render(draw([first, second])));
+        expect(container.querySelectorAll('img')).toHaveLength(1);
+        await act(async () => resolveSecond(new Blob(['image'])));
+        expect(container.querySelectorAll('img')).toHaveLength(2);
+        expect(imagePathBlob).toHaveBeenCalledTimes(2);
         act(() => root.unmount());
         store.dispose();
     });
