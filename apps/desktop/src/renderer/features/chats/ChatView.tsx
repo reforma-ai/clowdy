@@ -51,7 +51,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const project = useProjectState();
     const ui = useProjectUi();
     const scrollMemory = useMemo(() => chatScrollMemory(ui, chat.id), [ui, chat.id]);
-    const links = useStreamLinks();
+    const links = useStreamLinks(chat);
     // A fork says where it came from. The source opens from there while it is listed: one in the archive is named only, since opening it would bring it back.
     const source = chat.forkedFrom && project.chats.get(chat.forkedFrom.chatId);
     const origin = chat.forkedFrom && {

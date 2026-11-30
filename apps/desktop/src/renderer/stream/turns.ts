@@ -1,4 +1,5 @@
 import { COMPACT_TOOL } from './compaction';
+import { isImageView } from './imageViews';
 import { isSubagentTool } from './subagents';
 import { isImageGenerationTool, WORKSPACE_TOOL } from './toolView';
 
@@ -21,7 +22,8 @@ export interface ToolRun {
 export type StreamBlock =
     | { kind: 'item'; item: StreamItem; answer?: true }
     | { kind: 'worked'; key: string; label: string; items: StreamItem[] }
-    | ToolRun;
+    | ToolRun
+    | { kind: 'imageViews'; key: string; items: StreamItem[] };
 
 /** "Worked for 25s", "Worked for 2m 5s", "Worked for 1h 10m". */
 export function workedForLabel(startedAt: number, endedAt: number): string {
@@ -50,7 +52,10 @@ const needsAttention = (item: StreamItem) =>
     item.body.kind === 'error' ||
     item.body.kind === 'question' ||
     (item.body.kind === 'tool' &&
-        (isImageGenerationTool(item.body.name) || item.body.images !== undefined || Boolean(item.body.imageError))) ||
+        (isImageView(item.body) ||
+            isImageGenerationTool(item.body.name) ||
+            item.body.images !== undefined ||
+            Boolean(item.body.imageError))) ||
     (item.body.kind === 'approval' && item.body.state === 'open');
 
 function plain(turn: StreamItem[], answer?: StreamItem): StreamBlock[] {
@@ -180,11 +185,20 @@ const isRunItem = (item: StreamItem) =>
  * becomes one `tools` block; a call alone stays as it is, since a line with nothing more to say than the call is no gain, and so do thoughts that have
  * fewer than two calls in their run. Anything else (a message, a note, a card of a sub-agent) ends the run.
  */
-export function groupToolRuns(blocks: readonly ItemBlock[]): (ItemBlock | ToolRun)[];
+export function groupToolRuns(
+    blocks: readonly ItemBlock[]
+): (ItemBlock | ToolRun | Extract<StreamBlock, { kind: 'imageViews' }>)[];
 export function groupToolRuns(blocks: readonly StreamBlock[]): StreamBlock[];
 export function groupToolRuns(blocks: readonly StreamBlock[]): StreamBlock[] {
     const grouped: StreamBlock[] = [];
     let run: ItemBlock[] = [];
+    let views: ItemBlock[] = [];
+
+    const flushViews = () => {
+        if (views.length)
+            grouped.push({ kind: 'imageViews', key: `images-${views[0].item.id}`, items: views.map(v => v.item) });
+        views = [];
+    };
 
     const flush = () => {
         if (run.filter(block => block.item.body.kind === 'tool').length >= 2)
@@ -195,6 +209,14 @@ export function groupToolRuns(blocks: readonly StreamBlock[]): StreamBlock[] {
     };
 
     for (const block of mergeThoughts(blocks)) {
+        if (block.kind === 'item' && !block.answer && block.item.body.kind === 'tool' && isImageView(block.item.body)) {
+            flush();
+            if (views.length && block.item.seq !== views[views.length - 1].item.seq + 1) flushViews();
+            views.push(block);
+            continue;
+        }
+
+        flushViews();
         if (block.kind === 'item' && !block.answer && isRunItem(block.item)) {
             run.push(block);
 
@@ -206,6 +228,7 @@ export function groupToolRuns(blocks: readonly StreamBlock[]): StreamBlock[] {
     }
 
     flush();
+    flushViews();
 
     return grouped;
 }

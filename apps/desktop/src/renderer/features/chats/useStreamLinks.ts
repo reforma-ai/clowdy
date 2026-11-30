@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { chatPlace } from '../sidePanel/currentPlace';
 import { openChat, openRun } from './archiveChat';
 import { useSkillLookup } from './useSkillLookup';
 
-import type { Attachment } from '@clowdy/protocol';
+import type { Attachment, Chat } from '@clowdy/protocol';
 import type { StreamLinks } from '../../stream/StreamLinks';
 
 /** The links of a conversation: every one is there, since the page that holds them opens chats and reads files itself. */
@@ -14,7 +15,7 @@ export type ConversationLinks = StreamLinks & Required<Pick<StreamLinks, 'attach
  * What the text of a conversation may point at in the app, the same on every page that shows one: a task key in a message is a chip that opens the task (an archived
  * one is known to the window too, `ProjectState.taskOfKey`), a skill it asks for is a chip, a thread's card opens that thread and a sub-agent's card its page.
  */
-export function useStreamLinks(): ConversationLinks {
+export function useStreamLinks(chat?: Chat): ConversationLinks {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -26,11 +27,22 @@ export function useStreamLinks(): ConversationLinks {
             skillOfName,
             onOpenTask: (taskId: string) => ui.openTask(taskId),
             attachmentBlob: (attachment: Attachment) => root.transport.getAttachment(project.id, attachment.id),
+            imagePathBlob: async (path: string) => {
+                if (!chat) throw new Error('Image unavailable');
+                const place = chatPlace(project.project.folders, chat);
+                const ref = { folderId: place.folder.id, workspaceId: place.workspace?.id };
+                const resolved = await root.transport.resolvePath(project.id, ref, path);
+                if (resolved.kind !== 'file' || resolved.relative === null) throw new Error('Image unavailable');
+                const file = await root.transport
+                    .fileSystem(project.id, ref.folderId, ref.workspaceId)
+                    .read(resolved.relative);
+                return file.kind === 'binary' ? file.blob : new Blob([file.text]);
+            },
             hasChat: (chatId: string) => project.chats.has(chatId),
             chatOfId: (chatId: string) => project.chats.get(chatId),
             onOpenChat: (chatId: string) => void openChat(root, project, ui, chatId),
             onOpenRun: (runId: string) => void openRun(root, project, ui, runId),
         }),
-        [project, ui, root, skillOfName]
+        [project, ui, root, skillOfName, chat]
     );
 }

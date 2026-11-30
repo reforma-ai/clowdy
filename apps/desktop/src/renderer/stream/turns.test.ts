@@ -41,7 +41,9 @@ const shape = (blocks: StreamBlock[]) =>
     blocks.map(block => {
         if (block.kind === 'worked') return `worked(${block.items.length}): ${block.label}`;
 
-        return block.kind === 'tools' ? `tools(${block.items.length})` : block.item.body.kind;
+        return block.kind === 'tools' || block.kind === 'imageViews'
+            ? `${block.kind}(${block.items.length})`
+            : block.item.body.kind;
     });
 
 describe('foldFinishedWork', () => {

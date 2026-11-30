@@ -119,21 +119,24 @@ function Header({ call }: { call: ToolBody }) {
 export interface ToolCardProps {
     call: ToolBody;
     item?: StreamItem;
+    hideImages?: boolean;
 }
 
 type ImageResult = { id: string; mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' };
 
 /** Only bytes returned by the authenticated daemon route become an image source. */
-function ToolImage({
+export function ToolImage({
     image,
     item,
     index,
     thumbnail = false,
+    viewed = false,
 }: {
     image: ImageResult;
     item: StreamItem;
     index: number;
     thumbnail?: boolean;
+    viewed?: boolean;
 }) {
     const { transport } = useRootStore();
     const [src, setSrc] = useState<string>();
@@ -204,13 +207,13 @@ function ToolImage({
 
     if (thumbnail)
         return (
-            <Lightbox src={src} alt={`Generated image ${index + 1}`}>
+            <Lightbox src={src} alt={`${viewed ? 'Viewed' : 'Generated'} image ${index + 1}`}>
                 {open => (
                     <button
                         type="button"
                         className={styles.thumbnail}
                         onClick={open}
-                        aria-label={`View generated image ${index + 1}`}
+                        aria-label={`View ${viewed ? 'viewed' : 'generated'} image ${index + 1}`}
                     >
                         <img src={src} alt="" onError={() => setFailed(true)} />
                     </button>
@@ -328,7 +331,7 @@ export function ToolImages({ call, item }: { call: ToolBody; item: StreamItem })
  * One tool call as a line of the turn: its icon and what it does, joined to the next call by a thin rule. Opening it
  * shows the input and output. Every tool looks the same for now; a tool that deserves its own view gets one later.
  */
-export function ToolCard({ call, item }: ToolCardProps) {
+export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
     if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
@@ -341,7 +344,7 @@ export function ToolCard({ call, item }: ToolCardProps) {
     return (
         <Collapsible className={styles.root} data-state={call.state}>
             <Header call={call} />
-            {item && <ToolImages call={call} item={item} />}
+            {item && !hideImages && <ToolImages call={call} item={item} />}
             <CollapsibleMotionContent className={styles.collapse}>
                 <div className={styles.content}>
                     {typeof command === 'string' && <Section label="Command" text={payloadText(command)} />}

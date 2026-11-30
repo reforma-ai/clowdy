@@ -16,6 +16,7 @@ import { ToolCard, ToolImages } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
 import { UserBubble } from './UserBubble';
+import { ViewedImages } from './ViewedImages';
 import { Worked } from './Worked';
 
 import type { ApprovalDecision, StreamItem } from '@clowdy/protocol';
@@ -152,7 +153,9 @@ export function WorkedRow({
     return (
         <Worked label={block.label}>
             {groupToolRuns(block.items.map((item): ItemBlock => ({ kind: 'item', item }))).map(part =>
-                part.kind === 'tools' ? (
+                part.kind === 'imageViews' ? (
+                    <ViewedImages key={part.key} items={part.items} />
+                ) : part.kind === 'tools' ? (
                     <ToolGroup key={part.key} items={part.items} />
                 ) : (
                     <Fragment key={part.item.id}>

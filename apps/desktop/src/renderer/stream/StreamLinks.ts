@@ -4,6 +4,8 @@ import type { Attachment, Chat, ChatId, RunId, SkillEntry, Task, TaskId } from '
 
 /** What a message's text may point at inside the app. Without it, task keys and chat references stay plain text and a thread's name opens nothing. */
 export interface StreamLinks {
+    /** Reads an image inside the chat's workspace; the result is the current file, which can differ from what the agent viewed. */
+    imagePathBlob?: (path: string) => Promise<Blob>;
     /** The task a key like `CAR-24` names, when the project has one. It answers at once, and a key the window does not know yet may be read from the daemon meanwhile (`ProjectState.taskOfKey`): call it while rendering, so the chip appears when the task is known. */
     taskOfKey?: (key: string) => Pick<Task, 'id' | 'key' | 'title'> | undefined;
     /** The skill a name like `review` names, when the person has it (the system ones are not theirs to ask for). Without it, `/review` and `$review` in a message stay plain text. */
@@ -25,3 +27,6 @@ export interface StreamLinks {
 export const NO_LINKS: StreamLinks = {};
 
 export const StreamLinksContext = createContext<StreamLinks>(NO_LINKS);
+
+/** Stream attachments used to recognize image viewing calls; kept separate from the stable link handlers. */
+export const ImageAttachmentsContext = createContext<readonly Attachment[]>([]);
