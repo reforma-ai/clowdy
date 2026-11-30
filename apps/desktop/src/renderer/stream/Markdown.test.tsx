@@ -98,6 +98,8 @@ describe('Markdown', () => {
         const out = html('[docs](https://example.com/a), [plain](http://example.com/b) and [mail](mailto:a@b.co)');
 
         expect(out).toContain('href="https://example.com/a"');
+        expect(out).toContain('data-color="inherit"');
+        expect(out).not.toContain('data-color="primary"');
         expect(out).not.toContain('href="http://');
         expect(out).not.toContain('mailto:');
         expect(out).toContain('plain');

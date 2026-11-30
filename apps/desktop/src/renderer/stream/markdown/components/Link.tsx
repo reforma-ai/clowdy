@@ -17,6 +17,7 @@ export function StreamdownLink({ href, children }: ComponentPropsWithoutRef<'a'>
 
     const mark = linkMark(href);
 
+    // No colour of its own: an inline button inherits the text. The underline shows it is a link.
     return (
         // The hover title says where the link goes, which its text may not.
         <span title={href}>
@@ -26,7 +27,6 @@ export function StreamdownLink({ href, children }: ComponentPropsWithoutRef<'a'>
                 target="_blank"
                 className={inlineLink}
                 variant="inline"
-                color="primary"
                 size="sm"
             >
                 {mark ? <mark.Mark size="1em" data-link-mark={mark.name} /> : null}
