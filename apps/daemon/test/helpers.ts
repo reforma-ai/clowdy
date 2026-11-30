@@ -343,10 +343,12 @@ export class ScriptEngine implements AgentEngine {
     readonly turns: EngineStartOptions[] = [];
     /** Messages the runtime steered into live sessions, in order, whatever the answer. */
     readonly steered: string[] = [];
+    readonly steeredFiles: EngineStartOptions['files'][] = [];
     /** Answers a steer; without it every steer is refused, and the session says it cannot steer at all (`EngineSession.canSteer`). */
     steerAnswer?: (text: string, turn: Turn) => boolean | Promise<boolean>;
     /** Prompts the runtime handed to `send` of a live session, in order, whatever the answer. */
     readonly sent: string[] = [];
+    readonly sentFiles: EngineStartOptions['files'][] = [];
     /**
      * Answers a `send`: `true` takes the text (the script reads it with `turn.received()`), `false` refuses it. Without it the sessions have no `send`
      * at all, as those of an engine that cannot take a prompt after its turn, which is what every session was before it existed. A session that is
@@ -470,14 +472,16 @@ export class ScriptEngine implements AgentEngine {
                 return engine.steerAnswer !== undefined;
             },
             ...(engine.wakes && { wakesOnBackgroundEnd: true as const }),
-            steer: async text => {
+            steer: async (text, files) => {
                 engine.steered.push(text);
+                engine.steeredFiles.push(files);
 
                 return (await engine.steerAnswer?.(text, turn)) ?? false;
             },
             ...(engine.sendAnswer && {
-                send: async (text: string) => {
+                send: async (text: string, files?: EngineStartOptions['files']) => {
                     engine.sent.push(text);
+                    engine.sentFiles.push(files);
 
                     if (over || turn.signal.aborted || !(await engine.sendAnswer?.(text, turn))) {
                         return false;

@@ -74,8 +74,8 @@ export function requireEnabled(agents: AgentRegistry, engine: string): void {
  * they have put away.
  *
  * A message may carry files uploaded to the chat's project (`attachmentIds`), with no text at all. The stream shows the text and the files; the agent gets
- * the text and, after a blank line, the list of where the files are (`messageWithFiles`), unless `content` says what it gets. That one string goes down
- * every path below. Call it inside a transaction; it starts the turn once that commits.
+ * the text and a list of paths (`messageWithFiles`), unless `content` says what it gets. File references travel with the text so capable engines can also
+ * receive images directly. Call it inside a transaction; it starts the turn once that commits.
  */
 export function sendMessage(
     deps: MessageDeps,
@@ -140,6 +140,7 @@ export function sendMessage(
             cwd: input.start?.cwd,
             assigned: input.start?.assigned ?? bound,
             nextPrompt: firstMessage([content, ...bound.map(boundNote)].join('\n\n')),
+            nextAttachments: files.map(file => file.id),
         });
 
         attachments.markSent(files, chatId, run.id);
@@ -170,7 +171,8 @@ export function sendMessage(
     saveChat(store, { ...chat, updatedAt: now });
     // A turn that never reached an agent (its worktree could not be made, say) leaves what it was going to say unsent, and no session has it: it goes first, so a
     // thread told to try again still has its brief.
-    const unsent = run.sessionId === undefined ? getRunWork(store.db, run.id).nextPrompt : undefined;
+    const unsentWork = run.sessionId === undefined ? getRunWork(store.db, run.id) : undefined;
+    const unsent = unsentWork?.nextPrompt;
 
     // A first message that was rewritten opens a session with nothing behind it: it is told again which tasks the chat is bound to.
     const notes = input.fresh
@@ -181,7 +183,8 @@ export function sendMessage(
 
     runs.resume(
         run.id,
-        unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage([content, ...notes].join('\n\n')) : content
+        unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage([content, ...notes].join('\n\n')) : content,
+        [...(unsent ? (unsentWork?.nextAttachments ?? []) : []), ...files.map(file => file.id)]
     );
     driver.launch(run.id);
 

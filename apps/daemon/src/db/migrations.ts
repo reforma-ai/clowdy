@@ -656,4 +656,11 @@ export const MIGRATIONS: Migration[] = [
             }
         },
     },
+    {
+        version: 38,
+        up(db) {
+            // References only: bytes remain in the attachments directory.
+            db.run('ALTER TABLE runs ADD COLUMN next_attachments TEXT');
+        },
+    },
 ];

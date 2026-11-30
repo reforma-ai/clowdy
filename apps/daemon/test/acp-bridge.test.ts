@@ -1,7 +1,11 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { runMcpBridge } from '../src/engine/acp/mcp-stdio';
+import { deferredAnswer, withResultFiles } from '../src/engine/tool-result';
 import { tool, until } from './acp-helpers';
 
 const bridge = new ToolBridge();
@@ -9,7 +13,7 @@ const bridge = new ToolBridge();
 afterEach(() => bridge.stop());
 
 /** Runs the MCP server over an in-memory pipe: `send` writes a line to it, `received` is what it wrote back. */
-function pipe(access: ReturnType<ToolBridge['register']>) {
+function pipe(access: ReturnType<ToolBridge['register']>, fetcher: typeof fetch = fetch) {
     const env = Object.fromEntries((access.server?.env ?? []).map(({ name, value }) => [name, value]));
     const lines: string[] = [];
     let push: (line: string) => void = () => undefined;
@@ -40,7 +44,7 @@ function pipe(access: ReturnType<ToolBridge['register']>) {
             yield `${next}\n`;
         }
     })();
-    const done = runMcpBridge({ input, write: line => void lines.push(line), env, fetch });
+    const done = runMcpBridge({ input, write: line => void lines.push(line), env, fetch: fetcher });
 
     return {
         send: (message: object) => push(JSON.stringify({ jsonrpc: '2.0', ...message })),
@@ -56,6 +60,253 @@ function pipe(access: ReturnType<ToolBridge['register']>) {
 }
 
 describe('the MCP server an agent starts', () => {
+    test('elicitation exchanges a one-use session-bound ticket for an image result', async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'clowdy-elicit-image-'));
+        const path = join(dir, 'answer.png');
+        const png = Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=',
+            'base64'
+        );
+        await writeFile(path, png);
+        const access = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
+        access.setImageCapability(true);
+        const answer = { answer: 'See attached file' };
+        const ticket = access.deferResult(
+            withResultFiles(answer, [{ path, mediaType: 'image/png', size: png.length }])
+        );
+        expect(ticket).toBeDefined();
+        expect(ticket).not.toContain(png.toString('base64'));
+        const mcp = pipe(access);
+        try {
+            mcp.send({ id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: {} } });
+            await until(() => mcp.received().length === 1, 'elicitation request');
+            mcp.send({
+                id: (mcp.received()[0] as any).id,
+                result: { action: 'accept', content: { clowdy_answer: ticket } },
+            });
+            await until(() => mcp.received().length === 2, 'question result');
+            expect(mcp.received()[1].result.content).toEqual([
+                { type: 'text', text: JSON.stringify(answer) },
+                { type: 'text', text: 'Attached image: answer.png' },
+                { type: 'image', mimeType: 'image/png', data: png.toString('base64') },
+            ]);
+            const ticketId = JSON.parse(ticket!).clowdyResultTicket;
+            const credentials = Object.fromEntries(access.server!.env.map(({ name, value }) => [name, value]));
+            const replay = await fetch(`${credentials.CLOWDY_BRIDGE_URL}/question-result`, {
+                method: 'POST',
+                headers: {
+                    authorization: `Bearer ${credentials.CLOWDY_BRIDGE_TOKEN}`,
+                    'content-type': 'application/json',
+                },
+                body: JSON.stringify({ ticket: ticketId }),
+            });
+            expect(replay.status).toBe(404);
+        } finally {
+            await mcp.finish();
+            access.dispose();
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('elicitation leaves a user answer that resembles a ticket unchanged', async () => {
+        const access = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
+        access.setImageCapability(true);
+        const forged = deferredAnswer('a'.repeat(64), JSON.stringify({ answer: 'wrong' }), 'another session');
+        const mcp = pipe(access);
+        try {
+            mcp.send({ id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: {} } });
+            await until(() => mcp.received().length === 1, 'elicitation request');
+            mcp.send({
+                id: (mcp.received()[0] as any).id,
+                result: { action: 'accept', content: { clowdy_answer: forged } },
+            });
+            await until(() => mcp.received().length === 2, 'question result');
+            expect(mcp.received()[1].result.content).toEqual([
+                { type: 'text', text: JSON.stringify({ answer: forged }) },
+            ]);
+        } finally {
+            await mcp.finish();
+            access.dispose();
+        }
+    });
+
+    test('question tickets are bounded, isolated between sessions, and invalid after cancellation', async () => {
+        const controller = new AbortController();
+        const first = bridge.register([tool('ask_user', async () => 'unused')], controller.signal, true);
+        const second = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
+        first.setImageCapability(true);
+        const result = withResultFiles({ answer: 'See attached file' }, [
+            { path: '/missing.png', mediaType: 'image/png', size: 1 },
+        ]);
+        const tickets = Array.from({ length: 16 }, () => first.deferResult(result));
+        expect(tickets.every(Boolean)).toBe(true);
+        expect(first.deferResult(result)).toBeUndefined();
+        const ticket = JSON.parse(tickets[0]!).clowdyResultTicket;
+        const env = (access: typeof first) =>
+            Object.fromEntries(access.server!.env.map(({ name, value }) => [name, value]));
+        const request = (access: typeof first) => {
+            const creds = env(access);
+            return fetch(`${creds.CLOWDY_BRIDGE_URL}/question-result`, {
+                method: 'POST',
+                headers: { authorization: `Bearer ${creds.CLOWDY_BRIDGE_TOKEN}`, 'content-type': 'application/json' },
+                body: JSON.stringify({ ticket }),
+            });
+        };
+        try {
+            expect((await request(second)).status).toBe(404);
+            expect((await request(first)).status).toBe(200);
+            expect((await request(first)).status).toBe(404);
+            expect(first.deferResult(result)).toBeDefined();
+            controller.abort();
+            expect(first.deferResult(result)).toBeUndefined();
+            const canceledTicket = JSON.parse(tickets[1]!).clowdyResultTicket;
+            const creds = env(first);
+            expect(
+                (
+                    await fetch(`${creds.CLOWDY_BRIDGE_URL}/question-result`, {
+                        method: 'POST',
+                        headers: {
+                            authorization: `Bearer ${creds.CLOWDY_BRIDGE_TOKEN}`,
+                            'content-type': 'application/json',
+                        },
+                        body: JSON.stringify({ ticket: canceledTicket }),
+                    })
+                ).status
+            ).toBe(404);
+        } finally {
+            first.dispose();
+            second.dispose();
+        }
+    });
+
+    test('an expired question ticket cannot be exchanged', async () => {
+        const clock = spyOn(Date, 'now');
+        clock.mockReturnValue(1000);
+        const access = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
+        access.setImageCapability(true);
+        const result = withResultFiles({ answer: 'See attached file' }, [
+            { path: '/missing.png', mediaType: 'image/png', size: 1 },
+        ]);
+        try {
+            const ticket = access.deferResult(result);
+            expect(ticket).toBeDefined();
+            clock.mockReturnValue(1000 + 5 * 60 * 1000);
+            const creds = Object.fromEntries(access.server!.env.map(({ name, value }) => [name, value]));
+            const expired = await fetch(`${creds.CLOWDY_BRIDGE_URL}/question-result`, {
+                method: 'POST',
+                headers: { authorization: `Bearer ${creds.CLOWDY_BRIDGE_TOKEN}`, 'content-type': 'application/json' },
+                body: JSON.stringify({ ticket: JSON.parse(ticket!).clowdyResultTicket }),
+            });
+            expect(expired.status).toBe(404);
+        } finally {
+            access.dispose();
+            clock.mockRestore();
+        }
+    });
+
+    test('an unavailable question ticket falls back to the original answer with file paths', async () => {
+        const access = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
+        access.setImageCapability(true);
+        const answer = { answer: 'See /tmp/image.png' };
+        const ticket = access.deferResult(
+            withResultFiles(answer, [{ path: '/tmp/image.png', mediaType: 'image/png', size: 1 }])
+        );
+        const creds = Object.fromEntries(access.server!.env.map(({ name, value }) => [name, value]));
+        const consumed = await fetch(`${creds.CLOWDY_BRIDGE_URL}/question-result`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${creds.CLOWDY_BRIDGE_TOKEN}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ ticket: JSON.parse(ticket!).clowdyResultTicket }),
+        });
+        expect(consumed.status).toBe(200);
+        const mcp = pipe(access);
+        try {
+            mcp.send({ id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: {} } });
+            await until(() => mcp.received().length === 1, 'elicitation request');
+            mcp.send({
+                id: (mcp.received()[0] as any).id,
+                result: { action: 'accept', content: { clowdy_answer: ticket } },
+            });
+            await until(() => mcp.received().length === 2, 'question result');
+            expect(mcp.received()[1].result.content).toEqual([{ type: 'text', text: JSON.stringify(answer) }]);
+        } finally {
+            await mcp.finish();
+            access.dispose();
+        }
+    });
+
+    test('canceling a question while retrieving its images does not send a late result', async () => {
+        const access = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
+        access.setImageCapability(true);
+        const ticket = access.deferResult(
+            withResultFiles({ answer: 'See image' }, [{ path: '/tmp/x.png', mediaType: 'image/png', size: 1 }])
+        );
+        let requested = false;
+        const fetching: typeof fetch = Object.assign(
+            (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+                if (!String(input).endsWith('/question-result')) return fetch(input, init);
+                requested = true;
+                return new Promise<Response>((_resolve, reject) =>
+                    init?.signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
+                );
+            },
+            { preconnect: fetch.preconnect }
+        );
+        const mcp = pipe(access, fetching);
+        try {
+            mcp.send({ id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: {} } });
+            await until(() => mcp.received().length === 1, 'elicitation request');
+            mcp.send({
+                id: (mcp.received()[0] as any).id,
+                result: { action: 'accept', content: { clowdy_answer: ticket } },
+            });
+            await until(() => requested, 'image retrieval');
+            mcp.send({ method: 'notifications/cancelled', params: { requestId: 1 } });
+            await Bun.sleep(50);
+            expect(mcp.received()).toHaveLength(1);
+        } finally {
+            await mcp.finish();
+            access.dispose();
+        }
+    });
+
+    test.each([true, false])(
+        'returns image question attachments only when the session accepts images: %s',
+        async capable => {
+            const dir = await mkdtemp(join(tmpdir(), 'clowdy-answer-image-'));
+            const path = join(dir, 'answer.png');
+            const png = Buffer.from(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=',
+                'base64'
+            );
+            await writeFile(path, png);
+            const answer = { answer: 'See the file' };
+            const access = bridge.register(
+                [
+                    tool('ask_user', async () =>
+                        withResultFiles(answer, [{ path, mediaType: 'image/png', size: png.length }])
+                    ),
+                ],
+                new AbortController().signal
+            );
+            access.setImageCapability(capable);
+            const mcp = pipe(access);
+            try {
+                mcp.send({ id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: {} } });
+                await until(() => mcp.received().length === 1, 'question result');
+                const content = mcp.received()[0].result.content;
+                expect(content.map((block: { type: string }) => block.type)).toEqual(
+                    capable ? ['text', 'text', 'image'] : ['text']
+                );
+                expect(content[0].text).toBe(JSON.stringify(answer));
+                if (capable)
+                    expect(content[2]).toEqual({ type: 'image', mimeType: 'image/png', data: png.toString('base64') });
+            } finally {
+                await mcp.finish();
+                access.dispose();
+                await rm(dir, { recursive: true, force: true });
+            }
+        }
+    );
     test('reports an elicitation error as a failure rather than a cancelled question', async () => {
         const access = bridge.register([tool('ask_user', async () => 'unused')], new AbortController().signal, true);
         const mcp = pipe(access);

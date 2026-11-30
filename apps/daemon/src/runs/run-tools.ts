@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { messageWithFiles } from '../attachments/message';
+import { withResultFiles } from '../engine/tool-result';
 import { defineTool } from './tool-kit';
 
 import type { Run } from '@clowdy/protocol';
@@ -48,7 +49,7 @@ export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDe
             const option = input.options.find(candidate => candidate.id === words);
 
             // What the person put beside their words is read as a message's files are: after a blank line, or alone when they wrote nothing.
-            return { answer: messageWithFiles(option?.label ?? words, files) };
+            return withResultFiles({ answer: messageWithFiles(option?.label ?? words, files) }, files);
         }
     );
 }

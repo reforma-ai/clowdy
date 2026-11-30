@@ -475,7 +475,11 @@ export class ChatQueue {
         // A turn that stop and send ended: the agent is told it did not end it itself.
         const stopped = run.status === 'cancelled' && run.statusReason === STOPPED_TO_SEND_REASON && !isCompact(item);
 
-        runs.resume(run.id, stopped ? `${STOPPED_TURN_MESSAGE}\n\n${item.content}` : item.content);
+        runs.resume(
+            run.id,
+            stopped ? `${STOPPED_TURN_MESSAGE}\n\n${item.content}` : item.content,
+            item.attachments?.map(file => file.id)
+        );
         driver.launch(run.id);
     }
 
@@ -536,7 +540,12 @@ export class ChatQueue {
             const target = runId;
 
             try {
-                taken = await driver.steer(target, item.content, () => this.taken(chatId, target, item));
+                taken = await driver.steer(
+                    target,
+                    item.content,
+                    () => this.taken(chatId, target, item),
+                    item.attachments?.map(file => file.id)
+                );
             } finally {
                 this.steering.delete(item.id);
             }

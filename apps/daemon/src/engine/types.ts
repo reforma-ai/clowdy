@@ -7,6 +7,7 @@ import type {
     ToolState,
 } from '@clowdy/protocol';
 import type { z } from 'zod';
+import type { AgentFile } from '../attachments/message';
 
 /**
  * The seam between the run runtime and an agent engine (an ACP agent, or the scripted fake).
@@ -97,6 +98,8 @@ export interface EngineStartOptions {
     additionalDirectories?: string[];
     /** The user's message, or the task a chat was started from. */
     prompt: string;
+    /** Files belonging to the prompt, available for engines that support native attachments. */
+    files?: AgentFile[];
     systemPrompt?: string;
     /** A session id the engine reported earlier; continue that conversation. */
     resumeSessionId?: string;
@@ -152,7 +155,7 @@ export interface EngineSession extends AsyncIterable<EngineEvent> {
      * so what it says from then on answers it too, and `false` when it did not (it cannot steer, or its turn is over): the runtime then keeps the message
      * for the next turn. An engine that cannot steer leaves it out.
      */
-    steer?(text: string): Promise<boolean>;
+    steer?(text: string, files?: AgentFile[]): Promise<boolean>;
     /**
      * Hands a prompt to the live session after its turn ended (`done`), for an agent that keeps the session open while it has background work to finish.
      * Resolves `true` when the session took it: the events of the turn it starts follow on this iterator and end with `done`, as any turn's do. Resolves
@@ -162,7 +165,7 @@ export interface EngineSession extends AsyncIterable<EngineEvent> {
      * holds back the `done` of the agent's own turn until the sent prompt has been answered. An engine that cannot take a prompt into a live session
      * leaves it out, and its session ends at `done`.
      */
-    send?(text: string): Promise<boolean>;
+    send?(text: string, files?: AgentFile[]): Promise<boolean>;
     /**
      * Ends one thing the session has open and leaves the session and everything else it has open running: a sub-agent the session announced (the `agentId`
      * of its `subagent` event) or a background command (the `id` of its `background` item, which says `canStopAlone` when the agent lets the client end it).

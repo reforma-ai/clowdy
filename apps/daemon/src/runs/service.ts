@@ -93,6 +93,7 @@ export interface NewRun {
     cwd?: string;
     /** What the run's first turn is told. */
     nextPrompt?: string;
+    nextAttachments?: string[];
     /** Tasks the run executes. Unfinished dependencies of these tasks block the run. */
     assigned?: Task[];
 }
@@ -236,7 +237,11 @@ export class RunService {
             };
 
             upsertRun(this.store.db, run);
-            setRunWork(this.store.db, id, { cwd: input.cwd, nextPrompt: input.nextPrompt });
+            setRunWork(this.store.db, id, {
+                cwd: input.cwd,
+                nextPrompt: input.nextPrompt,
+                nextAttachments: input.nextAttachments,
+            });
             this.store.emit(project.id, { type: 'run.upserted', run });
 
             for (const task of assigned) {
@@ -382,13 +387,16 @@ export class RunService {
     }
 
     /** Puts a finished or waiting run back in the queue for its next turn, with the message that starts it (none continues the conversation). */
-    resume(runId: string, prompt?: string): Run {
+    resume(runId: string, prompt?: string, attachmentIds?: string[]): Run {
         return this.store.tx(() => {
             const run = this.require(runId);
             if (run.chatId) assertChatAvailable(this.store, run.chatId);
             const { cwd } = getRunWork(this.store.db, runId);
             if (cwd !== undefined) assertWorkspaceAvailable(this.store, cwd);
-            setRunWork(this.store.db, runId, { nextPrompt: prompt ?? null });
+            setRunWork(this.store.db, runId, {
+                nextPrompt: prompt ?? null,
+                nextAttachments: attachmentIds?.length ? attachmentIds : null,
+            });
 
             return this.setStatus(runId, 'queued');
         });
@@ -1282,7 +1290,7 @@ export class RunService {
 
                 return sessionId ? { ...rest, sessionId } : rest;
             });
-            setRunWork(this.store.db, runId, { nextPrompt: null, lostBackground: null });
+            setRunWork(this.store.db, runId, { nextPrompt: null, nextAttachments: null, lostBackground: null });
         });
     }
 

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { MAX_ATTACHMENTS_PER_MESSAGE } from '@clowdy/protocol';
 
 import { AgentRegistry } from '../src/engine/acp/registry';
+import { resultFiles } from '../src/engine/tool-result';
 import { conversationRecord } from '../src/runs/history';
 import { describeItem } from '../src/runs/threads';
 import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
@@ -149,6 +150,9 @@ describe('an answer that carries files (the agent is waiting on the question)', 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
 
         expect(answers).toEqual([{ answer: `Admins only\n\nAttached files:\n${listing(h, file)}` }]);
+        expect(resultFiles(answers[0])).toEqual([
+            { path: pathOf(h, file), mediaType: file.mediaType, size: file.size },
+        ]);
 
         const [item] = questionsOf(h, runId);
 

@@ -1,3 +1,5 @@
+import { readDeferredAnswer } from '../tool-result';
+
 /**
  * The MCP server an agent starts to reach the runtime's tools: MCP over stdio (one JSON message per line), with the
  * list and every call forwarded to the daemon's `ToolBridge`. It runs in the agent's process tree, not in the daemon,
@@ -95,16 +97,14 @@ export async function runMcpBridge(io: McpBridgeIo): Promise<void> {
                 try {
                     if (params.name === 'ask_user' && io.env.CLOWDY_ELICITATION === '1') {
                         const requestId = `clowdy-question-${++nextElicitation}`;
+                        let onAbort: (() => void) | undefined;
                         const answer = await new Promise<Message>(resolve => {
                             elicitations.set(requestId, resolve);
-                            controller.signal.addEventListener(
-                                'abort',
-                                () => {
-                                    send({ method: 'notifications/cancelled', params: { requestId } });
-                                    resolve({ error: 'cancelled' });
-                                },
-                                { once: true }
-                            );
+                            onAbort = () => {
+                                send({ method: 'notifications/cancelled', params: { requestId } });
+                                resolve({ error: 'cancelled' });
+                            };
+                            controller.signal.addEventListener('abort', onAbort, { once: true });
                             send({
                                 id: requestId,
                                 method: 'elicitation/create',
@@ -124,20 +124,36 @@ export async function runMcpBridge(io: McpBridgeIo): Promise<void> {
                                 },
                             });
                         });
+                        if (onAbort) controller.signal.removeEventListener('abort', onAbort);
                         elicitations.delete(requestId);
                         if (!controller.signal.aborted) {
                             if (
                                 answer.result?.action === 'accept' &&
                                 typeof answer.result.content?.clowdy_answer === 'string'
                             ) {
-                                reply(id, {
-                                    content: [
-                                        {
-                                            type: 'text',
-                                            text: JSON.stringify({ answer: answer.result.content.clowdy_answer }),
-                                        },
-                                    ],
-                                });
+                                const word = answer.result.content.clowdy_answer;
+                                const deferred = readDeferredAnswer(word, io.env.CLOWDY_BRIDGE_TOKEN ?? '');
+                                let content: object[] = [{ type: 'text', text: JSON.stringify({ answer: word }) }];
+                                if (deferred) {
+                                    // A missing or expired ticket still returns the answer and its file paths.
+                                    content = [{ type: 'text', text: deferred.text }];
+                                    try {
+                                        const response = await io.fetch(`${base}/question-result`, {
+                                            method: 'POST',
+                                            headers,
+                                            body: JSON.stringify({ ticket: deferred.ticket }),
+                                            signal: controller.signal,
+                                            timeout: false,
+                                        });
+                                        if (response.ok) {
+                                            const result = (await response.json()) as { content?: object[] };
+                                            if (Array.isArray(result.content)) content = result.content;
+                                        }
+                                    } catch {
+                                        // The original text contains paths for every file.
+                                    }
+                                }
+                                if (!controller.signal.aborted) reply(id, { content });
                             } else if (answer.result?.action === 'cancel' || answer.result?.action === 'decline') {
                                 reply(id, {
                                     content: [{ type: 'text', text: 'The question was cancelled' }],
@@ -173,9 +189,13 @@ export async function runMcpBridge(io: McpBridgeIo): Promise<void> {
                         return;
                     }
 
-                    const { isError, text } = (await response.json()) as { isError: boolean; text: string };
+                    const { isError, text, content } = (await response.json()) as {
+                        isError: boolean;
+                        text: string;
+                        content?: object[];
+                    };
 
-                    reply(id, { content: [{ type: 'text', text }], ...(isError && { isError: true }) });
+                    reply(id, { content: content ?? [{ type: 'text', text }], ...(isError && { isError: true }) });
                 } catch (error) {
                     if (!controller.signal.aborted) {
                         reply(id, {
