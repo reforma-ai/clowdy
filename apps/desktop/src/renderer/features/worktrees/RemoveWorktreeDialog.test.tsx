@@ -182,7 +182,7 @@ describe('Remove in Manage worktrees', () => {
         await click(item);
         await settle();
         expect(isConfirming()).toBe(true);
-        expect(confirmation().querySelector('[role=status]')).not.toBeNull();
+        expect(confirmation().querySelector('[role=status][aria-label="Updating"]')).not.toBeNull();
         expect(confirmation().textContent).toContain('feature/done');
         expect(textButton(confirmation(), 'Remove worktree')?.disabled).toBe(true);
         await act(async () => checkbox()!.click());
@@ -713,11 +713,11 @@ describe('Remove in Manage worktrees', () => {
             await open({ data });
             await askToRemove(CLEAN_MERGED);
             expect(confirmation().textContent).not.toContain(archived.title);
-            expect(confirmation().textContent).toContain('1 already archived');
             expect(confirmation().textContent).not.toContain('will be archived');
-            expect(confirmation().textContent).not.toContain('Not archived');
+            expect(confirmation().textContent).not.toContain('already archived');
+            expect(confirmation().textContent).not.toContain('Checking');
             await click(deleteChats()!);
-            expect(confirmation().textContent).toContain('permanently deleted');
+            expect(confirmation().textContent).toContain('1 chat will be permanently deleted');
         });
 
         it('refuses removal when an archived linked chat is brought back after confirmation', async () => {
@@ -759,14 +759,16 @@ describe('Remove in Manage worktrees', () => {
             await open();
             await askToRemove(CLOWDY_WORKTREE);
 
-            expect(confirmation().textContent).toContain('1 chat will be archived; 1 already archived');
+            expect(confirmation().textContent).toContain('1 chat will be archived');
+            expect(confirmation().textContent).not.toContain('already archived');
+            expect(confirmation().textContent).not.toContain('including');
             expect(deleteChats()!.checked).toBe(false);
             expect(deleteChats()!.getAttribute('role')).toBe('switch');
             await click(deleteChats()!);
-            expect(confirmation().textContent).toContain('All linked chats will be permanently deleted');
+            expect(confirmation().textContent).toContain('2 chats will be permanently deleted');
             expect(deleteChats()!.checked).toBe(true);
             await click(deleteChats()!);
-            expect(confirmation().textContent).toContain('1 chat will be archived; 1 already archived');
+            expect(confirmation().textContent).toContain('1 chat will be archived');
         });
 
         it.each(['archive', 'delete'] as const)(
@@ -785,14 +787,16 @@ describe('Remove in Manage worktrees', () => {
                 store.ui.forProject(FIXTURE_PROJECT_ID).openChat('c-9');
                 await askToRemove(CLOWDY_WORKTREE);
                 expect(confirmation().textContent).toContain(
-                    '2 chats and 1 thread, including 1 thread in other worktrees'
+                    '1 chat and 1 thread will be archived, including 1 in another worktree'
                 );
-                expect(confirmation().textContent).toContain(
-                    '1 chat and 1 thread will be archived; 1 already archived'
-                );
+                expect(confirmation().textContent).not.toContain('already archived');
                 expect(confirmation().textContent).not.toContain('Not archived');
                 expect(confirmation().textContent).toContain('Delete the chats and threads permanently');
-                if (disposition === 'delete') await click(deleteChats()!);
+                if (disposition === 'delete') {
+                    await click(deleteChats()!);
+                    expect(confirmation().textContent).toContain('2 chats and 1 thread will be permanently deleted');
+                    expect(confirmation().textContent).not.toContain('including');
+                }
                 await confirm('Remove worktree');
                 const snapshot = await store.transport.getProjectSnapshot(FIXTURE_PROJECT_ID);
                 expect({

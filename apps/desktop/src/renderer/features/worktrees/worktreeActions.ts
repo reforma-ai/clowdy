@@ -76,6 +76,7 @@ export function affectedChats(
         affected,
         ids,
         outside: affected.filter(chat => !linked.has(chat.id)).length,
+        outsideUnarchived: affected.filter(chat => !linked.has(chat.id) && chat.archivedAt === undefined).length,
         blocker: busyChat && `The chat "${busyChat.title}" is still working`,
     };
 }
@@ -103,37 +104,28 @@ function splitRoots(chats: readonly Chat[]): { roots: number; threads: number } 
 }
 
 /**
- * How many linked chats and threads a removal takes, threads counted apart from the chats that started them.
- * `outside` is the threads that work in another worktree and still go with this one.
+ * The one line for a removal. Archive names only what is still open, and `outsideUnarchived` is how many of those
+ * threads work in another worktree. Permanent deletion names everything the switch destroys, archived included.
  */
-export function linkedRemovalLine(chats: readonly Chat[], outside: number, partial: boolean): string {
-    const { roots, threads } = splitRoots(chats);
-    const subject = chatsAndThreads(roots, threads);
-    const lead = partial ? `At least ${subject}` : subject;
-    if (!outside) return lead;
-    return `${lead}, including ${countPhrase(outside, 'thread', 'threads')} in other worktrees`;
-}
-
-/** The archive outcome, with threads counted apart from the chats that started them. */
-export function archiveConsequence(chats: readonly Chat[]): string {
+export function removalConsequence(
+    chats: readonly Chat[],
+    disposition: 'archive' | 'delete',
+    outsideUnarchived: number
+): string {
+    if (disposition === 'delete') {
+        const { roots, threads } = splitRoots(chats);
+        const subject = chatsAndThreads(roots, threads);
+        return subject ? `${subject} will be permanently deleted` : '';
+    }
     const live = chats.filter(chat => chat.archivedAt === undefined);
-    const archived = chats.filter(chat => chat.archivedAt !== undefined);
-    const liveText = chatsAndThreads(splitRoots(live).roots, splitRoots(live).threads);
-    const archivedSplit = splitRoots(archived);
-    const archivedText =
-        archivedSplit.threads === 0
-            ? archivedSplit.roots
-                ? `${archivedSplit.roots} already archived`
-                : ''
-            : `${chatsAndThreads(archivedSplit.roots, archivedSplit.threads)} already archived`;
-    return [liveText && `${liveText} will be archived`, archivedText].filter(Boolean).join('; ');
-}
-
-/** What permanent deletion does to the same set. Chats alone keep the short warning. */
-export function deleteConsequence(chats: readonly Chat[]): string {
-    const { roots, threads } = splitRoots(chats);
-    if (!threads) return 'All linked chats will be permanently deleted';
-    return `${chatsAndThreads(roots, threads)} will be permanently deleted`;
+    const subject = chatsAndThreads(splitRoots(live).roots, splitRoots(live).threads);
+    if (!subject) return '';
+    if (!outsideUnarchived) return `${subject} will be archived`;
+    const where =
+        outsideUnarchived === 1
+            ? 'including 1 in another worktree'
+            : `including ${outsideUnarchived} in other worktrees`;
+    return `${subject} will be archived, ${where}`;
 }
 
 /** The deletion switch, naming threads when the removal takes any. */
