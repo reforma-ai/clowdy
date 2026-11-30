@@ -15,7 +15,9 @@
         "clean": "rm -rf node_modules/{*,.*} .turbo 2>/dev/null || true",
         "stop": "bun src/stop.ts",
         "probe": "bun src/probe.ts",
-        "bundle": "bun scripts/bundle.ts"
+        "bundle": "bun scripts/bundle.ts",
+        "test:record": "bun scripts/test-reruns.ts record",
+        "test:failed": "bun scripts/test-reruns.ts failed"
     },
     "dependencies": {
         "@agentclientprotocol/sdk": "2.7.0",
@@ -27,6 +29,7 @@
     },
     "devDependencies": {
         "@clowdy/config-typescript": "workspace:*",
-        "@modelcontextprotocol/sdk": "1.32.2"
+        "@modelcontextprotocol/sdk": "1.32.2",
+        "@xmldom/xmldom": "0.8.15"
     }
 }
