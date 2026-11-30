@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { BLOCKED_LABEL_COLOR, TASK_LABEL_COLORS } from '@clowdy/protocol';
@@ -445,6 +446,112 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         appendItem(h.store, run.id, body);
         const replaced = await shell(`clowdy chat read ${target.id} --cursor ${first.nextCursor}`);
         expect(replaced.code).toBe(1);
+    });
+
+    test('finds and reads a bounded field in an archived chat through a selected answer', async () => {
+        const { h, chat, chatOf, runOf, shell, json } = await setup();
+        const target = h.ok('chat.create', { projectId: chat.projectId, title: 'History' }).chat as Chat;
+        h.ok('chat.send', { chatId: target.id, text: 'Start' });
+        await waitFor(
+            () => chatOf(target.id).orchestratorRunId && runOf(target.id).status === 'succeeded',
+            'target ends'
+        );
+        const run = runOf(target.id);
+        const body = {
+            kind: 'assistant' as const,
+            text: `${'🙂'.repeat(9000)}needle${'x'.repeat(113)}🙂${'x'.repeat(10000)}`,
+            done: true,
+        };
+        const selected = appendItem(h.store, run.id, body);
+        appendItem(h.store, run.id, { kind: 'assistant', text: 'later-only assistant', done: true });
+        appendItem(h.store, run.id, { kind: 'reasoning', text: 'hidden-only', done: true });
+        h.ok('chat.setArchived', { chatId: target.id, archived: true });
+        const before = h.store.headCursor();
+        const result = await json(`clowdy chat find ${target.id} --text needle --through ${selected.id}`);
+        expect(result.matches).toHaveLength(1);
+        expect(result.matches[0]).toMatchObject({ item: selected.id, field: '/text', offset: 18000 });
+        expect(result.matches[0].excerpt).toBe(`needle${'x'.repeat(113)}`);
+        const { field, offset, hash } = result.matches[0];
+        const piece = await json(
+            `clowdy chat field ${target.id} --item ${selected.id} --field ${field} --offset ${offset} --hash ${hash} --through ${selected.id}`
+        );
+        expect(piece.text.startsWith('needle')).toBe(true);
+        expect(piece.nextOffset).toBe(offset + 4000);
+        expect(Buffer.byteLength(JSON.stringify(piece))).toBeLessThan(32_768);
+        expect(
+            (await json(`clowdy chat find ${target.id} --text later-only --through ${selected.id}`)).matches
+        ).toEqual([]);
+        expect((await json(`clowdy chat find ${target.id} --text hidden-only`)).matches).toEqual([]);
+        expect((await json(`clowdy chat find ${target.id} --text assistant`)).matches).toMatchObject([
+            { field: '/text', excerpt: 'assistant' },
+        ]);
+        expect(h.store.headCursor()).toBe(before);
+        const other = h.ok('chat.create', { projectId: h.openRepo('private-find').id, title: 'Private' }).chat as Chat;
+        expect((await shell(`clowdy chat find ${other.id} --text needle`)).code).toBe(1);
+        expect((await shell(`clowdy chat field ${other.id} --item ${selected.id} --field ${field}`)).code).toBe(1);
+        updateItem(h.store, run.id, selected.seq, { ...body, text: `${body.text} changed` });
+        expect(
+            (await shell(`clowdy chat field ${target.id} --item ${selected.id} --field ${field} --hash ${hash}`)).code
+        ).toBe(1);
+        cutStream(h.store, run, selected.seq);
+        appendItem(h.store, run.id, body);
+        expect((await shell(`clowdy chat read ${target.id} --through ${selected.id}`)).code).toBe(1);
+    });
+
+    test('validates the handoff checkpoint across archive and in-place changes', async () => {
+        const { h, chat, chatOf, runOf, shell, json } = await setup();
+        const target = h.ok('chat.create', { projectId: chat.projectId, title: 'Checkpoint' }).chat as Chat;
+        h.ok('chat.send', { chatId: target.id, text: 'Initial message' });
+        await waitFor(
+            () => chatOf(target.id).orchestratorRunId && runOf(target.id).status === 'succeeded',
+            'target ends'
+        );
+        const run = runOf(target.id);
+        for (let i = 0; i < 52; i++) appendItem(h.store, run.id, { kind: 'user', text: `Earlier ${i} 🙂` });
+        const anchor = appendItem(h.store, run.id, { kind: 'assistant', text: 'Anchor', done: true });
+        const messages = listItems(h.store.db, run.id, 0).filter(item =>
+            ['user', 'assistant', 'question'].includes(item.body.kind)
+        );
+        const digest = createHash('sha256');
+        for (const item of [...messages].reverse())
+            digest.update(`${JSON.stringify([item.id, item.seq, item.at, item.body])}\n`);
+        const checkpoint = digest.digest('hex');
+        h.ok('chat.setArchived', { chatId: target.id, archived: true });
+        expect(
+            (await json(`clowdy chat read ${target.id} --through ${anchor.id} --checkpoint ${checkpoint}`)).messages.at(
+                -1
+            ).text
+        ).toBe('Anchor');
+        const page = await json(
+            `clowdy chat read ${target.id} --through ${anchor.id} --checkpoint ${checkpoint} --limit 1`
+        );
+        const earlier = await json(
+            `clowdy chat read ${target.id} --through ${anchor.id} --checkpoint ${checkpoint} --limit 1 --before ${page.nextBefore}`
+        );
+        expect(earlier.messages[0].text).toBe('Earlier 51 🙂');
+        const found = await json(
+            `clowdy chat find ${target.id} --text Anchor --through ${anchor.id} --checkpoint ${checkpoint}`
+        );
+        expect(found.matches[0]).toMatchObject({ item: anchor.id, field: '/text' });
+        const fieldArgs = `--item ${anchor.id} --field /text --through ${anchor.id} --checkpoint ${checkpoint}`;
+        expect((await json(`clowdy chat field ${target.id} ${fieldArgs}`)).text).toBe('Anchor');
+        expect((await shell(`clowdy chat read ${target.id} --checkpoint ${checkpoint}`)).code).toBe(1);
+        expect((await shell(`clowdy chat read ${target.id} --through ${anchor.id} --checkpoint malformed`)).code).toBe(
+            1
+        );
+        const original = messages[0]!;
+        updateItem(h.store, run.id, original.seq, { kind: 'user', text: 'Changed in place' });
+        expect(
+            (await shell(`clowdy chat read ${target.id} --through ${anchor.id} --checkpoint ${checkpoint}`)).code
+        ).toBe(1);
+        expect(
+            (
+                await shell(
+                    `clowdy chat find ${target.id} --text Anchor --through ${anchor.id} --checkpoint ${checkpoint}`
+                )
+            ).code
+        ).toBe(1);
+        expect((await shell(`clowdy chat field ${target.id} ${fieldArgs}`)).code).toBe(1);
     });
 
     test('finds and messages independent chats in its space', async () => {
@@ -1201,6 +1308,8 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         );
 
         expect([...commands.keys()].sort()).toEqual([
+            'chat_field',
+            'chat_find',
             'chat_read',
             'chat_search',
             'chat_tell',

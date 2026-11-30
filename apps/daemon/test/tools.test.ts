@@ -104,6 +104,8 @@ describe('the tool vocabulary', () => {
             'task_unarchive',
             ...threads,
             'chat_read',
+            'chat_find',
+            'chat_field',
             'chat_search',
             'chat_tell',
         ]);
@@ -121,6 +123,8 @@ describe('the tool vocabulary', () => {
             'task_unarchive',
             ...threads,
             'chat_read',
+            'chat_find',
+            'chat_field',
             'chat_search',
             'chat_tell',
             'ask_user',
@@ -161,6 +165,8 @@ describe('the tool vocabulary', () => {
             'thread_log',
             'thread_list',
             'chat_read',
+            'chat_find',
+            'chat_field',
             'chat_search',
             'chat_tell',
         ];
