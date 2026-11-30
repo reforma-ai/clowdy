@@ -5,7 +5,6 @@ import { AssistantMessage } from './AssistantMessage';
 import { OwnAnswerContext } from './ownAnswerContext';
 import styles from './QuestionCard.module.css';
 import { QuestionPanel } from './QuestionPanel';
-import { questionMarkdown } from './questionParts';
 import { UserBubble } from './UserBubble';
 
 import type { StreamItemBody } from '@clowdy/protocol';
@@ -35,7 +34,7 @@ export function QuestionCard({ question, itemId, at, onAnswer }: QuestionCardPro
 
     return (
         <div className={styles.question}>
-            <AssistantMessage itemId={itemId} text={questionMarkdown(text)} at={at} />
+            <AssistantMessage itemId={itemId} text={text} at={at} question />
             {answer !== undefined ? (
                 <UserBubble text={answer} attachments={attachments} at={at} />
             ) : state ? (
