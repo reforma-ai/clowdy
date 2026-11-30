@@ -11,33 +11,27 @@
             "outputs": ["dist/**"],
             "cache": true
         },
-
         "dev": {
             "dependsOn": ["^dev:prepare"],
             "cache": false,
             "persistent": true
         },
-
         "build": {
             "dependsOn": ["^build"],
             "inputs": ["src/**", "scripts/**", "package.json", "tsconfig.json", "tsconfig.*.json", "*.config.*"],
             "outputs": ["dist/**"],
             "cache": true
         },
-
         "test": {
             "dependsOn": ["^build"],
             "outputs": []
         },
-
         "lint": {
             "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/biome.json"]
         },
-
         "typecheck": {
             "dependsOn": ["^build"]
         },
-
         "clean": {
             "cache": false
         }
