@@ -92,6 +92,30 @@ async function setup(
 const brief = (item: QueuedMessage) => [item.mode, item.text];
 
 describe('a message to a busy orchestrator', () => {
+    test('gives a new chat the editor context without putting it in the user bubble', async () => {
+        const { engine, send, people, h } = await setup();
+        const editorContext = { path: '/work/handoff.md', dirty: false };
+        const { runId } = send('Review this', { editorContext });
+        await waitFor(() => engine.turns.length === 1, 'the first turn');
+        expect(engine.turns[0]?.prompt).toContain(JSON.stringify(editorContext));
+        expect(people(runId)).toEqual(['Review this']);
+        expect(h.run(runId).status).toBe('running');
+    });
+    test('keeps the editor context with a queued message without adding it to the user bubble', async () => {
+        const { engine, send, queue, people, start, release } = await setup();
+        const runId = await start();
+        const editorContext = {
+            path: '/other-worktree/doc.md',
+            lines: { kind: 'selection' as const, from: 3, to: 5 },
+            dirty: true,
+        };
+        send('Review this', { mode: 'queue', editorContext });
+        expect(queue()[0]?.content).toContain(JSON.stringify(editorContext));
+        release(1);
+        await waitFor(() => engine.turns.length === 2, 'the queued turn');
+        expect(engine.turns[1]?.prompt).toContain(JSON.stringify(editorContext));
+        expect(people(runId)).toEqual(['Start', 'Review this']);
+    });
     test('waits in the queue without a bubble, and is the next turn when the orchestrator rests', async () => {
         const { h, engine, send, queue, people, bodies, start, release } = await setup();
         const runId = await start();

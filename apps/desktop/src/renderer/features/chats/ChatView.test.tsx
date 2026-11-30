@@ -17,6 +17,7 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { SWIPE } from '../../stream/swipeReply';
+import { filesStoreOf } from '../files/useFilesStore';
 import { ChatView } from './ChatView';
 import styles from './ConversationView.module.css';
 import { draftOf, editDraftKey, messageOf, saveDraft } from './composerDrafts';
@@ -127,6 +128,36 @@ afterEach(() => {
 });
 
 describe('the composer overlay', () => {
+    it('sends the visible document and cursor as context with a chat message', async () => {
+        await start();
+        ui().openChat('c-2');
+        store.ui.setWindowFitsHalf(true);
+        const project = store.selectedProject!;
+        const place = { folder: project.project.folders[0]! };
+        const manager = await filesStoreOf(store).startedManagerOf(project.id, place, 'docs');
+        const doc = await manager.open('.clowdy/docs/decisions/pricing.md');
+        doc!.setView('source');
+        doc!.select({ from: { line: 2, column: 1 } });
+        ui().openSidePanelTab('docs');
+        await draw('c-2');
+        const send = vi.spyOn(store, 'command');
+        await act(async () =>
+            (field() as HTMLElement & { editor: Editor }).editor.commands.insertContent('Check this')
+        );
+        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+        expect(send).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: 'chat.send',
+                text: 'Check this',
+                editorContext: {
+                    path: `${place.folder.path}/.clowdy/docs/decisions/pricing.md`,
+                    lines: { kind: 'cursor', from: 2, to: 2 },
+                    dirty: false,
+                },
+            })
+        );
+        filesStoreOf(store).dispose();
+    });
     it('measures both the overlay and the message box edge as banners grow, scroll and collapse', async () => {
         const observers: { callback: ResizeObserverCallback; targets: Element[]; disconnected: boolean }[] = [];
         vi.stubGlobal(

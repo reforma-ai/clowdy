@@ -83,6 +83,11 @@ export class FilesStore {
         return manager;
     }
 
+    /** Read an already open view without restoring a background tab. */
+    existingManagerOf(projectId: ProjectId, place: Place, kind: FilesKind): FileManager | undefined {
+        return this.#managers.get(tabsKey(projectId, place, kind));
+    }
+
     /**
      * The file manager of a place once it has listed the place and reopened the tabs it had: a file opened before that is a tab the reopening then
      * takes the focus from. For whoever opens a file as soon as a manager is made.

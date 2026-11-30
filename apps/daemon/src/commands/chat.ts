@@ -178,6 +178,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             text: command.text,
             attachmentIds: command.attachmentIds,
             mode: command.mode,
+            editorContext: command.editorContext,
         });
 
         return { chatId, runId };

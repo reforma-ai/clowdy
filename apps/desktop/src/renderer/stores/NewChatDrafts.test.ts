@@ -88,7 +88,12 @@ describe('NewChatDrafts', () => {
         const drafts = new NewChatDrafts('p', storage);
         const draft = drafts.createOrOpen(null, null);
         const create = { type: 'chat.create' as const, projectId: 'p', requestId: 'create-request-1' };
-        const firstMessage = { text: '', attachmentIds: ['file-1'], mode: 'steer' as const };
+        const firstMessage = {
+            text: '',
+            attachmentIds: ['file-1'],
+            mode: 'steer' as const,
+            editorContext: { path: '/work/doc.md', dirty: false },
+        };
         expect(drafts.updateOperation(draft.id, create, undefined, firstMessage)).toBe(true);
         expect(new NewChatDrafts('p', storage).get(draft.id)).toMatchObject({ operation: create, firstMessage });
     });
