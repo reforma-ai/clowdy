@@ -20,7 +20,7 @@ export interface Turn {
 
 /** What another thread told the chat, in words: who wrote and the message, or each thread that stopped with its last words and what it still runs. */
 function threadWords(from: MessageSource, text: string): string {
-    if (from.kind === 'thread')
+    if (from.kind === 'thread' || from.kind === 'chat')
         return [`Message from ${oneLine(from.title)}`, text.trim()].filter(Boolean).join('\n\n');
 
     if (from.kind === 'autopilot') return text.trim();

@@ -1,9 +1,12 @@
 import { z } from 'zod';
 
-import { getChat } from '../db/chats';
+import { getChat, searchChats } from '../db/chats';
 import { listMessagesBefore } from '../db/items';
+import { getRun } from '../db/runs';
+import { resolveTask } from '../domain/tasks';
 import { notFound } from '../errors';
-import { defineTool } from './tool-kit';
+import { threadState } from './threads';
+import { defineTool, taskRef } from './tool-kit';
 
 import type { Run } from '@clowdy/protocol';
 import type { ToolDefinition } from '../engine/types';
@@ -103,4 +106,60 @@ export function chatReadTool({ store }: ToolDeps, run: Run): ToolDefinition {
         },
         { cli: { positional: ['chat'] } }
     );
+}
+
+/** Search and message other chats without affecting thread notices. */
+export function chatContactTools({ store, threads }: ToolDeps, run: Run): ToolDefinition[] {
+    return [
+        defineTool(
+            'chat_search',
+            'Find non-archived chats in your space by title and/or linked task, including active runs assigned to the task. Results are ordered by ID and paginated; a page may be empty with nextAfter when more candidates remain. State describes the current turn, not completion of a message. open lists background work.',
+            z.object({
+                query: z.string().max(200).optional().describe('Case-insensitive title substring'),
+                task: taskRef.optional().describe('Linked or actively assigned task'),
+                after: z.string().max(200).optional().describe('nextAfter from the preceding page'),
+                limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
+            }),
+            ({ query = '', task, after = '', limit = DEFAULT_LIMIT }) =>
+                store.read(() => {
+                    const taskId = task ? resolveTask(store, run.projectId, task).id : undefined;
+                    const { chats, nextAfter } = searchChats(
+                        store.db,
+                        run.projectId,
+                        query.trim(),
+                        taskId,
+                        after,
+                        limit
+                    );
+                    return {
+                        chats: chats.map(chat => {
+                            const current = chat.orchestratorRunId
+                                ? getRun(store.db, chat.orchestratorRunId)
+                                : undefined;
+                            return {
+                                chatId: chat.id,
+                                title: chat.title,
+                                state: threadState(current),
+                                open: current?.background?.map(item => item.title) ?? [],
+                                ...(chat.parentChatId && { parent: chat.parentChatId }),
+                                ...(chat.workspace && { workspace: chat.workspace }),
+                            };
+                        }),
+                        ...(nextAfter && { nextAfter }),
+                    };
+                }),
+            { cli: {} }
+        ),
+        defineTool(
+            'chat_tell',
+            'Explicitly message another non-archived chat in your space. A busy chat queues the message for its next turn by default. The recipient sees the sender. Returns delivery only; this does not observe completion or notify you when it ends.',
+            z.object({
+                chat: z.string().min(1),
+                message: z.string().min(1),
+                mode: z.enum(['queue', 'steer']).optional(),
+            }),
+            input => threads.tellChat(run, input),
+            { cli: { positional: ['chat', 'message'], stdin: 'message' } }
+        ),
+    ];
 }

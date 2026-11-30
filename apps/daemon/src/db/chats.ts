@@ -1,3 +1,5 @@
+import { ACTIVE_RUN_STATUSES } from '@clowdy/protocol';
+
 import { clean, parseJson, toJson } from './json';
 import { deleteRuns } from './runs';
 import { EMBEDDED_WORKSPACE, embeddedWorkspace } from './workspaces';
@@ -68,6 +70,36 @@ export function listChats(db: Database, projectId: string): Chat[] {
             .query(`${SELECT_CHAT} WHERE chats.project_id = ? ORDER BY chats.created_at, chats.id`)
             .all(projectId) as ChatRow[]
     ).map(toChat);
+}
+
+/** A stable, bounded page of matching chats in one space. */
+export function searchChats(
+    db: Database,
+    projectId: string,
+    query: string,
+    taskId: string | undefined,
+    after: string,
+    limit: number
+): { chats: Chat[]; nextAfter?: string } {
+    // SQLite's lower() only folds ASCII. Check a bounded window in JavaScript so other scripts work too.
+    const rows = db
+        .query(`${SELECT_CHAT}
+        WHERE chats.project_id = ?1 AND chats.archived_at IS NULL AND chats.id > ?2
+          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM chat_task_links l WHERE l.chat_id = chats.id AND l.task_id = ?3)
+               OR EXISTS (SELECT 1 FROM run_task_links l JOIN runs r ON r.id = l.run_id
+                          JOIN runs root ON root.id = r.root_run_id
+                          WHERE root.chat_id = chats.id AND l.task_id = ?3 AND l.relation != 'created'
+                            AND r.status IN (SELECT value FROM json_each(?4))))
+        ORDER BY chats.id LIMIT 201`)
+        .all(projectId, after, taskId ?? null, JSON.stringify(ACTIVE_RUN_STATUSES)) as ChatRow[];
+    const chats: Chat[] = [];
+    const needle = query.toLowerCase();
+    let examined = 0;
+    while (examined < Math.min(rows.length, 200) && chats.length < limit) {
+        const row = rows[examined++];
+        if (row.title.toLowerCase().includes(needle)) chats.push(toChat(row));
+    }
+    return { chats, ...(examined < rows.length && { nextAfter: rows[examined - 1].id }) };
 }
 
 /**

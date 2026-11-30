@@ -1,4 +1,4 @@
-import { chatReadTool } from './chat-tools';
+import { chatContactTools, chatReadTool } from './chat-tools';
 import { askUserTool } from './run-tools';
 import { orchestratorTaskTools } from './task-tools';
 import { threadTools } from './thread-tools';
@@ -28,7 +28,14 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
 
     return [
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
-        ...(run.chatId ? [...threadTools(deps, run), chatReadTool(deps, run), ...worktreeTools(deps, run)] : []),
+        ...(run.chatId
+            ? [
+                  ...threadTools(deps, run),
+                  chatReadTool(deps, run),
+                  ...chatContactTools(deps, run),
+                  ...worktreeTools(deps, run),
+              ]
+            : []),
         ...(mode === 'default' ? [askUserTool(deps, run)] : []),
     ];
 }

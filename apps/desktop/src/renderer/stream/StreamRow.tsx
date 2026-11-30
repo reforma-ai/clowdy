@@ -58,7 +58,7 @@ export function StreamRow({
     switch (body.kind) {
         case 'user':
             // A message another thread wrote, or threads that stopped, is a card: the person did not write it.
-            if (body.from?.kind === 'thread')
+            if (body.from?.kind === 'thread' || body.from?.kind === 'chat')
                 return (
                     <ThreadMessageCard
                         turn={item.id}

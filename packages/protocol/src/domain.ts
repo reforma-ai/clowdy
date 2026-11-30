@@ -386,6 +386,7 @@ export interface ThreadNotice {
  */
 export type MessageSource =
     | { kind: 'thread'; chatId: ChatId; title: string }
+    | { kind: 'chat'; chatId: ChatId; title: string }
     | { kind: 'threadNotice'; threads: ThreadNotice[] }
     | { kind: 'autopilot' };
 

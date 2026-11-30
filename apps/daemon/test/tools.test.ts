@@ -104,6 +104,8 @@ describe('the tool vocabulary', () => {
             'task_unarchive',
             ...threads,
             'chat_read',
+            'chat_search',
+            'chat_tell',
         ]);
 
         const asking = await setup(undefined, {}, 'default');
@@ -119,6 +121,8 @@ describe('the tool vocabulary', () => {
             'task_unarchive',
             ...threads,
             'chat_read',
+            'chat_search',
+            'chat_tell',
             'ask_user',
         ]);
 
@@ -157,6 +161,8 @@ describe('the tool vocabulary', () => {
             'thread_log',
             'thread_list',
             'chat_read',
+            'chat_search',
+            'chat_tell',
         ];
 
         expect(shell()).toEqual([...taskTools, ...chatTools]);

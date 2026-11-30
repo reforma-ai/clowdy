@@ -32,7 +32,7 @@ export function queuedLabel(item: QueuedMessage): string {
     const count = item.attachments?.length ?? 0;
     const words = item.text.trim() || (count > 0 ? filesLabel(count) : 'Queued message');
 
-    return item.from?.kind === 'thread' ? `${item.from.title}: ${words}` : words;
+    return item.from?.kind === 'thread' || item.from?.kind === 'chat' ? `${item.from.title}: ${words}` : words;
 }
 
 const PAUSED: Record<QueuePause, string> = {

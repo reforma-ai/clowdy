@@ -110,7 +110,11 @@ export function describeItem({ body }: StreamItem): string {
             }
 
             const writer =
-                from?.kind === 'autopilot' ? 'autopilot' : from ? `thread "${from.title}" (${from.chatId})` : 'person';
+                from?.kind === 'autopilot'
+                    ? 'autopilot'
+                    : from
+                      ? `${from.kind} "${from.title}" (${from.chatId})`
+                      : 'person';
             const files = body.attachments?.length
                 ? ` [files: ${body.attachments.map(file => file.name).join(', ')}]`
                 : '';
@@ -444,6 +448,28 @@ export class ThreadService {
                 from: fromChat(sender),
             });
 
+            return { delivery };
+        });
+    }
+
+    /** Send to any other active chat in the same space, without subscribing to its completion. */
+    tellChat(caller: Run, input: { chat: string; message: string; mode?: QueuedMessageMode }): { delivery: Delivery } {
+        const { store } = this.deps;
+
+        return store.tx(() => {
+            this.requireLive(caller);
+            const sender = this.callerChat(caller);
+            const id = input.chat.startsWith('chat:') ? input.chat.slice(5) : input.chat;
+            const target = getChat(store.db, id);
+            if (!target || target.projectId !== sender.projectId) throw notFound('Chat', id);
+            if (target.id === sender.id) throw invalid('Cannot message your own chat');
+            if (target.archivedAt !== undefined) throw conflict('Cannot message an archived chat');
+            const { delivery } = sendMessage(this.deps, target.id, {
+                text: input.message,
+                content: `[Message from chat "${sender.title}" (${sender.id})]\n\n${input.message.trim()}`,
+                mode: input.mode ?? 'queue',
+                from: { kind: 'chat', chatId: sender.id, title: sender.title },
+            });
             return { delivery };
         });
     }
