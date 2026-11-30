@@ -34,7 +34,7 @@
 
 **Done when:** Both surfaces distinguish parent, workspace, base and upstream facts correctly.
 **Verify:** `bunx vitest run src/renderer/features/chats/SummaryBlocks.test.tsx src/renderer/features/chats/ChatSummaryColumn.test.tsx` in `apps/desktop`.
-**Commits:** None yet.
+**Commits:** `cec8f87a` — workspace facts and PR mark. Checked: focused Info tests, 105 passed; desktop typecheck and Biome passed. Not checked: Electron layout and keyboard flow; combined work remains. Stage remains open until those checks.
 
 ## Stage 2 — Persisted comparison choice
 
