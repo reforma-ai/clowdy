@@ -150,7 +150,9 @@ export function EnvironmentsPage() {
                             status={remoteEnvironments.statusOf(environment.id)}
                             isActive={state.activeId === environment.id}
                             isInstalling={state.installingId === environment.id}
-                            isInstallationRunning={state.installingId !== undefined}
+                            isUpdating={state.updatingId === environment.id}
+                            updateResult={state.updateResult?.id === environment.id ? state.updateResult : undefined}
+                            isInstallationRunning={state.installingId !== undefined || state.updatingId !== undefined}
                         />
                     ))}
                 </div>
