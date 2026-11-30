@@ -32,7 +32,7 @@ describe('Add environment', () => {
     it('asks for the fields of an environment, with the server data folder behind Advanced', async () => {
         await open({ bridge: mockBridge(stateOf(null)) });
 
-        expect(document.body.textContent).toContain('Add environment');
+        expect(document.body.textContent).toContain('Add remote server');
         expect(['Name', 'Host', 'User', 'Port', 'Identity file'].map(label => field(label) !== null)).toEqual([
             true,
             true,
@@ -55,11 +55,7 @@ describe('Add environment', () => {
         await type(field('Port'), '70000');
         await submit();
 
-        expect(errors()).toEqual([
-            'Give it a name',
-            'Use a host name, an address or an ssh alias, without spaces',
-            'Use a number from 1 to 65535',
-        ]);
+        expect(errors()).toEqual(['Use a host name or user@host, without spaces', 'Use a number from 1 to 65535']);
         expect(bridge.save).not.toHaveBeenCalled();
         expect(Modal.opened).toHaveLength(1);
     });
@@ -99,6 +95,22 @@ describe('Add environment', () => {
             identityFile: '~/.ssh/build_ed25519',
         });
         expect(Modal.opened).toHaveLength(0);
+        expect(bridge.connect).toHaveBeenCalledExactlyOnceWith('env_new');
+    });
+
+    it('saves an SSH target without requiring a name', async () => {
+        const bridge = mockBridge(stateOf(null));
+
+        await open({ bridge });
+        await type(field('Host'), 'deploy@build.example.com');
+        await submit();
+        await settle();
+
+        expect(bridge.save).toHaveBeenCalledExactlyOnceWith({
+            name: 'build.example.com',
+            host: 'build.example.com',
+            user: 'deploy',
+        });
     });
 
     it('keeps the form open with the words of the main process when it refuses what the form let through', async () => {
@@ -140,6 +152,7 @@ describe('Edit environment', () => {
             user: 'deploy',
             port: 2200,
         });
+        expect(bridge.connect).not.toHaveBeenCalled();
     });
 
     it('closes without saving when nothing changed, and opens Advanced for an environment that has a data folder', async () => {

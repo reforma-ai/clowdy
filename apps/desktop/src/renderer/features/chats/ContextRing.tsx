@@ -4,7 +4,7 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 
 import { useAgents } from '../../stores';
 import styles from './ContextRing.module.css';
-import { canCompactChat } from './chatProvider';
+import { compactState } from './compactState';
 import { type ContextFill, contextFill } from './contextUsage';
 import { useCompact } from './useCompact';
 
@@ -24,9 +24,7 @@ export function ContextRing({ chat, run }: ContextRingProps) {
     if (!chat || !run?.context) return null;
 
     const fill = contextFill(run.context);
-    const compacts = canCompactChat(chat, run, agents);
-    const queued = chat.queue?.some(item => item.command === 'compact') === true;
-    const hint = compacts ? (queued ? 'Summary queued' : 'Click to summarize') : undefined;
+    const { available: compacts, queued, hint } = compactState(chat, run, agents);
 
     return (
         <Tooltip content={<ContextReadout fill={fill} hint={hint} />} placement="bottom" shouldCloseOnPress>
@@ -72,7 +70,7 @@ function CompactRing({ chat, fill, queued }: { chat: Chat; fill: ContextFill; qu
 const RING_SIZE = 14;
 
 /** The percent full as an arc from the top, clockwise, over a track. The path is 100 long, so the dash is the percent. */
-function Ring({ fill }: { fill: ContextFill }) {
+export function Ring({ fill }: { fill: ContextFill }) {
     return (
         <svg
             className={styles.ring}

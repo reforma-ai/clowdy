@@ -1,6 +1,8 @@
 import { Button } from '@clowdy/components/Button';
 import { inlineLink } from '@clowdy/components/Text';
 
+import { linkMark } from '../linkMark';
+
 import type { ComponentPropsWithoutRef } from 'react';
 import type { ExtraProps } from 'streamdown';
 
@@ -12,6 +14,8 @@ function opensInBrowser(href: string | undefined): href is string {
 /** A link that would do nothing when pressed (`http:`, `mailto:`, a link still arriving) stays plain text, not a dead link. */
 export function StreamdownLink({ href, children }: ComponentPropsWithoutRef<'a'> & ExtraProps) {
     if (!opensInBrowser(href)) return <>{children}</>;
+
+    const mark = linkMark(href);
 
     return (
         // The hover title says where the link goes, which its text may not.
@@ -25,6 +29,7 @@ export function StreamdownLink({ href, children }: ComponentPropsWithoutRef<'a'>
                 color="primary"
                 size="sm"
             >
+                {mark ? <mark.Mark size="1em" data-link-mark={mark.name} /> : null}
                 {children}
             </Button>
         </span>

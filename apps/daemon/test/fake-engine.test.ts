@@ -359,10 +359,9 @@ describe('default mode', () => {
 
         expect(h.run(runId).statusReason).toBe('Waiting for your answer');
         expect(snapshot(h, project.id).tasks).toEqual([]);
-        expect(h.send('chat.setMode', { chatId: chat.id, mode: 'autopilot' })).toMatchObject({
-            ok: false,
-            error: { code: 'conflict' },
-        });
+        // The mode may change while the run waits for the answer: it applies from the next turn, and the open session keeps its own.
+        expect(h.ok('chat.setMode', { chatId: chat.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
+        expect(h.ok('chat.setMode', { chatId: chat.id, mode: 'default' }).chat.mode).toBe('default');
 
         const question = items(h, runId).find(item => item.body.kind === 'question')!.body as Extract<
             StreamItem['body'],

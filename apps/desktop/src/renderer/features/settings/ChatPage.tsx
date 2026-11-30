@@ -1,20 +1,14 @@
-import { ListBoxItem } from '@clowdy/components/List';
-import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import { LAST_USED, type QueuedMessageMode } from '@clowdy/protocol';
 
 import { hotkeys } from '../../hotkeys/registry';
-import { chatListPreferences } from '../agents/chatListPreferences';
+import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
-import {
-    type BlockPlace,
-    composerBannerPreferences,
-    SUMMARY_BLOCKS,
-    type SummaryBlock,
-} from '../chats/composerBannerPreferences';
+import { composerBannerPreferences, SUMMARY_BLOCKS, type SummaryBlock } from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
+import { summaryColumnPreferences } from '../chats/summaryColumnPreferences';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { modeOf, NewChatChoices } from './NewChatChoices';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
@@ -28,22 +22,22 @@ const CHOICES: ReadonlyArray<{ id: QueuedMessageMode; label: string; tip: string
     { id: 'queue', label: 'Queue', tip: 'Waits until the agent finishes its current turn' },
 ];
 
-const PLACES: ReadonlyArray<{ id: BlockPlace; label: string }> = [
-    { id: 'composer', label: 'Above the message box' },
-    { id: 'summary', label: 'Summary' },
-    { id: 'hidden', label: 'Hidden' },
-];
-
 const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
-    agents: { title: 'Running agents', description: 'Agents, threads and background commands that work now' },
-    changes: { title: 'Last run changes', description: 'The files the agent changed in its last run' },
-    tasks: { title: 'Tasks', description: "The chat's tasks and their progress" },
+    agents: {
+        title: 'Show running agents',
+        description: 'Show the agents and background commands at work above the message box',
+    },
+    changes: {
+        title: 'Show last run changes',
+        description: 'Show changed files above the message box after the agent finishes',
+    },
+    tasks: { title: 'Show tasks', description: "Show the chat's tasks and their progress above the message box" },
 };
 
 /**
  * Settings > Chat: how the message box sends, whether a swipe over a message replies to it, what a new chat starts with where its project follows the app,
- * how sleep behaves during agent work, where each status block of a chat goes (above the message box, in the header's summary or nowhere), and how the Agents list looks, on this
- * computer.
+ * how sleep behaves during agent work, which status blocks of a chat stand above the message box (the summary holds them all), whether the summary stands beside the chat when there is
+ * room, and how the Agents list looks, on this computer.
  */
 export function ChatPage() {
     return (
@@ -98,47 +92,46 @@ export function ChatPage() {
 
             <SleepSettings />
 
-            <SettingsLayout.Section
-                title="Chat summary"
-                description="Choose where each status block of a chat goes: above the message box, in the summary opened from the chat header, or nowhere"
-            >
+            <SettingsLayout.Section title="Above the composer">
                 <SettingsLayout.Card>
                     {SUMMARY_BLOCKS.map(block => (
                         <SettingsLayout.Row
                             key={block}
                             title={BLOCKS[block].title}
                             description={BLOCKS[block].description}
-                            controlWidth="14rem"
                         >
-                            <Select
+                            <Switch
                                 size="sm"
-                                items={PLACES}
-                                selectedKey={composerBannerPreferences.placeOf(block)}
-                                onSelectionChange={(key: unknown) => {
-                                    const place = PLACES.find(option => option.id === key);
-
-                                    if (place) composerBannerPreferences.setPlace(block, place.id);
-                                }}
-                            >
-                                {option => <ListBoxItem id={option.id} text={option.label} />}
-                            </Select>
+                                isSelected={composerBannerPreferences.isShownAbove(block)}
+                                onChange={shown => composerBannerPreferences.setShownAbove(block, shown)}
+                            />
                         </SettingsLayout.Row>
                     ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title="Agents list">
+            <SettingsLayout.Section title="Chat summary">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Show completed threads"
-                        description="Show completed threads below the chat that started them"
+                        title="Show the summary beside the chat"
+                        description="Show the chat's folder, branch, changes and pull requests in a column when there is room"
                     >
                         <Switch
                             size="sm"
-                            isSelected={chatListPreferences.showFinishedThreads}
-                            onChange={show => chatListPreferences.setShowFinishedThreads(show)}
+                            isSelected={summaryColumnPreferences.enabled}
+                            onChange={enabled => summaryColumnPreferences.setEnabled(enabled)}
                         />
                     </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+
+            <SettingsLayout.Section title="Agents list">
+                <SettingsLayout.Card>
+                    {CHAT_LIST_OPTIONS.map(option => (
+                        <SettingsLayout.Row key={option.id} title={option.title} description={option.description}>
+                            <Switch size="sm" isSelected={option.isOn()} onChange={on => option.set(on)} />
+                        </SettingsLayout.Row>
+                    ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
         </SettingsLayout.Page>

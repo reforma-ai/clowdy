@@ -7,6 +7,7 @@ import type { FsService } from '../fs/service';
 import type { GitBranchMerge } from '../git/branchMerge';
 import type { GitClone } from '../git/clone';
 import type { GitWrites } from '../git/commit';
+import type { CreatePullRequests } from '../git/createPullRequest';
 import type { GitDiscard } from '../git/discard';
 import type { CommitMessages } from '../git/message';
 import type { PullRequests } from '../git/pullRequest';
@@ -15,6 +16,7 @@ import type { GitSwitch } from '../git/switch';
 import type { PowerService } from '../power';
 import type { ModelCatalog } from '../providers/models';
 import type { ProvidersService } from '../providers/service';
+import type { Autopilot } from '../runs/autopilot';
 import type { RunDriver } from '../runs/driver';
 import type { ChatQueue } from '../runs/queue';
 import type { RunService } from '../runs/service';
@@ -32,6 +34,8 @@ export interface Services {
     driver: RunDriver;
     /** What the person writes while a chat's orchestrator works: the queue, its turns and its steers. */
     queue: ChatQueue;
+    /** The nudge to an Autopilot orchestrator that stopped with its tasks still open; the person's messages reset its count. */
+    autopilot: Autopilot;
     /** Threads: chats an agent of another chat starts and drives with its `thread_*` tools. */
     threads: ThreadService;
     files: FilesService;
@@ -46,6 +50,7 @@ export interface Services {
     terminals: TerminalService;
     /** The pull request of a place's branch, read through the person's `gh`. */
     pullRequests: PullRequests;
+    createPullRequests: CreatePullRequests;
     /** What the daemon writes to a person's repository: the commit of the files they ticked. */
     gitWrites: GitWrites;
     /** What the daemon does between a person's branch and their `origin`: fetch, pull and push. */

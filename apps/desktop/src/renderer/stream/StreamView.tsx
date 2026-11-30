@@ -43,8 +43,8 @@ export interface StreamMessageActions
     ownAgent?: string;
     /** The answer a fork is being made at: its button spins and the others of the stream wait. */
     forkingId?: string;
-    /** Hand the conversation up to an answer (the id of its item) to another agent (the id of the one picked): the second item of the Fork menu, drawn beside `onFork` with `handoffAgents`. */
-    onHandoff?: (itemId: string, agentId: string) => void;
+    /** Open an unsent handoff draft through the answer identified by its item id. */
+    onHandoff?: (itemId: string) => void;
     /** Edit a message of the person's (the id of its item): drawn under one that the daemon marked `canEdit`, and under none while a message is being edited (`StreamView` `editing`). */
     onEdit?: (itemId: string) => void;
     /** The agent is working: Edit is not drawn at all, since the chat can be rewritten only at rest. */
@@ -75,6 +75,8 @@ export interface StreamViewProps {
     composerInset?: number;
     /** Distance from the stream's bottom to the top of the message box, excluding the banners above it. */
     composerSurfaceInset?: number;
+    /** An open question occupies the end of the stream. */
+    questionOpen?: boolean;
     /** The run is going, or waits for the person: its latest turn stays open. Once it is over, that turn folds its work too. */
     active?: boolean;
     /**
@@ -85,10 +87,8 @@ export interface StreamViewProps {
     /** A usage limit that will resume: shown in the conversation until the run continues. */
     waitingNotice?: string;
     waitingUntil?: number;
-    /** The person answered a `question` item. */
-    onAnswer?: (questionId: string, answer: string) => void | Promise<void>;
-    /** The question whose form the box under the stream draws: its card is a line saying so, and the form is not drawn twice. */
-    dockedQuestionId?: string;
+    /** The person answered a `question` item, with the files that go with the answer when it has any. */
+    onAnswer?: (questionId: string, answer: string, attachmentIds?: string[]) => void | Promise<void>;
     /** The person decided an `approval` item that is `open`. A card is read-only without it, and so is one that is not open. */
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     /** Shown while there are no items. */
@@ -129,12 +129,12 @@ export function StreamView({
     scrollMemory,
     composerInset = 0,
     composerSurfaceInset = composerInset,
+    questionOpen = false,
     active = false,
     working,
     waitingNotice,
     waitingUntil,
     onAnswer,
-    dockedQuestionId,
     onDecide,
     emptyState,
     decorate,
@@ -220,11 +220,10 @@ export function StreamView({
             editing,
             onAnswer,
             onDecide,
-            dockedQuestionId,
             errorAction,
             active,
         }),
-        [messageActions, editing, onAnswer, onDecide, dockedQuestionId, errorAction, active]
+        [messageActions, editing, onAnswer, onDecide, errorAction, active]
     );
 
     const divider = forkedFrom && <ForkDivider title={forkedFrom.title} onOpen={forkedFrom.onOpen} />;
@@ -239,6 +238,7 @@ export function StreamView({
             <div
                 className={styles.root}
                 data-composer-overlay={inset > 0 || undefined}
+                data-question-open={questionOpen || undefined}
                 style={
                     {
                         '--composer-inset': `${inset}px`,
@@ -246,7 +246,7 @@ export function StreamView({
                     } as CSSProperties
                 }
             >
-                <div ref={scrollRef} className={styles.scroll}>
+                <div ref={scrollRef} className={styles.scroll} data-swipe-root="">
                     <ContentColumn ref={contentRef} className={styles.content}>
                         {items.length === 0 && emptyState}
                         {blocks.map(block => {

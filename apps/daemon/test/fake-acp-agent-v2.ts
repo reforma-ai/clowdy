@@ -1108,6 +1108,29 @@ async function turn(session: FakeSession, sessionId: string, text: string, clien
                     await say(`${result.isError ? 'error' : 'result'}: ${content.map(block => block.text).join('')}`);
                     break;
                 }
+                case 'question': {
+                    try {
+                        const result = await client.request(methods.client.elicitation.create, {
+                            sessionId,
+                            mode: 'form',
+                            message: 'Clowdy question',
+                            requestedSchema: {
+                                type: 'object',
+                                properties: {
+                                    clowdy_answer: {
+                                        type: 'string',
+                                        description: JSON.stringify({ question: 'Choose?' }),
+                                    },
+                                },
+                                required: ['clowdy_answer'],
+                            },
+                        });
+                        await say(`question: ${result.action}`);
+                    } catch (error) {
+                        await say(`question error: ${(error as Error).message}`);
+                    }
+                    break;
+                }
                 case 'perm': {
                     // The foreground work waits on a person until the client answers. `perm [kind [json]]`: the optional kind of the call it asks about, and extra fields of it (title, rawInput, locations, content) as JSON.
                     const [kind, ...extra] = rest;

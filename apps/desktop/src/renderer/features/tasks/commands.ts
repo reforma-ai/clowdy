@@ -1,9 +1,10 @@
 import { copyWithFeedback } from '@clowdy/components/CopyButton';
+import { type ComposerDoc, mentionNodes } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 
-import type { CommandResult, TaskId } from '@clowdy/protocol';
+import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
-import type { RootStore } from '../../stores';
+import type { ProjectState, ProjectUi, RootStore } from '../../stores';
 
 /** Sends a command. A refusal is shown to the person and also returned, for a caller that has more to undo. */
 export async function sendCommand(root: RootStore, input: CommandInput): Promise<CommandResult> {
@@ -38,20 +39,29 @@ export async function sendEach(root: RootStore, inputs: readonly CommandInput[])
     return results;
 }
 
-/** Tasks whose start is in flight. The daemon allows one executing run per task, and the second of two quick presses would only be refused. */
-const starting = new Set<TaskId>();
+/** The words a task's chat starts with: the task as a chip, which the agent reads as its key. The person adds to them or changes them before sending. */
+export function taskDraftDoc({ key, title }: Task): ComposerDoc {
+    const mention = { id: `task:${key}`, label: key, kind: 'task', trigger: '@', data: { key, title } } as const;
 
-/** Starts the task with an agent, as the panel's Start button and the Cmd/Ctrl+Enter key do. Resolves to whether the daemon took it. */
-export async function startTask(root: RootStore, taskId: TaskId): Promise<boolean> {
-    if (starting.has(taskId)) return false;
+    return {
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Complete task ' }, ...mentionNodes(mention)] }],
+    };
+}
 
-    starting.add(taskId);
+/**
+ * Starts the task in a new chat, as the panel's Start button and the Cmd/Ctrl+Enter key do: the new-chat page opens with the task's words in the box and nothing runs,
+ * so the person picks the agent and the model and changes where it works before sending. The chat works in a new worktree unless they choose otherwise.
+ * Returns whether the page was opened (false for a task the project does not have).
+ */
+export function startTask(project: ProjectState, ui: ProjectUi, taskId: TaskId): boolean {
+    const task = project.tasks.get(taskId);
 
-    try {
-        return (await sendCommand(root, { type: 'task.start', taskId })).ok;
-    } finally {
-        starting.delete(taskId);
-    }
+    if (!task) return false;
+
+    ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' });
+
+    return true;
 }
 
 /** Puts the text on the clipboard and says so in a toast, or says it could not when the system refuses the write. */

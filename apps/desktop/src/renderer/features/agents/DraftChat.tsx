@@ -24,6 +24,9 @@ import { worktreeCards, worktreeKey } from './worktreeCards';
 
 import type { FolderId, FolderWorktrees } from '@clowdy/protocol';
 
+/** Why the place cannot be changed while the first message is still going out. Send already says that it is. */
+const PLACE_HELD = 'The place stays until this message is sent';
+
 /**
  * The new-chat row's page, a start page: the heading and the message box in the middle. No chat exists yet: the composer
  * makes it when the first message is sent, and then this page gives way to the chat. A hand-off from another chat arrives
@@ -32,7 +35,8 @@ import type { FolderId, FolderWorktrees } from '@clowdy/protocol';
  * The workspace control (`WorkspaceChips`) chooses the branch of the folder's checkout, a new worktree, or an existing one, from what git says of the folder (`useFolderRepository`) and what the person
  * chose (`ui.draftWorkspace`); the first message sends what that read bears out (`effectiveChoice`). A branch picked for the folder's own checkout is switched by the daemon as the chat is made
  * (`useMainBranch`): the message goes only once that is done, and a refusal keeps the words in the box and says why in the pill. A worktree that exists, once chosen, is also the place of the window's tabs (`useDraftWorkspaceRow`). `missing` are the folders gone from the disk, which the select lists and does not let be
- * picked. The chat this page makes keeps the line, with the folder and the place read only (`ChatFolder`).
+ * picked. While the first message is on its way the same line keeps the place and will not change it: Send already spins, so the line does not say the message is sending. A message saved and waiting to go again says `Message ready to retry` beside the place.
+ * The chat this page makes keeps the line, with the folder and the place read only (`ChatFolder`).
  */
 export function DraftChat({
     missing,
@@ -111,8 +115,6 @@ export function DraftChat({
                 reply
             );
         },
-        setAttachments: (attachments: readonly import('@clowdy/protocol').Attachment[]) =>
-            ui.newChatDrafts.updateAttachments(id, attachments),
         clearRefused: () => ui.newChatDrafts.clearRefused(id),
         setReply: (reply?: import('../../stream/MessageActions').ReplyMessage) =>
             ui.newChatDrafts.updateReply(id, reply),
@@ -172,72 +174,86 @@ export function DraftChat({
                                 },
                                 folderId,
                                 workspace,
+                                ...(savedDraft?.taskId && { taskId: savedDraft.taskId }),
                                 ...(workspaceRow && { workspaceRow }),
                                 ...(mainBranch.around && { around: mainBranch.around }),
                                 waiting,
                                 onStarted: (chatId, key) => {
                                     const id = key?.slice(`@new-chat:${project.id}:`.length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
-                                    if (id) ui.newChatDrafts.remove(id);
+                                    if (id && !ui.newChatDrafts.remove(id)) return false;
                                     if (selected) ui.openChat(chatId);
+                                    return true;
                                 },
                                 defaults,
+                                onModelPick: choice => {
+                                    if (draftId)
+                                        ui.newChatDrafts.updateHandoffChoice(
+                                            draftId,
+                                            choice.engine,
+                                            choice.model,
+                                            choice.effort
+                                        );
+                                },
+                                initialModel:
+                                    savedDraft?.model && savedDraft.engine
+                                        ? {
+                                              engine: savedDraft.engine,
+                                              model: savedDraft.model,
+                                              effort: savedDraft.effort,
+                                          }
+                                        : undefined,
                             }}
                             controls={
                                 <>
-                                    {locked ? (
-                                        <Text color="secondary">
-                                            {sending ? 'Sending message…' : 'Message ready to retry'}
-                                        </Text>
-                                    ) : (
-                                        <>
-                                            {folders.length > 1 && (
-                                                <DraftFolderSelect
-                                                    folders={folders}
-                                                    selectedId={target.folder.id}
-                                                    missing={missing}
-                                                    onPick={folder =>
-                                                        ui.setDraftFolder(
-                                                            folder.id === mainFolder(project.project).id
-                                                                ? null
-                                                                : folder.id
-                                                        )
-                                                    }
-                                                />
-                                            )}
-                                            <WorkspaceChips
-                                                folders={folders}
-                                                selectedFolderId={target.folder.id}
-                                                missing={missing}
-                                                repository={repository}
-                                                choice={workspace}
-                                                workspaceRow={workspaceRow}
-                                                chats={project.chats}
-                                                worktreeOrder={ui.worktreeOrder}
-                                                sidebarCards={sidebarCards}
-                                                sidebarGrouped={ui.groupByWorktree}
-                                                draftWorktrees={ui.newChatDrafts.drafts.flatMap(draft =>
-                                                    (draft.folderId ?? mainFolder(project.project).id) ===
-                                                        target.folder.id && draft.workspace?.mode === 'existing'
-                                                        ? [draft.workspace.path]
-                                                        : []
-                                                )}
-                                                showUnusedWorktrees={
-                                                    ui.groupByWorktree && chatListPreferences.showUnusedWorktrees
-                                                }
-                                                main={mainBranch.controls}
-                                                onChoose={choice => ui.setDraftWorkspace(choice)}
-                                                onManage={() =>
-                                                    openManageWorktrees({
-                                                        root,
-                                                        projectId: project.id,
-                                                        folderId: target.folder.id,
-                                                        initialTab: 'settings',
-                                                    })
-                                                }
-                                            />
-                                        </>
+                                    {folders.length > 1 && (
+                                        <DraftFolderSelect
+                                            folders={folders}
+                                            selectedId={target.folder.id}
+                                            missing={missing}
+                                            disabled={locked}
+                                            disabledReason={PLACE_HELD}
+                                            onPick={folder =>
+                                                ui.setDraftFolder(
+                                                    folder.id === mainFolder(project.project).id ? null : folder.id
+                                                )
+                                            }
+                                        />
                                     )}
+                                    <WorkspaceChips
+                                        folders={folders}
+                                        selectedFolderId={target.folder.id}
+                                        missing={missing}
+                                        repository={repository}
+                                        choice={workspace}
+                                        workspaceRow={workspaceRow}
+                                        chats={project.chats}
+                                        worktreeOrder={ui.worktreeOrder}
+                                        sidebarCards={sidebarCards}
+                                        sidebarGrouped={ui.groupByWorktree}
+                                        draftWorktrees={ui.newChatDrafts.drafts.flatMap(draft =>
+                                            (draft.folderId ?? mainFolder(project.project).id) === target.folder.id &&
+                                            draft.workspace?.mode === 'existing'
+                                                ? [draft.workspace.path]
+                                                : []
+                                        )}
+                                        showUnusedWorktrees={
+                                            ui.groupByWorktree && chatListPreferences.showUnusedWorktrees
+                                        }
+                                        main={mainBranch.controls}
+                                        disabled={locked}
+                                        disabledReason={PLACE_HELD}
+                                        onChoose={choice => ui.setDraftWorkspace(choice)}
+                                        onManage={() =>
+                                            openManageWorktrees({
+                                                root,
+                                                projectId: project.id,
+                                                folderId: target.folder.id,
+                                                initialTab: 'settings',
+                                            })
+                                        }
+                                    />
+                                    {locked && !sending && <Text color="secondary">Message ready to retry</Text>}
                                 </>
                             }
                         />

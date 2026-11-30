@@ -1,16 +1,86 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { useRootStore } from '../../stores';
 import { type WorkspaceRef, workspaceHead } from './workspaceHead';
 
 import type { FolderId, ProjectId, ProjectWorkspaceInfo } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
 import type { FolderGit } from './openTarget';
 
 interface Read {
-    key: string;
     /** The folder's own head, `undefined` when the answer has no such folder. */
     git: FolderGit | undefined;
     workspaces: ProjectWorkspaceInfo[] | undefined;
+}
+
+/** Last answers belong to a transport and a particular place, and idle places are bounded. */
+class FolderGitStore {
+    private entries = new Map<string, { read?: Read; request: number; listeners: Set<() => void> }>();
+
+    constructor(private transport: Transport) {}
+
+    entry(key: string) {
+        let entry = this.entries.get(key);
+        if (!entry) {
+            entry = { request: 0, listeners: new Set() };
+            this.entries.set(key, entry);
+        }
+        return entry;
+    }
+
+    subscribe(key: string, listener: () => void): () => void {
+        const entry = this.entry(key);
+        entry.listeners.add(listener);
+        return () => {
+            entry.listeners.delete(listener);
+            this.trim();
+        };
+    }
+
+    invalidate(key: string) {
+        const entry = this.entries.get(key);
+        if (!entry) return;
+        entry.request++;
+        entry.read = undefined;
+        for (const listener of entry.listeners) listener();
+    }
+
+    private trim() {
+        const idle = [...this.entries].filter(([, entry]) => entry.listeners.size === 0);
+        for (const [key] of idle.slice(0, Math.max(0, idle.length - 8))) this.entries.delete(key);
+    }
+
+    refresh(key: string, projectId: ProjectId, folderId: FolderId) {
+        const entry = this.entry(key);
+        // Move recently used places to the end of the idle eviction order.
+        this.entries.delete(key);
+        this.entries.set(key, entry);
+        this.trim();
+        const request = ++entry.request;
+        this.transport.getProjectsInfo(projectId).then(
+            infos => {
+                if (request !== entry.request || this.entries.get(key) !== entry) return;
+                const info = infos.find(candidate => candidate.projectId === projectId);
+                const folder = info?.folders.find(candidate => candidate.folderId === folderId);
+                entry.read = {
+                    git: folder && { remoteUrl: folder.remoteUrl, branch: folder.branch, detached: folder.detached },
+                    workspaces: info?.workspaces,
+                };
+                for (const listener of entry.listeners) listener();
+            },
+            () => undefined
+        );
+    }
+}
+
+const stores = new WeakMap<Transport, FolderGitStore>();
+function storeOf(transport: Transport): FolderGitStore {
+    let store = stores.get(transport);
+    if (!store) {
+        store = new FolderGitStore(transport);
+        stores.set(transport, store);
+    }
+    return store;
 }
 
 /** The reads of the folders that are on show now, each asked to read again by `refreshFolderGit`. */
@@ -34,7 +104,7 @@ export function onFolderGitRefresh(listener: (projectId: ProjectId, folderId: Fo
 /**
  * What git says about a folder of a project (its `origin` and the branch that is checked out), read from the daemon when the component is drawn, when the folder
  * changes and when the window gets focus again, since the branch changes in a terminal or by an agent while the app is in the background. Nothing until the
- * answer for this folder comes (never another folder's), and nothing when it fails: the menu then has no link and the label no branch.
+ * answer for this folder comes (never another folder's). A failed refresh keeps the last successful answer.
  *
  * With the `workspace` of a chat that works in a worktree, the branch is the worktree's, read the same way (`ProjectInfo.workspaces`, see `workspaceHead`): the branch it has
  * now, nothing until the read has answered, the branch it will be made on while it is not made yet, and `gone` once it was made and is no longer on the disk. The `origin`
@@ -45,55 +115,29 @@ export function useFolderGit(
     folderId: FolderId,
     workspace?: WorkspaceRef
 ): (FolderGit & { checkoutBranch?: string }) | undefined {
-    const root = useRootStore();
-    // A worktree that gets made is a change of its own: it is read again then, whatever the window did.
-    const key = `${projectId}/${folderId}/${workspace ? `${workspace.id}:${workspace.ready}` : ''}`;
-    const [read, setRead] = useState<Read>();
+    const store = storeOf(useRootStore().transport);
+    const key = JSON.stringify([projectId, folderId, workspace?.id ?? null, workspace?.ready ?? null]);
+    const subscribe = useCallback((listener: () => void) => store.subscribe(key, listener), [store, key]);
+    const snapshot = useCallback(() => store.entry(key).read, [store, key]);
+    const current = useSyncExternalStore(subscribe, snapshot);
 
     useEffect(() => {
-        // The number of the latest read: an answer that comes after a newer read was made, or after this effect ended, is out of date.
-        let latest = 0;
-
-        const readGit = () => {
-            const request = ++latest;
-
-            root.transport.getProjectsInfo(projectId).then(
-                infos => {
-                    if (request !== latest) return;
-
-                    const info = infos.find(entry => entry.projectId === projectId);
-                    const folder = info?.folders.find(entry => entry.folderId === folderId);
-
-                    setRead({
-                        key,
-                        git: folder && {
-                            remoteUrl: folder.remoteUrl,
-                            branch: folder.branch,
-                            detached: folder.detached,
-                        },
-                        workspaces: info?.workspaces,
-                    });
-                },
-                () => undefined
-            );
-        };
-
+        const readGit = () => store.refresh(key, projectId, folderId);
         const onRefresh = (changedProject: ProjectId, changedFolder: FolderId) => {
             if (changedProject === projectId && changedFolder === folderId) readGit();
         };
 
+        if (workspace && !workspace.ready) {
+            store.invalidate(JSON.stringify([projectId, folderId, workspace.id, true]));
+        }
         readGit();
         window.addEventListener('focus', readGit);
         listeners.add(onRefresh);
-
         return () => {
-            latest++;
             window.removeEventListener('focus', readGit);
             listeners.delete(onRefresh);
         };
-    }, [root, projectId, folderId, key]);
-
-    const current = read?.key === key ? read : undefined;
+    }, [store, projectId, folderId, key, workspace?.id, workspace?.ready]);
 
     if (!workspace) return current?.git;
 

@@ -204,6 +204,24 @@ describe('tool calls', () => {
         });
     });
 
+    test('a result that is only an image block, an array with no words, is JSON with the data left out', () => {
+        const data = `iVBORw0KGgo${'A'.repeat(1000)}`;
+        const { events } = run([
+            { sessionUpdate: 'tool_call', toolCallId: '1', title: 'Read', kind: 'read' },
+            {
+                sessionUpdate: 'tool_call_update',
+                toolCallId: '1',
+                status: 'completed',
+                rawOutput: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }],
+            },
+        ]);
+
+        expect(tools(events).at(-1)).toMatchObject({
+            state: 'done',
+            output: '[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"[image data omitted]"}}]',
+        });
+    });
+
     test('a diff shows as the file it changed', () => {
         const { events } = run([
             { sessionUpdate: 'tool_call', toolCallId: '1', title: 'Edit', kind: 'edit' },
@@ -884,6 +902,22 @@ describe('updates of ACP v2', () => {
 
         return { mapper, events };
     }
+
+    test('a result that is only an image block, an array with no words, is JSON with the data left out', () => {
+        const data = `iVBORw0KGgo${'A'.repeat(1000)}`;
+        const { events } = run2([
+            call({
+                toolCallId: 'image',
+                status: 'completed',
+                rawOutput: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }],
+            }),
+        ]);
+
+        expect(tools(events).at(-1)).toMatchObject({
+            state: 'done',
+            output: '[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"[image data omitted]"}}]',
+        });
+    });
 
     test('image data in raw output stays out of text after a status-omitted patch', () => {
         const { events } = run2([

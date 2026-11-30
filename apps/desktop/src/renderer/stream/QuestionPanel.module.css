@@ -1,52 +1,37 @@
 @reference '@clowdy/styles/rulesets';
 
 .panel {
+    composes: surface from './ComposerSurface.module.css';
+
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm);
+    gap: var(--spacing-md);
     min-width: 0;
     width: 100%;
 }
 
-/* The question and what can be picked. In the box under the chat it stops at half of the window and scrolls, so the rest of the chat stays in view and the buttons under it are always there. */
-.scroll {
+/* The options and the block of the person's own answer under them, one list of choices. The number's square, and the line of the words beside it: the words are set on their own line, with a pad above that centers the first one on the number. */
+.choices {
+    --ask-option-mark: var(--leading-xl);
+    --ask-option-line: var(--leading-md);
+    --clowdy-listbox-gap: var(--spacing-xs);
+
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
-    min-height: 0;
+    gap: var(--spacing-xs);
 }
 
-.scroll[data-bounded] {
-    max-height: 50vh;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-}
-
-/* The question: a title with no plate of its own, and under it what is true now and the agent's pick, close to it. The options stand one step further off, so the question reads as one piece. */
-.head {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-sm);
-    padding: var(--spacing-md) var(--spacing-md) 0;
-}
-
-.facts {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-sm);
-}
-
-/* The rows stand one step in from the card's inset, as the message box's buttons do: their plates, the rule and the buttons under them share the edges the box's own row has. */
+/* The rows stand where the text above them does: their plates reach one step out of the column, so the numbers are in line with the words of the question. */
 .options {
-    --ask-option-line: var(--leading-lg);
-
     width: auto;
     min-width: 0;
-    margin-inline: var(--spacing-sm);
 }
 
+/* The same step on every side, so the number sits as far from the left edge of its plate as from the top and the bottom. A row is as tall as what is in it: the list's minimum height would leave the extra under a one line row's number. */
 .option {
-    --clowdy-listbox-item-padding: var(--spacing-xs) var(--spacing-sm);
+    --clowdy-listbox-item-padding: var(--spacing-sm);
+
+    min-height: 0;
 }
 
 .number {
@@ -54,13 +39,13 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: var(--ask-option-line);
-    height: var(--ask-option-line);
+    width: var(--ask-option-mark);
+    height: var(--ask-option-mark);
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-secondary-muted-light);
     color: var(--color-secondary-muted-content);
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     font-weight: 400;
 }
 
@@ -77,6 +62,7 @@
     gap: var(--spacing-xxs);
     min-width: 0;
     width: 100%;
+    padding-top: calc((var(--ask-option-mark) - var(--ask-option-line)) / 2);
     overflow: visible;
     white-space: normal;
     text-overflow: clip;
@@ -98,32 +84,49 @@
     color: var(--color-success-text);
 }
 
-/* The 1px edge is always there, so turning it visible does not move the row. */
-.option[data-field] {
+/* The block of the person's own answer looks as a row of the list does, but is no row: the 1px edge is always there, so turning it visible (picked, or the caret in it) does not move it. It takes its pixel out of the padding, so the number and the words stand where they do in the rows above. */
+.own {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--spacing-md);
+    padding: calc(var(--spacing-sm) - 1px);
     border: 1px solid transparent;
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    cursor: text;
+    transition: border-color var(--transition-duration-fast);
 }
 
-.option[data-field]:is([data-selected], :focus-within) {
+.own:is([data-selected], :focus-within) {
     border-color: var(--color-secondary-muted-border);
 }
 
-.option[data-field][data-selected]::before {
-    background-color: transparent;
+.ownBody {
+    flex: 1;
+    min-width: 0;
+    padding-top: calc((var(--ask-option-mark) - var(--ask-option-line)) / 2);
 }
 
-/* The same line as the options' labels, so the first line of the field sits level with its number and a longer answer is set like the rows above it. */
+/* The plain field: no edge of its own inside the block, the whole width of it, and not a box in a line (which has room under it for the descenders). The block in front of it is for the specificity: the field's own class sets its edge and its display. */
+.ownBody .plain {
+    --clowdy-textarea-border-width: 0px;
+
+    display: flex;
+    width: 100%;
+}
+
+/* The same line as the options' labels, so the first line of the field sits level with its number and a longer answer is set like the rows above it. It is two lines tall at the least, as much as a label with its caption under it (`gap` of `.body`), so this block is as tall as the rows and its height does not depend on what is typed. */
 .field {
+    min-height: calc(var(--ask-option-line) * 2 + var(--spacing-xxs));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     line-height: var(--ask-option-line);
 }
 
-/* A rule under the options, as far from the last row as from the buttons: the panel's own gap above it, the same padding below. */
+/* Skip at the start of the line and send at its end, in line with the numbers and the words above them. */
 .footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-top: var(--spacing-sm);
-    margin: 0 var(--spacing-sm) var(--spacing-sm);
-    border-top: 1px solid var(--color-secondary-muted-border);
+    padding-inline: var(--spacing-sm);
 }

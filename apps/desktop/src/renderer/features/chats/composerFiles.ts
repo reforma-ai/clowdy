@@ -3,6 +3,10 @@ import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_BYTES_PER_MESSAGE, MAX_ATTACHMENT
 import { useSyncExternalStore } from 'react';
 
 import { isPicture } from '../../shared/pictures';
+import { browserStorage, readStored } from '../../stores/storage';
+import { saveDraftStorage } from './draftStorage';
+import { existingChatKey, existingState, updateExisting } from './existingChatJournal';
+import { readNewChatFiles, writeNewChatFiles } from './newChatFileStore';
 
 import type { Attachment } from '@clowdy/protocol';
 
@@ -47,13 +51,69 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function filesOf(key: string): readonly DraftFile[] {
-    return drafts.get(key) ?? NONE;
+    const cached = drafts.get(key);
+    if (cached) return cached;
+    if (key.startsWith('edit:') || key.startsWith('question:')) return NONE;
+    const stored = existingChatKey(key)
+        ? existingState(key).files
+        : (readNewChatFiles(key) ?? readStored(browserStorage(), `clowdy:composer-files:${key}`));
+    if (!Array.isArray(stored)) return NONE;
+    const files: DraftFile[] = stored.flatMap(value => {
+        if (
+            !value ||
+            typeof value !== 'object' ||
+            typeof value.key !== 'string' ||
+            typeof value.name !== 'string' ||
+            typeof value.mediaType !== 'string' ||
+            typeof value.size !== 'number'
+        )
+            return [];
+        const attachment = value.attachment;
+        const ready =
+            attachment &&
+            typeof attachment.id === 'string' &&
+            typeof attachment.name === 'string' &&
+            typeof attachment.mediaType === 'string' &&
+            typeof attachment.size === 'number';
+        return [
+            {
+                key: value.key,
+                name: value.name,
+                mediaType: value.mediaType,
+                size: value.size,
+                status: ready ? ('ready' as const) : ('error' as const),
+                ...(ready ? { attachment } : { error: 'Upload interrupted; remove and attach the file again' }),
+            },
+        ];
+    });
+    if (files.length) drafts.set(key, files);
+    return files.length ? files : NONE;
 }
 
-export function setFiles(key: string, files: readonly DraftFile[]): void {
-    if (files.length === 0) drafts.delete(key);
-    else drafts.set(key, files);
+export function setFiles(key: string, files: readonly DraftFile[]): boolean {
+    drafts.set(key, files.length ? files : NONE);
 
+    let saved = true;
+    if (existingChatKey(key)) {
+        saved = updateExisting(key, { files });
+    } else if (!key.startsWith('edit:') && !key.startsWith('question:')) {
+        const storage = browserStorage();
+        const storageKey = `clowdy:composer-files:${key}`;
+        saved =
+            writeNewChatFiles(key, files) ??
+            saveDraftStorage(
+                storage,
+                storageKey,
+                files.map(({ key, name, mediaType, size, attachment }) => ({ key, name, mediaType, size, attachment }))
+            );
+    }
+
+    changed();
+    return saved;
+}
+
+export function syncFiles(key: string, files: readonly DraftFile[]): void {
+    drafts.set(key, files.length ? files : NONE);
     changed();
 }
 

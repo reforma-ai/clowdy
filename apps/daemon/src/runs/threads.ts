@@ -109,7 +109,8 @@ export function describeItem({ body }: StreamItem): string {
                 return `notice: ${from.threads.map(thread => `"${thread.title}" ${thread.outcome}`).join(', ')}`;
             }
 
-            const writer = from ? `thread "${from.title}" (${from.chatId})` : 'person';
+            const writer =
+                from?.kind === 'autopilot' ? 'autopilot' : from ? `thread "${from.title}" (${from.chatId})` : 'person';
             const files = body.attachments?.length
                 ? ` [files: ${body.attachments.map(file => file.name).join(', ')}]`
                 : '';
@@ -119,7 +120,7 @@ export function describeItem({ body }: StreamItem): string {
         case 'tool':
             return `tool ${body.name} (${body.state})${body.error ? `: ${clip(oneLine(body.error), 200)}` : ''}`;
         case 'question':
-            return `question: ${clip(oneLine(body.text), 200)}${body.answer === undefined ? '' : ` (answered: ${clip(oneLine(body.answer), 100)})`}`;
+            return `question: ${clip(oneLine(body.text), 200)}${body.answer === undefined ? '' : ` (answered: ${[clip(oneLine(body.answer), 100), body.attachments?.length && `[files: ${body.attachments.map(file => file.name).join(', ')}]`].filter(Boolean).join(' ')})`}`;
         case 'approval':
             return `approval: ${clip(oneLine(body.title), 200)} (${body.state === 'decided' ? `decided: ${body.decision}` : body.state})`;
         default:
@@ -229,7 +230,7 @@ export class ThreadService {
 
             if (depth + 1 > config.maxThreadDepth) {
                 throw conflict(
-                    `Threads nest ${config.maxThreadDepth} levels deep at most, counting the chat the person started, and this chat is level ${depth}: it cannot start threads. Do this work yourself or with your own sub-agents.`
+                    `Threads nest ${config.maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start threads. Do this work yourself or with your own sub-agents.`
                 );
             }
 

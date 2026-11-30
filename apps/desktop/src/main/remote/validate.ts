@@ -97,7 +97,13 @@ export function parseEnvironmentInput(
 
     if (identityFile !== undefined) {
         if (home && (identityFile === '~' || identityFile.startsWith('~/'))) {
-            identityFile = path.join(home, identityFile.slice(1));
+            // `path.join` follows this computer. On Windows it turns `/Users/me` + `/.ssh/id` into
+            // `\Users\me\.ssh\id`, which is not an absolute posix path. Join with the environment's platform,
+            // and drop `~/` so the rest is a relative segment (`~/.ssh/id` -> `.ssh/id`).
+            const paths = platform === 'win32' ? path.win32 : path.posix;
+            const rest = identityFile.slice(2);
+
+            identityFile = rest === '' ? home : paths.join(home, rest);
         }
 
         checkPath(identityFile, 'The identity file');

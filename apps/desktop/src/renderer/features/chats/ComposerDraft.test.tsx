@@ -8,6 +8,7 @@ import { type RootStore, RootStoreProvider } from '../../stores';
 import { branchPrefix } from './branchPrefix';
 import { Composer } from './Composer';
 import { draftOf, messageOf, newChatDraftKey, saveDraft } from './composerDrafts';
+import { filesOf, setFiles } from './composerFiles';
 import { modelStore } from './modelTestKit';
 
 import type { Attachment, Chat, ChatWorkspaceChoice, Command, CommandResult } from '@clowdy/protocol';
@@ -31,6 +32,8 @@ const transport = {
     getProjectFiles: vi.fn(async () => []),
     getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
     deleteAttachment: vi.fn(async () => undefined),
+    getAttachment: vi.fn(async () => new Blob(['file'])),
+    uploadAttachment: vi.fn(() => new Promise<Attachment>(() => undefined)),
 };
 
 let container: HTMLDivElement;
@@ -44,6 +47,7 @@ const journals = new Map<
         operation?: Extract<Command, { type: 'chat.create' | 'chat.send' }>;
         firstMessage?: Omit<Extract<Command, { type: 'chat.send' }>, 'type' | 'requestId' | 'chatId'>;
         attachments?: readonly Attachment[];
+        hasFiles?: boolean;
         reply?: import('../../stream/MessageActions').ReplyMessage;
     }
 >();
@@ -55,7 +59,9 @@ async function mount(
     projectId = 'p',
     folderId?: string,
     workspace?: ChatWorkspaceChoice,
-    draft?: { key: string; doc: ComposerDoc; change: (doc: ComposerDoc) => void }
+    draft?: { key: string; doc: ComposerDoc; change: (doc: ComposerDoc) => void },
+    taskId?: string,
+    onStarted?: (chatId: string) => unknown
 ) {
     const journal = draft && {
         key: draft.key,
@@ -72,6 +78,9 @@ async function mount(
         },
         setAttachments: (attachments: readonly Attachment[]) => {
             journals.set(draft.key, { ...journals.get(draft.key), attachments });
+        },
+        setHasFiles: (hasFiles: boolean) => {
+            journals.set(draft.key, { ...journals.get(draft.key), hasFiles });
         },
         setReply: (reply?: import('../../stream/MessageActions').ReplyMessage) => {
             journals.set(draft.key, { ...journals.get(draft.key), reply });
@@ -124,7 +133,8 @@ async function mount(
                         }),
                         folderId,
                         ...(workspace && { workspace }),
-                        onStarted: chatId => started.push(chatId),
+                        ...(taskId && { taskId }),
+                        onStarted: onStarted ?? (chatId => started.push(chatId)),
                     }}
                 />
             </RootStoreProvider>
@@ -165,6 +175,23 @@ afterEach(() => {
 });
 
 describe('Composer without a chat', () => {
+    it('records an attachment-only draft before the file selection returns', async () => {
+        const key = '@new-chat:p:attachment-only-sync';
+        await mount(() => accepted(), undefined, 'p', undefined, undefined, {
+            key,
+            doc: emptyComposerDoc(),
+            change: () => undefined,
+        });
+        const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+        Object.defineProperty(input, 'files', { value: [new File(['a'], 'draft.txt')], configurable: true });
+        let savedDuringSelection = false;
+        act(() => {
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+            savedDuringSelection = journals.get(key)?.hasFiles === true;
+        });
+        expect(savedDuringSelection).toBe(true);
+    });
+
     it('makes the chat with the first message, sends the message to it, and hands the chat over', async () => {
         await mount(input => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted()));
         type('Build the thing');
@@ -247,6 +274,23 @@ describe('Composer without a chat', () => {
         expect(sent[0]).not.toHaveProperty('folderId');
     });
 
+    it("makes the chat for the task a task's page names, and for none otherwise", async () => {
+        const answer = (input: CommandInput) => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted());
+
+        await mount(answer, undefined, 'p', undefined, { mode: 'new' }, undefined, 't-7');
+        type('Complete task CAR-7');
+        await pressEnter();
+
+        expect(sent[0]).toMatchObject({ type: 'chat.create', taskId: 't-7', workspace: { mode: 'new' } });
+
+        sent = [];
+        await mount(answer);
+        type('Fix the page');
+        await pressEnter();
+
+        expect(sent[0]).not.toHaveProperty('taskId');
+    });
+
     it('asks for a new worktree as the page chose it, with the branch prefix of Settings when it is not the default, and for no prefix otherwise', async () => {
         const choice: ChatWorkspaceChoice = { mode: 'new', base: 'dev' };
         const answer = (input: CommandInput) => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted());
@@ -308,10 +352,10 @@ describe('Composer without a chat', () => {
         expect(sent[1]).toMatchObject({ type: 'chat.send', chatId: 'c-main' });
     });
 
-    it('starts the chat in the mode it offers: Hands-off', async () => {
+    it('starts the chat with Autopilot on', async () => {
         await mount(input => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted()));
 
-        expect(container.textContent).toContain('Hands-off');
+        expect(container.textContent).toContain('Autopilot');
     });
 
     it('is as tall as the page asks while empty, and one line otherwise', async () => {
@@ -401,6 +445,30 @@ describe('identified new-chat drafts', () => {
         expect(sent).toHaveLength(1);
         expect(sent[0]).toMatchObject({ type: 'chat.send', chatId: 'c-new', text: '', attachmentIds: ['a-1'] });
         expect(started).toEqual(['c-new']);
+    });
+
+    it('keeps the file and exact send request when final cleanup fails', async () => {
+        const key = '@new-chat:p:cleanup-failure';
+        const attachment = { id: 'cleanup-file', name: 'a.txt', mediaType: 'text/plain', size: 1 };
+        setFiles(key, [{ key: 'a', name: 'a.txt', mediaType: 'text/plain', size: 1, status: 'ready', attachment }]);
+        const draft = { key, doc: emptyComposerDoc(), change: () => {} };
+        let completions = 0;
+        await mount(
+            input => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted()),
+            undefined,
+            'p',
+            undefined,
+            undefined,
+            draft,
+            undefined,
+            () => ++completions > 1
+        );
+        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+        expect(filesOf(key).map(file => file.attachment?.id)).toEqual(['cleanup-file']);
+        const first = sent.find(input => input.type === 'chat.send');
+        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+        expect(sent.filter(input => input.type === 'chat.send')).toEqual([first, first]);
+        expect(filesOf(key)).toEqual([]);
     });
 
     it('keeps the same send request after an uncertain result', async () => {

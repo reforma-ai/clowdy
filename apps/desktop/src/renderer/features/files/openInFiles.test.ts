@@ -156,7 +156,7 @@ describe('opening a path in the Files tab', () => {
         const files = await manager();
         expect(files.revealed?.path).toBe('.clowdy/docs');
         expect(await open('README.md')).toBe(true);
-        expect(files.revealed).toBeNull();
+        expect(files.revealed).toEqual({ path: 'README.md' });
         expect(files.tabs.active?.path).toBe('README.md');
     });
 

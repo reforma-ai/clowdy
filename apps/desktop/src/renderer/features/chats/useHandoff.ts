@@ -24,7 +24,7 @@ export function useHandoff(chat: Chat, run: Run | undefined) {
     }, []);
 
     return useCallback(
-        (at?: { itemId: string; engine: string }) =>
+        (at?: { itemId: string; engine?: string }) =>
             startHandoff({ root, ui, chat, run, stillOpen: () => shown.current, ...at }),
         [root, ui, chat, run]
     );

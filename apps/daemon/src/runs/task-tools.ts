@@ -1,14 +1,16 @@
 import { parseChecklist } from '@clowdy/lib/checklist';
-import { MAX_TASK_DEPTH, shownRunStatus } from '@clowdy/protocol';
+import { BLOCKED_LABEL, labelKey, MAX_TASK_DEPTH, shownRunStatus } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { taskIdsOfChat } from '../db/chats';
 import { listStatuses } from '../db/projects';
 import { countTaskComments, latestTaskComments } from '../db/taskComments';
+import { listLabels } from '../db/taskLabels';
 import { childIdsOf, dependentsOf, getTask, listAllTasks } from '../db/tasks';
 import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
 import { addTaskComment, taskCommentsPage } from '../domain/taskComments';
+import { labelNamed, labelsNamed } from '../domain/taskLabels';
 import { countByCategory, DEFAULT_LIMIT, isoTime, MAX_LIMIT, parseSince, queryTasks } from '../domain/taskQuery';
 import { referenceFromText, referencesNamed, spellReference } from '../domain/taskReferences';
 import { categoryOf, createTask, linkRunTask, resolveTask, updateTask } from '../domain/tasks';
@@ -16,7 +18,7 @@ import { sameArchiveSide, TaskTree } from '../domain/taskTree';
 import { invalid } from '../errors';
 import { clip, defineTool, taskRef } from './tool-kit';
 
-import type { Actor, Run, Task, TaskComment, TaskReference, TaskStatus } from '@clowdy/protocol';
+import type { Actor, Run, Task, TaskComment, TaskLabel, TaskReference, TaskStatus } from '@clowdy/protocol';
 import type { ToolDefinition } from '../engine/types';
 import type { Store } from '../store';
 import type { ToolDeps } from './tool-kit';
@@ -65,15 +67,35 @@ function statusesNamed(store: Store, projectId: string, value: string): TaskStat
         : listStatuses(store.db, projectId).filter(candidate => candidate.category === found.category);
 }
 
+/** The ids of the labels a filter names, each by its name in any case; the error lists the names that exist. */
+function labelsFiltered(labels: readonly TaskLabel[], names: readonly string[]): string[] {
+    return names.map(name => {
+        const found = labels.find(label => labelKey(label.name) === labelKey(name));
+
+        if (!found) {
+            throw invalid(`Unknown label "${name}". The space's labels: ${labels.map(label => label.name).join(', ')}`);
+        }
+
+        return found.id;
+    });
+}
+
 /** How a model spells a file or folder of the space in a reference. */
 const REFERENCE_SPELLING =
     'a path from the main folder such as .briefback/feature/plan.md, or a full path, which may be in another folder of the space or in a worktree; a trailing / marks a folder';
+
+const labelsField = z
+    .array(z.string())
+    .optional()
+    .describe(
+        `Labels by name, in any case; a name no label has yet makes one with a color of its own. ${BLOCKED_LABEL} is the label for a task that is not finished and waits for a decision or input only the user can give`
+    );
 
 const referencesField = z
     .array(z.string())
     .optional()
     .describe(
-        `Files and folders the task points at, which the person opens from the task and a run started on it is told about: the research, plan or spec it works from, not a path in the description (${REFERENCE_SPELLING})`
+        `Files and folders the task points at, which the user opens from the task and a run started on it is told about: the research, plan or spec it works from, not a path in the description (${REFERENCE_SPELLING})`
     );
 
 const authorOf = (actor: Actor) => (actor.kind === 'user' ? 'user' : actor.kind === 'run' ? 'agent' : actor.provider);
@@ -101,6 +123,13 @@ function commentsOf(store: Store, task: Task) {
                   describeComment(comment, true)
               ),
           };
+}
+
+/** The names of the labels the task carries, in the order they were put on. */
+function labelNamesOf(store: Store, task: Task): string[] {
+    const names = new Map(listLabels(store.db, task.projectId).map(label => [label.id, label.name]));
+
+    return (task.labelIds ?? []).flatMap(id => names.get(id) ?? []);
 }
 
 /** The references of a task as a model writes them (`spellReference`), in order. */
@@ -155,6 +184,7 @@ export function describeTask({ store, runs }: ToolDeps, task: Task) {
             .map(related => ({ key: related.key, title: related.title, status: statusName(related) }));
     const parent = task.parentId === undefined ? undefined : getTask(store.db, task.parentId);
     const checklist = parseChecklist(task.description);
+    const labels = labelNamesOf(store, task);
 
     return {
         id: task.id,
@@ -167,6 +197,7 @@ export function describeTask({ store, runs }: ToolDeps, task: Task) {
         ...(task.archivedAt !== undefined && { archived: true as const, archivedAt: isoTime(task.archivedAt) }),
         ...(parent && { parent: { key: parent.key, title: parent.title } }),
         ...(task.references && { references: spelledReferences(store, task, task.references) }),
+        ...(labels.length > 0 && { labels }),
         dependsOn: summaries(task.dependsOn),
         blocks: summaries(dependentsOf(store.db, task.id)),
         ...contents(store, task, statuses),
@@ -186,7 +217,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
     return [
         defineTool(
             'task_get',
-            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the files and folders it points at (references), the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks waiting for it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
+            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the labels it carries (names), the files and folders it points at (references), the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks waiting for it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
             z.strictObject({ taskId: taskRef }),
             input => {
                 const task = resolveTask(store, run.projectId, input.taskId);
@@ -198,7 +229,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
 
         defineTool(
             'task_list',
-            `Lists the space's tasks, one short row each (key, title, status, the task it is inside, dependencies, what blocks it, how many tasks are inside it by category, its checklist count, whether a run works on it); task_get has the description. parent, under and roots each list one part of the tree (give only one of them), and the counts then describe that part. By default it shows the work in flight (todo, active and review), not the backlog and not closed (done, canceled) work: the counts of every category come with the answer, so ask for the rest when you need it. A text query searches every task, closed ones too: use it to find tasks about one thing before you create duplicates. Archived tasks are in none of these: archived lists only them, whatever their status (query, status and the tree filters narrow that listing), and the answer's archived is how many the space has in its archive. Pages hold ${DEFAULT_LIMIT} rows unless limit says otherwise (at most ${MAX_LIMIT}); the answer carries nextCursor while more are left. Newest change first. The first page also lists the space's statuses with their ids.`,
+            `Lists the space's tasks, one short row each (key, title, status, the task it is inside, dependencies, what blocks it, its labels, how many tasks are inside it by category, its checklist count, whether a run works on it); task_get has the description. parent, under and roots each list one part of the tree (give only one of them), and the counts then describe that part. By default it shows the work in flight (todo, active and review), not the backlog and not closed (done, canceled) work: the counts of every category come with the answer, so ask for the rest when you need it. A text query searches every task, closed ones too: use it to find tasks about one thing before you create duplicates. Archived tasks are in none of these: archived lists only them, whatever their status (query, status and the tree filters narrow that listing), and the answer's archived is how many the space has in its archive. Pages hold ${DEFAULT_LIMIT} rows unless limit says otherwise (at most ${MAX_LIMIT}); the answer carries nextCursor while more are left. Newest change first. The first page also lists the space's statuses with their ids and the names of its labels.`,
             z.strictObject({
                 query: z
                     .string()
@@ -239,8 +270,16 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                 blocked: z
                     .boolean()
                     .optional()
-                    .describe('Only tasks that wait for another: not closed, a dependency not closed'),
+                    .describe(
+                        `Only tasks that wait for another task: not closed, a dependency not closed (a task that waits for the user carries the ${BLOCKED_LABEL} label: use label)`
+                    ),
                 running: z.boolean().optional().describe('Only tasks a run is working on now'),
+                label: z
+                    .array(z.string())
+                    .optional()
+                    .describe(
+                        `Only tasks that carry one of these labels, each a label's name in any case (${BLOCKED_LABEL} marks a task that waits for the user); the list is narrowed like the other filters, so closed tasks need all or a status`
+                    ),
                 mine: z
                     .boolean()
                     .optional()
@@ -267,11 +306,13 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
             }),
             input => {
                 const statuses = listStatuses(store.db, run.projectId);
+                const labels = listLabels(store.db, run.projectId);
                 const mine = new Set(run.chatId ? taskIdsOfChat(store.db, run.chatId) : []);
                 const page = queryTasks(
                     {
                         tasks: listAllTasks(store.db, run.projectId),
                         statuses,
+                        labels,
                         isRunning: taskId => runs.activeRunsOfTask(taskId).length > 0,
                         linkedToChat: taskId => mine.has(taskId),
                     },
@@ -288,11 +329,15 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                                   )
                               )
                             : undefined,
+                        labelIds: input.label?.length ? new Set(labelsFiltered(labels, input.label)) : undefined,
                         updatedSince: input.updatedSince === undefined ? undefined : parseSince(input.updatedSince),
                     }
                 );
 
-                return { ...page, ...(input.cursor === undefined && { statuses }) };
+                return {
+                    ...page,
+                    ...(input.cursor === undefined && { statuses, labels: labels.map(label => label.name) }),
+                };
             },
             { cli: {} }
         ),
@@ -385,6 +430,28 @@ function referencesAfter(
     return [...held.filter(reference => !removed.has(reference)), ...referencesOf(store, run, input.addReferences)];
 }
 
+/**
+ * The label ids a `task_update` leaves on the task: those it carries, less the ones `removeLabels` names (a name no label has is skipped), plus the ones
+ * `addLabels` names (made when they do not exist yet); `undefined` when the call leaves the labels alone.
+ */
+function labelsAfter(
+    store: Store,
+    run: Run,
+    task: Task,
+    input: { addLabels?: string[]; removeLabels?: string[] }
+): string[] | undefined {
+    if (input.addLabels === undefined && input.removeLabels === undefined) {
+        return undefined;
+    }
+
+    const removed = new Set(
+        (input.removeLabels ?? []).flatMap(name => labelNamed(store, run.projectId, name)?.id ?? [])
+    );
+    const added = labelsNamed(store, run.projectId, input.addLabels ?? []).map(label => label.id);
+
+    return [...new Set([...(task.labelIds ?? []).filter(id => !removed.has(id)), ...added])];
+}
+
 /** The tasks `references` name, each once, those nearest the root first: a task given with one inside it then takes it into its own archive batch, whatever the order of the words. */
 function shallowFirst(store: Store, run: Run, references: string[]): Task[] {
     const tasks = [
@@ -406,7 +473,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_create',
-            'Creates a task in the space, linked to this chat. Create the tasks it depends on first. It can also make existing tasks wait for the new one, put the new task inside another one, and point it at the files and folders it works from. Without a status the task starts in To do.',
+            'Creates a task in the space, linked to this chat. Create the tasks it depends on first. It can also make existing tasks wait for the new one, put the new task inside another one, point it at the files and folders it works from, and label it. Without a status the task starts in To do.',
             z.strictObject({
                 title: z.string().min(1).describe('The outcome in a few words'),
                 description: z.string().optional().describe('Outcome, Owns, Needs, Check, Out of scope'),
@@ -426,6 +493,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                         `The task the new one is part of, such as the epic a stage belongs to; tasks nest up to ${MAX_TASK_DEPTH} levels`
                     ),
                 references: referencesField,
+                labels: labelsField,
                 status: statusField,
             }),
             input =>
@@ -440,6 +508,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                                 : resolveStatus(store, run.projectId, input.status).id,
                         dependsOn: idsOf(store, run, input.dependsOn),
                         references: referencesOf(store, run, input.references),
+                        labelIds: labelsNamed(store, run.projectId, input.labels ?? []).map(label => label.id),
                         parentId:
                             input.parent === undefined ? undefined : resolveTask(store, run.projectId, input.parent).id,
                         createdBy: { kind: 'run', runId: run.id },
@@ -461,7 +530,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_update',
-            'Changes a task: its title, its description (replaced whole), the tasks it depends on (replaced, or added to and taken from), the files and folders it points at (replaced, or added to and taken from), its status, or the task it is inside. A note goes in a comment (task_comment), not in the description. Set Done only after the work is verified; a run waiting for this task starts by itself once it is Done or Canceled.',
+            'Changes a task: its title, its description (replaced whole), the tasks it depends on (replaced, or added to and taken from), the files and folders it points at (replaced, or added to and taken from), its labels (added to and taken from), its status, or the task it is inside. A note goes in a comment (task_comment), not in the description. Set Done only after the work is verified; a run waiting for this task starts by itself once it is Done or Canceled.',
             z.strictObject({
                 taskId: taskRef,
                 title: z.string().min(1).optional(),
@@ -495,6 +564,16 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     .array(z.string())
                     .optional()
                     .describe("Files or folders to take off the task's references, spelled as task_get shows them"),
+                addLabels: z
+                    .array(z.string())
+                    .optional()
+                    .describe(
+                        `Labels to put on the task, by name in any case; a name no label has yet makes one with a color of its own. ${BLOCKED_LABEL} marks a task that is not finished and waits for a decision or input only the user can give`
+                    ),
+                removeLabels: z
+                    .array(z.string())
+                    .optional()
+                    .describe('Labels to take off the task, by name in any case; one it does not carry is skipped'),
                 status: statusField,
             }),
             input =>
@@ -517,6 +596,16 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                         );
                     }
 
+                    const clash = (input.addLabels ?? []).find(name =>
+                        (input.removeLabels ?? []).some(other => labelKey(other) === labelKey(name))
+                    );
+
+                    if (clash !== undefined) {
+                        throw invalid(
+                            `The label ${clash} is in both addLabels and removeLabels: give it to one of them`
+                        );
+                    }
+
                     if (input.parent !== undefined && input.clearParent) {
                         throw invalid(
                             'parent moves the task under another task and clearParent makes it a top-level task: give one of them'
@@ -533,6 +622,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                                 : resolveStatus(store, run.projectId, input.status).id,
                         dependsOn: dependenciesAfter(store, run, task, input),
                         references: referencesAfter(store, run, task, input),
+                        labelIds: labelsAfter(store, run, task, input),
                         parentId: input.clearParent
                             ? null
                             : input.parent === undefined
@@ -547,7 +637,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_comment',
-            'Adds a comment to a task: a note for whoever reads the task next, the person included, such as what you found, what you decided or how a check went. Markdown. A comment keeps its place and its author; the description is not touched. task_comments reads them back. Returns the comment and how many the task has now.',
+            'Adds a comment to a task: a note for whoever reads the task next, the user included, such as what you found, what you decided or how a check went. Markdown. A comment keeps its place and its author; the description is not touched. task_comments reads them back. Returns the comment and how many the task has now.',
             z.strictObject({
                 taskId: taskRef,
                 body: z.string().describe('The comment, in Markdown'),

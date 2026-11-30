@@ -1,15 +1,18 @@
+import { Chip } from '@clowdy/components/Chip';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Robot2, Terminal } from '@clowdy/icons/14';
-import { shownRunStatus } from '@clowdy/protocol';
-import { useState } from 'react';
+import { isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
+import { use, useState } from 'react';
 
-import { formatDuration } from '../../shared';
+import { formatDuration, formatTime } from '../../shared';
+import { RUN_STATUS_VIEW } from '../../shared/runStatus';
 import { useNow } from '../../shared/useNow';
 import { useProjectState, useProjectUi, useRootStore, useRunStream } from '../../stores';
 import { ChatIcon } from '../agents/ChatIcon';
 import { openChat } from './archiveChat';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerRows, ComposerBannerStatus } from './ComposerBanner';
+import { isRunActive } from './chatRun';
 import { perform } from './commands';
 import {
     agentRowLabel,
@@ -17,15 +20,24 @@ import {
     canStopAlone,
     drawnRows,
     type StripRow,
-    type ThreadAtWork,
+    summaryWork,
     workInProgress,
 } from './runningAgentRows';
+import { SummaryGroup, SummaryStack } from './SummaryRow';
+import { ComposerBannerVariantContext, useCloseSummary } from './summaryContext';
 import { useStopRun } from './useStopRun';
 
 import type { BackgroundItem, Chat, ChatId, Run, RunId } from '@clowdy/protocol';
 
-function elapsedSince(startedAt: number | undefined, now: number): string | undefined {
-    if (startedAt === undefined || !Number.isFinite(startedAt) || startedAt > now) return undefined;
+function elapsedSince(startedAt: number | undefined, now: number | undefined): string | undefined {
+    if (
+        startedAt === undefined ||
+        now === undefined ||
+        !Number.isFinite(new Date(startedAt).getTime()) ||
+        !Number.isFinite(new Date(now).getTime()) ||
+        startedAt > now
+    )
+        return undefined;
 
     return formatDuration(Math.floor((now - startedAt) / 1000) * 1000);
 }
@@ -41,33 +53,126 @@ function useToolCalls(runId: RunId | undefined): number | undefined {
 }
 
 const callsText = (calls: number) => `${calls} ${calls === 1 ? 'call' : 'calls'}`;
+const toolCallsText = (calls: number) => `${calls} ${calls === 1 ? 'tool call' : 'tool calls'}`;
+
+function completedActivity(
+    elapsed: string | undefined,
+    finishedAt: number | undefined,
+    calls: number | undefined,
+    thread: boolean
+) {
+    const finished =
+        finishedAt !== undefined && Number.isFinite(new Date(finishedAt).getTime())
+            ? `Finished at ${formatTime(finishedAt)}`
+            : undefined;
+    return [
+        elapsed ? `Worked ${elapsed}` : undefined,
+        finished,
+        calls === undefined
+            ? undefined
+            : `${calls} ${calls === 1 ? 'tool call' : 'tool calls'}${thread ? ' total' : ''}`,
+    ]
+        .filter(Boolean)
+        .join(', ');
+}
+
+function agentsSummary(rows: ReturnType<typeof summaryWork>['rows']): string {
+    const counts = new Map<string, number>();
+    for (const { run } of rows) {
+        const status = run ? shownRunStatus(run) : 'idle';
+        counts.set(status, (counts.get(status) ?? 0) + 1);
+    }
+
+    const labels = [
+        ['running', 'working'],
+        ['waiting_user', 'waiting'],
+        ['waiting_background', 'in background'],
+        ['queued', 'queued'],
+        ['blocked', 'blocked'],
+        ['succeeded', 'finished'],
+        ['failed', 'failed'],
+        ['cancelled', 'cancelled'],
+        ['interrupted', 'interrupted'],
+        ['idle', 'idle'],
+    ] as const;
+    return labels
+        .flatMap(([status, label]) => {
+            const count = counts.get(status);
+            return count ? [`${count} ${label}`] : [];
+        })
+        .join(', ');
+}
+
+/** Show status and live metrics in the summary without repeating Working. */
+function summaryStatus(run: Run | undefined, progress: string) {
+    const status = run && shownRunStatus(run);
+    const label = status ? RUN_STATUS_VIEW[status].label : 'Idle';
+
+    if (status === 'succeeded')
+        return {
+            label,
+            detail: (
+                <Chip shape="pill" tone="success">
+                    Done
+                </Chip>
+            ),
+            progress: undefined,
+        };
+
+    if (status === 'running')
+        return {
+            label,
+            detail: undefined,
+            progress: progress ? (
+                <Chip shape="pill" tone="accent">
+                    {progress}
+                </Chip>
+            ) : undefined,
+        };
+
+    return { label, detail: label, progress };
+}
 
 function AgentRow({ run, now }: { run: Run; now: number }) {
     const ui = useProjectUi();
-    const calls = useToolCalls(run.origin === 'native' ? run.id : undefined);
+    const closeSummary = useCloseSummary();
+    const summary = use(ComposerBannerVariantContext) === 'popover';
+    const completed = summary && shownRunStatus(run) === 'succeeded';
+    const calls = useToolCalls(run.origin === 'native' && (isRunActive(run) || completed) ? run.id : undefined);
     const { stop, isStopping } = useStopRun(run);
     const waiting = shownRunStatus(run) === 'waiting_user';
     const metrics: string[] = [];
 
     // Native runs are created for one invocation, so their first start is also the current start.
-    const elapsed = elapsedSince(run.origin === 'native' ? run.startedAt : run.activeSince, now);
+    const elapsed = elapsedSince(
+        run.origin === 'native' ? run.startedAt : run.activeSince,
+        !isTerminalRunStatus(run.status) ? now : run.finishedAt
+    );
     if (elapsed) metrics.push(elapsed);
-    if (calls) metrics.push(callsText(calls));
-    const detail = waiting ? 'Waiting for you' : undefined;
+    if (calls !== undefined && (calls > 0 || completed))
+        metrics.push(summary ? toolCallsText(calls) : callsText(calls));
     const progress = metrics.join(', ');
+    const completedDetail = completed ? completedActivity(elapsed, run.finishedAt, calls, false) : undefined;
+    const badge = summary ? summaryStatus(run, progress) : undefined;
+    const detail = badge ? badge.detail : waiting ? 'Waiting for you' : undefined;
+    const detailLabel = badge ? badge.label : waiting ? 'Waiting for you' : undefined;
     const name = agentRowLabel(run);
-    const stoppable = canStopAlone(run);
+    const stoppable = !summary && isRunActive(run) && canStopAlone(run);
 
     return (
         <ComposerBannerStatus
             icon={<Robot2 />}
             detail={detail}
-            progress={progress}
+            detailTooltip={completedDetail || undefined}
+            progress={badge ? badge.progress : progress}
             action={stoppable ? 'Stop' : undefined}
             onAction={stoppable ? stop : undefined}
             isActionPending={isStopping}
-            onPress={() => ui.openRun(run.id)}
-            pressLabel={`Open ${name}${detail ? `. ${detail}` : ''}${progress ? `. ${progress}` : ''}`}
+            onPress={() => {
+                ui.openRun(run.id);
+                closeSummary();
+            }}
+            pressLabel={`Open ${name}${detailLabel ? `. ${detailLabel}` : ''}${!completed && progress ? `. ${progress}` : ''}`}
         >
             {name}
         </ComposerBannerStatus>
@@ -89,28 +194,42 @@ function threadStatus(run: Run): string | undefined {
     }
 }
 
-function ThreadRow({ chat, run, now }: ThreadAtWork & { now: number }) {
+function ThreadRow({ chat, run, now }: { chat: Chat; run: Run | undefined; now: number }) {
+    const closeSummary = useCloseSummary();
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
-    const detail = threadStatus(run);
-    const calls = useToolCalls(run.id);
+    const summary = use(ComposerBannerVariantContext) === 'popover';
+    const completed = summary && run !== undefined && shownRunStatus(run) === 'succeeded';
+    const calls = useToolCalls(run && (isRunActive(run) || completed) ? run.id : undefined);
     const { stop, isStopping } = useStopRun(run);
-    const progress = [elapsedSince(run.activeSince, now), calls === undefined ? undefined : `${callsText(calls)} total`]
+    const elapsed = elapsedSince(run?.activeSince, run && !isTerminalRunStatus(run.status) ? now : run?.finishedAt);
+    const progress = [
+        elapsed,
+        calls === undefined ? undefined : summary ? toolCallsText(calls) : `${callsText(calls)} total`,
+    ]
         .filter(Boolean)
         .join(', ');
+    const completedDetail = completed ? completedActivity(elapsed, run.finishedAt, calls, true) : undefined;
+    const badge = summary ? summaryStatus(run, progress) : undefined;
+    const detail = badge ? badge.detail : run && threadStatus(run);
+    const detailLabel = badge ? badge.label : detail;
 
     return (
         <ComposerBannerStatus
             // The thread's own mark, the provider's, as the chat list draws it; the strip says its state in words.
             icon={<ChatIcon chat={chat} run={run} showStatus={false} />}
-            progress={progress}
+            progress={badge ? badge.progress : progress}
             detail={detail}
-            action="Stop"
-            onAction={stop}
+            detailTooltip={completedDetail || undefined}
+            action={!summary && isRunActive(run) ? 'Stop' : undefined}
+            onAction={!summary && isRunActive(run) ? stop : undefined}
             isActionPending={isStopping}
-            onPress={() => void openChat(root, project, ui, chat.id)}
-            pressLabel={`Open ${chat.title}${detail ? `. ${detail}` : ''}${progress ? `. ${progress}` : ''}`}
+            onPress={() => {
+                void openChat(root, project, ui, chat.id);
+                closeSummary();
+            }}
+            pressLabel={`Open ${chat.title}${detailLabel ? `. ${detailLabel}` : ''}${!completed && progress ? `. ${progress}` : ''}`}
         >
             {chat.title}
         </ComposerBannerStatus>
@@ -177,12 +296,41 @@ export function RunningAgents({ chat }: { chat: Chat }) {
     const ui = useProjectUi();
     const now = useNow(1000);
     const [commandsExpanded, setCommandsExpanded] = useState(false);
+    const variant = use(ComposerBannerVariantContext);
     const { rows, orchestrator, background } = workInProgress(project, chat);
+    const summary = summaryWork(project, chat);
     const folded = ui.agentsFolded(chat.id) && rows.length > 0;
     // A fold hides what goes on, not what waits for the person.
     const drawn = drawnRows(rows, folded);
 
-    if (rows.length === 0 && background.length === 0) return null;
+    if (variant === 'composer' && rows.length === 0 && background.length === 0) return null;
+
+    const backgroundCount = new Set(background.map(item => item.id)).size;
+
+    // In the summary popover the work is two groups of the summary's own format, with their rows listed: the folds are the plate's above the message box.
+    if (variant === 'popover')
+        return (
+            <SummaryStack label="Agents and background work">
+                {summary.rows.length > 0 && (
+                    <SummaryGroup title="Agents" summary={agentsSummary(summary.rows)}>
+                        {summary.rows.map(row =>
+                            row.kind === 'agent' ? (
+                                <AgentRow key={row.id} run={row.run} now={now} />
+                            ) : (
+                                <ThreadRow key={row.id} chat={row.chat} run={row.run} now={now} />
+                            )
+                        )}
+                    </SummaryGroup>
+                )}
+                {summary.background.length > 0 && summary.orchestrator && (
+                    <SummaryGroup title="Background work" summary={`${summary.background.length} running`}>
+                        {summary.background.map(item => (
+                            <BackgroundItemRow key={item.id} runId={summary.orchestrator!.id} item={item} />
+                        ))}
+                    </SummaryGroup>
+                )}
+            </SummaryStack>
+        );
 
     return (
         <ComposerBanner role="group" aria-label="Work in progress">
@@ -199,12 +347,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
                     <ComposerBannerHeader
                         expanded={commandsExpanded}
                         onPress={() => setCommandsExpanded(open => !open)}
-                        summary={
-                            <Text
-                                variant="xs"
-                                color="secondary"
-                            >{`${new Set(background.map(item => item.id)).size} running`}</Text>
-                        }
+                        summary={<Text variant="xs" color="secondary">{`${backgroundCount} running`}</Text>}
                     >
                         Background work
                     </ComposerBannerHeader>

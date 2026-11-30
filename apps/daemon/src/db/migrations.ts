@@ -623,4 +623,37 @@ export const MIGRATIONS: Migration[] = [
             );
         },
     },
+    {
+        version: 37,
+        up(db) {
+            // The labels of a project and the labels its tasks carry (see `TaskLabel`). Names are unique in a project ignoring case: the domain compares them in Unicode
+            // lower case (`labelKey`), the index is the net under it for the letters SQLite folds itself. Deleting a label or a task takes its links along. Every project
+            // that exists gets `Blocked` (`BLOCKED_LABEL` and its color, written out here because a migration does not follow later changes of a constant: the one label with a
+            // meaning of its own, the task waits for the person), made with an id of its own; a project made later gets it with the project.
+            db.run(`
+                CREATE TABLE task_labels (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    color TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX task_labels_name ON task_labels(project_id, name COLLATE NOCASE);
+                CREATE TABLE task_label_links (
+                    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    label_id TEXT NOT NULL REFERENCES task_labels(id) ON DELETE CASCADE,
+                    PRIMARY KEY (task_id, label_id)
+                );
+                CREATE INDEX task_label_links_label ON task_label_links(label_id);
+            `);
+
+            for (const { id } of db.query('SELECT id FROM projects').all() as { id: string }[]) {
+                db.query('INSERT INTO task_labels (id, project_id, name, color) VALUES (?, ?, ?, ?)').run(
+                    newId('lbl'),
+                    id,
+                    'Blocked',
+                    '#eb5757'
+                );
+            }
+        },
+    },
 ];

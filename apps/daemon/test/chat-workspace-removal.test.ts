@@ -267,7 +267,7 @@ describe('what GET /v1/chats/:id/workspace says', () => {
         expect((await removal(chat)).removable).toBe(false);
     });
 
-    test('says no for another unarchived chat, but not for archived chats or threads below the chat', async () => {
+    test('says no for another chat even if archived, but not for threads below the chat', async () => {
         const { h, store, project, make, start, removal } = await setup();
         const chat = await start();
         const { path } = chat.workspace!;
@@ -294,9 +294,10 @@ describe('what GET /v1/chats/:id/workspace says', () => {
         expect((await removal(chat)).removable).toBe(false);
         expect((await removal(other)).removable).toBe(false);
 
-        // An archived chat no longer blocks removal.
+        // An archived chat still needs its workspace when restored.
         h.ok('chat.setArchived', { chatId: other.id, archived: true });
-        expect((await removal(chat)).removable).toBe(true);
+        expect((await removal(chat)).removable).toBe(false);
+        expect(existsSync(path)).toBe(true);
     });
 
     test('says no while the branch is checked out in another worktree, and for a tree that was moved to a commit the base lacks', async () => {

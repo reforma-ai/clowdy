@@ -1,0 +1,236 @@
+import { GridListItem } from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
+import { Text } from '@clowdy/components/Text';
+import { ChevronRight } from '@clowdy/icons/14';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+
+import styles from './ChangesItem.module.css';
+import { useCloseSummary } from './summaryContext';
+
+import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
+import type { SummaryRowMenu } from './SummaryRow';
+
+const MenuOwner = createContext<{ active: string | null; setActive: Dispatch<SetStateAction<string | null>> }>({
+    active: null,
+    setActive: () => {},
+});
+
+export function WorkspaceMenuOwner({ children }: { children: ReactNode }) {
+    const [active, setActive] = useState<string | null>(null);
+    return <MenuOwner.Provider value={{ active, setActive }}>{children}</MenuOwner.Provider>;
+}
+
+/** Workspace rows share one action target and an anchored menu. */
+export function ChangesItem({
+    children,
+    icon,
+    detail,
+    pressLabel,
+    menu,
+    onPress,
+    pressRef,
+    after,
+}: {
+    children: ReactNode;
+    icon?: ReactNode;
+    detail?: ReactNode;
+    pressLabel?: string;
+    menu?: SummaryRowMenu;
+    onPress?: () => void;
+    pressRef?: RefObject<HTMLDivElement | null>;
+    after?: ReactNode;
+}) {
+    const id = useId();
+    const ownRef = useRef<HTMLDivElement>(null);
+    const rowRef = pressRef ?? ownRef;
+    const menuRef = useRef<HTMLDivElement>(null);
+    const keyboardOpen = useRef(false);
+    const { active, setActive } = useContext(MenuOwner);
+    const open = active === id;
+    const pinned = useRef(false);
+    const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const closeSummary = useCloseSummary();
+    const cancelClose = () => clearTimeout(timer.current);
+    const close = () => {
+        cancelClose();
+        pinned.current = false;
+        setActive(current => (current === id ? null : current));
+    };
+    const scheduleClose = () => {
+        cancelClose();
+        timer.current = setTimeout(() => {
+            if (!pinned.current && !menuRef.current?.contains(document.activeElement)) close();
+        }, 250);
+    };
+    useEffect(() => () => clearTimeout(timer.current), []);
+    useLayoutEffect(() => {
+        if (!open) {
+            cancelClose();
+            pinned.current = false;
+        }
+    }, [open]);
+    useLayoutEffect(() => {
+        const row = rowRef.current;
+        if (!row || !menu) return;
+        row.setAttribute('aria-haspopup', 'menu');
+        row.setAttribute('aria-expanded', String(open));
+        return () => {
+            row.removeAttribute('aria-haspopup');
+            row.removeAttribute('aria-expanded');
+        };
+    }, [rowRef, menu, open]);
+    useEffect(() => {
+        const row = rowRef.current;
+        if (!row || !menu) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (
+                event.key === 'Enter' ||
+                event.key === ' ' ||
+                event.key === 'ContextMenu' ||
+                (event.shiftKey && event.key === 'F10')
+            )
+                keyboardOpen.current = true;
+            if (event.key === 'Escape' && open) {
+                event.stopPropagation();
+                close();
+            }
+        };
+        row.addEventListener('keydown', onKeyDown);
+        return () => row.removeEventListener('keydown', onKeyDown);
+    }, [rowRef, menu, open]);
+    useEffect(() => {
+        if (!open) return;
+        const dismiss = (event: PointerEvent) => {
+            const target = event.target as Element;
+            if (rowRef.current?.contains(target)) return;
+            const menuOverlay = menuRef.current?.closest('[data-modal-clickout-layer]');
+            if (menuOverlay && !menuOverlay.contains(rowRef.current) && menuOverlay.contains(target)) return;
+            const menus: Element[] = menuRef.current ? [menuRef.current] : [];
+            for (const current of menus) {
+                if (current.contains(target)) return;
+                for (const trigger of current.querySelectorAll('[aria-controls]')) {
+                    const controlled = document.getElementById(trigger.getAttribute('aria-controls')!);
+                    if (controlled?.closest('[data-modal-clickout-layer]')?.contains(target)) return;
+                    if (controlled && !menus.includes(controlled)) menus.push(controlled);
+                }
+            }
+            close();
+        };
+        document.addEventListener('pointerdown', dismiss, true);
+        return () => document.removeEventListener('pointerdown', dismiss, true);
+    }, [open, rowRef]);
+    const controls = {
+        close,
+        done: () => {
+            close();
+            closeSummary();
+        },
+    };
+    return (
+        <GridListItem
+            id={id}
+            ref={rowRef}
+            textValue={pressLabel ?? (typeof children === 'string' ? children : 'Information')}
+            aria-label={pressLabel}
+            aria-haspopup={menu ? 'menu' : undefined}
+            aria-expanded={menu ? open : undefined}
+            icon={icon}
+            onAction={
+                menu
+                    ? () => {
+                          if (!open || keyboardOpen.current) pinned.current = true;
+                          setActive(id);
+                          if (keyboardOpen.current) {
+                              keyboardOpen.current = false;
+                              requestAnimationFrame(() =>
+                                  menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+                              );
+                          }
+                      }
+                    : onPress
+            }
+            plateless={!menu && !onPress}
+            onPointerEnter={event => {
+                if (event.pointerType === 'touch') return;
+                cancelClose();
+                setActive(menu ? id : null);
+            }}
+            onPointerLeave={
+                menu
+                    ? event => {
+                          if (event.pointerType !== 'touch') scheduleClose();
+                      }
+                    : undefined
+            }
+            onContextMenu={
+                menu
+                    ? event => {
+                          if (!event.currentTarget.contains(event.target as Node)) return;
+                          event.preventDefault();
+                          pinned.current = true;
+                          setActive(id);
+                          if (keyboardOpen.current) {
+                              keyboardOpen.current = false;
+                              requestAnimationFrame(() =>
+                                  menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+                              );
+                          }
+                      }
+                    : undefined
+            }
+            endAffix={
+                <>
+                    {detail && (
+                        <Text variant="xs" color="secondary" className={styles.detail}>
+                            {detail}
+                        </Text>
+                    )}
+                    {menu && <ChevronRight className={styles.chevron} aria-hidden="true" />}
+                    {menu && open && (
+                        <Popover
+                            triggerRef={rowRef}
+                            isOpen={open}
+                            isNonModal
+                            onOpenChange={value => {
+                                if (!value) close();
+                            }}
+                            placement="right top"
+                            offset={2}
+                            spacing="xs"
+                            width={280}
+                        >
+                            <div
+                                ref={menuRef}
+                                onPointerEnter={cancelClose}
+                                onPointerLeave={scheduleClose}
+                                onKeyDown={event => {
+                                    if (event.key === 'Escape') {
+                                        close();
+                                        requestAnimationFrame(() => rowRef.current?.focus());
+                                    }
+                                }}
+                            >
+                                {menu.render(controls)}
+                            </div>
+                        </Popover>
+                    )}
+                    {after}
+                </>
+            }
+        >
+            <Text slot="label" variant="xs" className={styles.label}>
+                {children}
+            </Text>
+        </GridListItem>
+    );
+}
+
+export function ChangesNote({ children, icon, title }: { children: ReactNode; icon?: ReactNode; title?: string }) {
+    return (
+        <ChangesItem icon={icon}>
+            <span className={styles.note} title={title}>
+                {children}
+            </span>
+        </ChangesItem>
+    );
+}

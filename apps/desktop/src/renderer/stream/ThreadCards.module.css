@@ -25,8 +25,16 @@
     align-self: stretch;
 }
 
+/*
+ * What a thread still has open, at the end of the header. A long command stays on one line and truncates: wrapping it
+ * grew the header. It sits above the card's press, like the report, so the full command can be read from its tooltip.
+ */
 .open {
+    position: relative;
     max-width: 50%;
+    min-width: 0;
+    overflow: hidden;
     text-align: end;
-    overflow-wrap: anywhere;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }

@@ -100,6 +100,14 @@
         vertical-align: baseline;
     }
 
+    /* The service mark sits on the text line, in the link colour, and the underline stays under the words. */
+    [data-streamdown='link'] .clowdy-icon {
+        width: 1em;
+        height: 1em;
+        margin-inline-end: 0.28em;
+        vertical-align: -0.125em;
+    }
+
     /*
      * Chip chrome, sized from the parent’s font (body `--text-md` = 13px).
      * `font-size` uses parent `em`; padding / radius use the code’s own `em`.

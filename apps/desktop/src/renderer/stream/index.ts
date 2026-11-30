@@ -4,6 +4,7 @@ export { AssistantMessage, type AssistantMessageProps } from './AssistantMessage
 export { ErrorLine } from './ErrorLine';
 export { Markdown } from './Markdown';
 export { NoteLine, type NoteLineProps } from './NoteLine';
+export { OwnAnswerContext, type QuestionOwnAnswer } from './ownAnswerContext';
 export { QuestionCard, type QuestionCardProps } from './QuestionCard';
 export { QuestionPanel, type QuestionPanelProps } from './QuestionPanel';
 export { openQuestion } from './questionParts';
@@ -19,4 +20,4 @@ export { describeTool, type ToolView } from './toolView';
 export { UserBubble, type UserBubbleProps } from './UserBubble';
 export { WorkingLine } from './WorkingLine';
 
-export type { ForkAgent } from './ForkMenu';
+export type { OwnAnswer, OwnAnswerControls } from './ownAnswer';

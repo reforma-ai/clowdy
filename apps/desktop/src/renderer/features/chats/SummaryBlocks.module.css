@@ -1,0 +1,44 @@
+@reference '@clowdy/styles/rulesets';
+
+.compact {
+    margin-inline-end: calc(-1 * var(--spacing-sm));
+}
+
+/* A line that says why a group has nothing to list, in the words of a row. */
+.note {
+    color: var(--color-secondary-muted-text);
+}
+
+/* A pull request whose answer is a kept one while the next read is on its way. */
+.stale {
+    opacity: var(--opacity-inactive);
+}
+
+.counts {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    white-space: nowrap;
+}
+
+/* The context reading's bar, under its row: in the width of the row's text. */
+.context {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    padding-block-end: var(--spacing-xs);
+}
+
+.contextAction {
+    padding-inline: var(--spacing-lg);
+}
+
+/* The ring and the bar of the message box use the ink of the text while the window has room, and the warning and danger tones after: the bar of the design system does the same from its tone. */
+.meter[data-tone='primary'] {
+    --clowdy-progress-fill: var(--color-text);
+}
+
+.path {
+    color: var(--color-secondary-muted-text);
+    text-align: right;
+}

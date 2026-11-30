@@ -123,7 +123,7 @@ describe('unreachableTextOf', () => {
         });
 
         expect(text).toMatchObject({
-            title: 'No Clowdy server is running there',
+            title: 'Clowdy could not reach the server',
             command: '~/.local/bin/clowdy-server status',
             detail: 'no daemon.json',
             action: 'retry',
@@ -200,11 +200,11 @@ describe('failureAdvice', () => {
         expect(STATUS_COMMAND).toBe('~/.local/bin/clowdy-server status');
     });
 
-    it('names the host and the install command with the login of the environment on a version mismatch', () => {
+    it('does not suggest reinstalling on a version mismatch', () => {
         const advice = failureAdvice('protocol-mismatch', environment);
 
         expect(advice.title).toContain('different versions');
-        expect(advice.command).toBe('./clowdy server install deploy@build.example.com');
+        expect(advice.command).toBeUndefined();
     });
 
     it('says what to do for every failure, and ends a one-sentence title without a period', () => {

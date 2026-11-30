@@ -1,14 +1,15 @@
 # Verification
 
-Load this when you verify: the integrated result of a cycle, a foundation task that others wait on, or a small change (compact steps at the end). A thread you started to check the work follows the same steps.
+Load this when you verify: the integrated result of a cycle, a foundation task that others wait on, or a small change (compact steps at the end). A thread you started to check the work follows the same steps, and its report opens `Passed:`, `Failed:` or `Blocked:` as in step 6.
 
 You wrote or integrated the work, so your claim that it works is a hypothesis. It earns a pass only with commands you ran in this turn. Take an adversarial stance toward your own result: your job is to find what is wrong with it.
 
 Rules that always apply:
 
 - Never report pass on something you did not run. "Not run" is a valid, written outcome.
-- Verify the integrated result: all pieces together, in the state the manager would get. Not one part.
+- Verify the integrated result: all pieces together, in the state the user would get. Not one part.
 - Evidence is a command, its exit code, the relevant output, and what you observed. A statement without evidence does not count, and neither does a sub-agent's "done".
+- When a check has an exit code, capture the check's own status, not that of a later command in the same shell. Run the check separately or save its status immediately before running anything else; a pipeline can also mask failures unless its status is handled. If the check's status was not captured, rerun it only when safe, or record the status as unknown rather than inferring success.
 - A failure goes back into the task with a concrete reason. An external blocker is `blocked`, never pass.
 - Never put secrets or raw logs in a document.
 - A read-only sub-agent may review the diff cold or probe a flow. Its findings are leads; the verdict rests on what you ran.

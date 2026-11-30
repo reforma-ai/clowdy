@@ -1,0 +1,24 @@
+/* A pill like the folder's and the model's: the icon and the name, then On in green or Off in gray. Off mutes the icon and the name as well, at rest and under the pointer. */
+.toggle[aria-pressed='false'] {
+    --clowdy-button-color: var(--color-secondary-muted-text);
+    --clowdy-button-color--hover: var(--color-secondary-muted-text);
+}
+
+.name {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+}
+
+.icon [stroke] {
+    fill: none;
+    stroke: currentColor;
+}
+
+.value {
+    color: var(--color-success-text);
+}
+
+.toggle[aria-pressed='false'] .value {
+    color: inherit;
+}

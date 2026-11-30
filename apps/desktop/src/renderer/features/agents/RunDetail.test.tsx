@@ -364,8 +364,7 @@ describe('RunDetail, the message box', () => {
         expect(box()?.placeholder).toBe('Only its parent can write to this sub-agent');
         expect(container.querySelector('[contenteditable="true"]')).toBeNull();
         expect(container.querySelector('[aria-label="Attach files"]')).toBeNull();
-        expect(container.querySelector('[aria-label="Mode"]')).toBeNull();
-        expect(container.textContent).not.toContain('Hands-off');
+        expect(container.textContent).not.toContain('Autopilot');
     });
 
     it('has nothing to press at rest: no Stop, and a Send that is off', async () => {
@@ -473,7 +472,7 @@ describe('RunDetail, questions', () => {
 
         const form = container.querySelector('form')!;
 
-        expect(form.textContent).toContain('Which helper is the one to change?');
+        expect(container.textContent).toContain('Which helper is the one to change?');
 
         const command = vi.spyOn(store, 'command');
 

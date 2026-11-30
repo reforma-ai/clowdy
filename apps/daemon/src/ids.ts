@@ -9,6 +9,7 @@ export type IdPrefix =
     | 'run'
     | 'itm'
     | 'sts'
+    | 'lbl'
     | 'qst'
     | 'art'
     | 'att'

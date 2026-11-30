@@ -9,7 +9,6 @@ import {
     runsOfChat,
     upsertChat,
 } from '../db/chats';
-import { getRun } from '../db/runs';
 import { chatsOfWorkspace, deleteWorkspace, getWorkspace, toChatWorkspace } from '../db/workspaces';
 import { conflict, invalid, notFound } from '../errors';
 import { newId } from '../ids';
@@ -378,18 +377,17 @@ export function renameChat(store: Store, chatId: string, title: string): Chat {
     });
 }
 
-/** The mode is fixed while the chat's orchestrator is working on a cycle. */
+/**
+ * Changes how the chat's orchestrator works (`autopilot` decides alone, `default` asks the person). It may change at any time, the orchestrator working or not:
+ * the chat alone changes here, and the mode is read as a session opens (`RunService.modeOf`: its system prompt and whether it has `ask_user`), so it applies
+ * from the next turn on. A session that is open keeps the one it started with.
+ */
 export function setChatMode(store: Store, chatId: string, mode: ChatMode): Chat {
     return store.tx(() => {
         const chat = requireChat(store, chatId);
-        const run = chat.orchestratorRunId ? getRun(store.db, chat.orchestratorRunId) : undefined;
 
         if (chat.mode === mode) {
             return chat;
-        }
-
-        if (run && !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(run.status)) {
-            throw conflict('The mode cannot change while the orchestrator is working on this chat');
         }
 
         return saveChat(store, { ...chat, mode, updatedAt: Date.now() });

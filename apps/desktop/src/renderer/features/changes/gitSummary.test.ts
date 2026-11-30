@@ -1,25 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { aheadBehindWords, CHANGE_KIND_VIEW, splitPath } from './gitSummary';
+import { CHANGE_KIND_VIEW, splitPath } from './gitSummary';
 
-import type { GitBase, GitChangeKind } from '@clowdy/protocol';
-
-const base = (ahead: number, behind: number): GitBase => ({
-    state: 'ready',
-    name: 'origin/main',
-    commit: 'a'.repeat(40),
-    mergeBase: 'b'.repeat(40),
-    ahead,
-    behind,
-    commits: [],
-});
-
-describe('how far the branch is from its base', () => {
-    it('keeps the words Info has, which name the base', () => {
-        expect(aheadBehindWords(base(3, 1))).toBe('3 ahead, 1 behind origin/main');
-        expect(aheadBehindWords(base(0, 0))).toBe('Even with origin/main');
-    });
-});
+import type { GitChangeKind } from '@clowdy/protocol';
 
 describe('a changed file', () => {
     it('has a letter, a name and a colour for each thing that can happen to it', () => {

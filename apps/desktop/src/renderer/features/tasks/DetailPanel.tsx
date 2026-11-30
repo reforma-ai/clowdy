@@ -21,6 +21,7 @@ import { DescriptionField } from './DescriptionField';
 import styles from './DetailPanel.module.css';
 import { LatestActivity, Results, Section, TaskChats } from './DetailSections';
 import { EditableText } from './EditableText';
+import { LabelsSection } from './LabelsSection';
 import { ParentRow } from './ParentRow';
 import { ReferencesSection } from './ReferencesSection';
 import { SubtasksSection } from './SubtasksSection';
@@ -54,7 +55,7 @@ export interface DetailPanelProps {
 type TaskChanges = Partial<
     Pick<
         Extract<CommandInput, { type: 'task.update' }>,
-        'title' | 'description' | 'statusId' | 'dependsOn' | 'parentId' | 'references'
+        'title' | 'description' | 'statusId' | 'dependsOn' | 'parentId' | 'references' | 'labelIds'
     >
 >;
 
@@ -68,7 +69,6 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
     const ui = useProjectUi();
     const labelOf = useRunLabel();
     const nav = taskNav(root, project, ui, { reveal: true });
-    const [isStarting, setIsStarting] = useState(false);
     // A dependency that is archived is not on the board: it is read, and shown as one that is done.
     const { readings: dependencies } = useTaskReadings(task.dependsOn);
 
@@ -77,15 +77,11 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
     const link = externalLink(task.external);
     const checklist = checklistOf(task);
 
-    // The panel's edits (title, description, status, dependencies, parent, references) are the ones the person can take back.
+    // The panel's edits (title, description, status, dependencies, parent, references, labels) are the ones the person can take back.
     const update = async (changes: TaskChanges) =>
         (await sendWithUndo(root, project, [{ type: 'task.update', taskId: task.id, ...changes }]))[0].ok;
 
-    const start = async () => {
-        setIsStarting(true);
-        await startTask(root, task.id);
-        setIsStarting(false);
-    };
+    const start = () => startTask(project, ui, task.id);
 
     const openRun = (runId: string) => void openRunInAgents(root, project, ui, runId);
 
@@ -172,6 +168,8 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     )}
                 </div>
 
+                <LabelsSection task={task} onChange={labelIds => void update({ labelIds })} />
+
                 <ParentRow
                     task={task}
                     parent={tree.parentOf(task)}
@@ -238,11 +236,10 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                         color="primary"
                         size="sm"
                         isDisabled={blocked !== null}
-                        isPending={isStarting}
-                        tooltip={commandTooltip('Start with an agent', 'tasks.start')}
-                        onPress={() => void start()}
+                        tooltip={commandTooltip('Start in new chat', 'tasks.start')}
+                        onPress={start}
                     >
-                        Start
+                        Start in new chat
                     </Button>
                     {link && (
                         <Button variant="bordered" size="sm" href={link.url} target="_blank" rel="noreferrer">

@@ -5,6 +5,7 @@ export {
     docMentions,
     docToPlainText,
     emptyComposerDoc,
+    mentionNodes,
     patchMentionInDoc,
     plainTextToDoc,
     prependMentionInDoc,

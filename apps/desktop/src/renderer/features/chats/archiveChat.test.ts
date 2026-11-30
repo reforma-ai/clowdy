@@ -1,9 +1,10 @@
 import { toast } from '@clowdy/components/Toast';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import { createFixtureData, FIXTURE_PROJECT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore } from '../../stores';
+import { currentPlace } from '../sidePanel/currentPlace';
 import { archiveChat, archiveRun, openChat, openRun, unarchiveChat } from './archiveChat';
 
 import type { KeyValueStorage } from '../../stores/storage';
@@ -39,13 +40,49 @@ describe('archiveChat', () => {
         await archiveChat(store, ui(), project().chats.get('c-4')!, true);
         await archived('c-4', true);
 
-        expect(ui().chatId).toBeNull();
+        expect(ui().chatId).not.toBe('c-4');
+        expect(project().chats.get(ui().chatId!)?.archivedAt).toBeUndefined();
+    });
+
+    it('keeps the side panel in the worktree of the chat shown after archiving', async () => {
+        store.dispose();
+        store = new RootStore(new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) }), {
+            storage: memoryStorage(),
+        });
+        await store.load();
+        ui().setChatOrder(['c-4', 'c-9', ...[...project().chats.keys()].filter(id => id !== 'c-4' && id !== 'c-9')]);
+        ui().openChat('c-4');
+
+        await archiveChat(store, ui(), project().chats.get('c-4')!, true);
+        await archived('c-4', true);
+
+        expect(ui().chatId).toBe('c-9');
+        expect(currentPlace(project(), ui()).workspace?.id).toBe('wks_ab12cd34');
     });
 
     it('leaves the page where it is when another chat was open', async () => {
         ui().openChat('c-3');
         await archiveChat(store, ui(), project().chats.get('c-4')!, false);
         await archived('c-4', true);
+
+        expect(ui().chatId).toBe('c-3');
+    });
+
+    it('keeps a chat opened while the archive request is pending', async () => {
+        const command = store.command.bind(store);
+        let release!: () => void;
+        const pending = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        vi.spyOn(store, 'command').mockImplementation(async input => {
+            await pending;
+            return command(input);
+        });
+        ui().openChat('c-4');
+        const archive = archiveChat(store, ui(), project().chats.get('c-4')!, true);
+        ui().openChat('c-3');
+        release();
+        await archive;
 
         expect(ui().chatId).toBe('c-3');
     });

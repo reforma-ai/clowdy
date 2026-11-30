@@ -145,6 +145,96 @@ describe('the Docs tab over a place', () => {
     });
 });
 
+describe('closing the last tab', () => {
+    const place = () => ({ folder: store.selectedProject!.project.folders[0]! });
+    const closeButton = (label: string) => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    const press = (target: HTMLElement) =>
+        act(async () => {
+            target.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            target.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            target.click();
+        });
+
+    it('shuts the panel when the last file closes, and opens it again on the empty editor', async () => {
+        ui().openSidePanelTab('files');
+        await draw('files');
+
+        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, place(), 'files');
+
+        await manager.open('README.md');
+        await manager.open('src/booking/price.ts');
+        await settle();
+        await vi.waitFor(() => expect(closeButton('Close price.ts')).not.toBeNull());
+
+        await press(closeButton('Close price.ts')!);
+        await settle();
+
+        // One file is left: the panel stays.
+        expect(ui().sidePanelOpen).toBe(true);
+        expect(closeButton('Close README.md')).not.toBeNull();
+
+        await press(closeButton('Close README.md')!);
+        await settle();
+
+        expect(manager.tabs.documents).toHaveLength(0);
+        expect(ui().sidePanelOpen).toBe(false);
+
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <p>Away</p>
+                </RootStoreProvider>
+            )
+        );
+        ui().openSidePanelTab('files');
+        await draw('files');
+
+        expect(ui().sidePanelOpen).toBe(true);
+        expect(container.textContent).toContain('Open file');
+        expect(container.textContent).toContain('Select a file from the tree');
+        expect(container.querySelector('.cm-editor')).toBeNull();
+        expect(rows().length).toBeGreaterThan(0);
+    });
+
+    it('shuts the panel when the last document closes, the same way', async () => {
+        ui().openSidePanelTab('docs');
+        await draw('docs');
+
+        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, place(), 'docs');
+
+        await manager.open('.briefback/weekend-pricing/plan.md');
+        await settle();
+        await vi.waitFor(() => expect(closeButton('Close plan.md')).not.toBeNull());
+
+        await press(closeButton('Close plan.md')!);
+        await settle();
+
+        expect(manager.tabs.documents).toHaveLength(0);
+        expect(ui().sidePanelOpen).toBe(false);
+    });
+
+    it('keeps the panel when Files gives way to Docs that has nothing open', async () => {
+        ui().openSidePanelTab('files');
+        await draw('files');
+
+        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, place(), 'files');
+
+        await manager.open('README.md');
+        await settle();
+        expect(closeButton('Close README.md')).not.toBeNull();
+
+        await draw('docs');
+
+        expect(ui().sidePanelOpen).toBe(true);
+        expect(container.textContent).toContain('Open file');
+        expect(manager.tabs.documents).toHaveLength(1);
+    });
+});
+
 describe('a chat whose worktree is not made yet', () => {
     it("shows a note in place of the files and the documents, not an error and not the folder's own checkout, and the tree once the worktree is made", async () => {
         const made = await store.command({

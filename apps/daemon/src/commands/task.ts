@@ -5,8 +5,8 @@ import { appendItem } from '../domain/items';
 import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
 import { addTaskComment, deleteTaskComment, editTaskComment } from '../domain/taskComments';
-import { createTask, deleteTask, linkChatTask, requireNotArchived, requireTask, updateTask } from '../domain/tasks';
-import { CommandError } from '../errors';
+import { createLabel, deleteLabel, updateLabel } from '../domain/taskLabels';
+import { createTask, deleteTask, linkChatTask, requireStartableTask, updateTask } from '../domain/tasks';
 import { requireEnabled } from '../runs/messages';
 import { firstMessage, taskMessage } from '../runs/prompts';
 
@@ -23,6 +23,9 @@ export const taskHandlers: Pick<
     | 'task.comment.add'
     | 'task.comment.edit'
     | 'task.comment.delete'
+    | 'task.label.create'
+    | 'task.label.update'
+    | 'task.label.delete'
 > = {
     'task.create': ({ store }, command) => ({ task: createTask(store, { ...command, createdBy: { kind: 'user' } }) }),
 
@@ -52,16 +55,8 @@ export const taskHandlers: Pick<
      * refused: it comes back first.
      */
     'task.start': ({ store, runs, driver, agents }, command) => {
-        const task = requireTask(store, command.taskId);
-
-        requireNotArchived(task);
-
+        const task = requireStartableTask(store, runs, command.taskId, { force: command.force });
         const project = requireProject(store, task.projectId);
-        const [active] = runs.activeRunsOfTask(task.id);
-
-        if (active && !command.force) {
-            throw new CommandError('already_running', `Task ${task.key} already has an active run (${active.name})`);
-        }
 
         requireEnabled(agents, runs.resolveEngine(project, command.engine));
 
@@ -99,5 +94,19 @@ export const taskHandlers: Pick<
         deleteTaskComment(store, command.taskId, command.commentId);
 
         return { taskId: command.taskId, commentId: command.commentId };
+    },
+
+    'task.label.create': ({ store }, command) => ({
+        label: createLabel(store, { projectId: command.projectId, name: command.name, color: command.color }),
+    }),
+
+    'task.label.update': ({ store }, command) => ({
+        label: updateLabel(store, command.labelId, { name: command.name, color: command.color }),
+    }),
+
+    'task.label.delete': ({ store }, command) => {
+        deleteLabel(store, command.labelId);
+
+        return { labelId: command.labelId };
     },
 };

@@ -5,7 +5,7 @@ import { when } from 'mobx';
 
 import { noticeLine } from '../../stream/threadMessages';
 import { chatProvider } from './chatProvider';
-import { draftOf, messageOf, newChatDraftKey, saveDraft } from './composerDrafts';
+import { messageOf, newChatDraftKey, saveDraft } from './composerDrafts';
 import { admitFiles, filesOf } from './composerFiles';
 import { isDraftSending } from './draftSending';
 
@@ -22,6 +22,8 @@ export interface Turn {
 function threadWords(from: MessageSource, text: string): string {
     if (from.kind === 'thread')
         return [`Message from ${oneLine(from.title)}`, text.trim()].filter(Boolean).join('\n\n');
+
+    if (from.kind === 'autopilot') return text.trim();
 
     return from.threads
         .map(notice =>
@@ -279,8 +281,7 @@ const handingOff = new Set<ChatId>();
  * not take the file in anyway: the message could not be sent until the person removed something, and a draft that says "attached
  * as ..." with no file behind it is worse than none. So the person is told plainly, and nothing changes: not the draft, not the page.
  *
- * From an answer (`itemId`) the file ends at that answer, as a fork does, and the new chat goes on from there. `engine` is the agent the page starts on (the Fork
- * menu's "Hand off to"): the person can pick another, or close the page, which leaves nothing behind, since no chat exists before its first message is sent.
+ * From an answer (`itemId`) the file ends at that answer, as a fork does, and the new chat goes on from there. `engine` is the agent the page starts on; otherwise it starts on the source agent. The person can pick another, and no chat exists before its first message is sent.
  */
 export async function startHandoff({
     root,
@@ -342,7 +343,12 @@ export async function startHandoff({
 
         const folderId = chat.folderId ?? null;
         const workspace = chat.workspace?.ready ? { mode: 'existing' as const, path: chat.workspace.path } : null;
-        const existing = ui.newChatDrafts.findPlace(folderId, workspace);
+        const matches = ui.newChatDrafts.findPlaces(folderId, workspace);
+        if (matches.length > 1) {
+            toast.error({ message: 'Multiple drafts use this location. Finish or move one before handing off' });
+            return false;
+        }
+        const existing = matches[0];
         const existingKey = existing ? `${newChatDraftKey(ui.projectId)}:${existing.id}` : undefined;
         if (
             existing &&
@@ -381,13 +387,20 @@ export async function startHandoff({
         }
 
         const draft = existing ?? ui.newChatDrafts.createOrOpen(folderId, workspace);
-        ui.newChatDrafts.updateEngine(draft.id, startOn ?? null);
+        const destination = startOn ?? engine;
+        const sameAgent = destination === engine;
+        ui.newChatDrafts.updateHandoffChoice(
+            draft.id,
+            destination,
+            sameAgent ? (chat.model ?? run?.model) : undefined,
+            sameAgent ? (chat.effort ?? run?.effort) : undefined
+        );
         const draftKey = `${newChatDraftKey(ui.projectId)}:${draft.id}`;
         const doc = withSentence(draft.doc, handoffSentence(chat.title, fileName));
         saveDraft(draftKey, doc);
         ui.newChatDrafts.updateDoc(draft.id, doc);
         // A chat in a worktree hands over to a chat in the same worktree, which is made and the folder the chat is pinned to. One whose worktree is not made yet has none to share.
-        ui.openDraft(accepted, folderId, workspace, startOn ?? null);
+        ui.openDraft(accepted, folderId, workspace, destination ?? null);
 
         return true;
     } finally {

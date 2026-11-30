@@ -10,6 +10,7 @@ import {
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
+    type ResolvedPath,
     type StreamTarget,
     type Transport,
     TransportError,
@@ -262,6 +263,15 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitMessage(projectId), { ...place, paths }, signal);
     }
 
+    createGitPullRequest(
+        projectId: ProjectId,
+        place: PlaceRef,
+        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        signal?: AbortSignal
+    ): Promise<{ url: string }> {
+        return this.#write(ROUTES.projectGitPullRequestCreate(projectId), { ...place, ...target }, signal);
+    }
+
     discardGit(projectId: ProjectId, place: PlaceRef, paths: string[]): Promise<GitDiscardResult> {
         return this.#write(ROUTES.projectGitDiscard(projectId), { ...place, paths } satisfies GitDiscardRequest);
     }
@@ -481,6 +491,13 @@ export class HttpTransport implements Transport {
         if (workspaceId !== undefined) params.set('workspaceId', workspaceId);
 
         return this.#get(`${ROUTES.projectFiles(projectId)}?${params}`);
+    }
+
+    resolvePath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<ResolvedPath> {
+        return this.#read(
+            `/v1/projects/${encodeURIComponent(projectId)}/path/resolve?${placeQuery(place, { path })}`,
+            signal
+        );
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {

@@ -255,12 +255,16 @@ async function publish(): Promise<void> {
     if (!publicKey) throw new Error('CLOWDY_OTA_PUBLIC_KEY is required to publish a shell');
     const { verifyBootstrap } = await import('./publish-ota');
     const archive = await verifyBootstrap(releaseDir, publicKey, version);
+    const { openManifest } = await import('../src/main/bundleManifest');
+    const { openServers } = await import('./publish-ota-server');
+    const bundle = openManifest(await readFile(path.join(releaseDir, 'manifest.json'), 'utf8'), publicKey);
+    const serverFiles = await openServers(releaseDir, publicKey, bundle.version, bundle.protocol);
 
     const files = (await readdir(releaseDir))
         .filter(name => /\.(dmg|zip|blockmap|exe|7z|yml)$/.test(name) && !name.startsWith('builder-'))
         .map(name => path.join(releaseDir, name));
 
-    files.push(path.join(releaseDir, 'manifest.json'), path.join(releaseDir, archive));
+    files.push(path.join(releaseDir, 'manifest.json'), path.join(releaseDir, archive), ...serverFiles);
 
     if (!files.some(file => file.endsWith('latest-mac.yml')) || !files.some(file => file.endsWith('latest.yml'))) {
         throw new Error('release/ needs latest-mac.yml and latest.yml: a build job did not finish');

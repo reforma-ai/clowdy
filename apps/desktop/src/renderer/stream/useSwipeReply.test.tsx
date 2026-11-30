@@ -734,6 +734,37 @@ describe('swipe to reply', () => {
 });
 
 describe('native wheel lifecycle', () => {
+    it('listens once for the whole list, however many messages can be swiped', async () => {
+        let subscriptions = 0;
+        const listeners = new Set<(event: import('../../shared/bridge').NativeScrollRecord) => void>();
+
+        vi.stubGlobal('desktop', {
+            nativeScroll: {
+                available: true,
+                snapshot: () => null,
+                subscribe: (listener: (event: import('../../shared/bridge').NativeScrollRecord) => void) => {
+                    subscriptions += 1;
+                    listeners.add(listener);
+                    return () => listeners.delete(listener);
+                },
+            },
+        });
+
+        await draw(
+            <>
+                {Array.from({ length: 12 }, (_, index) => (
+                    <UserBubble key={index} text={`Message ${index}`} at={at} turn={`i-${index}`} actions={config()} />
+                ))}
+            </>
+        );
+
+        expect([subscriptions, listeners.size]).toEqual([1, 1]);
+
+        await draw(<></>);
+
+        expect(listeners.size).toBe(0);
+    });
+
     function phases() {
         let sequence = 0;
         let active = false;
@@ -933,14 +964,26 @@ describe('native wheel lifecycle', () => {
         expect([row().style.translate, onReply.mock.calls.length]).toEqual(['', 0]);
     });
 
-    it('cancels when queued DOM motion arrives after native release', async () => {
+    it('replies when a wheel queued after native release leaves the pull armed', async () => {
+        const phase = phases();
+        await draw(person());
+        phase(1);
+        swipe(13);
+        phase(8);
+        // The tail of the same swipe, a few pixels back: it used to cancel the reply that the fingers had already earned.
+        wheel(-5);
+        elapse(41);
+        expect(onReply.mock.calls).toEqual([[TEXT]]);
+    });
+
+    it('does not reply when a wheel queued after native release takes the pull back below the threshold', async () => {
         const phase = phases();
         await draw(person());
         phase(1);
         swipe(13);
         phase(8);
         wheel(-60);
-        elapse(2500);
+        elapse(41);
         expect([row().style.translate, onReply.mock.calls.length]).toEqual(['', 0]);
     });
 

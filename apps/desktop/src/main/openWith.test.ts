@@ -69,6 +69,14 @@ const MAC: Parameters<typeof machine>[0] = {
     },
 };
 
+test('reveals a home file in Finder', async () => {
+    const { open, showItem } = machine({ ...MAC, files: ['/Users/dev/.agents/.skill-lock.json'] });
+
+    await open.openPath('~/.agents/.skill-lock.json', { kind: 'fileManager', id: 'finder' });
+
+    expect(showItem).toHaveBeenCalledExactlyOnceWith('/Users/dev/.agents/.skill-lock.json');
+});
+
 describe('what a Mac has', () => {
     test("lists the editors in the order of the catalog, and the system's file manager before the others found", async () => {
         const { open } = machine(MAC);

@@ -475,6 +475,16 @@ describe('startHandoff', () => {
         expect(toast.error).not.toHaveBeenCalled();
     });
 
+    it('does not change either draft when their destinations collide', async () => {
+        const original = ui().newChatDrafts.findPlace(null, null)!;
+        const other = ui().newChatDrafts.createOrOpen('other', null);
+        ui().newChatDrafts.updatePlace(other.id, null, null);
+        expect(await handOff('c-1')).toBe(false);
+        expect(ui().newChatDrafts.get(original.id)?.doc).toEqual(original.doc);
+        expect(ui().newChatDrafts.get(other.id)?.doc).toEqual(other.doc);
+        expect(ui().pendingFiles).toEqual([]);
+    });
+
     it('opens the draft in the folder the chat works in, and in the main folder for a chat with none', async () => {
         const run = root.selectedProject!.runs.get(chatOf('c-1').orchestratorRunId ?? '');
         const handOffFrom = (chat: Chat) => startHandoff({ root, ui: ui(), chat, run });
@@ -551,12 +561,12 @@ describe('startHandoff', () => {
             expect(await ui().pendingFiles[0]!.text()).toContain(LATER_ANSWER);
         });
 
-        it('opens the page on the agent named, and on none when no agent is named', async () => {
+        it('opens on the named agent or the source agent', async () => {
             expect(await from(2, 'codex')).toBe(true);
             expect([ui().draft, ui().draftEngine]).toEqual([true, 'codex']);
 
             expect(await handOff('c-1')).toBe(true);
-            expect([ui().draft, ui().draftEngine]).toEqual([true, null]);
+            expect([ui().draft, ui().draftEngine]).toEqual([true, 'claude']);
         });
 
         it('keeps the folder and the worktree of the chat, as the hand-off of a read only chat does', async () => {

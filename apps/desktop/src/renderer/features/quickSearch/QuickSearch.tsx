@@ -7,6 +7,7 @@ import { Text } from '@clowdy/components/Text';
 import { basename, dirname } from '@clowdy/file-manager/paths';
 import { Folder, Search } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
+import { formatDate, formatRelativeDate } from '@clowdy/lib/date';
 import { observer } from 'mobx-react-lite';
 import { type KeyboardEvent, useEffect, useId, useRef } from 'react';
 
@@ -105,11 +106,21 @@ function ChatRow({ found: { chat, run, unread, note }, query }: { found: FoundCh
             <span className={styles.main}>
                 <Marked text={chat.title} ranges={wordRanges(chat.title, query)} />
             </span>
-            {note && (
-                <Text truncate variant="xs" color="secondary" className={cn(styles.meta, styles.end)}>
-                    {note}
+            <span className={styles.trail}>
+                {note && (
+                    <Text truncate variant="xs" color="secondary" className={styles.meta}>
+                        {note}
+                    </Text>
+                )}
+                <Text
+                    variant="xs"
+                    color="secondary"
+                    className={styles.time}
+                    title={`Last active ${formatDate(chat.updatedAt)}`}
+                >
+                    {formatRelativeDate(new Date(chat.updatedAt))}
                 </Text>
-            )}
+            </span>
         </>
     );
 }

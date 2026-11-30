@@ -32,7 +32,15 @@ async function settle(ms = 60) {
 
 const field = () => document.body.querySelector<HTMLInputElement>('input[role="combobox"]')!;
 const rows = () => [...document.body.querySelectorAll<HTMLElement>('[role="option"]')];
-const names = () => rows().map(row => row.textContent);
+/** A row's text without the time a chat's row ends with, which has a test of its own. */
+const textOf = (row: Element) => {
+    const copy = row.cloneNode(true) as Element;
+
+    copy.querySelector('[title^="Last active"]')?.remove();
+
+    return copy.textContent;
+};
+const names = () => rows().map(textOf);
 const note = () => document.body.querySelector('[role="status"], [role="alert"]')?.textContent;
 const tabs = () =>
     [...document.body.querySelectorAll<HTMLElement>('[role="radio"], [role="tab"], button[aria-pressed]')].filter(
@@ -179,9 +187,39 @@ describe('the quick search palette', () => {
         const groups = [...document.body.querySelectorAll('[role="listbox"] [role="group"]')];
 
         expect(groups.map(group => group.getAttribute('aria-label'))).toEqual(['Chats', 'Archived chats']);
-        expect([...groups[1]!.querySelectorAll('[role="option"]')].map(row => row.textContent)).toEqual([
-            'Booking first version',
-        ]);
+        expect([...groups[1]!.querySelectorAll('[role="option"]')].map(textOf)).toEqual(['Booking first version']);
+    });
+
+    it('says on every chat row when the chat was last active, with the exact time on hover, so chats of one title are told apart', async () => {
+        const project = store.selectedProject!;
+        const [recent, old, older] = [...project.chats.values()].filter(chat => chat.parentChatId === undefined);
+        const now = Date.now();
+        const years = new Date(now).getFullYear() - 5;
+        const fiveYearsAgo = new Date(years, 2, 15, 9, 30).getTime();
+
+        act(() => {
+            project.chats.set(recent!.id, {
+                ...recent!,
+                title: 'Booking now',
+                updatedAt: now - 30 * 60_000,
+                archivedAt: now,
+            });
+            project.chats.set(old!.id, { ...old!, title: 'Booking old', updatedAt: fiveYearsAgo, archivedAt: now });
+            project.chats.set(older!.id, { ...older!, title: 'Booking mid', updatedAt: now - 3 * 3_600_000 });
+        });
+        await open('chats');
+        await search('booking');
+
+        const time = (title: string) => {
+            const row = rows().find(candidate => textOf(candidate) === title)!;
+
+            return row.querySelector<HTMLElement>('[title^="Last active"]')!;
+        };
+
+        expect(time('Booking mid').textContent).toBe('3h ago');
+        expect(time('Booking now').textContent).toBe('30m ago');
+        expect(time('Booking old').textContent).toBe(`Mar 15, ${years}`);
+        expect(time('Booking old').title).toBe(`Last active Mar 15, ${years} 9:30 AM`);
     });
 
     it('shows the latest chats on the All tab while nothing is typed, and nothing of the files', async () => {

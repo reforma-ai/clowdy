@@ -13,10 +13,11 @@ import {
     listAllTasks,
     upsertTask,
 } from '../db/tasks';
-import { invalid, notFound } from '../errors';
+import { CommandError, invalid, notFound } from '../errors';
 import { newId } from '../ids';
 import { requireChat } from './chats';
 import { requireProject, requireStatus, statusOfCategory } from './projects';
+import { checkLabelIds } from './taskLabels';
 import { checkReferences, sameReferences } from './taskReferences';
 import { TaskTree } from './taskTree';
 
@@ -46,6 +47,33 @@ export function requireNotArchived(task: Task): void {
     if (task.archivedAt !== undefined) {
         throw invalid(`Task ${task.key} is archived: restore it first`);
     }
+}
+
+/**
+ * The task a chat is started for (`task.start`, or `chat.create` with a `taskId`): one that exists and is not archived, and that no agent works on unless `force`.
+ * `projectId` is the space the chat is made in, which the task must belong to.
+ */
+export function requireStartableTask(
+    store: Store,
+    runs: { activeRunsOfTask(taskId: string): readonly { name: string }[] },
+    taskId: string,
+    { projectId, force }: { projectId?: string; force?: boolean } = {}
+): Task {
+    const task = requireTask(store, taskId);
+
+    if (projectId !== undefined && task.projectId !== projectId) {
+        throw invalid(`Task ${task.key} belongs to another space`);
+    }
+
+    requireNotArchived(task);
+
+    const [active] = runs.activeRunsOfTask(task.id);
+
+    if (active && !force) {
+        throw new CommandError('already_running', `Task ${task.key} already has an active run (${active.name})`);
+    }
+
+    return task;
 }
 
 /** Accepts a task id or a key such as `CLW-12` within the project; the orchestrator sees keys. */
@@ -188,6 +216,8 @@ export interface NewTask {
     references?: TaskReference[];
     /** The id of the task this one is part of. */
     parentId?: string;
+    /** The ids of the labels it carries; each must be a label of the project (`checkLabelIds`). */
+    labelIds?: string[];
     createdBy: Actor;
     /** The chat to link the task to. */
     chatId?: string;
@@ -235,6 +265,12 @@ export function createTask(store: Store, input: NewTask): Task {
             task.parentId = checkParent(store, task, input.parentId);
         }
 
+        const labelIds = checkLabelIds(store, project.id, input.labelIds ?? []);
+
+        if (labelIds.length > 0) {
+            task.labelIds = labelIds;
+        }
+
         upsertTask(store.db, task);
         store.emit(project.id, { type: 'task.upserted', task });
 
@@ -255,6 +291,8 @@ export interface TaskPatch {
     references?: TaskReference[];
     /** The id of the new parent; `null` makes the task a root; absent leaves it where it is. */
     parentId?: string | null;
+    /** The whole new list of label ids, in order (`checkLabelIds`); `[]` takes them all off, absent leaves them. */
+    labelIds?: string[];
 }
 
 export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task {
@@ -284,6 +322,16 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
             }
         }
 
+        if (patch.labelIds !== undefined) {
+            const labelIds = checkLabelIds(store, task.projectId, patch.labelIds);
+
+            if (labelIds.length > 0) {
+                next.labelIds = labelIds;
+            } else {
+                delete next.labelIds;
+            }
+        }
+
         // A parent that does not change is not checked again: an edit of something else must not be refused for a tree that was fine when it was made.
         if (patch.parentId === null) {
             delete next.parentId;
@@ -297,7 +345,8 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
             next.statusId === task.statusId &&
             next.dependsOn.join() === task.dependsOn.join() &&
             sameReferences(next.references, task.references) &&
-            next.parentId === task.parentId
+            next.parentId === task.parentId &&
+            (next.labelIds ?? []).join() === (task.labelIds ?? []).join()
         ) {
             return task;
         }

@@ -15,6 +15,7 @@ import { CommentsSection } from './CommentsSection';
 import { DependencyList } from './DependencyList';
 import panelStyles from './DetailPanel.module.css';
 import { None, Section } from './DetailSections';
+import { LabelsSection } from './LabelsSection';
 import { ReferencesSection } from './ReferencesSection';
 import { StatusIcon, StatusPill } from './status';
 import { ChecklistChip } from './TaskChips';
@@ -98,6 +99,8 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
                         </StreamLinksContext>
                     )}
                 </div>
+
+                <LabelsSection task={task} isReadOnly />
 
                 <Section title="Parent">
                     {task.parentId === undefined && <None>No parent</None>}

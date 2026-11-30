@@ -504,12 +504,13 @@ describe('the first message with a branch picked', () => {
             });
 
             expect(facts.switching).toBe(true);
-            // The draft is locked while it sends: the line under the box says so in the place of the chips.
+            // The draft is locked while it sends: the place stays, and Send spins. The line does not say the message is sending.
             await act(async () => {
                 render();
             });
-            expect(chip()).toBeNull();
-            expect(container.textContent).toContain('Sending message…');
+            expect(chip()?.textContent).toContain('dev');
+            expect(chip()?.disabled).toBe(true);
+            expect(container.textContent).not.toContain('Sending message');
 
             await act(async () => {
                 await vi.advanceTimersByTimeAsync(3000);

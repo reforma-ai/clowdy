@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TransportError } from '../../daemon/transport';
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { Composer } from './Composer';
 import { filesOf, setFiles } from './composerFiles';
@@ -30,6 +31,7 @@ let chat: Chat;
 let chatNumber = 0;
 let uploads: ReturnType<typeof vi.fn>;
 let deletions: ReturnType<typeof vi.fn>;
+let reads: ReturnType<typeof vi.fn>;
 
 const sentFile = (file: File, id: string): Attachment => ({
     id,
@@ -38,10 +40,14 @@ const sentFile = (file: File, id: string): Attachment => ({
     size: file.size,
 });
 
-async function mount(result: CommandResult = accepted, page: 'chat' | { projectId: string } = 'chat') {
+async function mount(
+    result: CommandResult | Promise<CommandResult> = accepted,
+    page: 'chat' | { projectId: string } = 'chat'
+) {
     const transport = {
         uploadAttachment: uploads,
         deleteAttachment: deletions,
+        getAttachment: reads,
         getDocsTree: vi.fn(async () => []),
         getProjectFiles: vi.fn(async () => []),
         getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
@@ -102,6 +108,7 @@ beforeEach(() => {
     };
     uploads = vi.fn(async (_projectId: string, file: File) => sentFile(file, `a-${file.name}`));
     deletions = vi.fn(async () => undefined);
+    reads = vi.fn(async () => new Blob(['a']));
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -114,6 +121,92 @@ afterEach(() => {
 });
 
 describe('Composer files', () => {
+    it('keeps the daemon file if its removal cannot be saved', async () => {
+        await mount();
+        await pick(new File(['a'], 'a.txt', { type: 'text/plain' }));
+        const failure = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+            throw new Error('quota');
+        });
+        try {
+            await act(async () => button('Remove a.txt')!.click());
+            expect([filesOf(chat.id), deletions.mock.calls]).toEqual([[], []]);
+        } finally {
+            failure.mockRestore();
+        }
+    });
+
+    it('retains a restored file when its availability check is temporarily unavailable', async () => {
+        const attachment = { id: 'a-1', name: 'a.txt', mediaType: 'text/plain', size: 1 };
+        setFiles(chat.id, [{ key: 'one', ...attachment, status: 'ready', attachment }]);
+        reads.mockRejectedValueOnce(new TransportError('Unavailable', 503));
+        await mount();
+        expect(filesOf(chat.id).map(file => file.status)).toEqual(['ready']);
+        expect(deletions).not.toHaveBeenCalled();
+    });
+
+    it('keeps a file when the availability check temporarily fails', async () => {
+        await mount();
+        await pick(new File(['a'], 'a.txt', { type: 'text/plain' }));
+        reads.mockRejectedValueOnce(new Error('Offline'));
+        await act(async () => button('Send')!.click());
+        expect([sent, filesOf(chat.id).map(file => file.status)]).toEqual([[], ['ready']]);
+        await act(async () => button('Send')!.click());
+        expect(sent).toHaveLength(1);
+    });
+
+    it('blocks sending an attachment that expired after upload', async () => {
+        await mount();
+        await pick(new File(['a'], 'a.txt', { type: 'text/plain' }));
+        reads.mockRejectedValueOnce(new TransportError('Missing', 404));
+        await act(async () => button('Send')!.click());
+        expect([sent, filesOf(chat.id).map(file => file.status)]).toEqual([[], ['error']]);
+    });
+    it('keeps later files when the pending message succeeds', async () => {
+        let finish!: (result: CommandResult) => void;
+        await mount(
+            new Promise<CommandResult>(resolve => {
+                finish = resolve;
+            })
+        );
+        await pick(new File(['a'], 'first.txt', { type: 'text/plain' }));
+        await act(async () => button('Send')!.click());
+        await pick(new File(['b'], 'later.txt', { type: 'text/plain' }));
+        await act(async () => finish(accepted));
+        expect(filesOf(chat.id).map(file => file.attachment?.id)).toEqual(['a-later.txt']);
+        expect(sent).toEqual([
+            {
+                type: 'chat.send',
+                requestId: expect.any(String),
+                chatId: chat.id,
+                text: '',
+                attachmentIds: ['a-first.txt'],
+                mode: 'steer',
+            },
+        ]);
+    });
+
+    it('restores refused files before files added while sending and retains them after reopening', async () => {
+        let finish!: (result: CommandResult) => void;
+        await mount(
+            new Promise<CommandResult>(resolve => {
+                finish = resolve;
+            })
+        );
+        await pick(new File(['a'], 'first.txt', { type: 'text/plain' }));
+        act(() => editor().commands.insertContent('first'));
+        await act(async () => button('Send')!.click());
+        await pick(new File(['b'], 'later.txt', { type: 'text/plain' }));
+        act(() => editor().commands.insertContent('later'));
+        await act(async () => finish(refused));
+        expect(filesOf(chat.id).map(file => file.attachment?.id)).toEqual(['a-first.txt', 'a-later.txt']);
+        expect(editor().getText()).toContain('first');
+        expect(editor().getText()).toContain('later');
+        await act(async () => root.render(null));
+        await mount();
+        expect(filesOf(chat.id).map(file => file.attachment?.id)).toEqual(['a-first.txt', 'a-later.txt']);
+        expect(sent).toHaveLength(1);
+    });
+
     it('uploads what is picked at once and shows a tile for each', async () => {
         await mount();
         await pick(new File(['a'], 'a.txt', { type: 'text/plain' }), new File(['bb'], 'b.log', { type: 'text/plain' }));
@@ -136,7 +229,14 @@ describe('Composer files', () => {
         await act(async () => button('Send')!.click());
 
         expect(sent).toEqual([
-            { type: 'chat.send', chatId: chat.id, text: '', attachmentIds: ['a-a.txt'], mode: 'steer' },
+            {
+                type: 'chat.send',
+                requestId: expect.any(String),
+                chatId: chat.id,
+                text: '',
+                attachmentIds: ['a-a.txt'],
+                mode: 'steer',
+            },
         ]);
         expect(tiles()).toHaveLength(0);
     });
@@ -150,7 +250,14 @@ describe('Composer files', () => {
         await act(async () => button('Send')!.click());
 
         expect(sent).toEqual([
-            { type: 'chat.send', chatId: chat.id, text: 'Look at this', attachmentIds: ['a-a.txt'], mode: 'steer' },
+            {
+                type: 'chat.send',
+                requestId: expect.any(String),
+                chatId: chat.id,
+                text: 'Look at this',
+                attachmentIds: ['a-a.txt'],
+                mode: 'steer',
+            },
         ]);
     });
 

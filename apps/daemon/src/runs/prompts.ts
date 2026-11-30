@@ -70,7 +70,7 @@ export interface PromptChat {
 function workspaceFacts({ path, branch, folder, nameable }: PromptWorkspace): string {
     return [
         `Worktree: you work in a git worktree of ${folder}, at ${path}, ${branch ? `on the branch ${branch}` : 'on a detached HEAD'}. Read and change files there, run commands there and commit your work there.`,
-        `The main checkout at ${folder} is the person's and other agents' place: leave its files alone, and use it only to read what the worktree does not have.`,
+        `The main checkout at ${folder} is the user's and other agents' place: leave its files alone, and use it only to read what the worktree does not have, unless the project's own rules say to bring your branch back to it: then do as they say, and never touch what others changed there.`,
         nameable &&
             'The name of your branch is a placeholder made from the id of this chat. Name it once, as soon as the first message tells you what this chat is about (a question or an investigation counts, not only edits) and always before your first commit: `clowdy worktree name <two to four English words, lower case, joined with dashes>`, such as `clowdy worktree name fix-login-redirect`. It renames the branch where it stands and nothing else moves, so keep working in the same folder; do not rename it with git yourself.',
     ]
@@ -84,7 +84,7 @@ function threadIntro(parent: PromptParent, threadEnabled: boolean): string {
         `This chat is a thread: the chat "${parent.title}" (${parent.id}) started it, and the first message is your assignment from that chat.`,
         parent.worktreeBase &&
             `It had a git worktree made for you alone, on a branch started from ${parent.worktreeBase}: commit your work on your own branch and name that branch in your report. Merging it back is your parent's job, so do not merge it or switch to another branch.`,
-        'Your last message of each turn is your report to it, delivered when you stop: the verdict first (done, partly done, failed or blocked), then the evidence (what you ran and saw), then what is left.',
+        'Your last message of each turn is your report to it, delivered when you stop: open with the result in one plain line (Done, Partly done, Failed or Blocked for work you did; Passed or Failed for a check; the answer itself for research), then say what you ran and saw and what is left.',
         `Ask your parent with \`clowdy thread tell ${parent.id} "<question>"\` only when you are blocked. Write to no other chat unless your assignment says so. You may start threads of your own while the depth limit allows.`,
         threadEnabled && 'Follow clowdy:thread as well.',
     ]
@@ -103,7 +103,7 @@ function projectFacts(project: Project, cwd: string, worktreeOf?: string): strin
     if (project.folders.length === 1) {
         const folder = mainFolder(project).path;
         const where = project.personal
-            ? `the person's personal space, a folder at ${folder} that belongs to no repository`
+            ? `the user's personal space, a folder at ${folder} that belongs to no repository`
             : `folder at ${folder}`;
 
         return `Space: ${project.name}, ${where}, ${keys}.`;
@@ -140,17 +140,17 @@ export function systemPrompt(
     skillsDir?: string
 ): string {
     return [
-        'Clowdy is a desktop app where a person who manages software work chats with an orchestrator and watches tasks, agents and documents while agents do the engineering.',
+        'Clowdy is a desktop app where the user chats with an orchestrator and watches tasks, agents and documents while agents do the engineering.',
         skillAvailable(skillsDir, ENTRY_SKILL) ? INTRO : 'You are the orchestrator of a Clowdy chat.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
         // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent.
         !chat?.parent &&
             (mode === 'default'
-                ? 'Ask the user about significant unresolved product or scope decisions with ask_user; decide routine matters yourself.'
-                : 'Decide within the user’s request and continue independently; report significant choices and stop when the user’s input is necessary.'),
+                ? 'Ask the user about significant unresolved product or scope decisions with ask_user; if it is unavailable or fails, ask in chat. Decide routine matters yourself.'
+                : 'Do not ask the user. Decide within the user’s request and continue independently, like a developer who wants the feature released; consult a sub-agent as an advisor when useful, including for a grill. Report your choices, reasons and assumptions, and note each assumption on its task. Stop only when the work needs what only the user can provide, such as a secret, an account or a choice the request leaves open, and say what.'),
         projectFacts(project, cwd, chat?.workspace?.folder),
         terminalsDir &&
-            `The app's terminal logs for this space are in ${terminalsDir}, one plain file per shell. Read one when the person mentions the terminal.`,
+            `The app's terminal logs for this space are in ${terminalsDir}, one plain file per shell. Read one when the user mentions the terminal.`,
         chat?.workspace && workspaceFacts(chat.workspace),
         TASKS,
         chat && CHAT_MENTIONS,
@@ -203,6 +203,11 @@ export function firstMessage(content: string): string {
     return `${FIRST_MESSAGE_START}${ENTRY_SKILL}.\n\n${content}`;
 }
 
+/** What the orchestrator of a chat made for a task is told besides the person's words: the chat is bound to the task, and what to hand back. */
+export function boundNote(task: Task): string {
+    return `This chat is bound to ${task.key}; read it with \`clowdy task get ${task.key}\`, do the work, and finish with a short report.`;
+}
+
 /**
  * What a task started from the task list says to its new chat's orchestrator: the task, its description and the files and folders it points at, each spelled as
  * `task_get` spells it (`folders` are the space's, to spell a path of a folder that is not the main one).
@@ -215,7 +220,7 @@ export function taskMessage(task: Task, folders: readonly ProjectFolder[] = []):
         `Complete task ${task.key}: ${task.title}`,
         description && `Description:\n${description}`,
         references.length > 0 && `References (read them before you start):\n${references.join('\n')}`,
-        `This chat is bound to ${task.key}; read it with \`clowdy task get ${task.key}\`, do the work, and finish with a short report.`,
+        boundNote(task),
     ]
         .filter(Boolean)
         .join('\n\n');

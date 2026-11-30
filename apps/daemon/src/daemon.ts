@@ -15,6 +15,7 @@ import { FsService } from './fs/service';
 import { GitBranchMerge } from './git/branchMerge';
 import { GitClone } from './git/clone';
 import { GitWrites } from './git/commit';
+import { CreatePullRequests } from './git/createPullRequest';
 import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
 import { CommitMessages } from './git/message';
@@ -28,7 +29,9 @@ import { PowerService, type SleepBlocker } from './power';
 import { announceAgentsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
 import { ModelCatalog } from './providers/models';
+import { PullRequestDescriptions } from './providers/prDescription';
 import { ProvidersService } from './providers/service';
+import { Autopilot } from './runs/autopilot';
 import { RunDriver } from './runs/driver';
 import { ThreadNotices } from './runs/notices';
 import { ChatQueue } from './runs/queue';
@@ -114,7 +117,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Stream items say what the agent behind them can fork (`StreamItem.canFork`, `canEdit`), read from the engine when an item is listed or published.
         store.forkable = engine => engines.get(engine)?.canFork === true;
 
-        const runs = new RunService(store, config, engines);
+        // Before the run service and the driver: an answer to a question carries files as a message does, and both read where they are.
+        const attachments = new AttachmentsService(store, config.dataDir);
+        const runs = new RunService(store, config, engines, attachments);
         const power = new PowerService(
             config.dataDir,
             () => runs.activeCount() > 0,
@@ -126,6 +131,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             config,
             runs,
             engines,
+            attachments,
             tools: (run, mode) =>
                 toolsFor(
                     {
@@ -143,11 +149,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             compactCommand: engine => agents.compactCommand(engine),
             namesChats: engine => agents.setting(engine, CHAT_TITLE_SETTING),
         });
-        const attachments = new AttachmentsService(store, config.dataDir);
         // Before the recovery: a turn the restart interrupted holds its chat's queue.
         const queue = new ChatQueue({ store, runs, driver, attachments });
         // After the queue, whose status hook it extends, and before the recovery, whose interrupted threads it tells their parents of.
         const notices = new ThreadNotices({ store, config, runs, driver, queue, attachments, agents });
+        // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
+        const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents });
         const threads = new ThreadService({ store, config, runs, driver, queue, attachments, agents, notices });
         const providers =
             options.providers ??
@@ -168,6 +175,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             power,
             driver,
             queue,
+            autopilot,
             threads,
             files,
             fs: new FsService(files, {}, { ripgrep: config.ripgrep }),
@@ -178,6 +186,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             models: options.models ?? new ModelCatalog({ registry: agents }),
             terminals: options.terminals ?? new TerminalService({ logsDir: join(config.dataDir, 'terminals') }),
             pullRequests: options.pullRequests ?? new PullRequests(),
+            createPullRequests: new CreatePullRequests(
+                agents,
+                providers,
+                new PullRequestDescriptions({ target: id => agents.probeTarget(id) })
+            ),
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
             gitRemote: new GitRemote({ store, environment: gitEnvironment }),
             gitClone: new GitClone({ projectsDir: config.projectsDir, environment: gitEnvironment }),
@@ -210,6 +223,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 await services.gitClone.stop();
                 services.terminals.stop();
                 services.pullRequests.stop();
+                services.createPullRequests.stop();
                 services.gitWrites.stop();
                 services.gitRemote.stop();
                 services.gitBranchMerge.stop();

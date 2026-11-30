@@ -1,18 +1,21 @@
 import { messageWithFiles } from '../attachments/message';
 import { toAttachment } from '../attachments/service';
-import { getRunWork } from '../db/runs';
+import { taskIdsOfChat } from '../db/chats';
+import { getRunWork, linksOfRun } from '../db/runs';
 import { choiceOf, DEFAULT_CHAT_TITLE, firstWords, requireChat, saveChat } from '../domain/chats';
 import { appendItem } from '../domain/items';
 import { requireProject } from '../domain/projects';
+import { requireStartableTask, requireTask } from '../domain/tasks';
 import { assertChatAvailable } from '../domain/workspaces';
 import { invalid, unavailable } from '../errors';
-import { firstMessage } from './prompts';
+import { boundNote, firstMessage } from './prompts';
 import { isAtRest } from './queue';
 
 import type { MessageSource, QueuedMessageMode, StreamItemBody, Task } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
+import type { Autopilot } from './autopilot';
 import type { RunDriver } from './driver';
 import type { ChatQueue } from './queue';
 import type { RunService } from './service';
@@ -25,6 +28,8 @@ export interface MessageDeps {
     attachments: AttachmentsService;
     agents: AgentRegistry;
     queue: ChatQueue;
+    /** Told when the person writes, so the nudges Autopilot counts start over. */
+    autopilot?: Pick<Autopilot, 'personWrote'>;
 }
 
 export interface MessageInput {
@@ -76,7 +81,7 @@ export function sendMessage(
     chatId: string,
     input: MessageInput
 ): { chatId: string; runId: string; delivery: Delivery } {
-    const { store, runs, driver, attachments, agents, queue } = deps;
+    const { store, runs, driver, attachments, agents, queue, autopilot } = deps;
     const text = input.text.trim();
     const attachmentIds = input.attachmentIds ?? [];
 
@@ -87,6 +92,11 @@ export function sendMessage(
 
     const { archivedAt: _, ...chat } = requireChat(store, chatId);
     assertChatAvailable(store, chatId);
+
+    if (!input.from) {
+        autopilot?.personWrote(chatId);
+    }
+
     const project = requireProject(store, chat.projectId);
     const engine = runs.resolveEngine(project, chat.engine);
 
@@ -97,7 +107,7 @@ export function sendMessage(
         input.content ??
         messageWithFiles(
             text,
-            files.map(file => ({ path: attachments.pathOf(file), mediaType: file.mediaType, size: file.size }))
+            files.map(file => attachments.agentFile(file))
         );
     const attached = files.length > 0 ? files.map(toAttachment) : undefined;
     const body: StreamItemBody = {
@@ -110,6 +120,11 @@ export function sendMessage(
 
     if (!chat.orchestratorRunId) {
         const title = chat.title === DEFAULT_CHAT_TITLE ? firstWords({ text, attachments: attached }) : chat.title;
+        // A chat made for a task (`chat.create` with a `taskId`) has the link before its first message: the orchestrator is assigned to the task and told so, as `task.start` does.
+        // The task is judged again, since time passed between the two: no agent may work on it by now, nor may it be archived. A thread names its tasks itself (`start.assigned`) in its own brief.
+        const bound = input.start?.assigned
+            ? []
+            : taskIdsOfChat(store.db, chatId).map(taskId => requireStartableTask(store, runs, taskId));
         const run = runs.createRun({
             project,
             role: 'orchestrator',
@@ -119,8 +134,8 @@ export function sendMessage(
             model: chat.model,
             effort: chat.effort,
             cwd: input.start?.cwd,
-            assigned: input.start?.assigned,
-            nextPrompt: firstMessage(content),
+            assigned: input.start?.assigned ?? bound,
+            nextPrompt: firstMessage([content, ...bound.map(boundNote)].join('\n\n')),
         });
 
         attachments.markSent(files, chatId, run.id);
@@ -153,7 +168,17 @@ export function sendMessage(
     // thread told to try again still has its brief.
     const unsent = run.sessionId === undefined ? getRunWork(store.db, run.id).nextPrompt : undefined;
 
-    runs.resume(run.id, unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage(content) : content);
+    // A first message that was rewritten opens a session with nothing behind it: it is told again which tasks the chat is bound to.
+    const notes = input.fresh
+        ? linksOfRun(store.db, run.id)
+              .filter(link => link.relation === 'assigned')
+              .map(link => boundNote(requireTask(store, link.taskId)))
+        : [];
+
+    runs.resume(
+        run.id,
+        unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage([content, ...notes].join('\n\n')) : content
+    );
     driver.launch(run.id);
 
     return { chatId, runId: run.id, delivery: 'started' };

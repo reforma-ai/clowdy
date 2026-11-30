@@ -12,9 +12,11 @@ import {
     setChatArchived,
     setChatMode,
     setChatModel,
+    titleFrom,
 } from '../domain/chats';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
+import { linkChatTask, requireStartableTask } from '../domain/tasks';
 import { removeChatWorkspace } from '../domain/workspaceRemoval';
 import { placeOf, readRepository } from '../domain/workspaces';
 import { invalid } from '../errors';
@@ -23,7 +25,7 @@ import { prepareFork } from '../runs/fork';
 import { requireEnabled, sendMessage } from '../runs/messages';
 import { isAtRest } from '../runs/queue';
 
-import type { ChatWorkspaceChoice, ChatWorktreeChoice } from '@clowdy/protocol';
+import type { ChatWorkspaceChoice, ChatWorktreeChoice, Task } from '@clowdy/protocol';
 import type { RepositoryFacts } from '../domain/workspaces';
 import type { AsyncHandlers, CommandOf, Handlers, Services } from './context';
 
@@ -45,11 +47,19 @@ type ChatCommand =
 const worktreeOf = (choice: ChatWorkspaceChoice | undefined): ChatWorktreeChoice | undefined =>
     choice?.mode === 'main' ? undefined : choice;
 
+/** The task a `chat.create` is for, judged as `task.start` judges it. The async handler asks before git runs: a refusal must not leave a branch switched. */
+function taskOf({ store, runs }: Services, command: CommandOf<'chat.create'>): Task | undefined {
+    return command.taskId
+        ? requireStartableTask(store, runs, command.taskId, { projectId: command.projectId })
+        : undefined;
+}
+
 /**
  * Makes the chat of a `chat.create`: the project and the agent are judged, the worktree row is made from what the async handler read of the repository (a `main` choice has none: the
  * chat works in the folder as it is, and what the choice asks of git is done before this runs). In a transaction, as every handler is.
  */
-function makeChat({ store, runs, config }: Services, command: CommandOf<'chat.create'>, repository?: RepositoryFacts) {
+function makeChat(services: Services, command: CommandOf<'chat.create'>, repository?: RepositoryFacts) {
+    const { store, runs, config } = services;
     const project = requireProject(store, command.projectId);
 
     // An unknown agent is refused here; one that is switched off waits for the first message, which says so.
@@ -57,19 +67,26 @@ function makeChat({ store, runs, config }: Services, command: CommandOf<'chat.cr
         runs.resolveEngine(project, command.engine);
     }
 
-    const { workspace, ...rest } = command;
+    // A chat made for a task is linked to it: its first message assigns the orchestrator (`sendMessage`).
+    const task = taskOf(services, command);
+    const { workspace, taskId: _, ...rest } = command;
     const worktree = worktreeOf(workspace);
 
-    return createChat(
+    const chat = createChat(
         store,
         {
             ...rest,
+            ...(task && !command.title?.trim() && { title: titleFrom(task.title) }),
             ...(worktree && { workspace: worktree }),
             ...(repository && { repository }),
             mode: command.mode ?? projectChatMode(project.settings),
         },
         config
     );
+
+    if (task) linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });
+
+    return chat;
 }
 
 export const chatHandlers: Pick<Handlers, ChatCommand> = {
@@ -217,6 +234,8 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
         }
 
         const folder = chatFolder(project, command.folderId);
+
+        taskOf(services, command);
 
         if (choice.mode !== 'main') {
             if (!existsSync(folder.path)) {

@@ -143,7 +143,8 @@ export class FileManager {
 
     /**
      * Opens a file in a tab, or activates its tab, and moves the selection to the given 1-based
-     * range once it is loaded. A folder is revealed instead, resolving `null`.
+     * range once it is loaded. The folders above it are listed and asked to open, so the tree can scroll to the row
+     * even when they were still closed. A folder is revealed instead, resolving `null`.
      */
     async open(path: string, selection?: TextSelection): Promise<TextDocument | null> {
         const normalized = normalizePath(path);
@@ -155,13 +156,21 @@ export class FileManager {
             return null;
         }
 
+        try {
+            await this.tree.loadAbove(normalized);
+        } catch (error) {
+            this.notify('Couldn’t list the folder', error);
+        }
+
+        this.#openAbove(normalized);
+
         if (this.tree.get(normalized)?.kind === 'directory') {
             this.reveal(normalized);
 
             return null;
         }
 
-        // An explicitly opened file supersedes an earlier request to reveal a folder.
+        // An explicitly opened file supersedes an earlier request to reveal a folder, and asks the tree to show this file.
         this.clearReveal();
         const document = this.tabs.get(normalized) ?? this.#add(normalized);
 
@@ -178,7 +187,24 @@ export class FileManager {
             document.select(selection);
         }
 
+        this.reveal(normalized);
+
         return document;
+    }
+
+    /** The folders above `path` stay open, so a tree that mounts after the file does starts on the row. */
+    #openAbove(path: string): void {
+        const folders: string[] = [];
+
+        for (let dir = dirname(path); dir !== ''; dir = dirname(dir)) {
+            folders.push(dir);
+        }
+
+        for (const dir of folders.reverse()) {
+            if (this.tree.get(dir)?.kind === 'directory') {
+                this.openFolders.add(dir);
+            }
+        }
     }
 
     /** Whether Copy has somewhere to put files: the host gave the system clipboard. */

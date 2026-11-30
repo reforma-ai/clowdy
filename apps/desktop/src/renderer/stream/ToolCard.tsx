@@ -4,20 +4,22 @@ import {
     CollapsibleTrigger,
     useCollapsible,
 } from '@clowdy/components/Collapsible';
+import { Lightbox } from '@clowdy/components/Lightbox';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/8';
-import { Edit, Folder, Globe, Mcp, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
+import { AttentionTriangle, Edit, Folder, Globe, Mcp, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
+import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
 import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../stores';
 import styles from './ToolCard.module.css';
-import { commandOf, describeTool, isRecord, type ToolIcon } from './toolView';
+import { commandOf, describeTool, firstString, isImageGenerationTool, isRecord, type ToolIcon } from './toolView';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
-import type { ComponentType, SVGProps } from 'react';
+import type { ComponentType, CSSProperties, SVGProps } from 'react';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
@@ -122,7 +124,17 @@ export interface ToolCardProps {
 type ImageResult = { id: string; mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' };
 
 /** Only bytes returned by the authenticated daemon route become an image source. */
-function ToolImage({ image, item, index }: { image: ImageResult; item: StreamItem; index: number }) {
+function ToolImage({
+    image,
+    item,
+    index,
+    thumbnail = false,
+}: {
+    image: ImageResult;
+    item: StreamItem;
+    index: number;
+    thumbnail?: boolean;
+}) {
     const { transport } = useRootStore();
     const [src, setSrc] = useState<string>();
     const [failed, setFailed] = useState(false);
@@ -162,6 +174,17 @@ function ToolImage({ image, item, index }: { image: ImageResult; item: StreamIte
         };
     }, [transport, item.runId, item.id, image.id, image.mimeType, attempt]);
 
+    if (failed && thumbnail)
+        return (
+            <button
+                type="button"
+                className={styles.thumbnail}
+                aria-label={`Retry image ${index + 1}`}
+                onClick={() => setAttempt(value => value + 1)}
+            >
+                <AttentionTriangle className={styles.thumbnailError} size={16} aria-hidden />
+            </button>
+        );
     if (failed)
         return (
             <span role="status">
@@ -171,9 +194,110 @@ function ToolImage({ image, item, index }: { image: ImageResult; item: StreamIte
                 </button>
             </span>
         );
+    if (!src && thumbnail)
+        return (
+            <span className={styles.imagePlaceholder} role="status" aria-label={`Loading image ${index + 1}`}>
+                <ProgressLoader size={14} aria-hidden />
+            </span>
+        );
     if (!src) return <span role="status">Loading image {index + 1}</span>;
 
+    if (thumbnail)
+        return (
+            <Lightbox src={src} alt={`Generated image ${index + 1}`}>
+                {open => (
+                    <button
+                        type="button"
+                        className={styles.thumbnail}
+                        onClick={open}
+                        aria-label={`View generated image ${index + 1}`}
+                    >
+                        <img src={src} alt="" onError={() => setFailed(true)} />
+                    </button>
+                )}
+            </Lightbox>
+        );
+
     return <img className={styles.image} src={src} alt={`Tool result ${index + 1}`} onError={() => setFailed(true)} />;
+}
+
+function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem }) {
+    const [expanded, setExpanded] = useState(false);
+    const running = call.state === 'running';
+    const failed = call.state === 'error' || Boolean(call.imageError);
+    const revised =
+        typeof call.output === 'string' ? /^Revised prompt:\s*([\s\S]+)$/i.exec(call.output.trim())?.[1] : undefined;
+    const prompt = revised?.trim() || firstString(call.input, ['prompt', 'description'])?.trim();
+    const images = call.images ?? [];
+    const title = running
+        ? 'Generating image'
+        : failed
+          ? "Couldn't generate image"
+          : images.length > 1
+            ? `Generated ${images.length} images`
+            : images.length
+              ? 'Generated image'
+              : 'No images returned';
+
+    return (
+        <div className={styles.imageCard} data-state={call.state} aria-busy={running}>
+            <div className={styles.imageCardRow}>
+                <div
+                    className={styles.thumbnails}
+                    data-count={images.length || 1}
+                    style={{ '--n': images.length || 1 } as CSSProperties}
+                >
+                    {images.length ? (
+                        images.map((image, index) => (
+                            <div
+                                className={styles.thumbnailSlot}
+                                style={{ '--i': index } as CSSProperties}
+                                key={`${image.id}-${index}`}
+                            >
+                                <ToolImage image={image} item={item} index={index} thumbnail />
+                            </div>
+                        ))
+                    ) : (
+                        <span className={styles.imagePlaceholder}>
+                            {running && <ProgressLoader size={14} aria-hidden />}
+                            {!running && <AttentionTriangle className={styles.thumbnailError} size={16} aria-hidden />}
+                        </span>
+                    )}
+                </div>
+                <div className={styles.imageCardText}>
+                    {running ? (
+                        <Shimmer as="span" className={styles.imageCardTitle} duration={1}>
+                            {title}
+                        </Shimmer>
+                    ) : (
+                        <Text className={styles.imageCardTitle}>{title}</Text>
+                    )}
+                    {prompt && (
+                        <>
+                            <p className={styles.prompt} data-clamped={(prompt.length > 120 && !expanded) || undefined}>
+                                {prompt}
+                            </p>
+                            {prompt.length > 120 && (
+                                <button
+                                    type="button"
+                                    className={styles.promptToggle}
+                                    aria-expanded={expanded}
+                                    onClick={() => setExpanded(value => !value)}
+                                >
+                                    {expanded ? 'Show less' : 'Show full prompt'}
+                                </button>
+                            )}
+                        </>
+                    )}
+                    {(call.imageError || call.error) && (
+                        <span className={styles.imageError} role="status">
+                            {call.imageError || call.error}
+                        </span>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
 }
 
 /** Image results stay visible even when a call's details are closed. */
@@ -205,6 +329,7 @@ export function ToolImages({ call, item }: { call: ToolBody; item: StreamItem })
  * shows the input and output. Every tool looks the same for now; a tool that deserves its own view gets one later.
  */
 export function ToolCard({ call, item }: ToolCardProps) {
+    if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
     const { log, icon } = describeTool(call.name, call.input, call.output, call);

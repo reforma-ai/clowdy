@@ -2,7 +2,13 @@ import { z } from 'zod';
 
 import { COMMIT_MESSAGE_PROVIDERS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
-import { LAST_USED, MAX_TASK_REFERENCE_PATH, MAX_TASK_REFERENCES, NO_PROJECT_ICON } from './domain';
+import {
+    LAST_USED,
+    MAX_TASK_LABEL_NAME,
+    MAX_TASK_REFERENCE_PATH,
+    MAX_TASK_REFERENCES,
+    NO_PROJECT_ICON,
+} from './domain';
 
 /**
  * Everything a client may ask the daemon to do. Each command carries a `requestId`; sending the same id again
@@ -33,6 +39,10 @@ const taskReference = z
     .object({ folderId: z.string().min(1), path: z.string().min(1).max(MAX_TASK_REFERENCE_PATH) })
     .strict();
 const taskReferences = z.array(taskReference).max(MAX_TASK_REFERENCES);
+/** A label's name; the daemon trims it and refuses one that is empty or that another label of the project has ignoring case. */
+const labelName = z.string().max(MAX_TASK_LABEL_NAME * 4);
+/** A label's color as a hex color (`#rrggbb`, in any case; the daemon keeps it in lower case). */
+const labelColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A color is written #rrggbb');
 export const delegationChoiceSchema = z.union([
     z.object({ kind: z.literal('inherit') }).strict(),
     z.object({ kind: z.literal('model'), engine, model, effort: effort.optional() }).strict(),
@@ -202,11 +212,16 @@ export const commandSchema = z.discriminatedUnion('type', [
      * branch that does not exist or a name that is none is `invalid`), and the chat is made only when that is done: a refusal makes no chat and leaves the repository as it was. A branch the checkout
      * is on changes nothing. The answer is `{ chat }`, and `{ chat, warning }` when the switch was made and the person's `post-checkout` hook failed after it or a detached HEAD's commits are on no branch now.
      * For a new worktree the answer also has `workspaceOrderPath`, its canonical path even before it exists, for retaining the list position if its workspace record is later removed.
+     * `taskId` makes the chat the one for that task of the project, as `task.start` does but without running anything yet: the chat is linked to the task and titled after it when `title` is left out,
+     * and its first message assigns the orchestrator to the task (it waits while the task's dependencies are open, and the agent is told the chat is bound to it). Refused (`invalid`) for an
+     * archived task or one of another project, `already_running` while an agent works on the task. The first `chat.send` to the chat judges the task again, since time passed: it is refused
+     * the same way when an agent took the task or it was archived meanwhile, and a task that was deleted meanwhile leaves an ordinary chat.
      */
     z.object({
         ...base,
         type: z.literal('chat.create'),
         projectId: z.string(),
+        taskId: z.string().min(1).optional(),
         title: z.string().optional(),
         mode: chatMode.optional(),
         engine: engine.optional(),
@@ -323,6 +338,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         references: taskReferences.optional(),
         /** The task the new one is part of (same project, at most `MAX_TASK_DEPTH` levels deep, not an archived task: restore it first). */
         parentId: z.string().optional(),
+        /** The labels the new task carries, by id (`TaskLabel`); refused (`invalid`) for a label of another project. */
+        labelIds: z.array(z.string()).optional(),
         /** Link the new task to this chat, as if the orchestrator had created it there. */
         chatId: z.string().optional(),
     }),
@@ -343,6 +360,8 @@ export const commandSchema = z.discriminatedUnion('type', [
          * that is not archived.
          */
         parentId: z.string().nullable().optional(),
+        /** The whole new list of the task's labels, by id (`TaskLabel`), in order: `[]` takes them all off, absent leaves them. Refused (`invalid`) for a label of another project. */
+        labelIds: z.array(z.string()).optional(),
     }),
     /** Deletes the task; the tasks inside it move up to its own parent (a root's become roots). */
     z.object({ ...base, type: z.literal('task.delete'), taskId: z.string() }),
@@ -386,6 +405,34 @@ export const commandSchema = z.discriminatedUnion('type', [
     /** Deletes one of the task's comments (`not_found` when the task has no such one); answers `{ taskId, commentId }`. */
     z.object({ ...base, type: z.literal('task.comment.delete'), taskId: z.string(), commentId: z.string() }),
 
+    /**
+     * Makes a label of the project; answers `{ label }`. The name is trimmed and may not be empty, longer than `MAX_TASK_LABEL_NAME` or the name of another label of the
+     * project in any case (`invalid`, which names the label that has it). Without a color the label takes the next of `TASK_LABEL_COLORS`.
+     */
+    z.object({
+        ...base,
+        type: z.literal('task.label.create'),
+        projectId: z.string(),
+        name: labelName,
+        color: labelColor.optional(),
+    }),
+    /**
+     * Renames or recolors a label; answers `{ label }`. The rules of `task.label.create` hold for the name. `Blocked` (`BLOCKED_LABEL`) can be recolored and not renamed
+     * (`invalid`): code finds it by its name. Setting what is set already changes nothing.
+     */
+    z.object({
+        ...base,
+        type: z.literal('task.label.update'),
+        labelId: z.string(),
+        name: labelName.optional(),
+        color: labelColor.optional(),
+    }),
+    /**
+     * Deletes a label (`not_found` for no such one); answers `{ labelId }`. Every task that carried it loses it, one `task.upserted` each. `Blocked` cannot be deleted
+     * (`invalid`).
+     */
+    z.object({ ...base, type: z.literal('task.label.delete'), labelId: z.string() }),
+
     /* Runs */
     z.object({ ...base, type: z.literal('run.cancel'), runId: z.string() }),
     /**
@@ -409,8 +456,19 @@ export const commandSchema = z.discriminatedUnion('type', [
      * is one request.
      */
     z.object({ ...base, type: z.literal('run.stopBackground'), runId: z.string(), itemId: z.string() }),
-    /** Answers a `question` stream item of a run in `waiting_user`. */
-    z.object({ ...base, type: z.literal('run.answer'), runId: z.string(), questionId: z.string(), answer: z.string() }),
+    /**
+     * Answers a `question` stream item of a run in `waiting_user`. `answer` is the option's label, or the person's own words (Markdown, as a message's text is);
+     * it may be empty when `attachmentIds` (files uploaded to the run's project, not sent yet, as a message's are) name at least one file. The agent reads the
+     * words and then the list of the files, as it reads a message (`chat.send`).
+     */
+    z.object({
+        ...base,
+        type: z.literal('run.answer'),
+        runId: z.string(),
+        questionId: z.string(),
+        answer: z.string(),
+        attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+    }),
     /** Decides an `approval` stream item that is `open`: the run goes on when none is left. `allow_always` makes Clowdy answer the same request for the rest of the run without asking; the agent itself is told to allow it once. */
     z.object({
         ...base,

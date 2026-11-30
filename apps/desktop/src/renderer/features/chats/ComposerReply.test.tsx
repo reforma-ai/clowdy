@@ -63,6 +63,7 @@ async function mount(page: Page = { chat }, ...answers: Array<CommandResult | Pr
         return answers[Math.min(calls++, answers.length - 1)] ?? accepted;
     });
     const transport = {
+        getAttachment: vi.fn(async () => new Blob(['file'])),
         getDocsTree: vi.fn(async () => []),
         getProjectFiles: vi.fn(async () => []),
         getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
@@ -261,7 +262,13 @@ describe('sending a reply', () => {
         await pressEnter();
 
         expect(sent).toEqual([
-            { type: 'chat.send', chatId: chat.id, text: '> Use the blue one\n\nWhy?', mode: 'steer' },
+            {
+                type: 'chat.send',
+                chatId: chat.id,
+                text: '> Use the blue one\n\nWhy?',
+                mode: 'steer',
+                requestId: expect.any(String),
+            },
         ]);
         expect(card()).toBeNull();
         expect(replyQuoteOf(chat.id)).toBeUndefined();
@@ -304,7 +311,7 @@ describe('sending a reply', () => {
 
     it('sends a file with the quote, since the message then has something of its own', async () => {
         await mount();
-        setFiles(chat.id, [readyFile('shot.txt')]);
+        await act(async () => setFiles(chat.id, [readyFile('shot.txt')]));
         await reply(person);
         await act(async () => sendButton().click());
 
@@ -315,6 +322,7 @@ describe('sending a reply', () => {
                 text: '> Use the blue one',
                 attachmentIds: ['a-shot.txt'],
                 mode: 'steer',
+                requestId: expect.any(String),
             },
         ]);
         expect(card()).toBeNull();
@@ -322,7 +330,7 @@ describe('sending a reply', () => {
 
     it('gives the words, the files and the card back when the daemon refuses the message', async () => {
         await mount({ chat }, refused);
-        setFiles(chat.id, [readyFile('shot.txt')]);
+        await act(async () => setFiles(chat.id, [readyFile('shot.txt')]));
         await reply(person);
         type('Why?');
         await pressEnter();
@@ -335,7 +343,8 @@ describe('sending a reply', () => {
         // And the retry sends the same.
         await pressEnter();
 
-        expect(sent[1]).toEqual(sent[0]);
+        expect(sent[1]).toEqual({ ...sent[0], requestId: expect.any(String) });
+        expect(sent[1].requestId).not.toBe(sent[0].requestId);
     });
 
     it('keeps the card for the message the person picked while the send was on its way, and gives the old one up', async () => {
@@ -355,8 +364,8 @@ describe('sending a reply', () => {
         await act(async () => refuse(refused));
 
         expect(cardWords()).toBe('The form is fixed.');
-        // The words come back all the same, as nothing new was typed.
-        expect(editor().getText()).toContain('Why?');
+        // The earlier quote and the words remain editable under the newer card.
+        expect(messageOf(draftOf(chat.id))).toBe('> Use the blue one\n\nWhy?');
     });
 
     it('sends only the words once the card is removed', async () => {

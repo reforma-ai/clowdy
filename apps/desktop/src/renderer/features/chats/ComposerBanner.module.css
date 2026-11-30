@@ -62,8 +62,7 @@
     gap: var(--spacing-sm);
     /* A row is a list item of the small size (30px) between two 2px insets. Its button (24px) sits 3px from the item's edges, as in a list. */
     min-height: calc(var(--spacing-30) + var(--spacing-2) * 2);
-    padding: var(--spacing-2) calc(var(--spacing-xs) + (var(--spacing-30) - var(--spacing-24)) / 2) var(--spacing-2)
-        var(--spacing-lg);
+    padding: var(--spacing-2) var(--spacing-lg);
     isolation: isolate;
 }
 
@@ -212,6 +211,10 @@
         pointer-events: none;
     }
 
+    .status[data-has-action]:is(:hover, :focus-within) {
+        padding-inline-end: calc(var(--spacing-xs) + (var(--spacing-30) - var(--spacing-24)) / 2);
+    }
+
     .status[data-has-action]:is(:hover, :focus-within) .action {
         position: relative;
         inset-inline-end: auto;
@@ -229,13 +232,4 @@
 .root + .root {
     border-radius: 0;
     corner-shape: square;
-}
-
-/* In the summary popover the popover is the surface: a plate has no fill, corners or margin of its own, and the plates are kept apart by their column. */
-.root[data-variant='popover'] {
-    margin: 0;
-    padding-block: 0;
-    border-radius: 0;
-    corner-shape: square;
-    background-color: transparent;
 }

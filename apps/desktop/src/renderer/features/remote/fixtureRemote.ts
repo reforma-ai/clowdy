@@ -193,6 +193,12 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
             });
         },
         disconnect: async () => set({ ...state, activeId: null, status: { state: 'idle' } }),
+        install: async () => {
+            throw new Error('Installation is unavailable in the preview');
+        },
+        checkInstall: async () => {
+            throw new Error('Installation is unavailable in the preview');
+        },
         trust: async (id, fingerprint) => {
             if (
                 state.activeId !== id ||

@@ -245,9 +245,9 @@ describe('commandOf, flagsOf, summaryOf, commandText and helpOf', () => {
         expect(summaryOf(spawn.description)).toBe('Starts a thread: a new chat below yours that works on the prompt');
         expect(
             summaryOf(
-                "Stops a thread below you as the person's Stop does: its running turn and the work it has open in the background end, and more."
+                "Stops a thread below you as the user's Stop does: its running turn and the work it has open in the background end, and more."
             )
-        ).toBe("Stops a thread below you as the person's Stop does");
+        ).toBe("Stops a thread below you as the user's Stop does");
         expect(summaryOf('Lists your threads (all of them). Then more.')).toBe('Lists your threads');
     });
 

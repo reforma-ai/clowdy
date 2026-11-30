@@ -1,0 +1,19 @@
+.label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.detail {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.note {
+    color: var(--color-secondary-muted-text);
+}
+
+.chevron {
+    flex: none;
+    color: var(--color-secondary-muted-text);
+}

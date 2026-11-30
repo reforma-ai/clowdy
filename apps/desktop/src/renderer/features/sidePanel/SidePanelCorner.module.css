@@ -6,3 +6,10 @@
     justify-content: center;
     height: var(--title-band-height);
 }
+
+/* The hover tip: the words and the key capsule on one line, with the capsule's own highlight. A direct key child of a tooltip is pulled to the tip's end, which this sentence is not. */
+.tip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+}

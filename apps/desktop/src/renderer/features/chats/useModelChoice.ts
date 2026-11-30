@@ -4,7 +4,9 @@ import { useAgentModels, useAgents, useRootStore } from '../../stores';
 import { isUsableProvider, providerAgents } from '../settings/providers/providerView';
 import { perform } from './commands';
 import {
+    legalEffort,
     type ModelChoice,
+    modelRow,
     readRemembered,
     remember,
     startingChoice,
@@ -42,6 +44,8 @@ interface ModelChoiceArgs {
     run: Run | undefined;
     /** The provider the new-chat page's project asks for; the page starts on it while it can be used. */
     preferredEngine?: string;
+    initialModel?: ModelChoice;
+    onModelPick?: (choice: ModelChoice) => void;
 }
 
 export interface ModelChoiceState {
@@ -61,7 +65,14 @@ export interface ModelChoiceState {
  * own (`engine`, `model`, `effort`, from the store as they change), and a pick sends `chat.setModel`; before the orchestrator has
  * started the provider may change too. Every pick is remembered for the next new chat.
  */
-export function useModelChoice({ chat, made, run, preferredEngine }: ModelChoiceArgs): ModelChoiceState {
+export function useModelChoice({
+    chat,
+    made,
+    run,
+    preferredEngine,
+    initialModel,
+    onModelPick,
+}: ModelChoiceArgs): ModelChoiceState {
     const root = useRootStore();
     const { agents, status } = useAgents();
     const [remembered] = useState(readRemembered);
@@ -91,7 +102,20 @@ export function useModelChoice({ chat, made, run, preferredEngine }: ModelChoice
         : fixed?.engine;
     const list = useAgentModels(engine);
     const models = list?.models?.state === 'ok' ? list.models.models : [];
-    const choice = starting ? (engine ? startingChoice(engine, models, remembered) : undefined) : fixed;
+    const sourceModel =
+        starting && initialModel && engine === initialModel.engine && initialModel.model
+            ? modelRow(models, initialModel.model)
+            : undefined;
+    const sourceEffort = sourceModel ? legalEffort(sourceModel, initialModel?.effort) : undefined;
+    const unlistedSource =
+        starting && initialModel && engine === initialModel.engine && models.length === 0 ? initialModel : undefined;
+    const choice = starting
+        ? engine
+            ? sourceModel
+                ? { engine, model: sourceModel.id, ...(sourceEffort && { effort: sourceEffort }) }
+                : (unlistedSource ?? startingChoice(engine, models, remembered))
+            : undefined
+        : fixed;
     const offered = started ? (choice ? [choice.engine] : []) : usable.map(agent => agent.id);
     const offeredKey = offered.join('\n');
     // The same array until the agents change, so the picker's effects do not run on every render.
@@ -110,6 +134,7 @@ export function useModelChoice({ chat, made, run, preferredEngine }: ModelChoice
 
         if (!target) {
             setPicked(next);
+            onModelPick?.(next);
             keep();
 
             return;

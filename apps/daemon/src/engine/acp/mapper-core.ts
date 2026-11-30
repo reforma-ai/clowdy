@@ -159,6 +159,12 @@ function outputOf(rawOutput: unknown, shown: string | undefined): string | undef
         return named ?? JSON.stringify(rawOutput);
     }
 
+    // An array of blocks (a result with an image and no words) is JSON too. `boundedRawOutput` builds its objects with no prototype, and `String()` of
+    // an array calls `toString` on each of them, which they lack: the run died with "No default value".
+    if (typeof rawOutput === 'object' && rawOutput !== null) {
+        return JSON.stringify(rawOutput);
+    }
+
     return rawOutput === undefined || rawOutput === null ? undefined : String(rawOutput);
 }
 

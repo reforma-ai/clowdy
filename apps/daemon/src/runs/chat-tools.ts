@@ -81,6 +81,9 @@ export function chatReadTool({ store }: ToolDeps, run: Run): ToolDefinition {
                                 options: body.options,
                                 recommended: body.recommended,
                                 answer: body.answer,
+                                ...(body.attachments?.length && {
+                                    attachments: body.attachments.map(file => file.name),
+                                }),
                                 state: body.state,
                                 ...(body.abandoned && { abandoned: true }),
                             },

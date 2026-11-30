@@ -1,6 +1,6 @@
 # @clowdy/system-skills
 
-The skills that ship with Clowdy and make it work. They are the manual an agent follows inside the app: how to take a request from a manager, split it into tasks, do the work, check the result with commands the agent ran and report in plain words. They are text, not code: no enforcement, so every rule must be something a model can follow with the engine's own tools (Read, Edit, Bash, Grep), the few Clowdy tools below and the `clowdy thread` shell command.
+The skills that ship with Clowdy and make it work. They are the manual an agent follows inside the app: how to take a request from a user, split it into tasks, do the work, check the result with commands the agent ran and report in plain words. They are text, not code: no enforcement, so every rule must be something a model can follow with the engine's own tools (Read, Edit, Bash, Grep), the few Clowdy tools below and the `clowdy thread` shell command.
 
 ## What it is
 
@@ -12,7 +12,7 @@ Design settled in `.briefback/mvp/research/skills-in-engines.md` and built in St
 
 - The daemon copies the package to `<dataDir>/system-skills/<contentHash>/` (read-only, outside the app bundle) and points every engine at that copy.
 - **Every agent** runs over ACP (Claude Code and Codex through their adapters) and is asked to load no plugin, so the skill text goes in as text: see the next point. The other skills are plain files in the copy, which the agent reads with its file tool when a skill says to follow them.
-- A skill listing is advisory, so loading is made deterministic: the system prompt of every run carries the entry skill, `orchestrate`, whole, in a `<skill>` block, and the run of a thread (a chat another chat's agent started) carries `thread` after it. The first message of a run is `Follow clowdy:<skill>.`, a blank line, then the content. Whether the orchestrator asks the person is told by one sentence of its system prompt and by `ask_user`, which only a chat in the default mode has; a thread has neither, so it never asks.
+- A skill listing is advisory, so loading is made deterministic: the system prompt of every run carries the entry skill, `orchestrate`, whole, in a `<skill>` block, and the run of a thread (a chat another chat's agent started) carries `thread` after it. The first message of a run is `Follow clowdy:<skill>.`, a blank line, then the content. Whether the orchestrator asks the user is told by one sentence of its system prompt and by `ask_user`, which only a chat in the default mode has; a thread has neither, so it never asks.
 - Project and user skills work alongside these. Plugin skills are namespaced, so a project skill never shadows one of ours.
 
 ## The skills
@@ -20,7 +20,7 @@ Design settled in `.briefback/mvp/research/skills-in-engines.md` and built in St
 | Skill | Teaches |
 | --- | --- |
 | `orchestrate` | Entry skill of every orchestrator run: classify (question, small change, larger work), then understand, plan a task graph (stages as tasks inside a larger one, checklists for the steps one owner takes), work (itself, with the engine's own sub-agents for read-only research and disjoint edits, or through threads for coarse pieces, long-running work and independent checks), integrate, verify with commands that ran, record, report. References: threads, sub-agents, verification and probes, plan and sizing, self-hosting. |
-| `thread` | The manual of a chat that is a thread: the first message is the whole brief, the last message of every turn is the report to the parent (verdict, evidence, what is left), when to message the parent, and what a thread leaves to others. Loaded with `orchestrate` into a thread's system prompt. |
+| `thread` | The manual of a chat that is a thread: the first message is the whole brief, the last message of every turn is the report to the parent (the result first, in the form the work calls for, then what it ran and saw, then what is left), when to message the parent, and what a thread leaves to others. Loaded with `orchestrate` into a thread's system prompt. |
 
 How they plug together: `orchestrate` coordinates work with Clowdy tasks and threads. A thread runs `orchestrate` too, plus `thread`. Modes determine whether the agent decides or asks the user. Each thread gets a self-contained brief and reports back to its parent.
 
@@ -38,7 +38,7 @@ The fields come from the daemon's tool definitions (`apps/daemon/src/runs/`): `a
 - Body under 24 KB, target 80 to 200 lines. Put the critical rules first (compaction keeps only the first 5,000 tokens of a loaded skill). Move long checklists, templates and examples into `references/*.md` and link them with relative Markdown links; every reference must be linked from its `SKILL.md` or from another reference.
 - Voice: imperative, concrete, English, no filler, no emojis. Short numbered steps and small templates over prose. One short worked example per skill.
 - In skill bodies and references, wrap each optional cross-skill reference and only its dependent wording in `<!-- skill:name -->...<!-- /skill -->`. The daemon removes that span when the named skill is off and strips the markers otherwise. Keep the surrounding instructions meaningful without the span. Do not use markers in front matter; descriptions must stand alone. The daemon rejects unmarked references.
-- Write for a manager who may not be a programmer: what changed and why, tasks, risks, decisions. No git jargon in anything the agent tells the user.
+- Write for a user who may not be a programmer: what changed and why, tasks, risks, decisions. No git jargon in anything the agent tells the user.
 - Say each thing once. Shared material lives in one skill; the others refer to it by name, never by path.
 - Do not invent tools, daemon features or git machinery. Do not use Claude-only syntax (`$ARGUMENTS`, `${CLAUDE_*}`, `` !`cmd` ``, `context: fork`): Codex leaves it literal.
 - Sub-agents may not have these skills in context, and a thread does not see its parent's conversation: whatever they need must be in the prompt or brief the orchestrator writes.

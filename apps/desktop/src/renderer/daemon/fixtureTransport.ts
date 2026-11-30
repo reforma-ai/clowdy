@@ -56,6 +56,7 @@ import {
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
+    type ResolvedPath,
     type StreamTarget,
     type Transport,
     TransportError,
@@ -983,6 +984,35 @@ export class FixtureTransport implements Transport {
         );
     }
 
+    async createGitPullRequest(
+        projectId: ProjectId,
+        place: PlaceRef,
+        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        signal?: AbortSignal
+    ): Promise<{ url: string }> {
+        signal?.throwIfAborted();
+        const status = await this.getGitStatus(projectId, place);
+        if (
+            !status.isRepository ||
+            status.head.kind !== 'branch' ||
+            status.head.name !== target.branch ||
+            status.head.commit !== target.commit ||
+            status.base.state !== 'ready' ||
+            status.base.name !== target.base.name ||
+            status.base.commit !== target.base.commit
+        )
+            throw new TransportError('The branch changed. Refresh and try again', 409);
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        const info = fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], workspace);
+        if (!info || !info.isRepository || info.access !== 'ready')
+            throw new TransportError('Sign in to GitHub with gh and try again', 503);
+        if (info.pullRequest?.state === 'open' || info.pullRequest?.state === 'draft')
+            throw new TransportError('A pull request already exists for this branch', 409);
+        const scripts = this.#data.pullRequests[folder.path] ?? {};
+        this.#data.pullRequests[folder.path] = { ...scripts, [workspace ? 'worktree' : 'checkout']: 'open' };
+        return { url: `https://${info.repo!.host}/${info.repo!.owner}/${info.repo!.name}/pull/128` };
+    }
+
     /** The paths the place's uncommitted changes list now (the fixture's checkout is clean; the worktree has files, less what was committed or discarded). */
     #uncommitted(projectId: ProjectId, place: PlaceRef): string[] {
         return this.#uncommittedFiles(projectId, place).map(file => file.path);
@@ -1328,6 +1358,7 @@ export class FixtureTransport implements Transport {
             cursor: this.#cursor,
             project,
             statuses: data.statuses[projectId] ?? DEFAULT_STATUSES,
+            labels: data.labels.filter(label => label.projectId === projectId),
             chats: data.chats.filter(chat => chat.projectId === projectId),
             // Like the daemon, which leaves the archive out: `getArchivedTasks` pages it.
             tasks: data.tasks.filter(task => task.projectId === projectId && task.archivedAt === undefined),
@@ -1516,6 +1547,39 @@ export class FixtureTransport implements Transport {
             .filter(file => words.every(word => file.searched.toLowerCase().includes(word)))
             .slice(0, limit)
             .map(({ folderId, path }) => ({ folderId, path }));
+    }
+
+    async resolvePath(projectId: ProjectId, place: PlaceRef, path: string): Promise<ResolvedPath> {
+        const project = this.#project(projectId);
+        const folder = project.folders.find(candidate => candidate.id === place.folderId);
+
+        if (!folder) throw new TransportError(`Folder ${place.folderId} does not exist`, 404);
+
+        const workspace =
+            place.workspaceId === undefined ? undefined : this.#workspaceOf(project, place.workspaceId, place.folderId);
+        const root = this.#rootOf(folder, workspace).replace(/\/+$/, '');
+        const written = path === '~' ? '/Users/dev' : path.startsWith('~/') ? `/Users/dev/${path.slice(2)}` : path;
+        const absolute = written.startsWith('/') ? written : `${root}/${written}`;
+        const parts: string[] = [];
+
+        for (const part of absolute.split('/')) {
+            if (part === '..') parts.pop();
+            else if (part && part !== '.') parts.push(part);
+        }
+
+        const resolved = `/${parts.join('/')}`;
+
+        // The fixture models only its project trees, so it cannot decide whether another path exists.
+        if (resolved !== root && !resolved.startsWith(`${root}/`))
+            throw new TransportError('Path is outside the fixture filesystem', 503);
+
+        const relative = resolved === root ? '' : resolved.slice(root.length + 1);
+        if (!relative) return { path: resolved, kind: 'directory', relative };
+
+        const entries = await this.fileSystem(projectId, place.folderId, place.workspaceId).list('');
+        const entry = entries.find(candidate => candidate.path === relative);
+
+        return entry ? { path: resolved, kind: entry.kind, relative } : { path: resolved, kind: null, relative: null };
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {
@@ -2152,6 +2216,7 @@ export class FixtureTransport implements Transport {
                 data.artifacts = data.artifacts.filter(artifact => artifact.projectId !== project.id);
                 runIds.forEach(runId => delete data.items[runId]);
                 delete data.statuses[project.id];
+                data.labels = data.labels.filter(label => label.projectId !== project.id);
                 // Not the documents and files: as with the daemon, they live in the folders, which stay (and another project may have them).
                 this.#emit(project.id, { type: 'project.deleted' });
 
@@ -2242,6 +2307,28 @@ export class FixtureTransport implements Transport {
                 }
 
                 const project = data.projects.find(candidate => candidate.id === command.projectId);
+                const task = command.taskId ? data.tasks.find(candidate => candidate.id === command.taskId) : undefined;
+
+                // Like the daemon: a chat for a task is refused when the task is gone, in another space, archived or being worked on.
+                if (command.taskId) {
+                    if (!task) return fail('not_found', `Task ${command.taskId} does not exist`);
+
+                    if (task.projectId !== command.projectId)
+                        return fail('invalid', `Task ${task.key} belongs to another space`);
+
+                    if (task.archivedAt !== undefined)
+                        return fail('invalid', `Task ${task.key} is archived: restore it first`);
+
+                    const assigned = new Set(
+                        data.runTaskLinks
+                            .filter(link => link.taskId === task.id && link.relation === 'assigned')
+                            .map(link => link.runId)
+                    );
+
+                    if (data.runs.some(run => assigned.has(run.id) && !isTerminalRunStatus(run.status)))
+                        return fail('already_running', `${task.key} already has an active run`);
+                }
+
                 const id = this.#id('c');
                 let workspace: Chat['workspace'];
 
@@ -2274,7 +2361,7 @@ export class FixtureTransport implements Transport {
                 const chat: Chat = {
                     id,
                     projectId: command.projectId,
-                    title: command.title ?? 'New chat',
+                    title: command.title ?? task?.title ?? 'New chat',
                     mode: command.mode ?? 'autopilot',
                     ...(command.engine && { engine: command.engine }),
                     ...(command.model && { model: command.model }),
@@ -2287,6 +2374,13 @@ export class FixtureTransport implements Transport {
 
                 data.chats.push(chat);
                 this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+
+                if (task) {
+                    const link = { chatId: id, taskId: task.id };
+
+                    data.chatTaskLinks.push(link);
+                    this.#emit(chat.projectId, { type: 'link.chatTask', link, present: true });
+                }
 
                 // Like the daemon: `{ chat }`.
                 return ok({ chat: structuredClone(chat) });
@@ -2502,6 +2596,12 @@ export class FixtureTransport implements Transport {
                 return this.#tasks.update(command);
             case 'task.delete':
                 return this.#tasks.delete(command);
+            case 'task.label.create':
+                return this.#tasks.createLabel(command);
+            case 'task.label.update':
+                return this.#tasks.updateLabel(command);
+            case 'task.label.delete':
+                return this.#tasks.deleteLabel(command);
             case 'task.archive':
                 return this.#tasks.archive(command);
             case 'task.unarchive':
@@ -2524,7 +2624,12 @@ export class FixtureTransport implements Transport {
             case 'run.stopBackground':
                 return this.#stopBackground(command.runId, command.itemId);
             case 'run.answer':
-                return this.#answerQuestion(command.runId, command.questionId, command.answer);
+                return this.#answerQuestion(
+                    command.runId,
+                    command.questionId,
+                    command.answer,
+                    command.attachmentIds ?? []
+                );
 
             case 'run.decide':
                 return this.#decideApproval(command.runId, command.approvalId, command.decision);
@@ -2759,6 +2864,8 @@ export class FixtureTransport implements Transport {
 
         this.#data.projects.push(project);
         this.#data.statuses[project.id] = DEFAULT_STATUSES;
+        // Like the daemon, a space starts with its `Blocked` label.
+        this.#tasks.ensureBlockedLabel(project.id);
         this.#emit(project.id, { type: 'project.upserted', project, statuses: DEFAULT_STATUSES });
 
         // Like the daemon: `{ project }`.
@@ -3524,7 +3631,7 @@ export class FixtureTransport implements Transport {
         }
     }
 
-    #answerQuestion(runId: RunId, questionId: string, answer: string): Outcome {
+    #answerQuestion(runId: RunId, questionId: string, answer: string, attachmentIds: string[]): Outcome {
         const run = this.#data.runs.find(candidate => candidate.id === runId);
         const item = this.#data.items[runId]?.find(
             candidate => candidate.body.kind === 'question' && candidate.body.questionId === questionId
@@ -3532,14 +3639,38 @@ export class FixtureTransport implements Transport {
 
         if (!run || !item || item.body.kind !== 'question') return fail('not_found', 'No such question');
 
-        this.#saveItem(run, { ...item, body: { ...item.body, answer } });
+        if (!answer.trim() && attachmentIds.length === 0) return fail('invalid', 'The answer is empty');
+
+        // The files are claimed as a message claims its own: uploaded to the run's project and not sent yet.
+        const files: StoredFile[] = [];
+
+        for (const id of new Set(attachmentIds)) {
+            const stored = this.#files.get(id);
+
+            if (stored?.projectId !== run.projectId) return fail('not_found', `No such attachment: ${id}`);
+
+            if (stored.sent) return fail('conflict', `${stored.attachment.name} was sent already`);
+
+            files.push(stored);
+        }
+
+        for (const stored of files) stored.sent = true;
+
+        const attachments = files.map(stored => structuredClone(stored.attachment));
+
+        this.#saveItem(run, {
+            ...item,
+            body: { ...item.body, answer, ...(attachments.length > 0 && { attachments }) },
+        });
 
         // The run goes on only when no card is left to answer: a request for permission that still waits keeps it waiting, as it does in the daemon, which counts both.
         if (!this.#hasOpenCard(runId)) {
             run.status = 'running';
             run.statusReason = undefined;
             this.#saveRun(run);
-            this.#later(500, () => this.#streamReply(run, `Thanks. I will go with "${answer}" and continue.`));
+            this.#later(500, () =>
+                this.#streamReply(run, `Thanks. I will go with "${answer || 'your files'}" and continue.`)
+            );
         }
 
         return ok();

@@ -1,3 +1,4 @@
+import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { describe, expect, it } from 'vitest';
 
 import { COLLAPSED_TASKS_LIMIT, COMMENT_DRAFTS_LIMIT, initialUiFromSearch, UiStore } from './UiStore';
@@ -80,6 +81,58 @@ describe('UiStore', () => {
         ui.openDraft();
         ui.openChat('c2');
         expect([ui.chatId, ui.runId, ui.draft]).toEqual(['c2', null, false]);
+    });
+
+    it("opens a task's draft with its words in a new worktree, and the same draft again with what was written in it", () => {
+        const ui = new UiStore(memoryStorage()).forProject('p1');
+        const words = plainTextToDoc('Complete task CAR-1');
+
+        ui.openChat('c1');
+        ui.openTaskDraft('t-1', words, { mode: 'new' });
+
+        const draftId = ui.draftId!;
+
+        expect([ui.draft, ui.draftWorkspace, ui.draftFolderId]).toEqual([true, { mode: 'new' }, null]);
+        expect(ui.newChatDrafts.get(draftId)).toMatchObject({ taskId: 't-1', doc: words });
+
+        // Moving the page's place keeps the draft the task's.
+        ui.setDraftWorkspace({ mode: 'main', branch: 'dev' });
+
+        const edited = plainTextToDoc('Complete task CAR-1 and add tests');
+
+        ui.newChatDrafts.updateDoc(draftId, edited);
+        ui.openChat('c2');
+        ui.openTaskDraft('t-1', words, { mode: 'new' });
+
+        expect([ui.draftId, ui.draftWorkspace, ui.newChatDrafts.get(draftId)?.doc]).toEqual([
+            draftId,
+            { mode: 'main', branch: 'dev' },
+            edited,
+        ]);
+        expect(ui.newChatDrafts.drafts).toHaveLength(1);
+
+        // The ordinary new-chat page is another draft, whatever place it is opened in.
+        ui.openDraft([], null, { mode: 'main', branch: 'dev' });
+        expect(ui.draftId).not.toBe(draftId);
+        expect(ui.newChatDrafts.get(ui.draftId!)?.taskId).toBeUndefined();
+    });
+
+    it("shows a task's draft again from the place that history kept, with its task and where it works", () => {
+        const ui = new UiStore(memoryStorage()).forProject('p1');
+
+        ui.openChat('c1');
+        ui.openTaskDraft('t-1', plainTextToDoc('Complete task CAR-1'), { mode: 'new' });
+        ui.setDraftFolder('f-2');
+
+        const place = ui.view;
+        const draftId = ui.draftId!;
+
+        ui.openChat('c2');
+        ui.show(place);
+
+        expect([ui.draft, ui.draftId, ui.draftFolderId, ui.draftWorkspace]).toEqual([true, draftId, 'f-2', null]);
+        expect(ui.newChatDrafts.get(draftId)).toMatchObject({ taskId: 't-1', folderId: 'f-2' });
+        expect(ui.newChatDrafts.drafts).toHaveLength(1);
     });
 
     it('keeps pending files with their draft across navigation and restores its current location from history', () => {

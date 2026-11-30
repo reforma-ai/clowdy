@@ -26,7 +26,9 @@ describe('the whole keymap', () => {
         const commands = wholeKeymap();
 
         expect(new Set(commands.map(({ id }) => id)).size).toBe(commands.length);
-        expect(new Set(commands.map(({ scope }) => scope))).toEqual(new Set(['app', 'tasks', 'agents', 'files']));
+        expect(new Set(commands.map(({ scope }) => scope))).toEqual(
+            new Set(['app', 'tasks', 'agents', 'files', 'chat'])
+        );
     });
 
     it('holds the commands the shell, the find bar and the quick search register in the app scope, with the ones of every section', () => {

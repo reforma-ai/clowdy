@@ -30,9 +30,8 @@ import type { StreamEditing, StreamMessageActions } from './StreamView';
 export interface StreamRowContext {
     messageActions?: StreamMessageActions;
     editing?: StreamEditing;
-    onAnswer?: (questionId: string, answer: string) => void | Promise<void>;
+    onAnswer?: (questionId: string, answer: string, attachmentIds?: string[]) => void | Promise<void>;
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
-    dockedQuestionId?: string;
     errorAction?: (item: StreamItem) => ReactNode;
     active: boolean;
 }
@@ -54,7 +53,7 @@ export function StreamRow({
         [item, answer, show, context]
     );
     const { body } = item;
-    const { editing, active, onAnswer, onDecide, dockedQuestionId, errorAction } = context;
+    const { editing, active, onAnswer, onDecide, errorAction } = context;
 
     switch (body.kind) {
         case 'user':
@@ -71,6 +70,9 @@ export function StreamRow({
 
             if (body.from?.kind === 'threadNotice')
                 return <ThreadNoticeCards turn={item.id} threads={body.from.threads} />;
+
+            // The daemon's own nudge to an orchestrator that stopped with tasks open: a quiet line, not the person's bubble.
+            if (body.from?.kind === 'autopilot') return <NoteLine text={body.text} at={item.at} />;
 
             if (editing?.itemId === item.id)
                 return (
@@ -122,8 +124,9 @@ export function StreamRow({
             return (
                 <QuestionCard
                     question={body}
-                    onAnswer={onAnswer && (answer => onAnswer(body.questionId, answer))}
-                    docked={body.questionId === dockedQuestionId}
+                    itemId={item.id}
+                    at={item.at}
+                    onAnswer={onAnswer && ((answer, attachmentIds) => onAnswer(body.questionId, answer, attachmentIds))}
                 />
             );
         case 'approval':
@@ -188,14 +191,14 @@ function rowActions(
     if (onFork && canFork && answer) {
         actions.onFork = () => onFork(id);
 
-        if (onHandoff) actions.onHandoff = agentId => onHandoff(id, agentId);
+        if (onHandoff) actions.onHandoff = () => onHandoff(id);
 
         if (forkingId !== undefined) actions.forkState = forkingId === id ? 'pending' : 'blocked';
     } else if (onHandoff && ownAgent && answer) {
         // The agent cannot cut its session at this answer, so Fork does what a hand-off does: a new-chat page on the same agent with the conversation attached. It asks nothing
         // of the daemon, so it waits for no fork that is being made.
-        actions.onFork = () => onHandoff(id, ownAgent);
-        actions.onHandoff = agentId => onHandoff(id, agentId);
+        actions.onFork = () => onHandoff(id);
+        actions.onHandoff = () => onHandoff(id);
     }
 
     // One message is edited at a time: while its frame is open the others offer no Edit. None while the agent works either: a button that cannot be pressed is only noise.

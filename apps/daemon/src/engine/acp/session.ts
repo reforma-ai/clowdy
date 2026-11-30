@@ -555,12 +555,18 @@ export class AcpSession implements EngineSession {
                 };
                 const description = form.requestedSchema?.properties?.clowdy_answer?.description;
                 const ask = options.tools.find(tool => tool.name === 'ask_user');
-                if (form.mode !== 'form' || typeof description !== 'string' || !ask) return undefined;
+                if (form.mode !== 'form' || typeof description !== 'string') {
+                    throw new Error('Could not show the question: invalid question request');
+                }
+                if (!ask) throw new Error('Could not show the question: the question tool is unavailable');
                 try {
                     const result = await ask.execute(JSON.parse(description), AbortSignal.any([signal, withdrawn]));
-                    return (result as { answer?: string }).answer;
-                } catch {
-                    return undefined;
+                    const answer = (result as { answer?: unknown } | undefined)?.answer;
+                    if (typeof answer !== 'string') throw new Error('the question returned no answer');
+                    return answer;
+                } catch (error) {
+                    if (signal.aborted || withdrawn.aborted) return undefined;
+                    throw new Error(`Could not show the question: ${errorMessage(error)}`);
                 }
             },
             promptIs: state => this.promptIs(state),

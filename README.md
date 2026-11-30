@@ -33,7 +33,7 @@ The installer downloads the latest release and checks its checksum. To install m
 
 See [GitHub Releases](https://github.com/reforma-ai/clowdy/releases/latest) for release notes and other files.
 
-Install and sign in to a supported coding agent, then open Clowdy. Add a Space with one or more local folders, choose an agent and start a chat. You can select a worktree and choose Hands-on or Hands-off mode in the composer.
+Install and sign in to a supported coding agent, then open Clowdy. Add a Space with one or more local folders, choose an agent and start a chat. You can select a worktree and turn Autopilot on or off in the composer.
 
 ## Features
 
@@ -78,7 +78,7 @@ For agent-first development, Clowdy replaces IDEs like VS Code and WebStorm: bro
 
 Give an agent a goal and let it delegate independent pieces to child threads, each with its own agent, context and, when needed, worktree. One agent can implement a change while another reviews it. Open any thread to follow its work or talk to the agent directly; each reports back to the parent.
 
-Choose **Hands-on** when you want to weigh in on significant decisions, or **Hands-off** when you want the agent to proceed independently and involve you when needed. You can steer a running agent or queue a follow-up message.
+Turn **Autopilot** off when you want to weigh in on significant decisions, or on when you want the agent to proceed independently and involve you when needed. You can steer a running agent or queue a follow-up message.
 
 ### Tasks are part of the development process
 

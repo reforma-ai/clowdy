@@ -34,25 +34,25 @@ export async function findChipFiles(
 
 /**
  * The files `findChipFiles` finds for a file that is not on the disk, read when the component is drawn and again for another path. `undefined` until the answer for this path comes
- * (never another path's), and nothing found when the search fails or when `isEnabled` is off (a path that is in a folder, or a worktree, that the window is not on cannot be opened here,
+ * (never another path's), `null` when the search fails, and nothing found when `isEnabled` is off (a path that is in a folder, or a worktree, that the window is not on cannot be opened here,
  * so it is not looked for). A folder is not looked for: the search lists files.
  */
-export function useFoundFiles(target: OpenTarget, isEnabled: boolean): string[] | undefined {
+export function useFoundFiles(target: OpenTarget, isEnabled: boolean): string[] | null | undefined {
     const root = useRootStore();
     const { projectId, folder, workspace, relative, kind } = target;
     const key = `${projectId}/${placeKey({ folder, workspace })}/${relative}`;
-    const [read, setRead] = useState<{ key: string; paths: string[] }>();
+    const [read, setRead] = useState<{ key: string; paths: string[] | null }>();
     const isSearching = isEnabled && kind === 'file';
 
     useEffect(() => {
         if (!isSearching) return;
 
         let isCurrent = true;
-        const settle = (paths: string[]) => {
+        const settle = (paths: string[] | null) => {
             if (isCurrent) setRead({ key, paths });
         };
 
-        findChipFiles(root, projectId, placeOf({ folder, workspace }), relative).then(settle, () => settle([]));
+        findChipFiles(root, projectId, placeOf({ folder, workspace }), relative).then(settle, () => settle(null));
 
         return () => {
             isCurrent = false;

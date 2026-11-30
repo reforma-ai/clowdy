@@ -209,6 +209,53 @@ describe('the corner at the top of the rail', () => {
         expect(icon()).toBe('none');
     });
 
+    const reachButton = () =>
+        act(async () => {
+            expandButton()!.blur();
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            expandButton()!.focus();
+        });
+    const tooltip = () => document.querySelector('[role="tooltip"]');
+
+    it('names the button on its own, and the key that toggles the panel once that command can run', async () => {
+        await draw(
+            <>
+                <Layout>
+                    <p>The page</p>
+                </Layout>
+                <Rail />
+            </>
+        );
+        await reachButton();
+
+        expect(tooltip()?.textContent).toBe('Side panel');
+        expect(tooltip()?.querySelector('[data-hotkey]')).toBeNull();
+
+        const remove = defineCommand({
+            id: SIDE_PANEL_COMMAND,
+            title: 'Toggle side panel',
+            group: 'General',
+            keys: SIDE_PANEL_KEYS,
+            scope: 'app',
+            handler: () => undefined,
+        });
+
+        try {
+            await settle();
+            await reachButton();
+
+            expect(tooltip()?.textContent).toMatch(/^Use .+ to toggle the panel$/);
+            expect(tooltip()?.querySelector('[data-hotkey]')).not.toBeNull();
+
+            await press(expandButton()!);
+
+            expect(sizes()).not.toBeNull();
+            expect(document.querySelector('[role="tooltip"]')).toBeNull();
+        } finally {
+            remove();
+        }
+    });
+
     it('titles the menu as the side panel, and tells the key that toggles the panel only while there is one', async () => {
         await draw(
             <>

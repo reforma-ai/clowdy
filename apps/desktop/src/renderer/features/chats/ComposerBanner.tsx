@@ -1,32 +1,21 @@
 import { Button } from '@clowdy/components/Button';
 import { CollapsibleContent } from '@clowdy/components/Collapsible';
 import { GridList } from '@clowdy/components/List';
-import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
+import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { createContext, use } from 'react';
+import { use, useState } from 'react';
+import { Focusable } from 'react-aria-components';
 
 import styles from './ComposerBanner.module.css';
+import { ComposerBannerVariantContext } from './summaryContext';
 
 import type { ButtonProps } from '@clowdy/components/Button';
 import type { DragEvent, HTMLAttributes, ReactNode } from 'react';
 
-/**
- * Where the plates are drawn: above the message box, on a surface of their own tucked under the box's corners, or in the summary popover, where the popover is the
- * surface and a plate has no frame, margin or fill of its own.
- */
-export type ComposerBannerVariant = 'composer' | 'popover';
-
-export const ComposerBannerVariantContext = createContext<ComposerBannerVariant>('composer');
-
-/** Shuts the summary popover a plate stands in, for a press that opens something else beside it; above the message box there is nothing to shut. */
-export function useCloseSummary(): () => void {
-    const overlay = use(OverlayTriggerStateContext);
-
-    return () => overlay?.close();
-}
+export { type ComposerBannerVariant, ComposerBannerVariantContext, useCloseSummary } from './summaryContext';
 
 /** The plate above the message box that status rows sit on (Reforma's `ComposerBanner`, dense form): one tight line per row, no rules between. */
 export function ComposerBanner({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
@@ -44,7 +33,7 @@ export function ComposerBannerRows({ children }: { children: ReactNode }) {
     return <div className={styles.agentRows}>{children}</div>;
 }
 
-/** The scroll area and list shared by the file and task disclosures. */
+/** The list shared by the file and task disclosures. The summary supplies its own scroll area. */
 export function ComposerBannerList({
     label,
     onAction,
@@ -56,6 +45,22 @@ export function ComposerBannerList({
     children: ReactNode;
     onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
 }) {
+    const variant = use(ComposerBannerVariantContext);
+    const list = (
+        <div onDragStartCapture={onDragStart}>
+            <GridList aria-label={label} size="sm" className={styles.list} onAction={key => onAction(String(key))}>
+                {children}
+            </GridList>
+        </div>
+    );
+
+    if (variant === 'popover')
+        return (
+            <CollapsibleContent asChild>
+                <div className={styles.listRows}>{list}</div>
+            </CollapsibleContent>
+        );
+
     return (
         <CollapsibleContent asChild>
             <Scrollable
@@ -63,16 +68,7 @@ export function ComposerBannerList({
                 containerClass={styles.listScroll}
                 contentClass={styles.listRows}
             >
-                <div onDragStartCapture={onDragStart}>
-                    <GridList
-                        aria-label={label}
-                        size="sm"
-                        className={styles.list}
-                        onAction={key => onAction(String(key))}
-                    >
-                        {children}
-                    </GridList>
-                </div>
+                {list}
             </Scrollable>
         </CollapsibleContent>
     );
@@ -84,6 +80,8 @@ export interface ComposerBannerStatusProps {
     /** Optional trailing status or progress, kept visible beside a truncated name. */
     detail?: ReactNode;
     progress?: ReactNode;
+    /** Details shown on the status badge and when the row is focused. */
+    detailTooltip?: string;
     /** The words of the row's button, such as `Stop`. No button without it. */
     action?: string;
     /** Accessible name when the visible action needs context. */
@@ -103,6 +101,7 @@ export function ComposerBannerStatus({
     icon,
     detail,
     progress,
+    detailTooltip,
     action,
     actionLabel,
     onAction,
@@ -110,6 +109,7 @@ export function ComposerBannerStatus({
     onPress,
     pressLabel,
 }: ComposerBannerStatusProps) {
+    const [tooltipOpen, setTooltipOpen] = useState(false);
     const message = (
         <>
             {icon && (
@@ -144,9 +144,25 @@ export function ComposerBannerStatus({
             data-has-action={action ? true : undefined}
         >
             {onPress ? (
-                <button type="button" className={styles.press} aria-label={pressLabel} onClick={onPress}>
-                    {message}
-                </button>
+                <TooltipTrigger
+                    isOpen={!!detailTooltip && tooltipOpen}
+                    isDisabled={!detailTooltip}
+                    onOpenChange={setTooltipOpen}
+                >
+                    <Focusable>
+                        <button
+                            type="button"
+                            className={styles.press}
+                            aria-label={pressLabel}
+                            onClick={onPress}
+                            onFocus={() => setTooltipOpen(true)}
+                            onBlur={() => setTooltipOpen(false)}
+                        >
+                            {message}
+                        </button>
+                    </Focusable>
+                    {detailTooltip && <TooltipContent>{detailTooltip}</TooltipContent>}
+                </TooltipTrigger>
             ) : (
                 message
             )}

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+
+import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { busyEnter } from './busyEnter';
 import { Composer, type ComposerProps } from './Composer';
+import { setReplyQuote } from './composerQuotes';
 import { modelStore } from './modelTestKit';
 
 import type {
@@ -220,7 +223,15 @@ describe('Composer', () => {
         await press('Tab');
         expect({ text: text(), sent }).toEqual({
             text: '',
-            sent: [{ type: 'chat.send', chatId: chat.id, text: 'My message', mode: 'steer' }],
+            sent: [
+                {
+                    type: 'chat.send',
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'My message',
+                    mode: 'steer',
+                },
+            ],
         });
     });
 
@@ -277,7 +288,15 @@ describe('Composer', () => {
         type('  Add a cancel button  ');
         await press('Enter');
 
-        expect(sent).toEqual([{ type: 'chat.send', chatId: chat.id, text: 'Add a cancel button', mode: 'steer' }]);
+        expect(sent).toEqual([
+            {
+                type: 'chat.send',
+                requestId: expect.any(String),
+                chatId: chat.id,
+                text: 'Add a cancel button',
+                mode: 'steer',
+            },
+        ]);
         expect(text()).toBe('');
     });
 
@@ -308,7 +327,7 @@ describe('Composer', () => {
         expect(text()).toBe('Add a cancel button');
     });
 
-    it('does not put the refused words over what was typed since', async () => {
+    it('keeps both the refused words and what was typed since', async () => {
         let refuse!: (result: CommandResult) => void;
         const pending = new Promise<CommandResult>(resolve => {
             refuse = resolve;
@@ -320,7 +339,104 @@ describe('Composer', () => {
         type('second try');
         await act(async () => refuse(refused));
 
-        expect(text()).toBe('second try');
+        expect(text()).toContain('first try');
+        expect(text()).toContain('second try');
+    });
+
+    it('retries the same pending request after reopening and preserves later text', async () => {
+        const uncertain: CommandResult = {
+            ok: false,
+            requestId: 'unsent',
+            error: { code: 'unavailable', message: 'Offline' },
+        };
+        await mount(uncertain);
+        type('first message');
+        await press('Enter');
+        type('later text');
+        const original = sent[0];
+        await act(async () => root.render(null));
+        await mount(accepted);
+        expect(sent).toEqual([original, original]);
+        expect(text()).toBe('later text');
+        await act(async () => root.render(null));
+        await mount(accepted);
+        expect(sent).toEqual([original, original]);
+        expect(text()).toBe('later text');
+    });
+
+    it('does not clear or send when preparation cannot be saved', async () => {
+        await mount(accepted);
+        type('keep this');
+        const failure = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+            throw new Error('quota');
+        });
+        try {
+            await press('Enter');
+            expect([text(), sent]).toEqual(['keep this', []]);
+        } finally {
+            failure.mockRestore();
+        }
+    });
+
+    it('retries the pending request if saving its successful result fails', async () => {
+        let finish!: (result: CommandResult) => void;
+        await mount(
+            new Promise<CommandResult>(resolve => {
+                finish = resolve;
+            })
+        );
+        type('sent once');
+        await press('Enter');
+        type('later');
+        const failure = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+            throw new Error('quota');
+        });
+        await act(async () => finish(accepted));
+        failure.mockRestore();
+        const original = sent[0];
+        await act(async () => root.render(null));
+        await mount(accepted);
+        expect(sent).toEqual([original, original]);
+        expect(text()).toBe('later');
+    });
+
+    it('keeps the attempted reply in the recovered draft after a refusal', async () => {
+        setReplyQuote(chat.id, { role: 'assistant', text: 'Earlier message' });
+        await mount(refused);
+        type('My reply');
+        await press('Enter');
+        await act(async () => root.render(null));
+        await mount(accepted);
+        expect(container.querySelector('[role="group"][aria-label^="Replying to"]')?.textContent).toContain(
+            'Earlier message'
+        );
+        expect(text()).toBe('My reply');
+        expect(sent).toHaveLength(1);
+    });
+
+    it('restores a refusal only once after its first local save fails', async () => {
+        let finish!: (result: CommandResult) => void;
+        await mount(
+            new Promise<CommandResult>(resolve => {
+                finish = resolve;
+            })
+        );
+        type('first');
+        await press('Enter');
+        type('later');
+        const failure = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+            throw new Error('quota');
+        });
+        await act(async () => finish(refused));
+        failure.mockRestore();
+        await act(async () => root.render(null));
+        await mount(refused);
+        expect(text()).toBe('first\n\nlater');
+        expect(sent).toHaveLength(2);
+        await act(async () => root.render(null));
+        await mount(refused);
+        expect(text()).toBe('first\n\nlater');
+        expect(sent).toHaveLength(2);
     });
 
     it('sends bold text as markdown', async () => {
@@ -338,7 +454,13 @@ describe('Composer', () => {
         await press('Enter');
 
         expect(sent).toEqual([
-            { type: 'chat.send', chatId: chat.id, text: 'Make the **title** bigger', mode: 'steer' },
+            {
+                type: 'chat.send',
+                requestId: expect.any(String),
+                chatId: chat.id,
+                text: 'Make the **title** bigger',
+                mode: 'steer',
+            },
         ]);
     });
 
@@ -352,7 +474,9 @@ describe('Composer', () => {
 
         await act(async () => button('Send')!.click());
 
-        expect(sent).toEqual([{ type: 'chat.send', chatId: chat.id, text: 'Hello', mode: 'steer' }]);
+        expect(sent).toEqual([
+            { type: 'chat.send', requestId: expect.any(String), chatId: chat.id, text: 'Hello', mode: 'steer' },
+        ]);
     });
 
     it('puts the caret back in the field after the send button, which is off by then', async () => {
@@ -437,7 +561,9 @@ describe('Composer', () => {
             expect(container.querySelector<HTMLElement>('[data-chip]')?.tabIndex).toBe(-1);
             await press('Enter');
 
-            expect(sent).toEqual([{ type: 'chat.send', chatId: chat.id, text: 'Do CAR-24', mode: 'steer' }]);
+            expect(sent).toEqual([
+                { type: 'chat.send', requestId: expect.any(String), chatId: chat.id, text: 'Do CAR-24', mode: 'steer' },
+            ]);
         });
 
         it('finds another chat by title, shows its chip, and sends the stable chat reference', async () => {
@@ -450,7 +576,13 @@ describe('Composer', () => {
             await press('Enter');
 
             expect(sent).toEqual([
-                { type: 'chat.send', chatId: chat.id, text: 'Continue from `chat:other`', mode: 'steer' },
+                {
+                    type: 'chat.send',
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'Continue from `chat:other`',
+                    mode: 'steer',
+                },
             ]);
         });
 
@@ -464,7 +596,13 @@ describe('Composer', () => {
             await press('Enter');
 
             expect(sent).toEqual([
-                { type: 'chat.send', chatId: chat.id, text: 'Look at @src/booking/price.ts', mode: 'steer' },
+                {
+                    type: 'chat.send',
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'Look at @src/booking/price.ts',
+                    mode: 'steer',
+                },
             ]);
         });
 
@@ -477,6 +615,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Follow @.clowdy/docs/decisions/pricing.md',
                     mode: 'steer',
@@ -510,6 +649,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Read @/work/api/.clowdy/docs/endpoints.md',
                     mode: 'steer',
@@ -540,6 +680,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Compare @/work/api/src/routes/price.ts and @src/booking/price.ts',
                     mode: 'steer',
@@ -571,7 +712,13 @@ describe('Composer', () => {
                 await press('Enter');
 
                 expect(sent).toEqual([
-                    { type: 'chat.send', chatId: chat.id, text: 'Look at @src/booking/price.ts', mode: 'steer' },
+                    {
+                        type: 'chat.send',
+                        requestId: expect.any(String),
+                        chatId: chat.id,
+                        text: 'Look at @src/booking/price.ts',
+                        mode: 'steer',
+                    },
                 ]);
             });
 
@@ -655,6 +802,7 @@ describe('Composer', () => {
                 expect(sent).toEqual([
                     {
                         type: 'chat.send',
+                        requestId: expect.any(String),
                         chatId: chat.id,
                         text: 'Compare @src/routes/price.ts and @/work/p/src/booking/price.ts',
                         mode: 'steer',
@@ -685,7 +833,15 @@ describe('Composer', () => {
             await type('the diff');
             await press('Enter');
 
-            expect(sent).toEqual([{ type: 'chat.send', chatId: chat.id, text: '/review the diff', mode: 'steer' }]);
+            expect(sent).toEqual([
+                {
+                    type: 'chat.send',
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: '/review the diff',
+                    mode: 'steer',
+                },
+            ]);
         });
 
         it('sends the chosen skill as $name to Codex, which reads skills that way', async () => {
@@ -696,7 +852,15 @@ describe('Composer', () => {
             await type('the diff');
             await press('Enter');
 
-            expect(sent).toEqual([{ type: 'chat.send', chatId: chat.id, text: '$review the diff', mode: 'steer' }]);
+            expect(sent).toEqual([
+                {
+                    type: 'chat.send',
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: '$review the diff',
+                    mode: 'steer',
+                },
+            ]);
         });
 
         it('asks for the skills again after a read that failed, not once the skills change', async () => {
@@ -716,7 +880,15 @@ describe('Composer', () => {
 
             await press('Enter');
 
-            expect(sent).toEqual([{ type: 'chat.send', chatId: chat.id, text: 'Mail me@home or @zzz', mode: 'steer' }]);
+            expect(sent).toEqual([
+                {
+                    type: 'chat.send',
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'Mail me@home or @zzz',
+                    mode: 'steer',
+                },
+            ]);
         });
 
         it('keeps a mention in the draft when the chat is shown again', async () => {
@@ -728,7 +900,9 @@ describe('Composer', () => {
             await mount(accepted);
             await press('Enter');
 
-            expect(sent).toEqual([{ type: 'chat.send', chatId: chat.id, text: 'Do CAR-24', mode: 'steer' }]);
+            expect(sent).toEqual([
+                { type: 'chat.send', requestId: expect.any(String), chatId: chat.id, text: 'Do CAR-24', mode: 'steer' },
+            ]);
         });
     });
 
@@ -758,46 +932,43 @@ describe('Composer', () => {
         it('leaves a press on a control to the control', async () => {
             await mount(accepted, runWith('running'));
 
-            expect(
-                (await mouseDown(container.querySelector('[role="button"][aria-label="Mode"]')!)).defaultPrevented
-            ).toBe(false);
+            expect((await mouseDown(button('Autopilot')!)).defaultPrevented).toBe(false);
             expect((await mouseDown(button('Stop')!)).defaultPrevented).toBe(false);
-        });
-
-        it('leaves a press inside the open mode list to the list', async () => {
-            await mount(accepted);
-
-            const trigger = container.querySelector<HTMLButtonElement>('button[aria-label^="Mode:"]')!;
-
-            await act(async () => {
-                trigger.dispatchEvent(
-                    new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-                );
-                trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-                trigger.dispatchEvent(
-                    new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-                );
-                trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-                trigger.click();
-            });
-
-            const list = document.querySelector('[role="menu"]')!.closest('[data-trigger="MenuTrigger"]')!;
-
-            expect((await mouseDown(list)).defaultPrevented).toBe(false);
         });
     });
 
     describe('while the orchestrator works', () => {
-        it('keeps the mode as it is', async () => {
+        it('lets Autopilot change, which applies from the next message', async () => {
             await mount(accepted, runWith('running'));
 
-            expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Mode:"]')!.disabled).toBe(true);
+            expect(button('Autopilot')!.disabled).toBe(false);
+
+            await act(async () => button('Autopilot')!.click());
+
+            expect(sent).toEqual([{ type: 'chat.setMode', chatId: chat.id, mode: 'default' }]);
         });
 
-        it('lets the mode change when it is not working', async () => {
+        it('says when a change of Autopilot applies, only while the orchestrator works', async () => {
+            const info = vi.spyOn(toast, 'info').mockReturnValue('toast-key');
+
+            try {
+                await mount(accepted, runWith('running'));
+                await act(async () => button('Autopilot')!.click());
+                expect(info).toHaveBeenCalledWith({ message: 'Autopilot turns off from the next message' });
+
+                info.mockClear();
+                await mount(accepted, runWith('succeeded'));
+                await act(async () => button('Autopilot')!.click());
+                expect(info).not.toHaveBeenCalled();
+            } finally {
+                info.mockRestore();
+            }
+        });
+
+        it('lets Autopilot change when it is not working', async () => {
             await mount(accepted, runWith('succeeded'));
 
-            expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Mode:"]')!.disabled).toBe(false);
+            expect(button('Autopilot')!.disabled).toBe(false);
         });
 
         it('turns the send button into Stop while nothing is typed, and Stop cancels the run', async () => {
@@ -818,7 +989,15 @@ describe('Composer', () => {
 
             await act(async () => button('Send')!.click());
 
-            expect(sent).toEqual([{ type: 'chat.send', chatId: chat.id, text: 'Use the blue one', mode: 'steer' }]);
+            expect(sent).toEqual([
+                {
+                    type: 'chat.send',
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'Use the blue one',
+                    mode: 'steer',
+                },
+            ]);
         });
 
         it('has no Stop for a run that is over', async () => {
@@ -848,7 +1027,13 @@ describe('Composer', () => {
             await act(async () => button('Send')!.click());
 
             expect(sent).toEqual([
-                { type: 'chat.send', chatId: chat.id, text: 'How is the test run going?', mode: 'steer' },
+                {
+                    type: 'chat.send',
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'How is the test run going?',
+                    mode: 'steer',
+                },
             ]);
             expect(text()).toBe('');
         });
@@ -867,8 +1052,20 @@ describe('Composer', () => {
             await press('Enter', false, true);
 
             expect(sent).toEqual([
-                { type: 'chat.send', chatId: chat.id, text: 'Use the blue one', mode: 'steer' },
-                { type: 'chat.send', chatId: chat.id, text: 'Then the footer', mode: 'queue' },
+                {
+                    type: 'chat.send',
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'Use the blue one',
+                    mode: 'steer',
+                },
+                {
+                    type: 'chat.send',
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'Then the footer',
+                    mode: 'queue',
+                },
             ]);
             expect(text()).toBe('');
         });
@@ -890,7 +1087,9 @@ describe('Composer', () => {
             type('Later');
             await act(async () => button('Send')!.click());
 
-            expect(sent).toEqual([{ type: 'chat.send', chatId: chat.id, text: 'Later', mode: 'queue' }]);
+            expect(sent).toEqual([
+                { type: 'chat.send', requestId: expect.any(String), chatId: chat.id, text: 'Later', mode: 'queue' },
+            ]);
         });
 
         it('says the message will wait while the orchestrator works, and not while it waits for background work', async () => {

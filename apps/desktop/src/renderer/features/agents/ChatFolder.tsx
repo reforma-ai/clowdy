@@ -3,13 +3,13 @@ import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Folder, Version, WorktreeFolder } from '@clowdy/icons/14';
-import { mainFolder } from '@clowdy/protocol';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { canOpenPaths, type OpenTarget, OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './ChatFolder.module.css';
 import { ChipTrigger } from './ChipTrigger';
+import { openNewChatIn } from './openNewChat';
 import { PlaceTooltip } from './PlaceTooltip';
 
 import type { ChatWorkspace, ProjectFolder } from '@clowdy/protocol';
@@ -86,13 +86,7 @@ export function ChatFolder({ name, folder, missing, workspace, showFolder = true
                     missing={gone}
                     repair={repair}
                     git={git}
-                    onNewChat={() =>
-                        ui.openDraft(
-                            [],
-                            folder.id === mainFolder(project.project).id ? null : folder.id,
-                            workspace ? { mode: 'existing', path: workspace.path } : null
-                        )
-                    }
+                    onNewChat={() => openNewChatIn(project, ui, folder, workspace)}
                     extra={
                         workspace && workspace.ready
                             ? worktreeMenuExtras({

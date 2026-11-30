@@ -92,8 +92,8 @@ describe('the page of a daemon that cannot be reached, on a remote environment',
             stateOf('env_build', { state: 'failed', failure: 'no-daemon', message: 'No daemon.json in ~/.local/share' })
         );
 
-        expect(text()).toContain('No Clowdy server is running there');
-        expect(text()).toContain('SSH works, but the server didn');
+        expect(text()).toContain('Clowdy could not reach the server');
+        expect(text()).toContain('SSH works, but the server did not answer');
         expect(text()).toContain('No daemon.json in ~/.local/share');
         expect(container.querySelector('[aria-label="Command"]')?.textContent).toBe(
             '~/.local/bin/clowdy-server status'

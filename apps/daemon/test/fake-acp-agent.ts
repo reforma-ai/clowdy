@@ -485,6 +485,29 @@ const app = agent({ name: 'fake-acp-agent' })
                         );
                         break;
                     }
+                    case 'question': {
+                        try {
+                            const result = await client.request(methods.client.elicitation.create, {
+                                sessionId,
+                                mode: 'form',
+                                message: 'Clowdy question',
+                                requestedSchema: {
+                                    type: 'object',
+                                    properties: {
+                                        clowdy_answer: {
+                                            type: 'string',
+                                            description: JSON.stringify({ question: 'Choose?' }),
+                                        },
+                                    },
+                                    required: ['clowdy_answer'],
+                                },
+                            });
+                            await say(`question: ${result.action}`);
+                        } catch (error) {
+                            await say(`question error: ${(error as Error).message}`);
+                        }
+                        break;
+                    }
                     case 'perm': {
                         // `perm [kind [json]]`: the optional kind of the call it asks about, and extra fields of it (title, rawInput, locations, content) as JSON.
                         const [kind, ...extra] = rest;

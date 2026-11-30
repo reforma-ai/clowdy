@@ -12,6 +12,7 @@ import {
     RowActionButton,
     RowControls,
 } from '@clowdy/components/List';
+import { FoldButton } from '@clowdy/components/Panel';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
@@ -24,10 +25,11 @@ import { bringBack, openChat, unarchiveChat } from '../chats/archiveChat';
 import { perform } from '../chats/commands';
 import { deleteChat } from '../chats/deleteChat';
 import styles from './ArchiveButton.module.css';
-import { archiveGroups, orchestratorOf } from './agentTree';
+import { ancestorChats, archiveGroups, orchestratorOf } from './agentTree';
 import { ChatIcon } from './ChatIcon';
 
 import type { Chat, ChatId } from '@clowdy/protocol';
+import type { CSSProperties } from 'react';
 
 /** The width of the list: the project menu's, wider than the column, where titles were cut short. */
 const LIST_WIDTH = 280;
@@ -84,14 +86,40 @@ export function ArchiveList({
     const [query, setQuery] = useState('');
     const now = Date.now();
     const filter = query.trim().toLocaleLowerCase();
-    const matches = chats.filter(chat => {
-        const parent = showContext && chat.parentChatId ? project.chats.get(chat.parentChatId) : undefined;
-        return (
-            chat.title.toLocaleLowerCase().includes(filter) ||
-            (parent?.title.toLocaleLowerCase().includes(filter) ?? false)
-        );
-    });
-    const groups = archiveGroups(matches, now);
+    const [folded, setFolded] = useState<Set<ChatId>>(() => new Set());
+    const matches = chats.filter(chat =>
+        [chat, ...ancestorChats(project.chats, chat.id)].some(candidate =>
+            candidate.title.toLocaleLowerCase().includes(filter)
+        )
+    );
+    // Include ancestors as context, even when they are active or belong to another scoped archive.
+    const included = new Map<ChatId, Chat>();
+    const latest = new Map<ChatId, number>();
+    for (const chat of matches) {
+        for (const candidate of [chat, ...ancestorChats(project.chats, chat.id)]) {
+            included.set(candidate.id, candidate);
+            latest.set(candidate.id, Math.max(latest.get(candidate.id) ?? 0, chat.archivedAt));
+        }
+    }
+    const children = new Map<ChatId, Chat[]>();
+    const roots: (Chat & { archivedAt: number })[] = [];
+    for (const chat of included.values()) {
+        if (chat.parentChatId && included.has(chat.parentChatId)) {
+            const siblings = children.get(chat.parentChatId) ?? [];
+            siblings.push(chat);
+            children.set(chat.parentChatId, siblings);
+        } else {
+            roots.push({ ...chat, archivedAt: latest.get(chat.id)! });
+        }
+    }
+    roots.sort((a, b) => b.archivedAt - a.archivedAt);
+    for (const siblings of children.values()) siblings.sort((a, b) => latest.get(b.id)! - latest.get(a.id)!);
+    const groups = archiveGroups(roots, now);
+    const scoped = new Set(chats.map(chat => chat.id));
+    const rows = (chat: Chat, depth: number): { chat: Chat; depth: number }[] => [
+        { chat, depth },
+        ...(folded.has(chat.id) ? [] : (children.get(chat.id) ?? []).flatMap(child => rows(child, depth + 1))),
+    ];
 
     return (
         <>
@@ -104,7 +132,10 @@ export function ArchiveList({
                 aria-label="Search archived chats"
                 placeholder="Search chats"
                 value={query}
-                onChange={setQuery}
+                onChange={value => {
+                    setQuery(value);
+                    setFolded(new Set());
+                }}
             >
                 <Search slot="prefix" aria-hidden size={14} />
             </Input>
@@ -130,61 +161,91 @@ export function ArchiveList({
                         {groups.map(group => (
                             <GridListSection key={group.id} aria-label={group.title}>
                                 <GridListHeader>{group.title}</GridListHeader>
-                                {group.chats.map(chat => {
-                                    const run = orchestratorOf(chat, project.runs);
-                                    const parent = chat.parentChatId ? project.chats.get(chat.parentChatId) : undefined;
-                                    const title =
-                                        showContext && chat.parentChatId
-                                            ? `${chat.title} — thread in ${parent?.title ?? 'another chat'}`
-                                            : chat.title;
+                                {group.chats
+                                    .flatMap(rootChat => rows(included.get(rootChat.id)!, 0))
+                                    .map(({ chat, depth }) => {
+                                        const run = orchestratorOf(chat, project.runs);
+                                        const hasChildren = (children.get(chat.id)?.length ?? 0) > 0;
+                                        const icon = (
+                                            <ChatIcon chat={chat} run={run} unread={ui.hasUnreadCompletion(run)} />
+                                        );
+                                        const archived = scoped.has(chat.id) && chat.archivedAt !== undefined;
 
-                                    return (
-                                        <GridListItem
-                                            key={chat.id}
-                                            id={chat.id}
-                                            text={title}
-                                            data-open={menuOpenId === chat.id || undefined}
-                                            icon={
-                                                <ChatIcon chat={chat} run={run} unread={ui.hasUnreadCompletion(run)} />
-                                            }
-                                            endAffix={
-                                                <ArchivedEnd
-                                                    chat={chat}
-                                                    isOpen={menuOpenId === chat.id}
-                                                    onOpenChange={open => setMenuOpenId(open ? chat.id : null)}
-                                                    ago={formatElapsed(now - chat.archivedAt)}
-                                                    onUnarchive={() =>
-                                                        void (showContext
-                                                            ? bringBack(root, project, chat)
-                                                            : unarchiveChat(root, chat))
-                                                    }
-                                                    onPromote={
-                                                        chat.parentChatId
-                                                            ? () =>
-                                                                  void perform(root, {
-                                                                      type: 'chat.promote',
-                                                                      chatId: chat.id,
-                                                                  })
-                                                            : undefined
-                                                    }
-                                                    onDelete={() => {
-                                                        onClose();
-                                                        deleteChat(
-                                                            root,
-                                                            chat,
-                                                            run !== undefined,
-                                                            project.threadsBelow(chat.id).length
-                                                        );
-                                                    }}
-                                                />
-                                            }
-                                        >
-                                            <span className={styles.title} title={title}>
-                                                {title}
-                                            </span>
-                                        </GridListItem>
-                                    );
-                                })}
+                                        return (
+                                            <GridListItem
+                                                key={chat.id}
+                                                id={chat.id}
+                                                text={chat.title}
+                                                data-open={menuOpenId === chat.id || undefined}
+                                                startAffix={
+                                                    <span
+                                                        className={styles.indent}
+                                                        style={{ '--depth': depth } as CSSProperties}
+                                                    >
+                                                        <span className={styles.fold}>
+                                                            {hasChildren && (
+                                                                <RowControls>
+                                                                    <FoldButton
+                                                                        size="xxs"
+                                                                        label={`${folded.has(chat.id) ? 'Expand' : 'Collapse'} ${chat.title}`}
+                                                                        isExpanded={!folded.has(chat.id)}
+                                                                        onToggle={() =>
+                                                                            setFolded(previous => {
+                                                                                const next = new Set(previous);
+                                                                                if (next.has(chat.id))
+                                                                                    next.delete(chat.id);
+                                                                                else next.add(chat.id);
+                                                                                return next;
+                                                                            })
+                                                                        }
+                                                                    />
+                                                                </RowControls>
+                                                            )}
+                                                        </span>
+                                                        {icon}
+                                                    </span>
+                                                }
+                                                endAffix={
+                                                    archived ? (
+                                                        <ArchivedEnd
+                                                            chat={chat}
+                                                            isOpen={menuOpenId === chat.id}
+                                                            onOpenChange={open => setMenuOpenId(open ? chat.id : null)}
+                                                            ago={formatElapsed(now - chat.archivedAt!)}
+                                                            onUnarchive={() =>
+                                                                void (showContext
+                                                                    ? bringBack(root, project, chat)
+                                                                    : unarchiveChat(root, chat))
+                                                            }
+                                                            onPromote={
+                                                                chat.parentChatId
+                                                                    ? () =>
+                                                                          void perform(root, {
+                                                                              type: 'chat.promote',
+                                                                              chatId: chat.id,
+                                                                          })
+                                                                    : undefined
+                                                            }
+                                                            onDelete={() => {
+                                                                onClose();
+                                                                deleteChat(
+                                                                    root,
+                                                                    chat,
+                                                                    run !== undefined,
+                                                                    project.threadsBelow(chat.id).length
+                                                                );
+                                                            }}
+                                                        />
+                                                    ) : undefined
+                                                }
+                                            >
+                                                <span className={styles.level}>{`Level ${depth + 1}`}</span>
+                                                <span className={styles.title} title={chat.title}>
+                                                    {chat.title}
+                                                </span>
+                                            </GridListItem>
+                                        );
+                                    })}
                             </GridListSection>
                         ))}
                     </GridList>

@@ -116,7 +116,11 @@ export function Screen() {
                         }
                     />
                 ) : (
-                    <DraftChat missing={missing} sidebarWorktrees={sidebarWorktrees} />
+                    <DraftChat
+                        key={`${ui.draftId}:${ui.navigationVersion}`}
+                        missing={missing}
+                        sidebarWorktrees={sidebarWorktrees}
+                    />
                 )}
             </section>
         </SidebarLayout>

@@ -11,6 +11,7 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { openManageWorktrees } from '../../worktrees';
 import { useDraftField } from '../useDraftField';
+import { ArchivedChatsSection } from './ArchivedChatsSection';
 import { ProjectDefaults } from './ProjectDefaults';
 import styles from './ProjectDetail.module.css';
 import { ProjectFolders } from './ProjectFolders';
@@ -33,12 +34,14 @@ export interface ProjectDetailProps {
 
 /**
  * The blocks of the page of one project in Settings, which opens over the Projects page (its title and the line under it are the layer's,
- * in `ProjectsPage`): its name and icon, its folders with their git remotes, what new chats start with, and removing it. The personal space has its
- * folder and the new-chat settings only.
+ * in `ProjectsPage`): its archived chats older than 30 days, its name and icon, its folders with their git remotes, what new chats
+ * start with, and removing it. The personal space has the archive, its folder and the new-chat settings.
  */
 export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps) {
     return (
         <>
+            <ArchivedChatsSection projectId={project.id} />
+
             {!project.personal && (
                 <SettingsLayout.Section title="Space">
                     <SettingsLayout.Card>

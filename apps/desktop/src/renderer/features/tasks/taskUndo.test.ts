@@ -204,6 +204,60 @@ describe('what is recorded', () => {
         expect(stack.entries.map(entry => entry.label)).toEqual(['References of CAR-26 changed']);
     });
 
+    it('records the first labels of a task with [] as the previous list, and the undo takes them all off', async () => {
+        expect(task('t-26').labelIds).toBeUndefined();
+
+        await edit(update('t-26', { labelIds: ['lbl-car-bug'] }));
+
+        expect(task('t-26').labelIds).toEqual(['lbl-car-bug']);
+        expect(stack.entries.map(entry => entry.label)).toEqual(['Labels of CAR-26 changed']);
+
+        await stack.undoLatest(FIXTURE_PROJECT_ID);
+        await settle();
+
+        // An absent list would leave the labels where they are: the command that takes them off says [].
+        expect(sent.at(-1)).toEqual({ type: 'task.update', taskId: 't-26', labelIds: [] });
+        expect(task('t-26').labelIds).toBeUndefined();
+    });
+
+    it('records a removed label with the whole list before it, in its order, and nothing for a list the task has', async () => {
+        const [payments, bug, design] = ['lbl-car-payments', 'lbl-car-bug', 'lbl-car-design'];
+
+        await edit(update('t-26', { labelIds: [payments, bug, design] }));
+        await edit(update('t-26', { labelIds: [payments, bug, design] }));
+        await edit(update('t-26', { labelIds: [design, payments] }));
+
+        expect(stack.entries.map(entry => entry.label)).toEqual([
+            'Labels of CAR-26 changed',
+            'Labels of CAR-26 changed',
+        ]);
+
+        await stack.undoLatest(FIXTURE_PROJECT_ID);
+        await settle();
+
+        expect(sent.at(-1)).toEqual({ type: 'task.update', taskId: 't-26', labelIds: [payments, bug, design] });
+        expect(task('t-26').labelIds).toEqual([payments, bug, design]);
+    });
+
+    it('treats a different order of the same labels as a change, since the order they were put on is kept', async () => {
+        await edit(update('t-26', { labelIds: ['lbl-car-bug', 'lbl-car-design'] }));
+        await edit(update('t-26', { labelIds: ['lbl-car-design', 'lbl-car-bug'] }));
+
+        expect(stack.entries).toHaveLength(2);
+    });
+
+    it('refuses to put back labels that were changed since, and does not touch the task', async () => {
+        await edit(update('t-26', { labelIds: ['lbl-car-bug'] }));
+        await daemon.command({ type: 'task.update', taskId: 't-26', labelIds: ['lbl-car-bug', 'lbl-car-design'] });
+        await settle();
+        sent.length = 0;
+
+        expect(await stack.undoLatest(FIXTURE_PROJECT_ID)).toBe(false);
+        expect(sent).toEqual([]);
+        expect(task('t-26').labelIds).toEqual(['lbl-car-bug', 'lbl-car-design']);
+        expect(toasts.error).toHaveBeenCalledWith({ message: 'CAR-26 changed since, so this cannot be undone' });
+    });
+
     it('records a move under another task with the previous parent, and puts a root back as a root with null', async () => {
         expect(task('t-26').parentId).toBeUndefined();
 

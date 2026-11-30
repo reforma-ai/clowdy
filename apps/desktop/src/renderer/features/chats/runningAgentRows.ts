@@ -159,3 +159,43 @@ export function workInProgress(
         background: unlistedBackground(openBackground(orchestrator), agents),
     };
 }
+
+/** All visible agents and direct threads in a chat's summary, newest first. */
+export function summaryWork(
+    project: Pick<ProjectState, 'runs' | 'threadsOf'>,
+    chat: Pick<Chat, 'id' | 'orchestratorRunId'>
+) {
+    const visible = (run: Run): boolean => {
+        const seen = new Set<RunId>();
+        let current: Run | undefined = run;
+        while (current && current.id !== chat.orchestratorRunId && !seen.has(current.id)) {
+            if (current.archivedAt !== undefined) return false;
+            seen.add(current.id);
+            current = current.parentRunId === undefined ? undefined : project.runs.get(current.parentRunId);
+        }
+        return true;
+    };
+    const agents = [...project.runs.values()].filter(
+        run =>
+            chat.orchestratorRunId !== undefined &&
+            run.rootRunId === chat.orchestratorRunId &&
+            run.id !== chat.orchestratorRunId &&
+            run.origin === 'native' &&
+            visible(run)
+    );
+    const rows = [
+        ...agents.map(run => ({ kind: 'agent' as const, id: run.id, run, createdAt: run.createdAt })),
+        ...project
+            .threadsOf(chat.id)
+            .filter(thread => thread.archivedAt === undefined)
+            .map(thread => ({
+                kind: 'thread' as const,
+                id: thread.id,
+                chat: thread,
+                run: orchestratorOf(thread, project.runs),
+                createdAt: thread.createdAt,
+            })),
+    ].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+    const orchestrator = chat.orchestratorRunId === undefined ? undefined : project.runs.get(chat.orchestratorRunId);
+    return { rows, orchestrator, background: unlistedBackground(openBackground(orchestrator), agents) };
+}

@@ -63,7 +63,7 @@ describe('the catalog', () => {
         expect(catalog.entries[2].path).toBe(join(project, 'ship'));
     });
 
-    test('a user skill in a later folder hides the same name in an earlier one, and says so', () => {
+    test('a user skill in a later folder hides the same name in an earlier one, without a warning', () => {
         const claude = tempDir();
         const agents = tempDir();
 
@@ -80,10 +80,22 @@ describe('the catalog', () => {
             ['only-claude', 'Does only-claude work'],
             ['shared', 'From .agents'],
         ]);
-        expect(warnings).toEqual(['"shared" in ~/.claude/skills is hidden by the one in ~/.agents/skills']);
+        expect(warnings).toEqual([]);
     });
 
-    test('the same folder reached through two roots is not a clash', () => {
+    test('copies that differ are still one skill, and the later folder wins', () => {
+        const claude = tempDir();
+        const agents = tempDir();
+        writeSkill(claude, 'shared', 'From .claude');
+        const second = writeSkill(agents, 'shared', 'From .agents');
+
+        const { skills, warnings } = mergeUserSkills([labeled('a', claude), labeled('b', agents)]);
+
+        expect(skills.map(skill => [skill.dir, skill.description])).toEqual([[second, 'From .agents']]);
+        expect(warnings).toEqual([]);
+    });
+
+    test('the same folder reached through two roots is one skill', () => {
         const claude = tempDir();
         const agents = tempDir();
 
@@ -397,7 +409,9 @@ describe('materializing the system skills', () => {
             if (!disabled.includes('orchestrate')) {
                 const entry = readFileSync(join(dir, 'skills', 'orchestrate', 'SKILL.md'), 'utf8');
                 expect(entry).toContain("Run the project's checks once to learn the baseline");
-                expect(entry).toContain('Notes and findings on a task are left as comments on it');
+                expect(entry).toContain(
+                    'leave consequential decisions, reasons, evidence and remaining gaps as concise comments'
+                );
             }
         }
     );

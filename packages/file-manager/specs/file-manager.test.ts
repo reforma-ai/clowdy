@@ -244,6 +244,29 @@ describe('FileManager', () => {
         expect([locked.canCopy, locked.canPaste]).toEqual([true, false]);
     });
 
+    it('should list the folders above a file opened below the first listing and keep them open', async () => {
+        const manager = new FileManager({
+            provider: new MemoryFileSystem({ 'apps/daemon/src/commands/task.ts': 'export {}' }),
+        });
+
+        await manager.start();
+
+        expect(manager.tree.get('apps/daemon/src/commands/task.ts')).toBeUndefined();
+
+        await manager.open('apps/daemon/src/commands/task.ts');
+
+        expect(manager.tree.get('apps/daemon/src/commands/task.ts')?.kind).toBe('file');
+        expect(manager.tree.children('apps/daemon/src').map(entry => entry.path)).toContain('apps/daemon/src/commands');
+        expect([...manager.openFolders]).toEqual([
+            'apps',
+            'apps/daemon',
+            'apps/daemon/src',
+            'apps/daemon/src/commands',
+        ]);
+        expect(manager.revealed).toEqual({ path: 'apps/daemon/src/commands/task.ts' });
+        expect(manager.tabs.activePath).toBe('apps/daemon/src/commands/task.ts');
+    });
+
     it('should reveal a folder instead of opening it', async () => {
         const manager = new FileManager({ provider: new MemoryFileSystem({ 'app/page.tsx': '' }) });
 

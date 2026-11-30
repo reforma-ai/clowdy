@@ -1510,6 +1510,32 @@ describe('ask_user', () => {
         expect(engine.closed).toBe(1);
         expect(h.run(runId).result).toBeUndefined();
     });
+
+    test("Cursor's unnamed question call is not left in the stream as a failed tool", async () => {
+        const engine = new ScriptEngine(async function* ({ options }) {
+            yield { type: 'session', sessionId: 's-1' };
+            yield { type: 'tool', toolCallId: 'read', name: 'Read', input: { path: 'a.ts' }, state: 'done' };
+            yield { type: 'tool', toolCallId: 'q', name: 'MCP: tool', input: {}, state: 'running' };
+            await options.tools
+                .find(tool => tool.name === 'ask_user')!
+                .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+        });
+        const h = await startHarness({}, { engines: scriptEngines(engine) });
+        harnesses.push(h);
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
+        await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
+        const bodies = h.store.db
+            .query<{ body: string }, [string]>('SELECT body FROM stream_items WHERE run_id = ?')
+            .all(runId)
+            .map(row => JSON.parse(row.body) as { kind: string; name?: string });
+
+        expect(bodies.some(body => body.kind === 'question')).toBe(true);
+        expect(bodies.some(body => body.kind === 'tool' && body.name === 'Read')).toBe(true);
+        expect(bodies.some(body => body.kind === 'tool' && body.name === 'MCP: tool')).toBe(false);
+    });
+
     test('an agent without elicitation stops before the question opens and continues after the answer', async () => {
         const engine = new ScriptEngine(async function* ({ options, number }) {
             yield { type: 'session', sessionId: 's-1' };

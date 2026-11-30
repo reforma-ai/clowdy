@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TransportError } from '../../../daemon/transport';
 import { RecommendedSkill } from './RecommendedSkill';
+import styles from './RecommendedSkill.module.css';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -36,6 +37,7 @@ const complete = {
 let container: HTMLDivElement;
 let root: Root;
 const onInstalled = vi.fn();
+const pitch = 'Agents research the work, plan it, build it and review it before they call it done';
 
 const settle = () =>
     act(async () => {
@@ -102,6 +104,7 @@ describe('Briefback recommendation', () => {
         await act(async () => root.render(<RecommendedSkill onInstalled={onInstalled} revision={0} />));
         await settle();
         expect(container.querySelector('[role="alert"]')?.textContent).toContain(recovery.backups[0]);
+        expect(container.querySelector(`.${styles.body}`)?.textContent).toContain(pitch);
         expect(button()).toBeNull();
         await act(async () => root.unmount());
         root = createRoot(container);
@@ -119,6 +122,7 @@ describe('Briefback recommendation', () => {
     });
 
     it('asks before installing and leaves the filesystem alone when the dialog is canceled', async () => {
+        expect(container.querySelector(`.${styles.body}`)?.textContent).toContain(pitch);
         await press(button());
         expect(openConfirmModal).toHaveBeenCalledOnce();
         expect(transport.installBriefback).not.toHaveBeenCalled();
@@ -163,6 +167,7 @@ describe('Briefback recommendation', () => {
         });
         expect(status()).toBe('Partially installed');
         expect(container.querySelector('[role="alert"]')).not.toBeNull();
+        expect(container.querySelector(`.${styles.body}`)?.textContent).toContain(pitch);
         expect(button().disabled).toBe(false);
         await press(button());
         await act(async () => {
@@ -206,33 +211,69 @@ describe('Briefback recommendation', () => {
         expect(transport.installBriefback).toHaveBeenLastCalledWith('done');
     });
 
-    it('does not offer an update when the installed copy is current', async () => {
+    it('offers reinstall when the installed copy is current', async () => {
         await press(button());
         await act(async () => {
             await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
         });
         await settle();
         expect(status()).toBe('Installed');
-        expect(container.querySelector('[data-testid="briefback-update-status"]')?.textContent).toBe('Up to date');
-        expect(button()).toBeNull();
+        expect(container.querySelector(`.${styles.body}`)?.textContent).toContain(pitch);
+        expect(container.querySelector(`.${styles.body}`)?.textContent).not.toContain('Up to date');
+        const updateStatus = container.querySelector(`.${styles.side} [data-testid="briefback-update-status"]`);
+        expect(updateStatus?.textContent).toBe('Up to date');
+        expect(button().textContent).toBe('Reinstall');
+        await press(button());
+        const dialog = vi.mocked(openConfirmModal).mock.lastCall![0];
+        expect(dialog.title).toBe('Reinstall Briefback');
+        expect(dialog.confirmLabel).toBe('Reinstall');
+        expect(dialog.message).toBe(
+            'Briefback goes in ~/.agents/skills and ~/.claude/skills, replacing any copy already there'
+        );
+        await act(async () => {
+            await dialog.onConfirm();
+        });
+        expect(transport.installBriefback).toHaveBeenLastCalledWith('done');
     });
 
-    it('allows a failed update check to be retried', async () => {
-        transport.checkBriefbackUpdate
-            .mockRejectedValueOnce(new Error('offline'))
-            .mockResolvedValueOnce('update-available');
+    it('shows the check on the right and no button while an update check is running', async () => {
+        let finish!: (value: 'up-to-date') => void;
+        transport.checkBriefbackUpdate.mockReturnValue(
+            new Promise(resolve => {
+                finish = resolve;
+            })
+        );
         await press(button());
         await act(async () => {
             await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
         });
         await settle();
+        expect(container.querySelector(`.${styles.side} [data-testid="briefback-update-status"]`)?.textContent).toBe(
+            'Checking for updates…'
+        );
         expect(button()).toBeNull();
-        const retry = [...container.querySelectorAll('button')].find(
-            candidate => candidate.textContent === 'Check again'
-        )!;
-        await press(retry);
+        await act(async () => {
+            finish('up-to-date');
+        });
         await settle();
-        expect(button().textContent).toBe('Update');
+        expect(button().textContent).toBe('Reinstall');
+    });
+
+    it('allows an update when the installed version cannot be checked', async () => {
+        transport.checkBriefbackUpdate.mockRejectedValue(new Error('offline'));
+        await press(button());
+        await act(async () => {
+            await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
+        });
+        await settle();
+        expect(button().disabled).toBe(false);
+        await press(button());
+        expect(vi.mocked(openConfirmModal).mock.lastCall![0].confirmLabel).toBe('Update');
+        expect(transport.installBriefback).toHaveBeenCalledTimes(1);
+        await act(async () => {
+            await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
+        });
+        expect(transport.installBriefback).toHaveBeenLastCalledWith('done');
     });
     it('refreshes installation state when the skills catalog changes', async () => {
         transport.getBriefbackStatus.mockResolvedValue(complete);

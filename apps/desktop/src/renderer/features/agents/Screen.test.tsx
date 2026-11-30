@@ -3,6 +3,7 @@
 import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
+import { toast } from '@clowdy/components/Toast';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -194,6 +195,71 @@ const drag = async (from: string, to: string, before = false) => {
     });
     await draw();
 };
+
+describe('chat row handoff', () => {
+    it('loads an unselected chat and opens its latest answer as an unsent draft', async () => {
+        await draw(() => ui().openChat('c-1'));
+        const command = vi.spyOn(store, 'command');
+        await press(rowOf('c-2').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+        await press(menuItem('Hand off to a new chat'));
+        await vi.waitFor(() => expect(ui().draft).toBe(true));
+        expect(ui().draftEngine).toBe('claude');
+        expect(ui().pendingFiles).toHaveLength(1);
+        expect(await ui().pendingFiles[0].text()).toContain('Build the first version');
+        expect(
+            command.mock.calls.filter(([input]) => input.type === 'chat.send' || input.type === 'chat.fork')
+        ).toEqual([]);
+    });
+
+    it('hands off a thread from its context menu', async () => {
+        await draw(() => ui().toggleChatExpanded('c-6'));
+        await act(async () => {
+            rowOf('c-6b').dispatchEvent(
+                new MouseEvent('contextmenu', {
+                    bubbles: true,
+                    cancelable: true,
+                    button: 2,
+                    clientX: 120,
+                    clientY: 120,
+                })
+            );
+        });
+        await press(menuItem('Hand off to a new chat'));
+        await vi.waitFor(() => expect(ui().draft).toBe(true));
+        expect(await ui().pendingFiles[0].text()).toContain('refund');
+    });
+
+    it('offers handoff while a session is active', async () => {
+        await draw(() => project().runs.set('r-orch-2', { ...project().runs.get('r-orch-2')!, status: 'running' }));
+        await press(rowOf('c-2').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+        expect(menuItem('Hand off to a new chat').getAttribute('aria-disabled')).not.toBe('true');
+    });
+
+    it('does not fork an unmarked answer without a known agent', async () => {
+        const notice = vi.spyOn(toast, 'error').mockReturnValue('notice');
+        const stream = store.streams.of('r-orch-2');
+        await stream.load();
+        runInAction(() => {
+            for (const item of stream.items) stream.upsert({ ...item, canFork: false });
+            project().chats.set('c-2', { ...project().chats.get('c-2')!, engine: undefined });
+            project().runs.delete('r-orch-2');
+        });
+        await draw();
+        const command = vi.spyOn(store, 'command');
+        await press(rowOf('c-2').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+        await press(menuItem('Fork'));
+        await vi.waitFor(() => expect(notice).toHaveBeenCalled());
+        expect(ui().draft).toBe(false);
+        expect(command.mock.calls.some(([input]) => input.type === 'chat.fork')).toBe(false);
+        notice.mockRestore();
+    });
+
+    it('disables actions for an empty chat', async () => {
+        await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+        expect(menuItem('Fork').getAttribute('aria-disabled')).toBe('true');
+        expect(menuItem('Hand off to a new chat').getAttribute('aria-disabled')).toBe('true');
+    });
+});
 
 describe('the list', () => {
     it('keeps the chat panel from becoming a scroll container', () => {
@@ -475,7 +541,8 @@ describe('the new-chat row', () => {
         await draw(() => ui().openChat('c-3'));
         await draw(() => ui().openDraftId(draft));
         expect(container.querySelector('[contenteditable="true"]')).toBeNull();
-        expect(container.textContent).toContain('Sending message');
+        expect(container.textContent).not.toContain('Sending message');
+        await vi.waitFor(() => expect(container.querySelector('[aria-label^="Where it runs"]')).not.toBeNull());
         await act(async () => release());
         await draw();
         expect(ui().draft).toBe(false);
@@ -1393,7 +1460,15 @@ describe('the heading', () => {
         vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
         try {
             await press(buttonNamed('Space menu'));
+            await vi.waitFor(() => expect(menuItem('Add…')).toBeTruthy());
             await press(menuItem('Add…'));
+            await vi.waitFor(() =>
+                expect(
+                    [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+                        node => node.textContent?.trim() === 'Clone Git repository'
+                    )
+                ).toBeTruthy()
+            );
             const clone = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
                 node => node.textContent?.trim() === 'Clone Git repository'
             )!;
@@ -1461,8 +1536,9 @@ describe('the archive', () => {
         [...document.body.querySelectorAll<HTMLElement>('[role="row"][data-key]')].filter(
             row => !container.contains(row)
         );
-    const titles = () => archiveRows().map(row => row.textContent);
-    const archiveRow = (title: string) => archiveRows().find(row => row.textContent?.startsWith(title))!;
+    const titles = () => archiveRows().map(row => row.textContent?.replace(/^Level \d+/, ''));
+    const archiveRow = (title: string) =>
+        archiveRows().find(row => row.querySelector('[title]')?.getAttribute('title') === title)!;
 
     it('takes a chat out of the list and lists it, last put away first, with how long ago', async () => {
         await archive('c-2', true);
@@ -1956,21 +2032,30 @@ describe('threads', () => {
 
         await press(rowOf('c-6').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
 
-        expect(menuItem('Archive').textContent).toContain('Stop its threads first');
+        expect(menuItem('Archive').getAttribute('aria-disabled')).toBe('true');
     });
 
     it('lists archived threads even when their parent is archived', async () => {
         const archiveTitles = () =>
             [...document.body.querySelectorAll<HTMLElement>('[role="row"][data-key]')]
                 .filter(row => !container.contains(row))
-                .map(row => row.textContent);
+                .map(row => row.querySelector('[title]')?.getAttribute('title'));
 
         await store.command({ type: 'chat.setArchived', chatId: 'c-6b', archived: true });
         await vi.waitFor(() => expect(project().chats.get('c-6b')?.archivedAt).toBeDefined());
         await draw();
         await openGlobalArchive();
 
-        expect(archiveTitles()).toEqual([expect.stringMatching(/^Write the refund tests/)]);
+        expect(archiveTitles()).toEqual([
+            expect.stringMatching(/^Ship the checkout/),
+            expect.stringMatching(/^Write the refund tests/),
+        ]);
+        const list = document.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        expect(list.querySelector('[data-key="c-6"] button[aria-label^="Actions of"]')).toBeNull();
+        await press(list.querySelector<HTMLElement>('[data-key="c-6"] button[aria-expanded="true"]')!);
+        expect(list.querySelector('[data-key="c-6b"]')).toBeNull();
+        await press(list.querySelector<HTMLElement>('[data-key="c-6"] button[aria-expanded="false"]')!);
+        expect(list.querySelector('[data-key="c-6b"]')).not.toBeNull();
 
         await act(async () => {
             document
@@ -3083,8 +3168,9 @@ describe('worktree cards', () => {
         const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
         expect(
             [...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key')).sort()
-        ).toEqual(['c-10', 'c-6a1']);
-        expect(list.textContent).toContain('Check the currency table — thread in Fix the price rounding');
+        ).toEqual(['c-10', 'c-6', 'c-6a', 'c-6a1']);
+        expect(list.querySelector('[data-key="c-6"] button[aria-label^="Actions of"]')).toBeNull();
+        expect(list.querySelector('[data-key="c-6a1"] button[aria-label^="Actions of"]')).not.toBeNull();
         await press(list.querySelector<HTMLElement>('[data-key="c-6a1"]')!);
         await vi.waitFor(() => expect(ui().chatId).toBe('c-6a1'));
         expect(['c-6', 'c-6a', 'c-6a1'].map(id => project().chats.get(id)?.archivedAt)).toEqual([

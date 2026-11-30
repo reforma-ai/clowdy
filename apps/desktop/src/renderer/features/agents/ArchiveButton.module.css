@@ -59,3 +59,19 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+.indent {
+    display: inline-flex;
+    align-items: center;
+    margin-inline-start: calc(var(--depth) * var(--spacing-lg));
+}
+
+.fold {
+    display: inline-flex;
+    width: var(--spacing-lg);
+    flex-shrink: 0;
+}
+
+.level {
+    @ruleset visually-hidden;
+}

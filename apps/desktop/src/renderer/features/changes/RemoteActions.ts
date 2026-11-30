@@ -83,12 +83,12 @@ export class RemoteActions {
 
     /** A write is pending or the checkout is switching branches. */
     get busy(): boolean {
-        return this.running !== undefined || this.facts.switching;
+        return this.running !== undefined || this.facts.switching || this.facts.creatingPullRequest;
     }
 
     /** Sends a direct action to the daemon's write queue. */
     run(id: DirectAction, { report = true }: { report?: boolean } = {}): Promise<RemoteOutcome> {
-        if (this.facts.switching) return Promise.resolve(this.#switching(id));
+        if (this.facts.switching || this.facts.creatingPullRequest) return Promise.resolve(this.#switching(id));
 
         if (id === 'update') {
             const phase = observable.box<GitSyncProgress['phase'] | undefined>(undefined);
@@ -174,7 +174,7 @@ export class RemoteActions {
     }
 
     sync(target: GitSyncTarget, { report = true, onProgress }: SyncOptions = {}): Promise<SyncOutcome> {
-        if (this.facts.switching) return Promise.resolve(this.#switching('sync'));
+        if (this.facts.switching || this.facts.creatingPullRequest) return Promise.resolve(this.#switching('sync'));
 
         const { key } = this.facts;
         const request = {
@@ -196,7 +196,15 @@ export class RemoteActions {
     }
 
     #switching(action: RemoteActionId): Extract<RemoteOutcome, { ok: false }> {
-        return { ok: false, failure: { action, message: 'The branch is being changed' } };
+        return {
+            ok: false,
+            failure: {
+                action,
+                message: this.facts.creatingPullRequest
+                    ? 'A pull request is being created'
+                    : 'The branch is being changed',
+            },
+        };
     }
 
     #track<T>(request: PendingRequest, outcome: Promise<Outcome<T>>): Promise<Outcome<T>> {

@@ -1174,59 +1174,11 @@ describe('Fork in a chat', () => {
     });
 
     describe('to another agent', () => {
-        const agentRows = () =>
-            [
-                ...document.body.querySelectorAll<HTMLElement>(
-                    '[role="menu"][aria-label="Hand off to"] [role="menuitem"]'
-                ),
-            ].map(row => row.textContent);
         const openAgents = async (index = 0) => {
             await press(forkButtons()[index]);
             await press(menuItem('Hand off to'));
         };
-        const change =
-            (id: string, edit: (agent: FixtureData['agents'][number]) => void) => (agents: FixtureData['agents']) =>
-                edit(agents.find(agent => agent.id === id)!);
         const files = () => ui().pendingFiles;
-
-        it("lists the signed-in agents other than the chat's own, with their marks", async () => {
-            await start(undefined, withFork);
-            await draw('c-2');
-            await openAgents();
-
-            expect(agentRows()).toEqual(['Codex', 'Cursor']);
-            expect(
-                document.body.querySelectorAll('[role="menu"][aria-label="Hand off to"] svg').length
-            ).toBeGreaterThanOrEqual(2);
-        });
-
-        it('leaves out an agent that is signed out or switched off', async () => {
-            await start(agents => {
-                change('codex', codex => {
-                    codex.signIn = { status: 'signed-out', checkedAt: 0 };
-                })(agents);
-            }, withFork);
-            await draw('c-2');
-            await openAgents();
-
-            expect(agentRows()).toEqual(['Cursor']);
-        });
-
-        it('turns the item off, with the reason under it, when no other agent is ready', async () => {
-            await start(agents => {
-                for (const id of ['codex', 'cursor']) {
-                    change(id, agent => {
-                        agent.enabled = false;
-                        agent.status = 'disabled';
-                    })(agents);
-                }
-            }, withFork);
-            await draw('c-2');
-            await press(forkButtons()[0]);
-
-            expect(menuItem('Hand off to').getAttribute('aria-disabled')).toBe('true');
-            expect(menuItem('Hand off to').textContent).toContain('No other agent is ready');
-        });
 
         it('opens the new-chat page on the agent, with the conversation up to that answer attached, and sends nothing to the daemon', async () => {
             await start(undefined, withFork);
@@ -1238,10 +1190,9 @@ describe('Fork in a chat', () => {
             expect(forkButtons()).toHaveLength(2);
 
             await openAgents(0);
-            await press(menuItem('Codex'));
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
-            expect(ui().draftEngine).toBe('codex');
+            expect(ui().draftEngine).toBe('claude');
             expect(files().map(file => file.name)).toEqual(['1-first-version-conversation.md']);
 
             const transcript = await files()[0].text();
@@ -1257,10 +1208,9 @@ describe('Fork in a chat', () => {
             await start(undefined, withFork);
             await draw(FIXTURE_FORK_CHAT_ID);
             await openAgents(1);
-            await press(menuItem('Cursor'));
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
-            expect(ui().draftEngine).toBe('cursor');
+            expect(ui().draftEngine).toBe('claude');
             expect(await files()[0].text()).toContain('The weekend surcharge is in `src/booking/price.ts`.');
         });
 
@@ -1271,7 +1221,6 @@ describe('Fork in a chat', () => {
             const command = vi.spyOn(store, 'command');
 
             await openAgents();
-            await press(menuItem('Codex'));
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
             expect(command.mock.calls.filter(([input]) => input.type === 'chat.fork')).toEqual([]);
@@ -1296,7 +1245,7 @@ describe('Fork in a chat', () => {
 
             await press(forkButtons()[0]);
 
-            expect(menuItems().map(row => row.textContent)).toEqual(['Fork', 'Hand off to…']);
+            expect(menuItems().map(row => row.textContent)).toEqual(['Fork', 'Hand off to a new chat']);
 
             await press(menuItem('Fork'));
             await vi.waitFor(() => expect(ui().draft).toBe(true));
@@ -1306,21 +1255,6 @@ describe('Fork in a chat', () => {
             expect(await ui().pendingFiles[0].text()).toContain(ANSWER);
             // The daemon is asked for nothing: no chat exists until the first message of the page.
             expect(command).not.toHaveBeenCalled();
-        });
-
-        it('still offers the other agents', async () => {
-            await start(undefined, unflagged);
-            await draw('c-2');
-            await press(forkButtons()[0]);
-            await press(menuItem('Hand off to'));
-
-            expect(
-                [
-                    ...document.body.querySelectorAll<HTMLElement>(
-                        '[role="menu"][aria-label="Hand off to"] [role="menuitem"]'
-                    ),
-                ].map(row => row.textContent)
-            ).toEqual(['Codex', 'Cursor']);
         });
 
         it('draws none in a chat that is read only', async () => {
@@ -1429,6 +1363,9 @@ describe('Edit in a chat', () => {
     const withTurns =
         (files: Attachment[] = []) =>
         (fixtures: FixtureData) => {
+            fixtures.attachments.push(
+                ...files.map(attachment => ({ projectId: FIXTURE_PROJECT_ID, attachment, content: 'file' }))
+            );
             const items = fixtures.items['r-orch-2'];
             const now = Date.now();
             const next = (
@@ -1605,7 +1542,7 @@ describe('Edit in a chat', () => {
             // The queue is drawn once: in the box at the bottom, not in the frame.
             expect(frame()?.textContent).not.toContain('Then the footer');
             expect(container.textContent?.split('Then the footer')).toHaveLength(2);
-            expect(frame()?.textContent).not.toContain('Hands-off');
+            expect(frame()?.textContent).not.toContain('Autopilot');
             expect(frame()?.querySelector('[aria-label="Attach files"]')).not.toBeNull();
             expect(submitButton()).toBeDefined();
             expect(editField()?.getAttribute('aria-label')).toBe('Edit message');
@@ -2220,27 +2157,29 @@ describe('requests for permission', () => {
 });
 
 describe('a chat whose orchestrator waits for an answer', () => {
-    // c-3 is a Hands-on chat whose orchestrator waits at the question "Where should bookings be stored?".
+    // c-3 is a chat with Autopilot off whose orchestrator waits at the question "Where should bookings be stored?".
     const form = () => container.querySelector('form');
     const send = () => form()?.querySelector<HTMLButtonElement>('button[aria-label="Next"]');
     const skip = () =>
         [...(form()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(b => b.textContent === 'Skip');
-    const message = () =>
-        container.querySelector<HTMLElement>('[contenteditable="true"]')?.closest<HTMLElement>('[hidden]');
+    // The message box stands in the overlay under the stream; while a question waits it is out of the way, not taken apart.
+    const messageBox = () =>
+        container
+            .querySelector<HTMLElement>(`.${styles.overlay} [contenteditable="true"]`)
+            ?.closest<HTMLElement>('[hidden]') ?? null;
 
-    it('draws the question in the box in place of the message, and only a line in the stream', async () => {
+    it('draws the question in the stream as the words of the agent with the form under them, and hides the message box', async () => {
         await start();
         await draw('c-3');
 
         expect(container.querySelectorAll('form')).toHaveLength(1);
-        expect(form()?.textContent).toContain('Where should bookings be stored?');
-        expect(form()?.closest(`.${styles.overlay}`)).not.toBeNull();
-        expect(container.textContent).toContain('Answer in the box below');
-        // The message is hidden, not taken apart.
-        expect(message()).not.toBeNull();
+        expect(form()?.closest(`.${styles.overlay}`)).toBeNull();
+        expect(container.textContent).toContain('Where should bookings be stored?');
+        expect(container.textContent).not.toContain('Answer in the box below');
+        expect(messageBox()).not.toBeNull();
     });
 
-    it('answers the run with the option that was picked, and gives the box back to the message', async () => {
+    it('answers the run with the option that was picked, and gives the message box back', async () => {
         await start();
         await draw('c-3');
 
@@ -2258,7 +2197,7 @@ describe('a chat whose orchestrator waits for an answer', () => {
         await draw('c-3');
 
         expect(form()).toBeNull();
-        expect(message()).toBeNull();
+        expect(messageBox()).toBeNull();
         expect(container.textContent).toContain('SQLite');
     });
 
@@ -2273,6 +2212,21 @@ describe('a chat whose orchestrator waits for an answer', () => {
         expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'run.answer', answer: 'Skipped' }));
     });
 
+    it('shows the attach button only while the own answer is selected', async () => {
+        await start();
+        await draw('c-3');
+
+        const own = container.querySelector('[data-own-answer]');
+
+        expect(own?.querySelector('[contenteditable="true"]')).not.toBeNull();
+        expect(own?.querySelector('textarea')).toBeNull();
+        expect(own?.querySelector('button[aria-label="Attach files"]')).toBeNull();
+        await act(async () => own?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus());
+        expect(own?.querySelector('button[aria-label="Attach files"]')).not.toBeNull();
+        await act(async () => form()?.querySelector<HTMLElement>('[role="row"]')?.click());
+        expect(own?.querySelector('button[aria-label="Attach files"]')).toBeNull();
+    });
+
     it('keeps the words of the draft while the question is open', async () => {
         await start();
         saveDraft('c-3', {
@@ -2282,6 +2236,6 @@ describe('a chat whose orchestrator waits for an answer', () => {
         await draw('c-3');
 
         expect(form()).not.toBeNull();
-        expect(message()?.textContent).toContain('Half a thought');
+        expect(messageBox()?.textContent).toContain('Half a thought');
     });
 });

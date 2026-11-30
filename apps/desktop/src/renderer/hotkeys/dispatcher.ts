@@ -79,13 +79,7 @@ function isOverlayOpen(target: EventTarget | null): boolean {
 
 /** A key event that must not be looked at at all: IME composition (including Safari's late Enter), dead keys, synthetic events with no key. */
 function isInvisible(event: KeyboardEvent): boolean {
-    return (
-        typeof event.key !== 'string' ||
-        event.isComposing ||
-        event.keyCode === 229 ||
-        event.key === 'Process' ||
-        event.key === 'Dead'
-    );
+    return typeof event.key !== 'string' || event.isComposing || event.keyCode === 229 || event.key === 'Process';
 }
 
 /** AltGr arrives as Ctrl+Alt on Windows. Those two flags are an artifact of typing a character, not a command's modifiers. */
@@ -164,6 +158,8 @@ export function installDispatcher(registry: HotkeyRegistry): () => void {
             const { command } = entry;
 
             return (
+                (event.key !== 'Dead' ||
+                    (registry.family === 'mac' && command.macDeadKey && sequence.presses[typed]?.[2] === event.code)) &&
                 matchKeybindingPress(keys, sequence.presses[typed]) &&
                 (!textTarget || command.inInputs) &&
                 (!overlayOpen || command.inOverlays) &&
@@ -197,6 +193,9 @@ export function installDispatcher(registry: HotkeyRegistry): () => void {
 
     function onKeyDown(event: KeyboardEvent) {
         if (isInvisible(event) || MODIFIER_KEYS.has(event.key)) return;
+
+        // Unrelated dead keys must neither cancel a chord nor be claimed.
+        if (event.key === 'Dead' && !matching(starts(), event).length) return;
 
         if (!event.repeat) held = null;
 

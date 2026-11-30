@@ -794,15 +794,27 @@
                 },
                 "12368:119417": {
                     "file": "metadata.svg",
-                    "fingerprint": "f411c5c9e232897be870b6bb41c7cba879699522c1725bb8e531c4911cab86b9",
+                    "fingerprint": "f2a7587ecfbcb3f8e5a590a1eb0c256e4ab5a77b34937455f65b58b330529203",
                     "name": "metadata",
-                    "sourceHash": "5f9a1be53b1002be8373fb22161edb63cc0e8f9f18f9a7e0e15ae283718e3283"
+                    "sourceHash": "1280ab32cf67e6c0b2e27b4294923ad48c43556301a0763dbc72accd36f9e0d8"
                 },
                 "12960:181395": {
                     "file": "file-arrow.svg",
-                    "fingerprint": "aa2bc51a1f502ccd80c0c4818e0d471208f09b9aec20e9c8ce9454ac3d0cff03",
+                    "fingerprint": "0f5f1f1e8a8a536fa0e4b15f48170a43d74f90457740442852f07c47583eff4d",
                     "name": "file-arrow",
-                    "sourceHash": "da8a8db2a3680c4e2c2eb1cfee05cbc36fcf32bc5bb75465031e4c5c52df5cb9"
+                    "sourceHash": "cb42ae8aac75f6ac540b6c40bd7be886c40197ea4298ac3d7bb750b25c2d172a"
+                },
+                "16812:136198": {
+                    "file": "file-plus.svg",
+                    "fingerprint": "db8b0dd75f1d0818d5b4f6eb7d4a7054ffa33192eba43d96359c583a187d4075",
+                    "name": "file-plus",
+                    "sourceHash": "b2793bf63e00955282f8e8462d43c5d77efb8a59af6c388a7e740c06ce17aaf0"
+                },
+                "16812:136198": {
+                    "file": "file-plus.svg",
+                    "fingerprint": "db8b0dd75f1d0818d5b4f6eb7d4a7054ffa33192eba43d96359c583a187d4075",
+                    "name": "file-plus",
+                    "sourceHash": "b2793bf63e00955282f8e8462d43c5d77efb8a59af6c388a7e740c06ce17aaf0"
                 },
                 "1413:6364": {
                     "file": "folder.svg",
@@ -2192,9 +2204,9 @@
                 },
                 "6534:117118": {
                     "file": "ai-rounded.svg",
-                    "fingerprint": "0b0a763ca89c576718b494f1ed0a6e696740117c3ba95316b2fad6de54bdce18",
+                    "fingerprint": "c5656daaa9f5ea40f855f9b2329d02090b487001d74e673caca2e706712c3a55",
                     "name": "ai-rounded",
-                    "sourceHash": "00d540e59a27594796557d3e343a74c1664cef7960e337cafefb46b32b3404f3"
+                    "sourceHash": "3f4d76375a68bd125ef567db0ec2a9d4ef72d335f1add06eb57bd50ddc0a6e61"
                 },
                 "6988:94626": {
                     "file": "globe.svg",
@@ -2816,9 +2828,15 @@
                 },
                 "16802:136142": {
                     "file": "autopilot.svg",
-                    "fingerprint": "67d9318286637f0c546ef0b61248212a194808164d306207811337cef662e70e",
+                    "fingerprint": "1c4174651da3dd1ac237db277bd0e3e443b3aad1892b966d446a56f0e5057b8e",
                     "name": "autopilot",
-                    "sourceHash": "716920de8a099fa0ef3eaa50af663a17179749f3b0daa464716d268b4c7d78c7"
+                    "sourceHash": "8cf74731ce87d0e6b44926a5b10262baabfaa2db74d44f8f4e22d8e2188fcc86"
+                },
+                "16803:136184": {
+                    "file": "spatula.svg",
+                    "fingerprint": "cf26e80e3149a3ec327a79bce086cd2cbabe4e33a93540358bddf325f35f7297",
+                    "name": "spatula",
+                    "sourceHash": "c0d6dda7e2a79d30089d9d49dc1eb6b1114ebd8c58c6a114b21a2fdcc63dd73f"
                 }
             },
             "nodeId": "12522:118247"

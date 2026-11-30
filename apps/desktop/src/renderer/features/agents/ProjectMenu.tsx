@@ -10,7 +10,7 @@ import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { addFolders } from '../settings/projects/projectActions';
 import { openManageWorktrees } from '../worktrees';
 import { ArchiveList } from './ArchiveButton';
-import { chatListPreferences } from './chatListPreferences';
+import { CHAT_LIST_OPTIONS } from './chatListPreferences';
 import styles from './ProjectMenu.module.css';
 
 const layouts = [
@@ -28,14 +28,9 @@ export function ProjectMenu() {
     const menuButton = useRef<HTMLButtonElement>(null);
     const restoreArchiveFocus = useRef(false);
     const ui = useProjectUi();
-    const { showFinishedThreads, expandRunningAgents, showUnusedWorktrees } = chatListPreferences;
     const layout = ui.groupByWorktree ? 'worktree' : ui.groupByFolder ? 'folder' : 'simple';
     const layoutLabel = layouts.find(option => option.id === layout)!.label;
-    const filters = [
-        ...(showFinishedThreads ? ['completed'] : []),
-        ...(expandRunningAgents ? ['active'] : []),
-        ...(showUnusedWorktrees ? ['unused'] : []),
-    ];
+    const filters = CHAT_LIST_OPTIONS.filter(option => option.isOn()).map(option => option.id);
 
     const addFolder = () => {
         openAddFolderDialog(root.transport, paths => void addFolders(root, project, paths));
@@ -54,7 +49,7 @@ export function ProjectMenu() {
                 >
                     <More />
                 </Button>
-                <Popover placement="bottom end" spacing="xs" width={290}>
+                <Popover placement="bottom end" spacing="xs" width={240}>
                     <Menu aria-label="Space menu" size="sm">
                         {!project.personal && (
                             <MenuItem id="add-folder" text="Add…" icon={<AddFolder />} onAction={addFolder} />
@@ -123,78 +118,34 @@ export function ProjectMenu() {
                                         selectionMode="multiple"
                                         selectedKeys={filters}
                                         onSelectionChange={keys => {
-                                            const on = (key: string) => keys === 'all' || keys.has(key);
-                                            chatListPreferences.setShowFinishedThreads(on('completed'));
-                                            chatListPreferences.setExpandRunningAgents(on('active'));
-                                            chatListPreferences.setShowUnusedWorktrees(on('unused'));
+                                            for (const option of CHAT_LIST_OPTIONS) {
+                                                option.set(keys === 'all' || keys.has(option.id));
+                                            }
                                         }}
                                     >
-                                        <MenuItem
-                                            className={styles.displayItem}
-                                            id="completed"
-                                            text="Show completed threads"
-                                            stacked
-                                            description={
-                                                <span className={styles.description}>
-                                                    Keeps finished delegated work in the chat list
-                                                </span>
-                                            }
-                                            shouldCloseOnSelect={false}
-                                            endAffix={
-                                                <span inert aria-hidden className={styles.switch}>
-                                                    <Switch
-                                                        size="sm"
-                                                        aria-label="Show completed threads"
-                                                        isReadOnly
-                                                        isSelected={showFinishedThreads}
-                                                    />
-                                                </span>
-                                            }
-                                        />
-                                        <MenuItem
-                                            className={styles.displayItem}
-                                            id="active"
-                                            text="Expand working threads"
-                                            stacked
-                                            description={
-                                                <span className={styles.description}>
-                                                    Shows ongoing delegated work under collapsed chats
-                                                </span>
-                                            }
-                                            shouldCloseOnSelect={false}
-                                            endAffix={
-                                                <span inert aria-hidden className={styles.switch}>
-                                                    <Switch
-                                                        size="sm"
-                                                        aria-label="Expand working threads"
-                                                        isReadOnly
-                                                        isSelected={expandRunningAgents}
-                                                    />
-                                                </span>
-                                            }
-                                        />
-                                        <MenuItem
-                                            className={styles.displayItem}
-                                            id="unused"
-                                            text="Show unused worktrees"
-                                            stacked
-                                            description={
-                                                <span className={styles.description}>
-                                                    Shows worktrees without chats in the list
-                                                </span>
-                                            }
-                                            shouldCloseOnSelect={false}
-                                            endAffix={
-                                                <span inert aria-hidden className={styles.switch}>
-                                                    <Switch
-                                                        size="sm"
-                                                        aria-label="Show unused worktrees"
-                                                        isReadOnly
-                                                        isSelected={showUnusedWorktrees}
-                                                    />
-                                                </span>
-                                            }
-                                        />
+                                        {CHAT_LIST_OPTIONS.map(option => (
+                                            <MenuItem
+                                                key={option.id}
+                                                className={styles.displayItem}
+                                                id={option.id}
+                                                text={option.title}
+                                                stacked
+                                                description={
+                                                    <span className={styles.description}>{option.description}</span>
+                                                }
+                                                shouldCloseOnSelect={false}
+                                                endAffix={
+                                                    <span inert aria-hidden className={styles.switch}>
+                                                        <Switch
+                                                            size="sm"
+                                                            aria-label={option.title}
+                                                            isReadOnly
+                                                            isSelected={option.isOn()}
+                                                        />
+                                                    </span>
+                                                }
+                                            />
+                                        ))}
                                     </MenuSection>
                                 </Menu>
                             </Popover>

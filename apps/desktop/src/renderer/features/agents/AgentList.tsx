@@ -11,9 +11,11 @@ import {
 import { PanelContent } from '@clowdy/components/Panel';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
+import { toast } from '@clowdy/components/Toast';
 import { Archive, Check, Close, Message, More, NewChat, Plus, Robot2, Summary } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { mainFolder } from '@clowdy/protocol';
+import { when } from 'mobx';
 import {
     type CSSProperties,
     type KeyboardEvent,
@@ -31,6 +33,7 @@ import { SidebarHeading, useRunLabel } from '../../shared';
 import { useFileDragHover } from '../../shared/useFileDragHover';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { foldFinishedWork } from '../../stream/turns';
 import {
     type BranchPullRequestKey,
     type BranchPullRequests,
@@ -38,13 +41,17 @@ import {
 } from '../changes/branchPullRequests';
 import { archiveChat, archiveRun } from '../chats/archiveChat';
 import { ChatMenu } from '../chats/ChatMenu';
+import { chatProvider, chatWritability } from '../chats/chatProvider';
 import { isRunActive } from '../chats/chatRun';
 import { perform } from '../chats/commands';
 import { draftOf, messageOf, useDraftRevision } from '../chats/composerDrafts';
 import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
 import { deleteChat } from '../chats/deleteChat';
 import { isDraftSending } from '../chats/draftSending';
+import { forkChat } from '../chats/forkChat';
+import { startHandoff } from '../chats/handoff';
 import { workspaceHead } from '../openWith/workspaceHead';
+import { taskDraftDoc } from '../tasks/commands';
 import styles from './AgentList.module.css';
 import { WorktreeArchiveButton } from './ArchiveButton';
 import { AGENTS_SCOPE, agentCommands } from './agentCommands';
@@ -125,6 +132,8 @@ const entryKey = (entry: ListEntry) =>
 /** A row's `⋯` button and the right-click menu are the same actions; a rename is a rename of the row it started on. */
 interface ChatActions {
     rename: (chat: Chat) => void;
+    branch: (chat: Chat, handoff: boolean) => void;
+    canFork: (chat: Chat) => boolean;
     archive: (chat: Chat) => void;
     promote: (chat: Chat) => void;
     remove: (chat: Chat) => void;
@@ -187,7 +196,56 @@ export function AgentList({
     }, [projectInfo, histories]);
 
     const runOf = (chat: Chat) => orchestratorOf(chat, project.runs);
+    const branchBusy = useRef(false);
     const actions: ChatActions = {
+        canFork: chat =>
+            Boolean(chat.orchestratorRunId) &&
+            chatWritability(chat, runOf(chat), root.agents, root.agentsStatus).writable,
+        branch: (chat, handoff) =>
+            void (async () => {
+                if (branchBusy.current || !chat.orchestratorRunId) return;
+                branchBusy.current = true;
+                const version = ui.navigationVersion;
+                const stillOpen = () => ui.navigationVersion === version;
+                try {
+                    const stream = root.streams.of(chat.orchestratorRunId);
+                    await stream.load();
+                    if (stream.status === 'loading') await when(() => stream.status !== 'loading');
+                    if (!stillOpen()) return;
+                    if (stream.status !== 'ready') {
+                        toast.error({ message: 'The conversation could not be loaded' });
+                        return;
+                    }
+                    const answer = foldFinishedWork(stream.items, isRunActive(runOf(chat))).findLast(
+                        block => block.kind === 'item' && block.answer
+                    );
+                    if (!answer || answer.kind !== 'item') {
+                        toast.error({ message: 'There is no answer to fork yet' });
+                        return;
+                    }
+                    const run = runOf(chat);
+                    const engine = chatProvider(chat, run);
+                    if (!handoff && !answer.item.canFork && !engine) {
+                        toast.error({ message: 'The agent for this answer is unknown' });
+                        return;
+                    }
+                    if (!handoff && answer.item.canFork) {
+                        await forkChat({ root, project, ui, chatId: chat.id, itemId: answer.item.id, stillOpen });
+                    } else {
+                        await startHandoff({
+                            root,
+                            ui,
+                            chat,
+                            run,
+                            itemId: answer.item.id,
+                            engine,
+                            stillOpen,
+                        });
+                    }
+                } finally {
+                    branchBusy.current = false;
+                }
+            })(),
         // The popover hands focus back to its trigger as it closes: starting at once would have that blur end the rename.
         rename: chat => void setTimeout(() => setRenamingId(chat.id), 150),
         promote: chat => void perform(root, { type: 'chat.promote', chatId: chat.id }),
@@ -624,6 +682,14 @@ export function AgentList({
               : undefined;
     };
 
+    // A draft has nothing to lose when it is empty, or when it holds only the words a task's Start put in it.
+    const isUntouched = (draft: NewChatDraft) => {
+        const words = messageOf(draft.doc);
+        const task = draft.taskId ? project.tasks.get(draft.taskId) : undefined;
+
+        return !words || (task !== undefined && words === messageOf(taskDraftDoc(task)));
+    };
+
     const renderDraft = (draft: NewChatDraft) => {
         const label =
             draft.workspace?.mode === 'new'
@@ -644,7 +710,7 @@ export function AgentList({
                     !isDraftSending(`@new-chat:${project.id}:${draft.id}`) &&
                     !draft.operation &&
                     !draft.firstMessage &&
-                    !messageOf(draft.doc) &&
+                    isUntouched(draft) &&
                     !draft.attachments?.length &&
                     !draft.reply &&
                     filesOf(`@new-chat:${project.id}:${draft.id}`).length === 0 &&
@@ -979,6 +1045,10 @@ export function AgentList({
                         <ChatMenu
                             busy={actions.busy(chat)}
                             onClose={contextMenu.close}
+                            canBranch={Boolean(chat.orchestratorRunId)}
+                            canFork={actions.canFork(chat)}
+                            onFork={() => actions.branch(chat, false)}
+                            onHandoff={() => actions.branch(chat, true)}
                             onRename={() => actions.rename(chat)}
                             onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
                             onArchive={() => actions.archive(chat)}
@@ -1088,6 +1158,10 @@ function RowEnd({
                     <ChatMenu
                         busy={busy}
                         onClose={close}
+                        canBranch={Boolean(chat.orchestratorRunId)}
+                        canFork={actions.canFork(chat)}
+                        onFork={() => actions.branch(chat, false)}
+                        onHandoff={() => actions.branch(chat, true)}
                         onRename={() => actions.rename(chat)}
                         onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
                         onArchive={() => actions.archive(chat)}

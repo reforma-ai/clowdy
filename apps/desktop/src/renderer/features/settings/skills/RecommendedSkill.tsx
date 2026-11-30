@@ -99,10 +99,11 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
     const install = useCallback(() => {
         if (state.kind !== 'ready' || installing || !state.status.backups || state.status.backups.length) return;
         const { status } = state;
+        const reinstall = installed && update === 'up-to-date';
         openConfirmModal({
-            title: installed ? 'Update Briefback' : 'Install Briefback',
+            title: reinstall ? 'Reinstall Briefback' : installed ? 'Update Briefback' : 'Install Briefback',
             message: 'Briefback goes in ~/.agents/skills and ~/.claude/skills, replacing any copy already there',
-            confirmLabel: installed ? 'Update' : 'Install',
+            confirmLabel: reinstall ? 'Reinstall' : installed ? 'Update' : 'Install',
             initialFocus: 'cancel',
             onConfirm: async () => {
                 setInstalling(true);
@@ -129,7 +130,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                 }
             },
         });
-    }, [state, installing, installed, transport, onInstalled]);
+    }, [state, installing, installed, update, transport, onInstalled]);
 
     const partial = state.kind === 'ready' && state.status.copies.some(copy => copy.exists);
     const label =
@@ -146,6 +147,18 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                     : partial
                       ? 'Partially installed'
                       : 'Not installed';
+    const retry = state.kind === 'failed' || needsRecovery || unsupported;
+    const showUpdate = installed && !needsRecovery && !unsupported;
+    const showAction = !retry && (installing || !installed || update !== 'checking');
+    const actionLabel = !installed
+        ? installing
+            ? 'Installing…'
+            : 'Install'
+        : installing
+          ? 'Updating…'
+          : update === 'up-to-date'
+            ? 'Reinstall'
+            : 'Update';
 
     return (
         <SettingsLayout.Section title="Recommended skills">
@@ -153,11 +166,16 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                 <SettingsLayout.Block className={styles.row}>
                     <div className={styles.body}>
                         <div className={styles.heading}>
-                            <Text weight="medium">Briefback</Text>
+                            <Text variant="md" weight="medium">
+                                Briefback
+                            </Text>
                             <Chip size="xs" data-testid="briefback-status">
                                 {label}
                             </Chip>
                         </div>
+                        <Text variant="sm" color="secondary">
+                            Agents research the work, plan it, build it and review it before they call it done
+                        </Text>
                         {needsRecovery ? (
                             <div className={styles.recovery} role="alert">
                                 <Text color="danger" variant="sm">
@@ -183,47 +201,42 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                             <Text color="danger" variant="sm" role="alert">
                                 {state.kind === 'failed' ? state.message : state.error}
                             </Text>
-                        ) : installed ? (
+                        ) : null}
+                    </div>
+                    <div className={styles.side}>
+                        {showUpdate && (
                             <Text variant="sm" color="secondary" data-testid="briefback-update-status">
                                 {update === 'checking'
                                     ? 'Checking for updates…'
                                     : update === 'unknown'
-                                      ? "Couldn't check for updates"
+                                      ? 'Version unknown'
                                       : update === 'update-available'
                                         ? 'Update available'
                                         : 'Up to date'}
                             </Text>
-                        ) : (
-                            <Text variant="sm" color="secondary">
-                                A workflow for researching, planning, building and reviewing software
-                            </Text>
                         )}
+                        {retry ? (
+                            <Button
+                                size="sm"
+                                variant="bordered"
+                                onPress={() => {
+                                    setAttempt(n => n + 1);
+                                }}
+                            >
+                                Try again
+                            </Button>
+                        ) : showAction ? (
+                            <Button
+                                size="sm"
+                                variant="bordered"
+                                isDisabled={state.kind !== 'ready' || installing}
+                                onPress={install}
+                                data-testid="briefback-install"
+                            >
+                                {actionLabel}
+                            </Button>
+                        ) : null}
                     </div>
-                    {state.kind === 'failed' || needsRecovery || unsupported ? (
-                        <Button
-                            size="sm"
-                            variant="bordered"
-                            onPress={() => {
-                                setAttempt(n => n + 1);
-                            }}
-                        >
-                            Try again
-                        </Button>
-                    ) : installed && update === 'unknown' && !installing ? (
-                        <Button size="sm" variant="bordered" onPress={() => setUpdateAttempt(n => n + 1)}>
-                            Check again
-                        </Button>
-                    ) : !installed || update === 'update-available' || installing ? (
-                        <Button
-                            size="sm"
-                            variant="bordered"
-                            isDisabled={state.kind !== 'ready' || installing}
-                            onPress={install}
-                            data-testid="briefback-install"
-                        >
-                            {installing ? (installed ? 'Updating…' : 'Installing…') : installed ? 'Update' : 'Install'}
-                        </Button>
-                    ) : null}
                 </SettingsLayout.Block>
             </SettingsLayout.Card>
         </SettingsLayout.Section>

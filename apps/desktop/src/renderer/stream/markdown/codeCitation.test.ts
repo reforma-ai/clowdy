@@ -3,6 +3,16 @@ import { describe, expect, it } from 'vitest';
 import { isFilePathLike, parseCodeFenceInfo } from './codeCitation';
 
 describe('isFilePathLike', () => {
+    it('recognizes explicit paths without an extension and leaves commands as code', () => {
+        expect(isFilePathLike('/tmp/README')).toBe(true);
+        expect(isFilePathLike('../other/README')).toBe(true);
+        expect(isFilePathLike('C:\\work\\README')).toBe(true);
+        expect(isFilePathLike('./clowdy build')).toBe(false);
+        expect(isFilePathLike('/usr/bin/git status')).toBe(false);
+        expect(isFilePathLike('~/bin/tool --help')).toBe(false);
+        expect(isFilePathLike('cat /tmp/README')).toBe(false);
+    });
+
     it('returns true for slash paths and extension-only names', () => {
         expect(isFilePathLike('apps/abc/foo/bar/baz.ts')).toBe(true);
         expect(isFilePathLike('page.tsx')).toBe(true);

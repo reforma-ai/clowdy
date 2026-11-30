@@ -7,6 +7,8 @@ import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData'
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { RunningAgents } from './RunningAgents';
+import { summaryWork } from './runningAgentRows';
+import { ComposerBannerVariantContext } from './summaryContext';
 
 import type { BackgroundItem, Chat, Run } from '@clowdy/protocol';
 import type { KeyValueStorage } from '../../stores/storage';
@@ -887,5 +889,223 @@ describe('RunningAgents, a command that can be stopped alone', () => {
         put({ ...runs().get('r-orch-5')!, status: 'cancelled' });
         await draw('c-5');
         expect(container.innerHTML).toBe('');
+    });
+});
+
+describe('the summary agents', () => {
+    const renderSummary = (chatId: string) =>
+        act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <ComposerBannerVariantContext value="popover">
+                        <RunningAgents chat={store.selectedProject!.chats.get(chatId)!} />
+                    </ComposerBannerVariantContext>
+                </RootStoreProvider>
+            );
+        });
+
+    it('summarizes agent states, including mixed and finished work', async () => {
+        put({ ...runs().get('r-na-03')!, status: 'succeeded' });
+        put({ ...runs().get('r-na-02')!, status: 'running' });
+        await renderSummary('c-1');
+        const summary = () => container.querySelector('[aria-label="Agents"] [title]')?.getAttribute('title');
+        expect(summary()).toBe('1 working, 1 in background, 2 finished, 1 failed');
+
+        for (const { run } of summaryWork(store.selectedProject!, store.selectedProject!.chats.get('c-1')!).rows) {
+            if (run) put({ ...run, status: 'succeeded', awaitingUser: false });
+        }
+        await renderSummary('c-1');
+        expect(summary()).toBe('5 finished');
+
+        put({ ...runs().get('r-na-02')!, status: 'failed' });
+        await renderSummary('c-1');
+        expect(summary()).toBe('4 finished, 1 failed');
+    });
+
+    it('shows statuses without Stop and opens an active agent', async () => {
+        const now = Date.now();
+        put({ ...runs().get('r-na-03')!, status: 'succeeded', startedAt: now - 10000, finishedAt: now - 5000 });
+        put({ ...runs().get('r-na-02')!, status: 'failed', canStopAlone: true });
+        await renderSummary('c-1');
+        expect(container.textContent).toContain('Done');
+        expect(container.textContent).toContain('Failed');
+        const finished = () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!;
+        expect(finished().querySelector('[data-tone="success"]')?.textContent).toBe('Done');
+        expect(finished().getAttribute('aria-label')).toContain('Done');
+        vi.useFakeTimers();
+        vi.setSystemTime(now + 60000);
+        await renderSummary('c-1');
+        expect(finished().getAttribute('aria-label')).toContain('Done');
+        vi.useRealTimers();
+        expect([...container.querySelectorAll('button')].filter(button => button.textContent === 'Stop')).toHaveLength(
+            0
+        );
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!.click()
+        );
+        expect(ui().runId).toBe('r-na-03');
+        put({ ...runs().get('r-na-02')!, status: 'running' });
+        await renderSummary('c-1');
+        const active = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Find where the price"]')!;
+        expect(active.querySelector('[data-tone="accent"]')).not.toBeNull();
+        expect(active.textContent).not.toContain('Working');
+        expect(active.getAttribute('aria-label')).toContain('Working');
+        expect(active.parentElement?.querySelectorAll('button')).toHaveLength(1);
+        await act(async () => active.click());
+        expect(ui().runId).toBe('r-na-02');
+    });
+
+    it('shows the newest agents first in the summary', async () => {
+        put({ ...runs().get('r-na-03')!, createdAt: 0 });
+        put({ ...runs().get('r-na-02')!, createdAt: Date.now() + 86400000 });
+        await renderSummary('c-1');
+        const labels = [...container.querySelectorAll('[aria-label="Agents"] button[aria-label^="Open"]')].map(row =>
+            row.getAttribute('aria-label')
+        );
+        expect(labels[0]).toContain('Find where the price is computed');
+        expect(labels.at(-1)).toContain('Update the booking form');
+    });
+
+    it('opens a running thread without offering Stop in the summary', async () => {
+        await renderSummary('c-6');
+        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
+        expect(row.parentElement?.querySelectorAll('button')).toHaveLength(1);
+        await act(async () => row.click());
+        await vi.waitFor(() => expect(ui().chatId).toBe('c-6a'));
+    });
+
+    it('shows completed native activity on focus and badge hover while retaining navigation', async () => {
+        const finished = new Date(2026, 10, 17, 12, 42).getTime();
+        put({ ...runs().get('r-na-03')!, status: 'succeeded', startedAt: finished - 5000, finishedAt: finished });
+        await renderSummary('c-1');
+        await renderSummary('c-1');
+        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!;
+        const badge = row.querySelector('[data-tone="success"]')!;
+        expect(row.textContent).not.toContain('5 calls');
+        await act(async () => row.focus());
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+            'Worked 5s, Finished at 12:42, 5 tool calls'
+        );
+        await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+        await act(async () => row.blur());
+        await act(async () => {
+            document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+            badge.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+            await new Promise(resolve => setTimeout(resolve, 600));
+        });
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+                'Worked 5s, Finished at 12:42, 5 tool calls'
+            )
+        );
+        const tooltip = document.querySelector('[role="tooltip"]')!;
+        await act(async () => {
+            row.dispatchEvent(
+                new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: tooltip })
+            );
+            tooltip.dispatchEvent(
+                new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: row })
+            );
+            await new Promise(resolve => setTimeout(resolve, 200));
+        });
+        expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+        await act(async () => row.click());
+        expect(ui().runId).toBe('r-na-03');
+    });
+
+    it('omits unavailable completed metrics and reports a loaded zero', async () => {
+        put({ ...runs().get('r-na-03')!, status: 'succeeded', startedAt: undefined, finishedAt: undefined });
+        await renderSummary('c-1');
+        const stream = store.streams.of('r-na-03');
+        stream.status = 'loading';
+        await renderSummary('c-1');
+        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!;
+        await act(async () => row.focus());
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+        stream.status = 'failed';
+        await renderSummary('c-1');
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+        stream.status = 'ready';
+        stream.truncate(0);
+        await renderSummary('c-1');
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('0 tool calls');
+    });
+
+    it('omits an invalid finish timestamp and duration', async () => {
+        put({ ...runs().get('r-na-03')!, status: 'succeeded', startedAt: 1000, finishedAt: Infinity });
+        await renderSummary('c-1');
+        await renderSummary('c-1');
+        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!;
+        await act(async () => row.focus());
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('5 tool calls');
+    });
+
+    it('labels working thread counts without total in the summary', async () => {
+        await renderSummary('c-6');
+        await renderSummary('c-6');
+        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
+        expect(row.textContent).toContain('4 tool calls');
+        expect(row.textContent).not.toContain('total');
+    });
+
+    it('reports thread calls across turns without inventing a completed turn duration', async () => {
+        const run = runs().get('r-orch-6a')!;
+        put({
+            ...run,
+            status: 'succeeded',
+            startedAt: Date.now() - 500000,
+            activeSince: undefined,
+            finishedAt: new Date(2026, 10, 17, 12, 42).getTime(),
+        });
+        await renderSummary('c-6');
+        await renderSummary('c-6');
+        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
+        await act(async () => row.focus());
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Finished at 12:42, 4 tool calls total');
+        await act(async () => row.click());
+        await vi.waitFor(() => expect(ui().chatId).toBe('c-6a'));
+    });
+
+    it.each(['succeeded', 'failed', 'cancelled'] as const)('keeps a %s thread navigable without Stop', async status => {
+        put({ ...runs().get('r-orch-6a')!, status });
+        await renderSummary('c-6');
+        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
+        expect(row.parentElement?.querySelectorAll('button')).toHaveLength(1);
+        await act(async () => row.click());
+        await vi.waitFor(() => expect(ui().chatId).toBe('c-6a'));
+    });
+
+    it('shows idle direct threads, excludes archived branches and leaves the composer active-only', async () => {
+        const project = store.selectedProject!;
+        const thread = project.chats.get('c-6a')!;
+        project.chats.set('idle-thread', {
+            ...thread,
+            id: 'idle-thread',
+            title: 'Idle thread',
+            parentChatId: 'c-1',
+            orchestratorRunId: undefined,
+        });
+        project.chats.set('archived-thread', {
+            ...thread,
+            id: 'archived-thread',
+            title: 'Archived thread',
+            parentChatId: 'c-1',
+            archivedAt: Date.now(),
+        });
+        put({ ...runs().get('r-na-03')!, archivedAt: Date.now() });
+        put({ ...runs().get('r-na-02')!, parentRunId: 'r-na-03' });
+        await renderSummary('c-1');
+        expect(container.textContent).toContain('Idle thread');
+        expect(container.textContent).toContain('Idle');
+        expect(container.textContent).not.toContain('Archived thread');
+        expect(container.textContent).not.toContain('Find where the price is computed');
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label^="Open Idle thread"]')!.click()
+        );
+        await vi.waitFor(() => expect(ui().chatId).toBe('idle-thread'));
+        await draw('c-1');
+        expect(container.textContent).not.toContain('Idle thread');
     });
 });

@@ -1,0 +1,29 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The column beside the chat: the width and the gap to the chat are set by the page (`SUMMARY_COLUMN_WIDTH`, `SUMMARY_COLUMN_GAP`), which also counts them in the room it keeps for the chat. */
+.column {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-inline-start: 1px solid var(--color-surface-border);
+}
+
+.scroll {
+    flex: 1;
+    min-height: 0;
+}
+
+/* The rows sit 4px in from the column's edges, as in the popover; the first heading stands level with the header's line (12px of the header's top, less the 2px the heading keeps for itself). */
+.content {
+    padding: calc(var(--spacing-lg) - var(--spacing-xxs)) var(--spacing-xs) var(--spacing-lg);
+}
+
+.footer {
+    flex: none;
+    max-height: 50%;
+    overflow-y: auto;
+    padding: var(--spacing-md) var(--spacing-xs) var(--spacing-lg);
+    border-block-start: 1px solid var(--color-surface-border);
+}

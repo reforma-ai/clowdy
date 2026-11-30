@@ -88,8 +88,8 @@ export interface TaskCommandDeps {
     send: (inputs: readonly CommandInput[]) => Promise<CommandResult[]>;
     /** What `Cmd/Ctrl+Z` takes back: the changes `send` recorded in this project, never those of another project. */
     undo: { canUndo: () => boolean; undoLatest: () => Promise<boolean> };
-    /** Starts the task with an agent, as the panel's Start button does. */
-    start: (taskId: TaskId) => Promise<unknown>;
+    /** Starts the task in a new chat, as the panel's Start button does. */
+    start: (taskId: TaskId) => unknown;
     /**
      * Archives the tasks, each with the tasks inside it: a closed one goes at once, and open work is canceled first after a question that says how many open tasks
      * that cancels. The daemon's refusals and the undo are its own (`archiveTasks`).
@@ -478,11 +478,11 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
         },
         {
             id: 'tasks.start',
-            title: 'Start with an agent',
+            title: 'Start in new chat',
             group: GROUP,
             keys: '$mod+Enter',
             scope: TASKS_SCOPE,
-            // Starting spends subscription quota, so it takes one task, never the selection, and is not offered while an agent is on the task.
+            // A start opens the chat of one task, never of the selection, and is not offered while an agent is on the task.
             when: () => {
                 const taskId = startTarget(deps);
 

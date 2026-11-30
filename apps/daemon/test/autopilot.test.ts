@@ -1,0 +1,303 @@
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+
+import { getChat } from '../src/db/chats';
+import { listItems } from '../src/db/items';
+import { createChat } from '../src/domain/chats';
+import { continueText, decideContinue, MAX_CONTINUES } from '../src/runs/autopilot';
+import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, untilAborted, waitFor } from './helpers';
+
+import type { Chat, TaskStatusCategory } from '@clowdy/protocol';
+import type { EngineEvent } from '../src/engine/types';
+import type { ContinueInput } from '../src/runs/autopilot';
+import type { Harness, Turn } from './helpers';
+
+afterAll(cleanTempDirs);
+
+const harnesses: Harness[] = [];
+
+afterEach(async () => {
+    await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
+});
+
+const todo = { key: 'CLO-1', category: 'todo', blocked: false } as const;
+
+/** An Autopilot orchestrator that ended a turn with one task to do. */
+const stopped = (overrides: Partial<ContinueInput> = {}): ContinueInput => ({
+    mode: 'autopilot',
+    thread: false,
+    archived: false,
+    status: 'succeeded',
+    threadsWorking: false,
+    queued: false,
+    tasks: [todo],
+    sent: 0,
+    ...overrides,
+});
+
+describe('decideContinue', () => {
+    test('nudges with the keys of the tasks that are open', () => {
+        const tasks = [
+            todo,
+            { key: 'CLO-2', category: 'active', blocked: false },
+            { key: 'CLO-3', category: 'review', blocked: false },
+            { key: 'CLO-4', category: 'done', blocked: false },
+            { key: 'CLO-5', category: 'canceled', blocked: false },
+            { key: 'CLO-6', category: 'backlog', blocked: false },
+            { key: 'CLO-7', category: 'todo', blocked: true },
+        ] as const;
+
+        expect(decideContinue(stopped({ tasks }))).toEqual({ send: true, keys: ['CLO-1', 'CLO-2'] });
+        expect(continueText(['CLO-1', 'CLO-2'])).toBe(
+            'Your tasks CLO-1, CLO-2 are still open. Continue, or mark a task Blocked with a comment if it waits on me.'
+        );
+    });
+
+    test.each<[string, Partial<ContinueInput>]>([
+        ['the chat is in the default mode', { mode: 'default' }],
+        ['the chat is a thread', { thread: true }],
+        ['the chat is archived', { archived: true }],
+        ['it waits for an answer or an approval', { status: 'waiting_user' }],
+        ['a usage limit holds it', { status: 'blocked' }],
+        ['it waits for background work', { status: 'waiting_background' }],
+        ['it failed', { status: 'failed' }],
+        ['the person stopped it', { status: 'cancelled' }],
+        ['the daemon restarted under it', { status: 'interrupted' }],
+        ['a thread of the chat still works', { threadsWorking: true }],
+        ['a message waits in the chat', { queued: true }],
+        ['the cap is reached', { sent: MAX_CONTINUES }],
+        ['no task is linked', { tasks: [] }],
+        ['every open task is blocked', { tasks: [{ ...todo, blocked: true }] }],
+        ['every task is in review', { tasks: [{ ...todo, category: 'review' as TaskStatusCategory }] }],
+    ])('sends nothing when %s', (_, overrides) => {
+        expect(decideContinue(stopped(overrides))).toEqual({ send: false });
+    });
+
+    test('nudges until the cap', () => {
+        expect(decideContinue(stopped({ sent: MAX_CONTINUES - 1 })).send).toBe(true);
+    });
+});
+
+type TaskInput = { title: string; status?: string; labels?: string[] };
+
+/**
+ * An orchestrator whose first turn creates `tasks` (linked to its chat, as the tasks an agent makes are), then says it stopped and ends; `during` runs
+ * inside every turn, once the tasks exist.
+ */
+function stopsWith(tasks: TaskInput[], during?: (turn: Turn) => AsyncGenerator<EngineEvent>) {
+    return async function* (turn: Turn): AsyncGenerator<EngineEvent> {
+        yield { type: 'session', sessionId: `s-${turn.number}` };
+
+        if (turn.number === 1) {
+            for (const task of tasks) {
+                yield* turn.call('task_create', task);
+            }
+        }
+
+        if (during) {
+            yield* during(turn);
+        }
+
+        yield { type: 'text', delta: 'Stopping here', done: true };
+        yield { type: 'done', result: 'Stopping here' };
+    };
+}
+
+async function setup(script: (turn: Turn) => AsyncGenerator<EngineEvent>) {
+    const engine = new ScriptEngine(script);
+    const h = await startHarness({}, { engines: scriptEngines(engine) });
+
+    harnesses.push(h);
+
+    const project = h.openRepo();
+    const chat = (fields: Record<string, unknown> = {}) =>
+        h.ok('chat.create', { projectId: project.id, mode: 'autopilot', ...fields }).chat as Chat;
+    const send = (chatId: string, text: string) => h.ok('chat.send', { chatId, text }) as { runId: string };
+    const nudges = (chatId: string) =>
+        listItems(h.store.db, getChat(h.store.db, chatId)!.orchestratorRunId!, 0).flatMap(item =>
+            item.body.kind === 'user' && item.body.from?.kind === 'autopilot' ? [item.body.text] : []
+        );
+    /** Gives the daemon time to nudge, were it going to. */
+    const settle = () => Bun.sleep(150);
+
+    return { h, engine, project, chat, send, nudges, settle };
+}
+
+const FIRST = 'REP-1';
+
+describe('a stopped Autopilot orchestrator', () => {
+    test('is continued again and again, up to the cap, and the stream shows who wrote the message', async () => {
+        const { engine, chat, send, nudges, settle } = await setup(stopsWith([{ title: 'Build it' }]));
+        const made = chat();
+
+        send(made.id, 'Go');
+        await waitFor(() => engine.turns.length === 1 + MAX_CONTINUES, 'the nudges');
+        await settle();
+
+        expect(engine.turns).toHaveLength(1 + MAX_CONTINUES);
+        expect(engine.turns[1].prompt).toContain(continueText([FIRST]));
+        expect(nudges(made.id)).toEqual(Array(MAX_CONTINUES).fill(continueText([FIRST])));
+    });
+
+    test('is continued again after the person writes', async () => {
+        const { engine, chat, send, nudges, settle } = await setup(stopsWith([{ title: 'Build it' }]));
+        const made = chat();
+
+        send(made.id, 'Go');
+        await waitFor(() => engine.turns.length === 1 + MAX_CONTINUES, 'the first nudges');
+        await settle();
+        send(made.id, 'Keep going');
+        await waitFor(() => engine.turns.length === 2 * (1 + MAX_CONTINUES), 'the nudges after the message');
+        await settle();
+
+        expect(engine.turns).toHaveLength(2 * (1 + MAX_CONTINUES));
+        expect(nudges(made.id)).toHaveLength(2 * MAX_CONTINUES);
+    });
+
+    test('is continued again after a linked task moved', async () => {
+        const { engine, chat, send, settle } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* (turn) {
+                // The second turn makes progress on the task.
+                if (turn.number === 2) {
+                    yield* turn.call('task_update', { taskId: FIRST, status: 'active' });
+                }
+            })
+        );
+
+        send(chat().id, 'Go');
+        await waitFor(() => engine.turns.length === 2 + MAX_CONTINUES, 'the nudges');
+        await settle();
+
+        expect(engine.turns).toHaveLength(2 + MAX_CONTINUES);
+    });
+
+    test.each(['review', 'done', 'canceled'])('is not continued when its task is in %s', async status => {
+        const { engine, chat, send, settle } = await setup(stopsWith([{ title: 'Build it', status }]));
+
+        send(chat().id, 'Go');
+        await settle();
+
+        expect(engine.turns).toHaveLength(1);
+    });
+
+    test('is not continued when its task is Blocked, and is when the label comes off', async () => {
+        const { engine, chat, send, settle } = await setup(
+            stopsWith([{ title: 'Build it', labels: ['Blocked'] }], async function* (turn) {
+                if (turn.number === 2) {
+                    yield* turn.call('task_update', { taskId: FIRST, removeLabels: ['Blocked'] });
+                }
+            })
+        );
+        const made = chat();
+
+        send(made.id, 'Go');
+        await settle();
+        expect(engine.turns).toHaveLength(1);
+
+        send(made.id, 'Look again');
+        await waitFor(() => engine.turns.length === 2 + MAX_CONTINUES, 'the nudges');
+        await settle();
+    });
+
+    test('is never continued in the default mode', async () => {
+        const { engine, chat, send, settle } = await setup(stopsWith([{ title: 'Build it' }]));
+
+        send(chat({ mode: 'default' }).id, 'Go');
+        await settle();
+
+        expect(engine.turns).toHaveLength(1);
+    });
+
+    test('is never continued in a thread', async () => {
+        const { h, engine, project, send, settle } = await setup(stopsWith([{ title: 'Build it' }]));
+        const parent = createChat(h.store, { projectId: project.id });
+        const thread = createChat(h.store, { projectId: project.id, parentChatId: parent.id });
+
+        send(thread.id, 'Go');
+        await settle();
+
+        expect(engine.turns).toHaveLength(1);
+    });
+
+    test('is not continued after a failure', async () => {
+        const { h, engine, chat, send, settle } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* () {
+                yield { type: 'text', delta: 'Working', done: true };
+                throw new Error('The agent crashed');
+            })
+        );
+        const { runId } = send(chat().id, 'Go');
+
+        await waitFor(() => h.run(runId).status === 'failed', 'the failure');
+        await settle();
+
+        expect(engine.turns).toHaveLength(1);
+    });
+
+    test('is not continued after the person stops it', async () => {
+        const { h, engine, chat, send, settle } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* (turn) {
+                yield { type: 'text', delta: 'Working', done: true };
+                await untilAborted(turn.signal);
+            })
+        );
+        const { runId } = send(chat().id, 'Go');
+
+        await waitFor(() => h.run(runId).status === 'running' && engine.turns.length === 1, 'the turn');
+        await Bun.sleep(50);
+        h.ok('run.cancel', { runId });
+        await settle();
+
+        expect(engine.turns).toHaveLength(1);
+    });
+
+    test('waits for the answer to its question, then is continued', async () => {
+        const { h, engine, chat, send, settle } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* (turn) {
+                if (turn.number === 1) {
+                    yield* turn.call('ask_user', {
+                        question: 'Which colour?',
+                        options: [{ id: 'blue', label: 'Blue' }],
+                    });
+                }
+            })
+        );
+        // The question tool is the default mode's: the chat changes to Autopilot while the question waits.
+        const made = chat({ mode: 'default' });
+        const { runId } = send(made.id, 'Go');
+
+        await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
+        h.ok('chat.setMode', { chatId: made.id, mode: 'autopilot' });
+        await settle();
+        expect(engine.turns).toHaveLength(1);
+
+        const question = listItems(h.store.db, runId, 0).find(item => item.body.kind === 'question')!.body as {
+            questionId: string;
+        };
+
+        h.ok('run.answer', { runId, questionId: question.questionId, answer: 'blue' });
+        await waitFor(() => engine.turns.length >= 2, 'the nudge after the answer');
+        await settle();
+    });
+
+    test('waits while a thread of the chat works, then is continued', async () => {
+        const gate = latch();
+        const { engine, chat, send, settle } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* (turn) {
+                if (turn.number === 1) {
+                    yield* turn.call('thread_spawn', { prompt: 'Do the side work' });
+                } else if (turn.options.prompt.includes('Do the side work')) {
+                    await gate.wait(turn.signal);
+                }
+            })
+        );
+
+        send(chat().id, 'Go');
+        await waitFor(() => engine.turns.length === 2, 'the thread to start');
+        await settle();
+        expect(engine.turns).toHaveLength(2);
+
+        gate.release();
+        await waitFor(() => engine.turns.length > 2, 'the turns after the thread finished');
+        await settle();
+    });
+});

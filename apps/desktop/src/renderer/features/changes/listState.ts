@@ -31,6 +31,8 @@ export const LIST_TEXT = {
     filteredHint: 'Try another pattern, or clear the filter',
     allViewed: 'Every file is viewed',
     allViewedHint: 'Show the viewed files to read a diff again',
+    everythingCommitted: 'Everything is committed',
+    nothingOnBranch: 'Nothing is committed on the branch yet',
 } as const;
 
 /** Why the changes of the branch could not be counted against a base, when the base is not there. */
@@ -66,10 +68,10 @@ export function listStateOf(model: PlaceChanges): ListState {
         const missing = baseStateWords(changes.baseState);
 
         if (scope === 'branch')
-            return { kind: 'empty', title: LIST_TEXT.noChanges, description: 'Nothing is committed on the branch yet' };
+            return { kind: 'empty', title: LIST_TEXT.noChanges, description: LIST_TEXT.nothingOnBranch };
 
         if (scope === 'uncommitted')
-            return { kind: 'empty', title: LIST_TEXT.noChanges, description: 'Everything is committed' };
+            return { kind: 'empty', title: LIST_TEXT.noChanges, description: LIST_TEXT.everythingCommitted };
 
         if (isCommitScope(scope))
             return { kind: 'empty', title: LIST_TEXT.noChanges, description: 'This commit changes no files' };

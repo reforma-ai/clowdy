@@ -2,7 +2,7 @@ import { mainFolder } from '@clowdy/protocol';
 
 import { groupFolderOf, resolveSelection, visibleChats } from './agentTree';
 
-import type { FolderId } from '@clowdy/protocol';
+import type { ChatWorkspace, FolderId, ProjectFolder } from '@clowdy/protocol';
 import type { ProjectState, ProjectUi } from '../../stores';
 
 /** A folder action starts in its checkout; the shortcut uses the open chat's place. */
@@ -41,5 +41,22 @@ export function openNewChat(project: ProjectState | undefined, ui: ProjectUi, fo
         [],
         target === main ? null : target,
         workspace?.folderId === target ? { mode: 'existing', path: workspace.path } : null
+    );
+}
+
+/**
+ * A new chat in a place that was named, the chat's own folder or worktree (the folder's menu and the worktree chip under the message box): the main folder's chat has no folder of
+ * its own, and a worktree that exists is chosen by its path. The folder's own checkout is no worktree to choose.
+ */
+export function openNewChatIn(
+    project: Pick<ProjectState, 'project'>,
+    ui: Pick<ProjectUi, 'openDraft'>,
+    folder: ProjectFolder,
+    workspace: Pick<ChatWorkspace, 'path'> | undefined
+): void {
+    ui.openDraft(
+        [],
+        folder.id === mainFolder(project.project).id ? null : folder.id,
+        workspace ? { mode: 'existing', path: workspace.path } : null
     );
 }

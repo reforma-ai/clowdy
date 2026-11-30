@@ -36,6 +36,8 @@ export interface PathMenuProps {
     expectGone?: boolean;
     /** Called when an item is pressed: a menu that is not in a `MenuTrigger` shuts itself here. */
     onClose?: () => void;
+    /** What a screen reader calls the menu; `File actions` for a path, and a caller that opens the menu of a folder says so. */
+    label?: string;
 }
 
 export interface AbsentMenuProps {
@@ -44,6 +46,8 @@ export interface AbsentMenuProps {
     extra?: readonly OpenMenuExtra[];
     /** The project is being searched for a file the path could mean: the menu says so in place of saying that the path is not there. */
     isLooking?: boolean;
+    /** The path is in a place other than the one currently shown. */
+    unavailable?: boolean;
     /** Called when an item is pressed: a menu that is not in a `MenuTrigger` shuts itself here. */
     onClose?: () => void;
 }
@@ -52,7 +56,7 @@ export interface AbsentMenuProps {
  * The menu of a path that is not on the disk (an agent named a file it has not made, a file that was deleted or moved): it says so, and keeps the copies of the path and the
  * caller's own items, the things that still work. While the project is searched for the file, it says that instead.
  */
-export function AbsentMenu({ target, extra = [], isLooking = false, onClose }: AbsentMenuProps) {
+export function AbsentMenu({ target, extra = [], isLooking = false, unavailable = false, onClose }: AbsentMenuProps) {
     return (
         <PopoverScroll>
             <Menu
@@ -71,7 +75,9 @@ export function AbsentMenu({ target, extra = [], isLooking = false, onClose }: A
                     <MenuHeader>
                         {isLooking
                             ? 'Looking for this file'
-                            : `This ${target.kind === 'directory' ? 'folder' : 'file'} doesn't exist`}
+                            : unavailable
+                              ? 'Not available in this view'
+                              : `This ${target.kind === 'directory' ? 'folder' : 'file'} doesn't exist`}
                     </MenuHeader>
                     <MenuItem id="copyPath" icon={<Copy aria-hidden="true" />} textValue="Copy path">
                         Copy path
@@ -93,7 +99,7 @@ export function AbsentMenu({ target, extra = [], isLooking = false, onClose }: A
  * path written with no trailing slash is taken for a file until the disk says it is a folder (the terminal, `Open in Finder` and the `/tree/` page of GitHub follow). When the disk says the path is not there,
  * nothing in that menu could work on it, so it gives way to a menu of the copies of the path.
  */
-export function PathMenu({ target, extra, expectGone = false, onClose }: PathMenuProps) {
+export function PathMenu({ target, extra, expectGone = false, onClose, label = 'File actions' }: PathMenuProps) {
     const git = useFolderGit(target.projectId, target.folder.id, target.workspace);
     const kind = useKindOnDisk(target.projectId, target, target.relative);
 
@@ -106,7 +112,7 @@ export function PathMenu({ target, extra, expectGone = false, onClose }: PathMen
             git={git}
             extra={extra}
             onClose={onClose}
-            aria-label="File actions"
+            aria-label={label}
         />
     );
 }

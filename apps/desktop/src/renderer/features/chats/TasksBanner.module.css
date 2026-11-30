@@ -19,6 +19,12 @@
 
 .row {
     --guide-start: calc(var(--clowdy-listbox-item-padding-inline) + var(--spacing-xs));
+    /* The plate with the muted stroke mixed in, opaque, so a joint where two strokes meet stays one colour. */
+    --guide: color-mix(in srgb, var(--color-dark) 10%, color-mix(in srgb, var(--color-dark) 5%, var(--color-light)));
+}
+
+:global(.dark) .row {
+    --guide: color-mix(in srgb, var(--color-light) 20%, var(--color-secondary-800));
 }
 
 .row:not([data-depth='0']) {
@@ -29,7 +35,7 @@
 .row[data-has-children]::after {
     position: absolute;
     pointer-events: none;
-    border-inline-start: 1px solid var(--color-secondary-muted-border);
+    border-inline-start: 1px solid var(--guide);
 }
 
 .guide {
@@ -44,7 +50,7 @@
     inset-inline: -1px 0;
     inset-block-end: calc(50% - var(--clowdy-listbox-gap) / 2);
     block-size: var(--radius-xs);
-    border-inline-start: 1px solid var(--color-secondary-muted-border);
+    border-inline-start: 1px solid var(--guide);
 }
 
 .guide[data-branch='end'] {
@@ -53,7 +59,7 @@
 
 .guide[data-branch='tee']::after,
 .guide[data-branch='end'] {
-    border-block-end: 1px solid var(--color-secondary-muted-border);
+    border-block-end: 1px solid var(--guide);
     border-end-start-radius: var(--radius-xs);
 }
 

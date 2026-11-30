@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { chatListPreferences } from '../agents/chatListPreferences';
+import { ChatListPreferences, chatListPreferences } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
 import {
     ComposerBannerPreferences,
@@ -15,6 +15,7 @@ import {
     type SummaryBlock,
 } from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
+import { SummaryColumnPreferences, summaryColumnPreferences } from '../chats/summaryColumnPreferences';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { named } from './accessibleName';
 import { ChatPage } from './ChatPage';
@@ -38,33 +39,17 @@ const radio = (group: string, label: string) =>
 const checked = (group: string) =>
     named(container, '[aria-labelledby]', group)?.querySelector('[role="radio"][aria-checked="true"]')?.textContent;
 const BLOCK_TITLES: Record<SummaryBlock, string> = {
-    agents: 'Running agents',
-    changes: 'Last run changes',
-    tasks: 'Tasks',
+    agents: 'Show running agents',
+    changes: 'Show last run changes',
+    tasks: 'Show tasks',
 };
-const press = (target: HTMLElement) =>
-    act(async () => {
-        target.dispatchEvent(
-            new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-        );
-        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-        target.dispatchEvent(
-            new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-        );
-        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-        target.click();
-    });
-/** The button of the select in the row of a block, which shows the place the block is in. */
-const placeSelect = (block: SummaryBlock) => named<HTMLButtonElement>(container, 'button', BLOCK_TITLES[block])!;
-const choose = async (block: SummaryBlock, place: string) => {
-    await press(placeSelect(block));
-    await press(
-        [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
-            option => option.textContent === place
-        )!
-    );
-};
+const blockSwitch = (block: SummaryBlock) => named<HTMLInputElement>(container, 'input', BLOCK_TITLES[block])!;
+const blockSwitches = () => SUMMARY_BLOCKS.map(block => blockSwitch(block).checked);
+const SUMMARY_COLUMN = 'Show the summary beside the chat';
+const summarySwitch = () => named<HTMLInputElement>(container, 'input', SUMMARY_COLUMN)!;
 const finished = () => named<HTMLInputElement>(container, 'input', 'Show completed threads')!;
+const expanding = () => named<HTMLInputElement>(container, 'input', 'Expand working threads')!;
+const unusedWorktrees = () => named<HTMLInputElement>(container, 'input', 'Show unused worktrees')!;
 const labels = (group: string) =>
     [...named(container, '[aria-labelledby]', group)!.querySelectorAll<HTMLElement>('[role="radio"]')].map(
         item => item.textContent
@@ -72,11 +57,14 @@ const labels = (group: string) =>
 
 function reset() {
     busyEnter.setMode('steer');
-    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setPlace(block, 'composer');
+    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setShownAbove(block, true);
     swipeToReply.setEnabled(true);
+    summaryColumnPreferences.setEnabled(true);
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
     chatListPreferences.setShowFinishedThreads(true);
+    chatListPreferences.setExpandRunningAgents(true);
+    chatListPreferences.setShowUnusedWorktrees(false);
 }
 
 beforeEach(async () => {
@@ -125,55 +113,88 @@ describe('ChatPage', () => {
         expect(named(container, 'input', 'Branch prefix')).toBeNull();
     });
 
-    it('has a section for the chat summary with a select for each block, and nothing above the composer', () => {
-        expect(container.textContent).toContain('Chat summary');
-        expect(container.textContent).not.toContain('Above the composer');
-        expect(SUMMARY_BLOCKS.map(block => placeSelect(block).textContent)).toEqual([
-            'Above the message box',
-            'Above the message box',
-            'Above the message box',
+    it('has a section above the composer with a switch for each block, on by default, in the order of the blocks', () => {
+        expect(container.textContent).toContain('Above the composer');
+        // The blocks have no place to choose any more (the summary holds them all): the section is switches only.
+        expect(container.textContent).not.toContain('Hidden');
+        expect(SUMMARY_BLOCKS.map(block => BLOCK_TITLES[block])).toEqual([
+            'Show running agents',
+            'Show last run changes',
+            'Show tasks',
         ]);
-        expect(container.textContent).toContain('Agents, threads and background commands that work now');
-        expect(container.textContent).toContain('The files the agent changed in its last run');
-        expect(container.textContent).toContain("The chat's tasks and their progress");
-        expect(container.textContent).not.toContain('Show tasks');
-        expect(container.textContent).not.toContain('Show last run changes');
+        expect(blockSwitches()).toEqual([true, true, true]);
+
+        const rows = SUMMARY_BLOCKS.map(block => container.textContent!.indexOf(BLOCK_TITLES[block]));
+
+        expect(rows).toEqual([...rows].sort((a, b) => a - b));
+        expect(rows.every(row => row >= 0)).toBe(true);
     });
 
-    it('offers each block three places', async () => {
-        await press(placeSelect('tasks'));
-
-        expect([...document.body.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual([
-            'Above the message box',
-            'Summary',
-            'Hidden',
-        ]);
+    it('says what each switch does in a line with no period after it', () => {
+        for (const line of [
+            'Show the agents and background commands at work above the message box',
+            'Show changed files above the message box after the agent finishes',
+            "Show the chat's tasks and their progress above the message box",
+        ]) {
+            expect(container.textContent).toContain(line);
+            expect(container.textContent).not.toContain(`${line}.`);
+        }
     });
 
-    it('stores the place of each block independently, and a new session reads it back', async () => {
-        await choose('changes', 'Summary');
+    it('stores the three choices independently, and a new session reads them back', () => {
+        act(() => blockSwitch('changes').click());
 
-        expect(composerBannerPreferences.placeOf('changes')).toBe('summary');
-        expect([composerBannerPreferences.placeOf('agents'), composerBannerPreferences.placeOf('tasks')]).toEqual([
-            'composer',
-            'composer',
-        ]);
-        expect(SUMMARY_BLOCKS.map(block => placeSelect(block).textContent)).toEqual([
-            'Above the message box',
-            'Summary',
-            'Above the message box',
-        ]);
+        expect(blockSwitches()).toEqual([true, false, true]);
+        expect(SUMMARY_BLOCKS.map(block => composerBannerPreferences.isShownAbove(block))).toEqual([true, false, true]);
 
-        await choose('tasks', 'Hidden');
-        await choose('agents', 'Summary');
+        act(() => blockSwitch('agents').click());
+        act(() => blockSwitch('tasks').click());
 
         const restored = new ComposerBannerPreferences(window.localStorage);
 
-        expect(SUMMARY_BLOCKS.map(block => restored.placeOf(block))).toEqual(['summary', 'summary', 'hidden']);
+        expect(SUMMARY_BLOCKS.map(block => restored.isShownAbove(block))).toEqual([false, false, false]);
+        expect(window.localStorage.getItem('clowdy:show-composer-agents')).toBe('false');
+        expect(window.localStorage.getItem('clowdy:show-composer-changes')).toBe('false');
+        expect(window.localStorage.getItem('clowdy:show-composer-tasks')).toBe('false');
 
-        await choose('changes', 'Above the message box');
+        act(() => blockSwitch('changes').click());
 
-        expect(composerBannerPreferences.placeOf('changes')).toBe('composer');
+        expect(blockSwitches()).toEqual([false, true, false]);
+        expect(composerBannerPreferences.isShownAbove('changes')).toBe(true);
+    });
+
+    it('has a Chat summary section after the status blocks with one switch for the column beside the chat, on by default', () => {
+        const text = container.textContent!;
+
+        expect(text).toContain('Chat summary');
+        expect(text.indexOf('Above the composer')).toBeLessThan(text.indexOf('Chat summary'));
+        expect(text.indexOf('Chat summary')).toBeLessThan(text.indexOf('Agents list'));
+        expect(text).toContain(SUMMARY_COLUMN);
+        expect(summarySwitch().checked).toBe(true);
+        expect(summaryColumnPreferences.enabled).toBe(true);
+    });
+
+    it('says what the summary switch does in a line with no period after it', () => {
+        const line = "Show the chat's folder, branch, changes and pull requests in a column when there is room";
+
+        expect(container.textContent).toContain(line);
+        expect(container.textContent).not.toContain(`${line}.`);
+    });
+
+    it('keeps the summary switch on this computer, off and on again, and the status blocks as they were', () => {
+        act(() => summarySwitch().click());
+
+        expect(summaryColumnPreferences.enabled).toBe(false);
+        expect(summarySwitch().checked).toBe(false);
+        expect(localStorage.getItem('clowdy:show-summary-column')).toBe('false');
+        expect(new SummaryColumnPreferences(window.localStorage).enabled).toBe(false);
+        expect(blockSwitches()).toEqual([true, true, true]);
+
+        act(() => summarySwitch().click());
+
+        expect(summaryColumnPreferences.enabled).toBe(true);
+        expect(summarySwitch().checked).toBe(true);
+        expect(localStorage.getItem('clowdy:show-summary-column')).toBe('true');
     });
 
     it('offers how a message sent while the agent works goes, steering by default', () => {
@@ -214,21 +235,21 @@ describe('ChatPage', () => {
         expect(localStorage.getItem('clowdy:swipe-to-reply')).toBe('true');
     });
 
-    it("offers the app's agent and mode of new chats, with no Default, Last used at first", () => {
+    it("offers the app's agent and Autopilot of new chats, with no Default, Last used at first", () => {
         expect(labels('Agent')).toEqual(['Last used', 'Claude Code', 'Codex', 'Cursor']);
-        expect(labels('Mode')).toEqual(['Last used', 'Hands-off', 'Hands-on']);
-        expect([checked('Agent'), checked('Mode')]).toEqual(['Last used', 'Last used']);
+        expect(labels('Autopilot')).toEqual(['Last used', 'On', 'Off']);
+        expect([checked('Agent'), checked('Autopilot')]).toEqual(['Last used', 'Last used']);
     });
 
-    it("keeps the app's agent and mode of new chats on this computer, and Last used clears each", () => {
+    it("keeps the app's agent and Autopilot of new chats on this computer, and Last used clears each", () => {
         act(() => radio('Agent', 'Codex').click());
-        act(() => radio('Mode', 'Hands-on').click());
+        act(() => radio('Autopilot', 'Off').click());
 
         expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual(['codex', 'default']);
-        expect([checked('Agent'), checked('Mode')]).toEqual(['Codex', 'Hands-on']);
+        expect([checked('Agent'), checked('Autopilot')]).toEqual(['Codex', 'Off']);
 
         act(() => radio('Agent', 'Last used').click());
-        act(() => radio('Mode', 'Last used').click());
+        act(() => radio('Autopilot', 'Last used').click());
 
         expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual([undefined, undefined]);
     });
@@ -240,5 +261,59 @@ describe('ChatPage', () => {
         act(() => finished().click());
         expect(chatListPreferences.showFinishedThreads).toBe(false);
         expect(finished().checked).toBe(false);
+    });
+
+    it('offers all three options of the Agents list, in the order of the Display menu, with its wording', () => {
+        const text = container.textContent!;
+        const lines = [
+            'Show completed threads',
+            'Keeps finished delegated work in the chat list',
+            'Expand working threads',
+            'Shows ongoing delegated work under collapsed chats',
+            'Show unused worktrees',
+            'Shows worktrees without chats in the list',
+        ];
+
+        for (const line of lines) {
+            expect(text).toContain(line);
+            expect(text).not.toContain(`${line}.`);
+        }
+        expect(lines.map(line => text.indexOf(line))).toEqual(
+            lines.map(line => text.indexOf(line)).sort((a, b) => a - b)
+        );
+        expect([finished().checked, expanding().checked, unusedWorktrees().checked]).toEqual([true, true, false]);
+    });
+
+    it('keeps Expand working threads on this computer, off and on again', () => {
+        act(() => expanding().click());
+
+        expect(chatListPreferences.expandRunningAgents).toBe(false);
+        expect(expanding().checked).toBe(false);
+        expect(localStorage.getItem('clowdy:expand-running-agents')).toBe('false');
+        expect(new ChatListPreferences(window.localStorage).expandRunningAgents).toBe(false);
+        // The other two are left as they were.
+        expect([finished().checked, unusedWorktrees().checked]).toEqual([true, false]);
+
+        act(() => expanding().click());
+
+        expect(chatListPreferences.expandRunningAgents).toBe(true);
+        expect(expanding().checked).toBe(true);
+        expect(localStorage.getItem('clowdy:expand-running-agents')).toBe('true');
+    });
+
+    it('keeps Show unused worktrees on this computer, on and off again', () => {
+        act(() => unusedWorktrees().click());
+
+        expect(chatListPreferences.showUnusedWorktrees).toBe(true);
+        expect(unusedWorktrees().checked).toBe(true);
+        expect(localStorage.getItem('clowdy:show-unused-worktrees')).toBe('true');
+        expect(new ChatListPreferences(window.localStorage).showUnusedWorktrees).toBe(true);
+        expect([finished().checked, expanding().checked]).toEqual([true, true]);
+
+        act(() => unusedWorktrees().click());
+
+        expect(chatListPreferences.showUnusedWorktrees).toBe(false);
+        expect(unusedWorktrees().checked).toBe(false);
+        expect(localStorage.getItem('clowdy:show-unused-worktrees')).toBe('false');
     });
 });

@@ -1,0 +1,48 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { INSTALL_PROBE_COMMAND } from './installProbe';
+
+let dir: string;
+beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'clowdy-probe-'));
+    mkdirSync(path.join(dir, 'bin'));
+    writeFileSync(path.join(dir, 'bin', 'systemctl'), '#!/bin/sh\nprintf "not-found\\n"\n', { mode: 0o755 });
+    writeFileSync(path.join(dir, 'bin', 'uname'), '#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo x86_64\n', {
+        mode: 0o755,
+    });
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function probe(extra: Record<string, string> = {}) {
+    return spawnSync('sh', ['-c', INSTALL_PROBE_COMMAND], {
+        encoding: 'utf8',
+        env: { HOME: dir, PATH: `${dir}/bin:/usr/bin:/bin`, ...extra },
+    });
+}
+
+describe('installation probe', () => {
+    it('identifies an empty Linux account and its architecture', () => {
+        const result = probe();
+        expect([result.status, result.stdout]).toEqual([0, 'x64']);
+    });
+
+    it('refuses stale daemon data rather than reporting absence', () => {
+        const data = path.join(dir, '.local/share/clowdy/daemon');
+        mkdirSync(data, { recursive: true });
+        writeFileSync(path.join(data, 'daemon.json'), '{}');
+        expect(probe().status).toBe(41);
+    });
+
+    it('refuses custom server paths instead of guessing', () => {
+        expect(probe({ CLOWDY_DATA_DIR: '/elsewhere' }).status).toBe(40);
+    });
+
+    it('refuses an existing service', () => {
+        execFileSync('sh', ['-c', `printf '#!/bin/sh\necho loaded\n' > "$1/bin/systemctl"`, 'sh', dir]);
+        expect(probe().status).toBe(41);
+    });
+});

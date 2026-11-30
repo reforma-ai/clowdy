@@ -84,7 +84,7 @@ const FAILURE_LABELS: Record<RemoteFailure, string> = {
     unreachable: 'Unreachable',
     'host-key-changed': 'Host key changed',
     auth: 'Key refused',
-    'no-daemon': 'No server running',
+    'no-daemon': 'Server unavailable',
     'protocol-mismatch': 'Version mismatch',
     unknown: 'Failed',
 };
@@ -140,15 +140,14 @@ export function failureAdvice(failure: RemoteFailure, environment: RemoteEnviron
             };
         case 'no-daemon':
             return {
-                title: 'No Clowdy server is running there',
-                body: "SSH works, but the server didn't answer. Run this on the server to see why. If it isn't installed yet, see How to set up a server below.",
+                title: 'Clowdy could not reach the server',
+                body: 'SSH works, but the server did not answer. Check its installation or run this on the server to see why.',
                 command: STATUS_COMMAND,
             };
         case 'protocol-mismatch':
             return {
                 title: 'The server and the app are different versions',
-                body: 'Update whichever is older, so both run the same version. To update the server, install it again from a Clowdy checkout. To update this app, see Settings > About.',
-                command: installCommandOf(environment),
+                body: 'The app and server need compatible versions. Check the server version and Settings > About.',
             };
         case 'unknown':
             return {

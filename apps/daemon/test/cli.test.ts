@@ -1,12 +1,14 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
+import { BLOCKED_LABEL_COLOR, TASK_LABEL_COLORS } from '@clowdy/protocol';
 
 import { flagsOf } from '../src/cli/args';
 import { EXAMPLES } from '../src/cli/clowdy';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
+import { listLabels } from '../src/db/taskLabels';
 import { appendItem } from '../src/domain/items';
 import { taskCommentsPage } from '../src/domain/taskComments';
 import { ToolBridge } from '../src/engine/acp/bridge';
@@ -295,7 +297,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             return JSON.parse(ran.stdout);
         };
 
-        return { h, engine, store, chat: chatOf(chat.id), tools, access, chatOf, runOf, on, shell, json };
+        return { h, project, engine, store, chat: chatOf(chat.id), tools, access, chatOf, runOf, on, shell, json };
     }
 
     test('reads a mentioned project chat in pages without waking it or disclosing another project', async () => {
@@ -599,6 +601,75 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect((await shell('clowdy task update REP-1 --references ../outside.md')).code).toBe(1);
         expect((await shell('clowdy task create Plain')).code).toBe(0);
         expect((await json('clowdy task get REP-2')).task).not.toHaveProperty('references');
+    });
+
+    test('puts labels on a task with --labels, --add-labels and --remove-labels, makes a label on first use, and filters a list with --label', async () => {
+        const { h, project, shell, json } = await setup();
+        const keys = (answer: { tasks: { key: string }[] }) => answer.tasks.map(row => row.key);
+        const space = () => listLabels(h.store.db, project.id);
+
+        // An existing label is found in any case and keeps its own spelling; a new name makes a label with the next color of the palette.
+        const first = await json('clowdy task create "Pick a vendor" --labels blocked,"Needs design"');
+
+        expect(first.task.labels).toEqual(['Blocked', 'Needs design']);
+        expect(space().map(label => [label.name, label.color])).toEqual([
+            ['Blocked', BLOCKED_LABEL_COLOR],
+            ['Needs design', TASK_LABEL_COLORS[0]],
+        ]);
+
+        await json('clowdy task create "Plain task"');
+
+        const listed = await json('clowdy task list');
+
+        expect(listed.tasks.find((row: { key: string }) => row.key === 'REP-1')).toMatchObject({
+            labels: ['Blocked', 'Needs design'],
+        });
+        expect(listed.tasks.find((row: { key: string }) => row.key === 'REP-2')).not.toHaveProperty('labels');
+        expect(listed.labels).toEqual(['Blocked', 'Needs design']);
+        expect((await json('clowdy task get REP-1')).task.labels).toEqual(['Blocked', 'Needs design']);
+        expect((await json('clowdy task get REP-2')).task).not.toHaveProperty('labels');
+
+        // The filter takes one name or several (any of them) and finds a label in any case.
+        expect(keys(await json('clowdy task list --label blocked'))).toEqual(['REP-1']);
+        expect(keys(await json('clowdy task list --label BLOCKED,"needs design" --sort number'))).toEqual(['REP-1']);
+
+        const unknown = await shell('clowdy task list --label nope');
+
+        expect(unknown.code).toBe(1);
+        expect(unknown.stderr).toContain('Unknown label "nope"');
+        expect(unknown.stderr).toContain('Blocked');
+
+        // Add and remove work by name: a new name is made, a name the task does not carry or no label has is skipped.
+        const updated = await json('clowdy task update REP-2 --add-labels Blocked,design-system');
+
+        expect(updated.task.labels).toEqual(['Blocked', 'design-system']);
+        expect(space().find(label => label.name === 'design-system')?.color).toBe(TASK_LABEL_COLORS[1]);
+        expect(
+            (await json('clowdy task update REP-1 --remove-labels BLOCKED,not-a-label,design-system')).task.labels
+        ).toEqual(['Needs design']);
+        expect(keys(await json('clowdy task list --label blocked'))).toEqual(['REP-2']);
+        expect((await json('clowdy task update REP-2 --remove-labels blocked,design-system')).task).not.toHaveProperty(
+            'labels'
+        );
+
+        const both = await shell('clowdy task update REP-1 --add-labels x --remove-labels X');
+
+        expect(both.code).toBe(1);
+        expect(both.stderr).toContain('x');
+        expect(space().map(label => label.name)).not.toContain('x');
+
+        // A closed task keeps its labels and is found by them once closed work is asked for.
+        await json('clowdy task update REP-1 --add-labels Blocked --status done');
+        expect(keys(await json('clowdy task list --label blocked'))).toEqual([]);
+        expect(keys(await json('clowdy task list --label blocked --all'))).toEqual(['REP-1']);
+
+        const help = await shell('clowdy task update --help');
+
+        expect(help.stdout).toMatch(/--add-labels <a,b,...>\s+Labels to put on the task/);
+        expect(help.stdout).toMatch(/--remove-labels <a,b,...>\s+Labels to take off the task/);
+        expect((await shell('clowdy task list --help')).stdout).toMatch(
+            /--label <a,b,...>\s+Only tasks that carry one of these labels/
+        );
     });
 
     test('puts a task inside another with --parent, lists a part of the tree, and takes a task out again with --clear-parent', async () => {

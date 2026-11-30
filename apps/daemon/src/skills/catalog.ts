@@ -26,24 +26,20 @@ export function estimateTokens(name: string, description: string): number {
     return 16 + Math.ceil((name.length + description.length) / 4);
 }
 
-/** User skills from several folders, `roots` ordered from the weakest to the strongest: a name in a later folder hides the same name in an earlier one. */
+/**
+ * User skills from several folders, `roots` ordered from the weakest to the strongest: a name in a later folder
+ * hides the same name in an earlier one. That is how `~/.claude/skills` and `~/.agents/skills` are filled, so it is
+ * not announced.
+ */
 export function mergeUserSkills(roots: readonly LabeledScan[]): { skills: ScannedSkill[]; warnings: string[] } {
     const warnings = roots.flatMap(({ label, scan }) => scan.warnings.map(warning => `${label}: ${warning}`));
-    const byName = new Map<string, { skill: ScannedSkill; label: string }>();
+    const byName = new Map<string, ScannedSkill>();
 
-    for (const { label, scan } of roots) {
-        for (const skill of scan.skills) {
-            const hidden = byName.get(skill.folder);
-
-            if (hidden && hidden.skill.real !== skill.real) {
-                warnings.push(`"${skill.folder}" in ${hidden.label} is hidden by the one in ${label}`);
-            }
-
-            byName.set(skill.folder, { skill, label });
-        }
+    for (const { scan } of roots) {
+        for (const skill of scan.skills) byName.set(skill.folder, skill);
     }
 
-    return { skills: [...byName.values()].map(({ skill }) => skill).sort(byFolder), warnings };
+    return { skills: [...byName.values()].sort(byFolder), warnings };
 }
 
 export interface CatalogInput {

@@ -51,9 +51,11 @@ function isGlobPattern(text: string): boolean {
 export function isFilePathLike(text: string): boolean {
     const trimmed = normalizeFileReferencePath(text);
 
-    if (!trimmed) {
+    if (!trimmed || trimmed === '/') {
         return false;
     }
+
+    const rooted = /^(?:\/|\.\.?[/\\]|~[/\\]|[A-Za-z]:[/\\])/.test(trimmed);
 
     // Commands that mention a path (`ls dir/`, `grep x package.json`) are not citations.
     if (/\s/.test(trimmed)) {
@@ -80,5 +82,5 @@ export function isFilePathLike(text: string): boolean {
         return true;
     }
 
-    return isKnownFileExtension(trimmed);
+    return rooted || isKnownFileExtension(trimmed);
 }

@@ -84,6 +84,23 @@ export function parseRemoteState(value: unknown): RemoteState | undefined {
     if (!status || environments.some(environment => environment === undefined)) return undefined;
 
     if (value.activeId !== null && typeof value.activeId !== 'string') return undefined;
+    if (value.installingId !== undefined && typeof value.installingId !== 'string') return undefined;
+    if (
+        value.installations !== undefined &&
+        (!isObject(value.installations) ||
+            Object.values(value.installations).some(
+                outcome => outcome !== 'pending' && outcome !== 'failed' && outcome !== 'succeeded'
+            ))
+    )
+        return undefined;
 
-    return { environments: environments as RemoteEnvironment[], activeId: value.activeId, status };
+    return {
+        environments: environments as RemoteEnvironment[],
+        activeId: value.activeId,
+        status,
+        ...(value.installingId !== undefined && { installingId: value.installingId }),
+        ...(value.installations !== undefined && {
+            installations: value.installations as RemoteState['installations'],
+        }),
+    };
 }

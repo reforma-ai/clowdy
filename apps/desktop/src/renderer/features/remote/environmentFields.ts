@@ -54,6 +54,18 @@ function portOf(text: string): number | undefined {
     return /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
 }
 
+/** Split an optional SSH login from the host without accepting ambiguous targets. */
+function targetOf(text: string): { host: string; user?: string } | undefined {
+    const parts = text.trim().split('@');
+
+    if (parts.length === 1 && isValidRemoteHost(parts[0])) return { host: parts[0] };
+    if (parts.length === 2 && isValidRemoteUser(parts[0]) && isValidRemoteHost(parts[1])) {
+        return { user: parts[0], host: parts[1] };
+    }
+
+    return undefined;
+}
+
 /**
  * What is wrong with the fields, by field, in words the person can act on; empty when the environment can be saved. The checks are the ones the main process makes
  * (`isValidRemoteHost` and the others of `shared/remote`), so what passes here is not refused there for its form.
@@ -67,11 +79,11 @@ export function validateFields(fields: EnvironmentFields): EnvironmentErrors {
     const identityFile = fields.identityFile.trim();
     const dataDir = fields.dataDir.trim();
 
-    if (name === '') errors.name = 'Give it a name';
-    else if (name.length > NAME_MAX_LENGTH) errors.name = `Use ${NAME_MAX_LENGTH} characters or fewer`;
+    if (name.length > NAME_MAX_LENGTH) errors.name = `Use ${NAME_MAX_LENGTH} characters or fewer`;
 
     if (host === '') errors.host = 'Enter a host name or an address';
-    else if (!isValidRemoteHost(host)) errors.host = 'Use a host name, an address or an ssh alias, without spaces';
+    else if (!targetOf(host)) errors.host = 'Use a host name or user@host, without spaces';
+    else if (targetOf(host)?.user && user) errors.user = 'Enter the user only once';
 
     if (user !== '' && !isValidRemoteUser(user)) errors.user = 'Start with a letter, and use no spaces';
 
@@ -86,15 +98,17 @@ export function validateFields(fields: EnvironmentFields): EnvironmentErrors {
 
 /** The environment to save: trimmed, with the optional fields left out when they are empty. `id` replaces an environment instead of adding one. */
 export function inputOf(fields: EnvironmentFields, id?: string): RemoteEnvironmentInput {
-    const user = fields.user.trim();
+    const target = targetOf(fields.host);
+    const host = target?.host ?? fields.host.trim();
+    const user = target?.user ?? fields.user.trim();
     const port = portOf(fields.port);
     const identityFile = fields.identityFile.trim();
     const dataDir = fields.dataDir.trim();
 
     return {
         ...(id !== undefined && { id }),
-        name: fields.name.trim(),
-        host: fields.host.trim(),
+        name: fields.name.trim() || host.slice(0, NAME_MAX_LENGTH),
+        host,
         ...(user !== '' && { user }),
         ...(port !== undefined && { port }),
         ...(identityFile !== '' && { identityFile }),

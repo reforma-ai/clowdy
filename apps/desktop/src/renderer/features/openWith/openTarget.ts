@@ -115,6 +115,18 @@ export function githubLink(
 }
 
 /**
+ * The page on GitHub of a branch, when the folder's `origin` is a GitHub repository: `<repository>/tree/<branch>`, each part of the name made safe for an address and the slashes
+ * inside it kept. The branch may not have been pushed, so the page may not be there (as for `githubLink`). Nothing for another host, or for no remote.
+ */
+export function branchLink(git: FolderGit | undefined, branch: string): string | undefined {
+    const repository = remoteLink(git?.remoteUrl)?.href;
+
+    if (!repository || new URL(repository).host !== 'github.com') return undefined;
+
+    return `${repository}/tree/${encodePath(branch)}`;
+}
+
+/**
  * The page on GitHub that starts a pull request for a branch, which is what Create PR opens (as GitHub Desktop does): `<repository>/compare/<base>...<branch>?expand=1`, or
  * `<repository>/compare/<branch>?expand=1` without a base, where GitHub chooses the repository's own. It is built from the same parse of `origin` as `githubLink`, so the address never
  * has the credential a remote may carry (`https://user:token@github.com/o/r.git` gives `https://github.com/o/r/compare/...`), and each name is made safe for an address one part at

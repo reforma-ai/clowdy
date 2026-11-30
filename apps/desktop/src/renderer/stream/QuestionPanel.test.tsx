@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuestionPanel } from './QuestionPanel';
+import { dropQuestionDraft } from './questionDrafts';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
@@ -23,6 +24,9 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    // The drafts outlive a panel, and these questions share an id.
+    dropQuestionDraft('q1');
+    dropQuestionDraft('q2');
 });
 
 const question = (fields: Partial<Question> = {}): Question => ({
@@ -36,9 +40,11 @@ const question = (fields: Partial<Question> = {}): Question => ({
     recommended: 'admins',
     ...fields,
 });
-const draw = (fields?: Partial<Question>, onAnswer?: (answer: string) => void | Promise<void>, bounded?: boolean) =>
-    act(async () => root.render(<QuestionPanel question={question(fields)} onAnswer={onAnswer} bounded={bounded} />));
+const draw = (fields?: Partial<Question>, onAnswer?: (answer: string) => void | Promise<void>) =>
+    act(async () => root.render(<QuestionPanel question={question(fields)} onAnswer={onAnswer} />));
 const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+/** The block of the person's own answer, which is no row of the list. */
+const own = () => container.querySelector<HTMLElement>('[data-own-answer]') as HTMLElement;
 const row = (label: string) => rows().find(candidate => candidate.textContent?.includes(label));
 const send = () => container.querySelector<HTMLButtonElement>('button[aria-label="Next"]');
 const skip = () =>
@@ -60,12 +66,13 @@ describe('QuestionPanel', () => {
     it('lists the options as numbered rows with their consequence and the recommended one preselected', async () => {
         await draw(undefined, vi.fn());
 
-        expect(container.querySelector('form')?.textContent).toContain('Who can export orders?');
+        // The words of the question are the card's, in the stream above the form; the form is named by them.
+        expect(container.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Who can export orders?');
         expect(rows().map(candidate => candidate.textContent)).toEqual([
             expect.stringMatching(/^1Admins onlyNobody gains access to personal data$/),
             '2Everyone who sees orders',
-            '',
         ]);
+        expect(own().querySelector('textarea')).not.toBeNull();
         expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
         expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
         // The agent's pick is marked with a check, and only that row.
@@ -119,6 +126,98 @@ describe('QuestionPanel', () => {
         expect(send()?.disabled).toBe(false);
     });
 
+    describe('a form left half done', () => {
+        const leave = async () => {
+            await act(async () => root.unmount());
+            root = createRoot(container);
+        };
+
+        it('comes back with the words and the row that were picked when the person moves to another chat and returns', async () => {
+            await draw(undefined, vi.fn());
+            await typeInField('Only the owner of the shop');
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(field().value).toBe('Only the owner of the shop');
+            expect(own().dataset.selected).toBe('true');
+            expect(send()?.disabled).toBe(false);
+        });
+
+        it('keeps the option that was picked instead of the recommended one', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => row('Everyone')?.click());
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+        });
+
+        it('belongs to its question only, and a form changed back to its start keeps nothing', async () => {
+            await draw(undefined, vi.fn());
+            await typeInField('For the first question');
+            await leave();
+            await draw({ questionId: 'q2' }, vi.fn());
+
+            expect(field().value).toBe('');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+
+            await leave();
+            await draw(undefined, vi.fn());
+            await typeInField('');
+            await act(async () => row('Admins only')?.click());
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(field().value).toBe('');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+        });
+
+        it('is forgotten once the question is answered', async () => {
+            await draw(undefined, vi.fn());
+            await typeInField('Sent words');
+            await act(async () => send()?.click());
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(field().value).toBe('');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+        });
+    });
+
+    describe('the block of the own answer', () => {
+        it('is picked, and has the caret, when the block is pressed beside the field', async () => {
+            await draw(undefined, vi.fn());
+
+            expect(own().dataset.selected).toBeUndefined();
+
+            await act(async () => {
+                own().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            });
+
+            expect(own().dataset.selected).toBe('true');
+            expect(document.activeElement).toBe(field());
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+        });
+
+        it('is picked when the caret goes into the field, and the list picks nothing then', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => field().focus());
+
+            expect(own().dataset.selected).toBe('true');
+            expect(rows().map(candidate => candidate.getAttribute('aria-selected'))).toEqual(['false', 'false']);
+        });
+
+        it('gives the pick back to an option when one is pressed', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => field().focus());
+            await act(async () => row('Everyone')?.click());
+
+            expect(own().dataset.selected).toBeUndefined();
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('true');
+        });
+    });
+
     it('sends on Enter in the field, and starts a new line on Shift+Enter', async () => {
         const onAnswer = vi.fn();
 
@@ -139,7 +238,7 @@ describe('QuestionPanel', () => {
 
         await draw({ options: [], recommended: undefined }, onAnswer);
 
-        expect(rows()).toHaveLength(1);
+        expect(rows()).toHaveLength(0);
         expect(send()?.disabled).toBe(true);
 
         await typeInField('Our own plan');
@@ -175,26 +274,6 @@ describe('QuestionPanel', () => {
 
         expect(onAnswer).toHaveBeenCalledOnce();
         expect(skip()?.disabled).toBe(true);
-    });
-
-    describe('when it stands in the box under the chat', () => {
-        it('scrolls the question and the options inside it, and keeps Skip and send outside the scroll', async () => {
-            await draw(undefined, vi.fn(), true);
-
-            const scroll = container.querySelector('[data-bounded]');
-
-            expect(scroll).not.toBeNull();
-            expect(scroll?.textContent).toContain('Who can export orders?');
-            expect(scroll?.querySelector('textarea')).not.toBeNull();
-            expect(scroll?.contains(send() ?? null)).toBe(false);
-            expect(scroll?.contains(skip() ?? null)).toBe(false);
-        });
-
-        it('has no scroll of its own in the stream', async () => {
-            await draw(undefined, vi.fn());
-
-            expect(container.querySelector('[data-bounded]')).toBeNull();
-        });
     });
 
     describe('the words of an option', () => {

@@ -9,6 +9,8 @@ import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
 import { folderById } from '../agents/agentTree';
 import { chatPlace } from '../sidePanel/currentPlace';
+import { AutopilotToggle } from './AutopilotToggle';
+import { answerBoxOf } from './answerBoxes';
 import { branchPrefix } from './branchPrefix';
 import { busyEnter, sendMode } from './busyEnter';
 import { ChatControls } from './ChatControls';
@@ -26,16 +28,25 @@ import {
     newChatDraftKey,
     quotedMessage,
     saveDraft,
+    syncDraft,
     withQuoteLast,
     withTextFirst,
 } from './composerDrafts';
-import { type DraftFile, filesOf, releaseFiles, restoreFiles, takeFiles } from './composerFiles';
+import { type DraftFile, filesOf, releaseFiles, restoreFiles, setFiles, syncFiles, takeFiles } from './composerFiles';
 import { serializeMention } from './composerMentions';
-import { dropReplyQuote, restoreReplyQuote, setReplyQuote, takeReplyQuote, useReplyQuote } from './composerQuotes';
+import {
+    dropReplyQuote,
+    replyQuoteOf,
+    restoreReplyQuote,
+    setReplyQuote,
+    syncReplyQuote,
+    takeReplyQuote,
+    useReplyQuote,
+} from './composerQuotes';
 import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
+import { existingState, transitionExisting } from './existingChatJournal';
 import { MentionChip } from './MentionChip';
 import { ModelPicker, ModelPickerOff } from './ModelPicker';
-import { ModePicker } from './ModePicker';
 import { mentionedFiles, pasteFiles } from './pastedFiles';
 import { ReplyCard } from './ReplyCard';
 import { useComposerFiles } from './useComposerFiles';
@@ -88,6 +99,7 @@ interface DraftJournal {
         workspaceOrderPath?: string
     ) => boolean;
     setAttachments?: (attachments: readonly Attachment[]) => void;
+    setHasFiles?: (hasFiles: boolean) => void;
     clearRefused?: () => boolean;
     setReply?: (reply?: ReplyMessage) => void;
 }
@@ -125,7 +137,7 @@ export interface EditMode {
 export interface ComposerProps {
     /** The chat to write to. Absent on the new-chat page, where the first message makes the chat (see `start`). */
     chat: Chat | undefined;
-    /** The chat's orchestrator, once the first message started one. While it works the mode stays as it is. */
+    /** The chat's orchestrator, once the first message started one. While it works the mode still changes, from its next message on. */
     run: Run | undefined;
     /**
      * For the new-chat page: the project the chat is made in, the folder of it the chat works in (none: the main folder) and where in that folder (`workspace`: a
@@ -146,14 +158,18 @@ export interface ComposerProps {
         folderId?: FolderId;
         workspace?: ChatWorkspaceChoice;
         workspaceRow?: ChatWorkspace;
+        /** The task the chat is made for (`chat.create`'s `taskId`): the chat is linked to it, and its first message puts the agent on it. */
+        taskId?: string;
         /**
          * Wraps the making of the chat (`chat.create`) when the page has something to say of it as it runs: a choice of the folder's own branch is switched by the daemon first, which may take a
          * while and be refused. The wrapper runs `create` and hands back its result, and may show it as it goes; a refusal gives the message back to the box as for any other command.
          */
         around?: (create: () => Promise<CommandResult>) => Promise<CommandResult>;
         waiting?: string;
-        onStarted: (chatId: ChatId, draftKey?: string) => void;
+        onStarted: (chatId: ChatId, draftKey?: string) => unknown;
         defaults?: { engine?: string; mode?: ChatMode };
+        initialModel?: import('./modelSelection').ModelChoice;
+        onModelPick?: (choice: import('./modelSelection').ModelChoice) => void;
     };
     /** How many lines the empty field is tall (it still grows with the text). One by default. */
     minLines?: number;
@@ -165,8 +181,10 @@ export interface ComposerProps {
     controls?: ReactNode;
     /** Called when a valid new message is sent from this composer. */
     onSendMessage?: () => void;
-    /** A question the orchestrator waits on: its form takes the card in place of the message, which stays as it is under it and comes back with the answer. */
-    question?: ReactNode;
+    /** The box is out of the way while a question of the orchestrator waits: it is answered in the stream. It is only hidden, not taken apart: the words, the files and the queue are all there when the question is answered. */
+    hidden?: boolean;
+    /** Context is already visible in the persistent summary column. */
+    hideContextRing?: boolean;
     ref?: Ref<ComposerHandle>;
 }
 
@@ -187,7 +205,8 @@ export function Composer({
     suppressSuggestions,
     controls,
     onSendMessage,
-    question,
+    hidden,
+    hideContextRing = false,
     ref,
 }: ComposerProps) {
     const root = useRootStore();
@@ -200,9 +219,9 @@ export function Composer({
     const [shown, setShown] = useState({ key, doc: start?.draftDoc ?? draftOf(key) });
     const doc = shown.key === key ? shown.doc : (start?.draftDoc ?? draftOf(key));
     const { stop, isStopping } = useStopRun(run);
-    const inFlight = useDraftSending(start?.draftKey);
+    const inFlight = useDraftSending(start?.draftKey ?? (chat && !editMode ? key : undefined));
     const unresolved = Boolean(start?.journal?.get()?.operation || start?.journal?.get()?.firstMessage);
-    const draftLocked = inFlight || unresolved;
+    const draftLocked = Boolean(start && (inFlight || unresolved));
     // The mode a new chat starts in: what was picked on this page for this project, else where the project and the last pick say it starts.
     const [rememberedMode, setRememberedMode] = useState(readRememberedMode);
     const [pickedMode, setPickedMode] = useState<{ projectId: ProjectId | undefined; mode: ChatMode }>();
@@ -227,8 +246,20 @@ export function Composer({
     const running = isRunActive(run);
     // A message to a busy orchestrator waits in the queue, where its up arrow steers the current turn.
     const busy = isRunBusy(run);
-    const model = useModelChoice({ chat, made, run, preferredEngine: start?.defaults?.engine });
-    const attach = useComposerFiles(key, chat?.projectId ?? start?.projectId);
+    const model = useModelChoice({
+        chat,
+        made,
+        run,
+        preferredEngine: start?.defaults?.engine,
+        initialModel: start?.initialModel,
+        onModelPick: start?.onModelPick,
+    });
+    const attach = useComposerFiles(
+        key,
+        chat?.projectId ?? start?.projectId,
+        start?.journal?.setHasFiles,
+        start && !start.journal && start.ensureJournal ? () => start.ensureJournal!().key : undefined
+    );
     const restoredAttachments = useRef(new Set<string>());
     useEffect(() => {
         const journal = start?.journal;
@@ -276,7 +307,7 @@ export function Composer({
             chat &&
                 !editMode &&
                 !suppressSuggestions &&
-                question === undefined &&
+                !hidden &&
                 predictionEnabled &&
                 empty &&
                 !replyTo &&
@@ -287,12 +318,16 @@ export function Composer({
         )
     );
     const picker = useRef<HTMLInputElement>(null);
-    const hasMessage = messageOf(doc) !== '' || attach.files.length > 0 || unresolved;
+    const validating = useRef(false);
+    const existingPending = chat && !editMode ? existingState(key).pending : undefined;
+    const hasMessage = Boolean(existingPending) || messageOf(doc) !== '' || attach.files.length > 0 || unresolved;
     // A file still going up, or one that failed, holds the message back until the person has dealt with it.
     const uploadHint = attach.uploading
         ? 'Wait until the files are uploaded'
         : attach.failed
-          ? 'Retry or remove the file that did not upload'
+          ? attach.files.some(file => file.status === 'error' && !file.source)
+              ? 'Remove the interrupted file and attach it again'
+              : 'Retry or remove the file that did not upload'
           : undefined;
     // An edit rewrites the chat from its message, which the daemon does only at rest (the Edit button says so): if the agent starts working while the frame is open,
     // Submit waits for it to stop, as it waits for a file, rather than sending what is refused.
@@ -300,9 +335,11 @@ export function Composer({
         ? running
             ? 'Stop the agent to edit'
             : uploadHint
-        : model.noProvider && !unresolved
+        : model.noProvider && !unresolved && !existingPending
           ? NO_PROVIDER_HINT
-          : (uploadHint ?? (target ? undefined : start?.waiting));
+          : existingPending
+            ? undefined
+            : (uploadHint ?? (target ? undefined : start?.waiting));
 
     const edit = (next: ComposerDoc) => {
         dismissSuggestion();
@@ -348,11 +385,18 @@ export function Composer({
     useImperativeHandle(
         ref,
         () => ({
+            // While a question waits, the box under the chat is its answer's: the files go there, not into the message that is hidden.
             addFiles: files => {
-                if (!draftLocked) attach.add(files);
+                const answering = answerBoxOf(chat?.id);
+
+                if (answering) answering.addFiles(files);
+                else if (!draftLocked) attach.add(files);
             },
             pasteFiles: files => {
-                if (!draftLocked) pasted(files);
+                const answering = answerBoxOf(chat?.id);
+
+                if (answering) answering.pasteFiles(files);
+                else if (!draftLocked) pasted(files);
             },
             reply,
             quote,
@@ -380,10 +424,62 @@ export function Composer({
               }
     );
 
+    const recoverExisting = async (chatKey: string) => {
+        const pending = existingState(chatKey).pending;
+        if (!pending || isDraftSending(chatKey)) return;
+        setDraftSending(chatKey, true);
+        try {
+            const result = await perform(root, pending.command);
+            if (!result.ok && result.requestId === 'unsent') return;
+            const current = existingState(chatKey);
+            if (current.pending?.command.requestId !== pending.command.requestId) return;
+            const currentDoc = draftOf(chatKey);
+            const currentFiles = filesOf(chatKey);
+            const reply = result.ok ? current.reply : (current.reply ?? pending.reply);
+            const attempted =
+                pending.reply && current.reply
+                    ? {
+                          ...pending.doc,
+                          content: [
+                              ...(withQuoteLast(emptyComposerDoc(), pending.reply.text).content ?? []).slice(0, -1),
+                              ...(pending.doc.content ?? []),
+                          ],
+                      }
+                    : pending.doc;
+            const restored = result.ok
+                ? currentDoc
+                : messageOf(currentDoc)
+                  ? { ...attempted, content: [...(attempted.content ?? []), ...(currentDoc.content ?? [])] }
+                  : attempted;
+            const present = new Set(currentFiles.map(file => file.attachment?.id ?? file.key));
+            const files = result.ok
+                ? currentFiles
+                : [...pending.files.filter(file => !present.has(file.attachment?.id ?? file.key)), ...currentFiles];
+            if (!transitionExisting(chatKey, { doc: restored, files, reply })) return;
+            syncDraft(chatKey, restored);
+            syncFiles(chatKey, files);
+            syncReplyQuote();
+            if (result.ok) releaseFiles(pending.files);
+            setShown(previous => (previous.key === chatKey ? { key: chatKey, doc: restored } : previous));
+        } catch {
+            toast.error({ message: 'Could not recover the pending message' });
+        } finally {
+            setDraftSending(chatKey, false);
+        }
+    };
+
+    useEffect(() => {
+        if (chat && !editMode && existingState(key).pending) void recoverExisting(key);
+    }, [key, chat?.id, editMode]);
+
     /** Sends the message; `mod` (Cmd/Ctrl+Enter) sends it the other way than Enter while the orchestrator works. */
     const send = async (from: ComposerDoc, mod = false) => {
         const message = messageOf(from, model.choice?.engine);
         const held = filesOf(key);
+        if (chat && !editMode && existingState(key).pending) {
+            await recoverExisting(key);
+            return;
+        }
         const pending = start?.journal?.get()?.operation ?? start?.journal?.get()?.firstMessage;
 
         if (
@@ -394,13 +490,59 @@ export function Composer({
         )
             return;
 
+        if (validating.current) return;
+        if (!pending && held.length) {
+            validating.current = true;
+            let valid: boolean;
+            try {
+                valid = await attach.validate(held);
+            } finally {
+                validating.current = false;
+            }
+            if (!valid || messageOf(draftOf(key), model.choice?.engine) !== message || filesOf(key) !== held) return;
+        }
+
+        if (chat && !editMode) {
+            if (isDraftSending(key)) return;
+            const reply = replyQuoteOf(key);
+            const command = {
+                type: 'chat.send' as const,
+                requestId: crypto.randomUUID(),
+                chatId: chat.id,
+                text: reply ? quotedMessage(reply.text, message) : message,
+                ...(held.length && {
+                    attachmentIds: held.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
+                }),
+                mode: sendMode(busyEnter.mode, mod),
+            };
+            if (
+                !transitionExisting(key, {
+                    doc: emptyComposerDoc(),
+                    files: [],
+                    pending: { command, doc: from, files: held, reply },
+                })
+            )
+                return;
+            syncDraft(key, emptyComposerDoc());
+            syncFiles(key, []);
+            syncReplyQuote();
+            setShown({ key, doc: emptyComposerDoc() });
+            onSendMessage?.();
+            await recoverExisting(key);
+            return;
+        }
+
         const journal = start?.journal ?? start?.ensureJournal?.();
         const sendKey = journal?.key ?? key;
         if (journal && isDraftSending(sendKey)) return;
         if (journal) {
             setDraftSending(sendKey, true);
             if (sendKey !== key) {
-                restoreFiles(sendKey, takeFiles(key));
+                if (!setFiles(sendKey, [...filesOf(sendKey), ...filesOf(key)])) {
+                    setDraftSending(sendKey, false);
+                    return;
+                }
+                takeFiles(key);
                 const quote = takeReplyQuote(key);
                 if (quote) restoreReplyQuote(sendKey, quote);
                 start?.onDraftChange?.(from);
@@ -410,16 +552,18 @@ export function Composer({
         onSendMessage?.();
         if (!journal) edit(emptyComposerDoc());
 
-        const files = takeFiles(sendKey);
-        const replied = takeReplyQuote(sendKey);
+        const files = journal ? filesOf(sendKey) : takeFiles(sendKey);
+        const replied = journal ? replyQuoteOf(sendKey) : takeReplyQuote(sendKey);
         // Keep both the attempted message and any replacement typed while it was in flight.
         const giveBack = () => {
             const current = draftOf(sendKey);
             let restored = current;
             if (journal && current !== from && message && messageOf(current) !== message) {
                 restored = { ...from, content: [...(from.content ?? []), ...(current.content ?? [])] };
-            } else if (!journal && !messageOf(current)) {
-                restored = from;
+            } else if (!journal && message) {
+                restored = messageOf(current)
+                    ? { ...from, content: [...(from.content ?? []), ...(current.content ?? [])] }
+                    : from;
             }
             if (restored !== current) {
                 saveDraft(sendKey, restored);
@@ -463,6 +607,7 @@ export function Composer({
                               type: 'chat.create' as const,
                               ...(journal && { requestId: crypto.randomUUID() }),
                               projectId: start.projectId,
+                              ...(start.taskId && { taskId: start.taskId }),
                               ...(start.folderId && { folderId: start.folderId }),
                               ...(start.workspace && { workspace: branchPrefix.withPrefix(start.workspace) }),
                               mode: draftMode,
@@ -535,14 +680,13 @@ export function Composer({
                 return;
             }
 
+            if (!chat && start?.onStarted(chatId, journal?.key) === false) return;
             // The daemon keeps the files now; the message shows them.
             releaseFiles(files);
-            if (journal) releaseFiles(takeFiles(sendKey));
-
+            if (journal) syncFiles(sendKey, []);
             if (!chat) {
                 setMade(undefined);
                 if (journal) saveDraft(sendKey, emptyComposerDoc());
-                start?.onStarted(chatId, journal?.key);
             }
         } catch {
             toast.error({ message: 'Could not save the pending message' });
@@ -604,12 +748,10 @@ export function Composer({
     };
 
     return (
-        <>
-            <div ref={box} className={styles.surface}>
-                {question}
-
-                {/* Under a question the message is only hidden, not taken apart: the words, the files and the queue are all there when it is answered. */}
-                <div className={styles.message} hidden={question !== undefined}>
+        // `contents` keeps the box where it stands in the page; hidden, it takes no room.
+        <div hidden={hidden} style={hidden ? undefined : { display: 'contents' }}>
+            <div ref={box} className={styles.surface} data-chat-composer>
+                <div className={styles.message}>
                     {chat && !editMode && (
                         <ComposerQueue chat={chat} busy={busy} running={running} onEdit={editQueued} />
                     )}
@@ -643,7 +785,7 @@ export function Composer({
                                         }}
                                         loading={file.status === 'uploading'}
                                         error={file.status === 'error'}
-                                        onRetry={draftLocked ? undefined : () => attach.retry(file.key)}
+                                        onRetry={draftLocked || !file.source ? undefined : () => attach.retry(file.key)}
                                         onRemove={
                                             draftLocked
                                                 ? undefined
@@ -659,6 +801,11 @@ export function Composer({
                                     />
                                 ))}
                             </Attachments>
+                        )}
+                        {attach.files.some(file => file.status === 'error' && !file.source) && (
+                            <div className={styles.fileError} role="status">
+                                Remove the unavailable file and attach it again
+                            </div>
                         )}
 
                         <RichInput
@@ -720,7 +867,7 @@ export function Composer({
                                 {/* The model and the context belong to the chat, not to a message that is sent again: an edit frame has neither. */}
                                 {!editMode && (
                                     <>
-                                        <ContextRing chat={chat} run={run} />
+                                        {!hideContextRing && <ContextRing chat={chat} run={run} />}
 
                                         {model.noProvider ? (
                                             <Unavailable label="Model" hint={NO_PROVIDER_HINT}>
@@ -774,31 +921,34 @@ export function Composer({
                     end={
                         // A thread has no mode to pick: it always runs in autopilot and has no tool to ask the person.
                         chat?.parentChatId ? undefined : (
-                            <Unavailable
-                                label="Mode"
-                                hint={running ? 'The mode stays as it is while the orchestrator works' : undefined}
-                            >
-                                <ModePicker
-                                    mode={target?.mode ?? draftMode}
-                                    // A chat made by a first message that failed keeps the mode it was made with.
-                                    isDisabled={running || (!chat && made !== undefined)}
-                                    onPick={picked => {
-                                        if (chat)
-                                            void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
-                                        else setPickedMode({ projectId: start?.projectId, mode: picked });
+                            <AutopilotToggle
+                                mode={target?.mode ?? draftMode}
+                                // While the orchestrator works the mode still changes, from its next message on.
+                                appliesLater={running}
+                                // A chat made by a first message that failed keeps the mode it was made with.
+                                isDisabled={!chat && made !== undefined}
+                                onChange={picked => {
+                                    if (chat) {
+                                        void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
 
-                                        // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
-                                        setRememberedMode(picked);
-                                        writeRememberedMode(picked);
-                                    }}
-                                />
-                            </Unavailable>
+                                        // The change is accepted while the orchestrator works, but its open session keeps the old mode: say when it applies.
+                                        if (running)
+                                            toast.info({
+                                                message: `Autopilot turns ${picked === 'autopilot' ? 'on' : 'off'} from the next message`,
+                                            });
+                                    } else setPickedMode({ projectId: start?.projectId, mode: picked });
+
+                                    // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
+                                    setRememberedMode(picked);
+                                    writeRememberedMode(picked);
+                                }}
+                            />
                         )
                     }
                 >
                     {controls}
                 </ChatControls>
             )}
-        </>
+        </div>
     );
 }

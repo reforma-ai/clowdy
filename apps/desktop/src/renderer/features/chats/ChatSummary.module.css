@@ -2,6 +2,26 @@
 .blocks {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: var(--spacing-sm);
     min-width: 0;
+}
+
+.popover {
+    display: flex;
+    flex-direction: column;
+    max-height: min(70vh, 34rem);
+}
+
+.scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.footer {
+    flex: none;
+    max-height: 50%;
+    overflow-y: auto;
+    margin-block-start: var(--spacing-xs);
+    padding-block-start: var(--spacing-sm);
+    border-block-start: 1px solid var(--color-surface-border);
 }

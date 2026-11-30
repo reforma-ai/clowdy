@@ -3,9 +3,12 @@ import { commandSchema } from '@clowdy/protocol';
 import { makeAutoObservable, observableRef } from 'mobx';
 
 import { samePath } from '../features/agents/workspaceChoice';
-import { browserStorage, type KeyValueStorage, readStored, writeStored } from './storage';
+import { saveDraftStorage } from '../features/chats/draftStorage';
+import { registerNewChatFiles } from '../features/chats/newChatFileStore';
+import { browserStorage, type KeyValueStorage, readStored } from './storage';
 
 import type { Attachment, Chat, ChatWorkspaceChoice, Command, FolderId, ProjectId } from '@clowdy/protocol';
+import type { DraftFile } from '../features/chats/composerFiles';
 import type { ReplyMessage } from '../stream/MessageActions';
 
 export interface NewChatDraft {
@@ -17,8 +20,14 @@ export interface NewChatDraft {
     readonly firstMessage?: Omit<Extract<Command, { type: 'chat.send' }>, 'type' | 'requestId' | 'chatId'>;
     readonly operation?: Extract<Command, { type: 'chat.create' | 'chat.send' }>;
     readonly attachments?: readonly Attachment[];
+    readonly hasFiles?: boolean;
+    readonly files?: readonly DraftFile[];
     readonly reply?: ReplyMessage;
     readonly engine?: string;
+    readonly model?: string;
+    readonly effort?: string;
+    /** The task the chat is made for (`chat.create` carries it): the draft of a task's Start, found by the task and never by its place. */
+    readonly taskId?: string;
 }
 
 function sameWorkspace(a: ChatWorkspaceChoice | null, b: ChatWorkspaceChoice | null): boolean {
@@ -96,7 +105,10 @@ function restore(value: unknown): NewChatDraft[] {
                     item.operation === undefined &&
                     item.firstMessage === undefined &&
                     item.reply === undefined &&
-                    (!Array.isArray(item.attachments) || item.attachments.length === 0)) ||
+                    (!Array.isArray(item.attachments) || item.attachments.length === 0) &&
+                    item.hasFiles !== true &&
+                    (!Array.isArray(item.files) || item.files.length === 0)) ||
+                (item.hasFiles !== undefined && typeof item.hasFiles !== 'boolean') ||
                 (item.createdChat !== undefined &&
                     (!isObject(item.createdChat) || typeof item.createdChat.id !== 'string')) ||
                 (item.reply !== undefined &&
@@ -104,6 +116,9 @@ function restore(value: unknown): NewChatDraft[] {
                         !['user', 'assistant'].includes(String(item.reply.role)) ||
                         typeof item.reply.text !== 'string')) ||
                 (item.engine !== undefined && typeof item.engine !== 'string') ||
+                (item.model !== undefined && typeof item.model !== 'string') ||
+                (item.effort !== undefined && typeof item.effort !== 'string') ||
+                (item.taskId !== undefined && typeof item.taskId !== 'string') ||
                 (item.attachments !== undefined &&
                     (!Array.isArray(item.attachments) ||
                         !item.attachments.every(
@@ -131,18 +146,41 @@ function restore(value: unknown): NewChatDraft[] {
             ids.add(item.id);
             return true;
         })
-        .map(({ id, folderId, workspace, doc, createdChat, operation, firstMessage, attachments, reply, engine }) => ({
-            id,
-            folderId,
-            workspace,
-            doc,
-            ...(createdChat && { createdChat }),
-            ...(operation && { operation }),
-            ...(firstMessage && { firstMessage }),
-            ...(attachments && { attachments }),
-            ...(reply && { reply }),
-            ...(engine && { engine }),
-        }));
+        .map(
+            ({
+                id,
+                folderId,
+                workspace,
+                doc,
+                createdChat,
+                operation,
+                firstMessage,
+                attachments,
+                hasFiles,
+                files,
+                reply,
+                engine,
+                model,
+                effort,
+                taskId,
+            }) => ({
+                id,
+                folderId,
+                workspace,
+                doc,
+                ...(createdChat && { createdChat }),
+                ...(operation && { operation }),
+                ...(firstMessage && { firstMessage }),
+                ...(attachments && { attachments }),
+                ...(hasFiles && { hasFiles }),
+                ...(files && { files }),
+                ...(reply && { reply }),
+                ...(engine && { engine }),
+                ...(model && { model }),
+                ...(effort && { effort }),
+                ...(taskId && { taskId }),
+            })
+        );
 }
 
 export class NewChatDrafts {
@@ -153,7 +191,19 @@ export class NewChatDrafts {
     constructor(projectId: ProjectId, storage: KeyValueStorage | undefined = browserStorage()) {
         this.#storage = storage;
         this.#key = `new-chat-drafts:${projectId}`;
-        this.drafts = restore(readStored(storage, this.#key));
+        const raw = readStored(storage, this.#key);
+        const migrated = Array.isArray(raw)
+            ? raw.map(item => {
+                  if (!isObject(item) || typeof item.id !== 'string' || Array.isArray(item.files)) return item;
+                  const legacy = readStored(storage, `clowdy:composer-files:@new-chat:${projectId}:${item.id}`);
+                  return Array.isArray(legacy) ? { ...item, files: legacy, hasFiles: legacy.length > 0 } : item;
+              })
+            : raw;
+        this.drafts = restore(migrated);
+        registerNewChatFiles(projectId, {
+            read: id => this.get(id)?.files ?? [],
+            write: (id, files) => this.updateFiles(id, files),
+        });
         makeAutoObservable(this, { drafts: observableRef });
     }
 
@@ -167,7 +217,24 @@ export class NewChatDrafts {
     }
 
     findPlace(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null): NewChatDraft | undefined {
-        return this.drafts.find(draft => draft.folderId === folderId && sameWorkspace(draft.workspace, workspace));
+        return this.findPlaces(folderId, workspace)[0];
+    }
+
+    /** A task's draft is not the page of a place: a chat opened in that place must not be made for the task. */
+    findPlaces(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null): readonly NewChatDraft[] {
+        return this.drafts.filter(
+            draft => !draft.taskId && draft.folderId === folderId && sameWorkspace(draft.workspace, workspace)
+        );
+    }
+
+    /** The draft of the chat for a task: the one that is open for it already, with what was written in it, else a new one that starts with `doc`. */
+    forTask(taskId: string, doc: ComposerDoc, workspace: ChatWorkspaceChoice | null): NewChatDraft {
+        const existing = this.drafts.find(draft => draft.taskId === taskId);
+        if (existing) return existing;
+        const draft: NewChatDraft = { id: crypto.randomUUID(), folderId: null, workspace, doc, taskId };
+        this.drafts = [...this.drafts, draft];
+        this.persist();
+        return draft;
     }
 
     get(id: string): NewChatDraft | undefined {
@@ -214,6 +281,8 @@ export class NewChatDrafts {
                         draft.operation ||
                         draft.firstMessage ||
                         draft.attachments?.length ||
+                        draft.files?.length ||
+                        draft.hasFiles ||
                         draft.reply
                 )
             );
@@ -231,6 +300,35 @@ export class NewChatDrafts {
         this.persist();
     }
 
+    updateFiles(id: string, files: readonly DraftFile[]): boolean {
+        if (!this.get(id)) return false;
+        const serial = files.map(({ key, name, mediaType, size, attachment }) => ({
+            key,
+            name,
+            mediaType,
+            size,
+            status: attachment ? ('ready' as const) : ('error' as const),
+            attachment,
+        }));
+        this.drafts = this.drafts.map(draft =>
+            draft.id === id
+                ? {
+                      ...draft,
+                      files: serial,
+                      hasFiles: serial.length > 0,
+                      attachments: draft.operation || draft.firstMessage ? draft.attachments : undefined,
+                  }
+                : draft
+        );
+        return this.persist();
+    }
+
+    updateHasFiles(id: string, hasFiles: boolean): void {
+        if (this.get(id)?.hasFiles === hasFiles) return;
+        this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, hasFiles } : draft));
+        this.persist();
+    }
+
     updateReply(id: string, reply?: ReplyMessage): void {
         this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, reply } : draft));
         this.persist();
@@ -238,6 +336,16 @@ export class NewChatDrafts {
 
     updateEngine(id: string, engine: string | null): void {
         this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, engine: engine ?? undefined } : draft));
+        this.persist();
+    }
+
+    updateHandoffChoice(
+        id: string,
+        engine: string | undefined,
+        model: string | undefined,
+        effort: string | undefined
+    ): void {
+        this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, engine, model, effort } : draft));
         this.persist();
     }
 
@@ -255,6 +363,8 @@ export class NewChatDrafts {
                         draft.operation ||
                         draft.firstMessage ||
                         draft.attachments?.length ||
+                        draft.files?.length ||
+                        draft.hasFiles ||
                         draft.reply
                 )
             );
@@ -267,13 +377,16 @@ export class NewChatDrafts {
         }
     }
 
-    remove(id: string): void {
+    remove(id: string): boolean {
+        const previous = this.drafts;
         this.drafts = this.drafts.filter(draft => draft.id !== id);
-        this.persist();
+        if (this.persist()) return true;
+        this.drafts = previous;
+        return false;
     }
 
-    private persist(): void {
-        writeStored(
+    private persist(): boolean {
+        return saveDraftStorage(
             this.#storage,
             this.#key,
             this.drafts.filter(
@@ -282,6 +395,8 @@ export class NewChatDrafts {
                     draft.operation ||
                     draft.firstMessage ||
                     draft.attachments?.length ||
+                    draft.files?.length ||
+                    draft.hasFiles ||
                     draft.reply
             )
         );

@@ -21,10 +21,15 @@
     align-items: center;
     gap: var(--spacing-10);
     min-height: calc(var(--spacing-30) + var(--spacing-4));
+    /* Words sit in from the plate, level with the message under the queue. A leading mark sits nearer the edge than the words, still clear of it. */
     padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-lg);
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-secondary-light);
+}
+
+.item:has(.mark) {
+    padding-inline-start: var(--spacing-md);
 }
 
 .item:has(.preview:focus-visible) {
@@ -37,7 +42,7 @@
     display: flex;
     flex: 1;
     align-items: center;
-    gap: var(--spacing-xs);
+    gap: var(--spacing-md);
     min-width: 0;
     overflow: hidden;
     outline: none;

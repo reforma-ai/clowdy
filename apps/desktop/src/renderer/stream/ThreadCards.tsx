@@ -80,6 +80,7 @@ export function AgentCard({ name, outcome, activity, report, open = [], onOpen }
     const activityId = useId();
     const text = report?.trim() ?? '';
     const title = running ? <Shimmer duration={1}>{name}</Shimmer> : `${name} ${OUTCOME_WORDS[outcome]}`;
+    const stillRunning = open.length > 0 ? `Still running: ${open.join(', ')}` : undefined;
 
     return (
         <StreamCard
@@ -87,9 +88,9 @@ export function AgentCard({ name, outcome, activity, report, open = [], onOpen }
             icon={running ? <ProgressLoader size={14} /> : <OutcomeMark outcome={outcome} />}
             title={title}
             trailing={
-                open.length > 0 && (
-                    <Text variant="sm" color="secondary" className={styles.open}>
-                        {`Still running: ${open.join(', ')}`}
+                stillRunning !== undefined && (
+                    <Text variant="sm" color="secondary" className={styles.open} title={stillRunning}>
+                        {stillRunning}
                     </Text>
                 )
             }

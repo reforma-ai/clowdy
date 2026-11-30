@@ -2,9 +2,28 @@ import { describe, expect, test } from 'vitest';
 
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_BASE_BRANCH_LENGTH, MAX_SETUP_COMMAND_LENGTH, MAX_SETUP_FILES } from './api';
 import { commandSchema } from './commands';
-import { MAX_TASK_REFERENCES } from './domain';
+import { BLOCKED_LABEL, isBlockedLabel, labelKey, MAX_TASK_REFERENCES } from './domain';
 
 const base = { requestId: 'req-00000001' };
+
+describe('run.answer', () => {
+    const answer = { ...base, type: 'run.answer', runId: 'r1', questionId: 'q1' };
+
+    test('takes the words, with files as a message does', () => {
+        expect(commandSchema.safeParse({ ...answer, answer: 'Admins only' }).success).toBe(true);
+        expect(commandSchema.safeParse({ ...answer, answer: '', attachmentIds: ['a1'] }).success).toBe(true);
+    });
+
+    test('takes no more files than a message does', () => {
+        expect(
+            commandSchema.safeParse({
+                ...answer,
+                answer: 'Too many',
+                attachmentIds: Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE + 1 }, (_, index) => `a${index}`),
+            }).success
+        ).toBe(false);
+    });
+});
 
 describe('chat.edit', () => {
     test('takes the chat, the message and the new text, with files when the message carries any', () => {
@@ -187,6 +206,53 @@ describe('task comments', () => {
 
         expect(parsed).not.toHaveProperty('author');
         expect(parsed).toMatchObject({ taskId: 't1', body: 'x' });
+    });
+});
+
+describe('labels', () => {
+    test('task.create and task.update take label ids', () => {
+        expect(
+            commandSchema.safeParse({
+                ...base,
+                type: 'task.create',
+                projectId: 'p1',
+                title: 'T',
+                labelIds: ['l1', 'l2'],
+            }).success
+        ).toBe(true);
+        expect(commandSchema.safeParse({ ...base, type: 'task.update', taskId: 't1', labelIds: [] }).success).toBe(
+            true
+        );
+        expect(commandSchema.safeParse({ ...base, type: 'task.update', taskId: 't1', labelIds: 'l1' }).success).toBe(
+            false
+        );
+    });
+
+    test('task.label.create takes a name and an optional #rrggbb color, in any case', () => {
+        const make = (fields: object) =>
+            commandSchema.safeParse({ ...base, type: 'task.label.create', projectId: 'p1', ...fields }).success;
+
+        expect(make({ name: 'Bug' })).toBe(true);
+        expect(make({ name: 'Bug', color: '#A1b2C3' })).toBe(true);
+        expect(make({ name: 'Bug', color: 'red' })).toBe(false);
+        expect(make({ name: 'Bug', color: '#fff' })).toBe(false);
+        expect(make({})).toBe(false);
+    });
+
+    test('task.label.update and task.label.delete name the label', () => {
+        expect(
+            commandSchema.safeParse({ ...base, type: 'task.label.update', labelId: 'l1', color: '#112233' }).success
+        ).toBe(true);
+        expect(commandSchema.safeParse({ ...base, type: 'task.label.update', color: '#112233' }).success).toBe(false);
+        expect(commandSchema.safeParse({ ...base, type: 'task.label.delete', labelId: 'l1' }).success).toBe(true);
+        expect(commandSchema.safeParse({ ...base, type: 'task.label.delete' }).success).toBe(false);
+    });
+
+    test('Blocked is found by its name in any case, whatever its color or id', () => {
+        expect(isBlockedLabel({ name: BLOCKED_LABEL })).toBe(true);
+        expect(isBlockedLabel({ name: ' blocked ' })).toBe(true);
+        expect(isBlockedLabel({ name: 'Unblocked' })).toBe(false);
+        expect(labelKey(' Ошибка ')).toBe('ошибка');
     });
 });
 

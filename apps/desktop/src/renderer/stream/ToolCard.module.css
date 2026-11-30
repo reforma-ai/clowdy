@@ -162,6 +162,129 @@
     margin-left: var(--spacing-20);
 }
 
+.imageCard {
+    @ruleset typography-text-md;
+
+    width: 100%;
+    min-width: 0;
+    padding: var(--spacing-md);
+    border: 1px solid var(--color-secondary-muted);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-surface);
+}
+
+.imageCardRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.thumbnails {
+    --thumb: 70px;
+    --step: 0.85rem;
+
+    position: relative;
+    flex: none;
+    width: calc(var(--thumb) + var(--step) * (var(--n) - 1));
+    height: calc(var(--thumb) + 0.35rem);
+}
+
+.thumbnails[data-count='1'] {
+    height: var(--thumb);
+}
+
+.thumbnailSlot {
+    position: absolute;
+    top: 0.15rem;
+    left: calc(var(--step) * var(--i));
+    z-index: calc(var(--i) + 1);
+    transform: rotate(calc(-9deg + 18deg * var(--i) / max(var(--n) - 1, 1)));
+}
+
+.thumbnails[data-count='1'] .thumbnailSlot {
+    top: 0;
+    transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .thumbnailSlot {
+        transform: none;
+    }
+}
+
+.thumbnail,
+.imagePlaceholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--thumb);
+    height: var(--thumb);
+    overflow: hidden;
+    padding: 0;
+    border: 1px solid var(--color-secondary-border);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    background: color-mix(in srgb, var(--color-secondary-border) 40%, var(--color-surface));
+    color: var(--color-secondary-muted-text);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--color-black) 12%, transparent);
+}
+
+.thumbnail {
+    cursor: pointer;
+}
+
+.thumbnailError {
+    color: var(--color-danger-text);
+}
+
+.thumbnail img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.imageCardText {
+    flex: 1;
+    min-width: 0;
+}
+
+.imageCardTitle {
+    font-weight: 500;
+}
+
+.prompt {
+    @ruleset typography-text-sm;
+
+    margin: var(--spacing-2) 0 0;
+    color: var(--color-secondary-muted-text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.prompt[data-clamped] {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.promptToggle {
+    @ruleset typography-text-sm;
+
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-secondary-muted-text);
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.imageCardText .imageError {
+    display: block;
+    margin-left: 0;
+    overflow-wrap: anywhere;
+}
+
 .image {
     display: block;
     max-width: min(100%, 480px);

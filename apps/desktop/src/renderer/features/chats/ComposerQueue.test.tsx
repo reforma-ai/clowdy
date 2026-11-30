@@ -25,6 +25,7 @@ const queued = (id: string, text: string, fields: Partial<QueuedMessage> = {}): 
 });
 const notes = { id: 'a-notes', name: 'notes.txt', mediaType: 'text/plain', size: 5 };
 const transport = {
+    getAttachment: vi.fn(async () => new Blob(['file'])),
     getDocsTree: vi.fn(async () => []),
     getProjectFiles: vi.fn(async () => []),
     getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),

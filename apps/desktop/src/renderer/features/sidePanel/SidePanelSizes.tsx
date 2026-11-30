@@ -1,11 +1,12 @@
 import { cn } from '@clowdy/lib';
 
-import { CommandHotkey, commandHint } from '../../hotkeys';
+import { commandHint, PressesHotkey } from '../../hotkeys';
 import { Unavailable } from '../../shared/Unavailable';
 import { SIDE_PANEL_COMMAND } from './commands';
 import { PANEL_SIZE_LABELS, type PanelSizeOption } from './panelSize';
 import styles from './SidePanelSizes.module.css';
 
+import type { HotkeySize } from '@clowdy/components/Hotkey';
 import type { SidePanelSize } from '../../stores';
 
 /**
@@ -37,6 +38,22 @@ function SizePreview({ size }: { size: SidePanelSize }) {
     );
 }
 
+/**
+ * The line under the menu's title, and the corner button's tooltip: the key that opens and shuts the panel, in a capsule.
+ * Nothing while that command has no key to show.
+ */
+export function SidePanelToggleHint({ size = 'xs' }: { size?: HotkeySize }) {
+    const presses = commandHint(SIDE_PANEL_COMMAND);
+
+    if (!presses) return null;
+
+    return (
+        <>
+            Use <PressesHotkey presses={presses} size={size} /> to toggle the panel
+        </>
+    );
+}
+
 export interface SidePanelSizesProps {
     /** The size the panel is in now: its option is lit. */
     size: SidePanelSize;
@@ -57,7 +74,7 @@ export function SidePanelSizes({ size, options, onSelect }: SidePanelSizesProps)
             <div className={styles.title}>Side panel</div>
             {commandHint(SIDE_PANEL_COMMAND) && (
                 <div className={styles.hint}>
-                    Use <CommandHotkey id={SIDE_PANEL_COMMAND} size="xs" /> to toggle the panel
+                    <SidePanelToggleHint />
                 </div>
             )}
             <div className={styles.sizes} role="group" aria-label="Side panel size">

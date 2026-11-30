@@ -1704,6 +1704,33 @@ describe('HttpTransport git writes', () => {
         expect(sent[0]!.headers).toMatchObject({ authorization: 'Bearer t', 'content-type': 'application/json' });
     });
 
+    it('creates a PR for the exact branch and commit without retrying', async () => {
+        const { sent, transport } = transportFor({ url: 'https://github.com/acme/repo/pull/1' });
+        const { signal } = new AbortController();
+        expect(
+            await transport.createGitPullRequest(
+                'prj a',
+                { folderId: 'fld/b', workspaceId: 'wks 1' },
+                { branch: 'feature/a', commit: 'abc', base: { name: 'origin/next', commit: 'def' } },
+                signal
+            )
+        ).toEqual({ url: 'https://github.com/acme/repo/pull/1' });
+        expect(sent.map(request => [request.url, request.method, request.body])).toEqual([
+            [
+                'http://127.0.0.1:4310/v1/projects/prj%20a/git/pull-request/create',
+                'POST',
+                {
+                    folderId: 'fld/b',
+                    workspaceId: 'wks 1',
+                    branch: 'feature/a',
+                    commit: 'abc',
+                    base: { name: 'origin/next', commit: 'def' },
+                },
+            ],
+        ]);
+        expect(sent[0]?.signal).toBe(signal);
+    });
+
     it('asks for the message of the ticked files', async () => {
         const { sent, transport } = transportFor({ message: 'feat: add a' });
         const { signal } = new AbortController();

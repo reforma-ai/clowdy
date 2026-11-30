@@ -1,10 +1,12 @@
+import { docMentions } from '@clowdy/components/RichInput';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { copyWithToast, sendCommand, sendEach, startTask } from './commands';
+import { messageOf } from '../chats/composerDrafts';
+import { copyWithToast, sendCommand, sendEach, startTask, taskDraftDoc } from './commands';
 
-import type { CommandResult } from '@clowdy/protocol';
+import type { CommandResult, Task } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
-import type { RootStore } from '../../stores';
+import type { ProjectState, ProjectUi, RootStore } from '../../stores';
 
 const toasts = vi.hoisted(() => ({
     error: vi.fn<(options: { message: string }) => void>(),
@@ -113,51 +115,36 @@ describe('sendEach', () => {
 });
 
 describe('startTask', () => {
-    it('sends task.start and says whether the daemon took it', async () => {
-        const { root, asked } = store(accepted, refused('CAR-1 already has an active run'));
+    const task = { id: 't-1', key: 'CAR-1', title: 'Fix the footer' } as Task;
+    const project = { tasks: new Map([[task.id, task]]) } as unknown as ProjectState;
 
-        expect(await startTask(root, 't-1')).toBe(true);
-        expect(await startTask(root, 't-1')).toBe(false);
-        expect(asked).toEqual([
-            { type: 'task.start', taskId: 't-1' },
-            { type: 'task.start', taskId: 't-1' },
+    it('opens the new-chat page for the task in a new worktree, and sends nothing', () => {
+        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+
+        expect(startTask(project, ui, 't-1')).toBe(true);
+        expect(ui.openTaskDraft).toHaveBeenCalledExactlyOnceWith('t-1', taskDraftDoc(task), { mode: 'new' });
+    });
+
+    it('opens nothing for a task the project does not have', () => {
+        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+
+        expect(startTask(project, ui, 't-404')).toBe(false);
+        expect(ui.openTaskDraft).not.toHaveBeenCalled();
+    });
+
+    it('starts the chat with the task as a chip, which the agent reads as its key', () => {
+        const doc = taskDraftDoc(task);
+
+        expect(messageOf(doc)).toBe('Complete task CAR-1');
+        expect(docMentions(doc)).toEqual([
+            {
+                id: 'task:CAR-1',
+                label: 'CAR-1',
+                kind: 'task',
+                trigger: '@',
+                data: { key: 'CAR-1', title: 'Fix the footer' },
+            },
         ]);
-        expect(toasts.error).toHaveBeenCalledTimes(1);
-    });
-
-    it('does not start a task twice while its first start is on the way', async () => {
-        let answer: (result: CommandResult) => void = () => undefined;
-        const command = vi.fn(
-            () =>
-                new Promise<CommandResult>(resolve => {
-                    answer = resolve;
-                })
-        );
-        const root = { command } as unknown as RootStore;
-        const first = startTask(root, 't-9');
-
-        expect(await startTask(root, 't-9')).toBe(false);
-        expect(command).toHaveBeenCalledTimes(1);
-
-        answer(accepted);
-
-        expect(await first).toBe(true);
-
-        // Once it is answered the task can be started again.
-        const again = startTask(root, 't-9');
-
-        answer(accepted);
-
-        expect(await again).toBe(true);
-        expect(command).toHaveBeenCalledTimes(2);
-    });
-
-    it('lets different tasks start side by side', async () => {
-        const { root, asked } = store();
-
-        await Promise.all([startTask(root, 't-1'), startTask(root, 't-2')]);
-
-        expect(asked.map(input => 'taskId' in input && input.taskId)).toEqual(['t-1', 't-2']);
     });
 });
 

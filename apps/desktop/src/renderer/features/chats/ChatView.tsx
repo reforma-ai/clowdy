@@ -2,55 +2,52 @@ import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import { useCallback, useMemo, useRef } from 'react';
 
-import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
-import {
-    type ForkAgent,
-    openQuestion,
-    QuestionPanel,
-    type StreamEditing,
-    type StreamMessageActions,
-    type StreamViewHandle,
-} from '../../stream';
+import { useAgents, useChatStream, useProjectState, useProjectUi } from '../../stores';
+import { openQuestion, type StreamEditing, type StreamMessageActions, type StreamViewHandle } from '../../stream';
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
-import { ProviderIcon } from '../settings/providers/ProviderIcon';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
+import { ChatSummaryColumn } from './ChatSummaryColumn';
 import styles from './ChatView.module.css';
 import { Composer, type ComposerHandle } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
 import { ConversationView } from './ConversationView';
-import { canCompactChat, chatProvider, chatWritability, handoffAgents } from './chatProvider';
+import { canCompactChat, chatProvider, chatWritability } from './chatProvider';
 import { isRunActive, overflowed } from './chatRun';
 import { chatScrollMemory } from './chatScrollMemory';
-import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
 import { LastRunBanner } from './LastRunBanner';
 import { chatProgress } from './progress';
 import { ReadOnlyNotice } from './ReadOnlyNotice';
 import { RunningAgents } from './RunningAgents';
+import { summaryColumnPreferences } from './summaryColumnPreferences';
 import { swipeToReply } from './swipeReplyPreference';
 import { TasksBanner } from './TasksBanner';
 import { useCompact } from './useCompact';
 import { useEditMessage } from './useEditMessage';
 import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
+import { useOwnAnswer } from './useOwnAnswer';
 import { useStreamLinks } from './useStreamLinks';
+import { useSummaryColumn } from './useSummaryColumn';
 
 import type { Chat, StreamItem } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
 /**
- * One chat: the conversation page (`ConversationView`) with the status blocks the person placed above the message box (the others are in the header's summary, or hidden: `ChatSummary`) and the composer in the box's place. When the chat's provider cannot run
+ * One chat: the conversation page (`ConversationView`) with the composer banners above the message box (the ones the person did not switch off in Settings; the header's summary, `ChatSummary`, holds them all) and the composer in the box's place. When the chat's provider cannot run
  * (switched off, not installed, signed out) the stream stays as it is and a notice stands in place of the composer. A thread is a chat like
  * any other, with the same header over its stream (`ConversationHeader`) that names the path down to it. `controls` are what the line under the message box holds at its
  * start (where the chat works, read only), the line the new-chat page drew with controls that change; the composer adds the mode at the end of that line, so a chat
  * that can be written to always has the line, and a read only one has it only when the caller has `controls`.
  *
+ * With the side panel shut and room beside the chat, the summary stands as a column to the right of the conversation (`useSummaryColumn`, `ChatSummaryColumn`) and the header button toggles it. The
+ * conversation stays where it is in the tree whether the column is there or not, so showing it rebuilds nothing: the draft in the box and the stream's place are kept.
+ *
  * The page reads the stream's items only while the run rests (its question, the failure to compact, the edited message by id), so a streamed chunk draws the
  * stream again and not the composer or the banners; what it hands the stream is kept stable for the same reason.
  */
 export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode }) {
-    const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
     const scrollMemory = useMemo(() => chatScrollMemory(ui, chat.id), [ui, chat.id]);
@@ -65,27 +62,17 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const { fork, forking } = useFork(chat);
     const composer = useRef<ComposerHandle>(null);
     const streamView = useRef<StreamViewHandle>(null);
+    const page = useRef<HTMLDivElement>(null);
+    const summaryRoom = useSummaryColumn(page);
+    const summaryColumn = summaryRoom && summaryColumnPreferences.enabled;
     const stream = useChatStream(chat);
     const run = chat.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const handOff = useHandoff(chat, run);
     // The git facts of the chat's place are read again when its run ends, whichever tab shows them.
     useRefreshGitFactsAtRunEnd(chat, run);
     const { agents, status: agentsStatus } = useAgents();
-    // The agents an answer's Fork menu can hand the conversation to: the signed-in ones other than this chat's own.
-    const handoffTargets = useMemo(
-        () =>
-            handoffAgents(agents, chat, run).map(
-                (agent): ForkAgent => ({
-                    id: agent.id,
-                    name: agent.name,
-                    icon: <ProviderIcon agentId={agent.id} size={14} />,
-                })
-            ),
-        [agents, chat, run]
-    );
     const writability = chatWritability(chat, run, agents, agentsStatus);
     const { writable } = writability;
-    const places = composerBannerPreferences;
     const progress = chatProgress(project.tasksOfChat(chat.id), project.statuses);
     // The question the orchestrator waits on is answered in the box under the chat, in place of the message field. A chat that is read only has no box, so its question stays in the stream.
     const asked = run?.status === 'waiting_user' && writable && stream ? openQuestion(stream.items) : undefined;
@@ -109,14 +96,13 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                       swipeToReply: swipes,
                       onFork: fork,
                       forkingId: forking,
-                      onHandoff: (itemId, engine) => void handOff({ itemId, engine }),
+                      onHandoff: itemId => void handOff({ itemId, engine: ownAgent }),
                       ownAgent,
-                      handoffAgents: handoffTargets,
                       onEdit: edit.begin,
                       editBusy,
                   }
                 : {},
-        [writable, swipes, fork, forking, handOff, ownAgent, handoffTargets, edit.begin, editBusy]
+        [writable, swipes, fork, forking, handOff, ownAgent, edit.begin, editBusy]
     );
     const editedId = writable ? edit.session?.itemId : undefined;
     const editDraftKey = edit.session?.draftKey;
@@ -147,79 +133,75 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
         [overflowAt, chat.id]
     );
     const followLatest = useCallback(() => streamView.current?.followLatest(), []);
-    const question = useMemo(
-        () =>
-            asked && run ? (
-                <QuestionPanel
-                    bounded
-                    key={asked.questionId}
-                    question={asked}
-                    onAnswer={async answer => {
-                        await perform(root, {
-                            type: 'run.answer',
-                            runId: run.id,
-                            questionId: asked.questionId,
-                            answer,
-                        });
-                    }}
-                />
-            ) : undefined,
-        [asked, run, root]
-    );
+    // The question the orchestrator waits on is answered in the stream, where its card draws the field of this box; the message box is out of the way meanwhile.
+    const ownAnswer = useOwnAnswer(chat, run, asked?.questionId);
 
     return (
-        <ChatDropZone
-            disabled={!writable}
-            onFiles={files => composer.current?.addFiles(files)}
-            onPasteFiles={files => composer.current?.pasteFiles(files)}
-        >
-            <ConversationView
-                ref={streamView}
-                run={run}
-                stream={stream}
-                links={links}
-                top={<ConversationHeader chat={chat} run={run} stream={stream} />}
-                scrollMemory={scrollMemory}
-                messageActions={messageActions}
-                editing={editing}
-                forkedFrom={origin}
-                emptyState={EMPTY_CHAT}
-                errorAction={errorAction}
-                dockedQuestionId={asked?.questionId}
-                banners={
-                    <>
-                        {places.placeOf('agents') === 'composer' && <RunningAgents chat={chat} />}
-                        {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
-                        {places.placeOf('changes') === 'composer' && (
-                            <LastRunBanner chat={chat} run={run} stream={stream} />
-                        )}
-                        {places.placeOf('tasks') === 'composer' && progress && (
-                            <TasksBanner key={chat.id} progress={progress} />
-                        )}
-                    </>
-                }
-                bottom={
-                    // The composer draws the line under its box itself, with the mode at the end of it; a chat that is read only has no mode to show.
-                    writable ? (
-                        <Composer
-                            ref={composer}
+        <div ref={page} className={styles.page}>
+            <ChatDropZone
+                disabled={!writable}
+                onFiles={files => composer.current?.addFiles(files)}
+                onPasteFiles={files => composer.current?.pasteFiles(files)}
+            >
+                <ConversationView
+                    ref={streamView}
+                    run={run}
+                    stream={stream}
+                    links={links}
+                    top={
+                        <ConversationHeader
                             chat={chat}
                             run={run}
-                            controls={controls}
-                            suppressSuggestions={edit.session !== undefined}
-                            onSendMessage={followLatest}
-                            question={question}
+                            stream={stream}
+                            summaryInColumn={summaryColumn}
+                            summaryRoom={summaryRoom}
                         />
-                    ) : (
+                    }
+                    scrollMemory={scrollMemory}
+                    messageActions={messageActions}
+                    editing={editing}
+                    forkedFrom={origin}
+                    emptyState={EMPTY_CHAT}
+                    errorAction={errorAction}
+                    ownAnswer={asked && { questionId: asked.questionId, own: ownAnswer }}
+                    banners={
                         <>
-                            <ReadOnlyNotice chat={chat} run={run} message={writability.message} />
-
-                            {controls && <ChatControls>{controls}</ChatControls>}
+                            {composerBannerPreferences.isShownAbove('agents') && <RunningAgents chat={chat} />}
+                            {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
+                            {composerBannerPreferences.isShownAbove('changes') && (
+                                <LastRunBanner chat={chat} run={run} stream={stream} />
+                            )}
+                            {composerBannerPreferences.isShownAbove('tasks') && progress && (
+                                <TasksBanner key={chat.id} progress={progress} />
+                            )}
                         </>
-                    )
-                }
-            />
-        </ChatDropZone>
+                    }
+                    bottom={
+                        // The composer draws the line under its box itself, with the mode at the end of it; a chat that is read only has no mode to show.
+                        writable ? (
+                            <Composer
+                                ref={composer}
+                                chat={chat}
+                                run={run}
+                                controls={controls}
+                                hideContextRing={summaryColumn && !!run?.context && run.context.size > 0}
+                                suppressSuggestions={edit.session !== undefined}
+                                onSendMessage={followLatest}
+                                hidden={asked !== undefined}
+                            />
+                        ) : (
+                            <>
+                                <ReadOnlyNotice chat={chat} run={run} message={writability.message} />
+
+                                {controls && <ChatControls>{controls}</ChatControls>}
+                            </>
+                        )
+                    }
+                />
+            </ChatDropZone>
+
+            {summaryColumn && <ChatSummaryColumn chat={chat} run={run} stream={stream} />}
+        </div>
     );
 }
 
@@ -239,6 +221,6 @@ const EMPTY_CHAT = (
         fill={false}
         className={styles.empty}
         title="What are we working on?"
-        description="Describe what you want built, or ask a question. In Hands-off mode Clowdy plans and runs the work on its own; in Hands-on mode it stops to ask you at the big decisions."
+        description="Describe what you want built, or ask a question. With Autopilot on Clowdy plans and runs the work on its own; with it off it stops to ask you at the big decisions."
     />
 );
