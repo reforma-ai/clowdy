@@ -79,13 +79,16 @@ export async function checkHealth(dataDir: string, timeoutMs = 3000): Promise<He
         if (health.pid !== found.pid)
             return { problem: `port ${found.port} belongs to another process than daemon.json` };
 
+        if (!Number.isSafeInteger(health.activeRuns) || (health.activeRuns as number) < 0)
+            return { problem: 'the daemon did not report a valid active run count' };
+
         return {
             pid: found.pid,
             port: found.port,
             protocol: health.protocol,
             version: health.version,
             startedAt: typeof health.startedAt === 'number' ? health.startedAt : 0,
-            activeRuns: typeof health.activeRuns === 'number' ? health.activeRuns : 0,
+            activeRuns: health.activeRuns as number,
         };
     } catch (error) {
         return { problem: `the daemon does not answer on port ${found.port} (${(error as Error).message})` };
@@ -208,6 +211,20 @@ export async function main(argv: string[]): Promise<number> {
     const [command, ...args] = argv;
 
     switch (command) {
+        case 'compare-versions': {
+            if (args.length !== 2 || args.some(value => !/^\d+(?:\.\d+)*$/.test(value))) return 1;
+            const [left, right] = args.map(value => value.split('.').map(part => BigInt(part)));
+            for (let i = 0; i < Math.max(left.length, right.length); i++) {
+                const a = left[i] ?? 0n;
+                const b = right[i] ?? 0n;
+                if (a !== b) {
+                    process.stdout.write(a > b ? '1\n' : '-1\n');
+                    return 0;
+                }
+            }
+            process.stdout.write('0\n');
+            return 0;
+        }
         case 'unit': {
             const [home, serverDir, envFile] = args;
 

@@ -8,6 +8,7 @@ import {
     readFileSync,
     rmSync,
     statSync,
+    symlinkSync,
     writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,7 +35,202 @@ function sh(body: string, env: Record<string, string> = {}): { out: string; err:
     return { out: result.stdout.toString(), err: result.stderr.toString(), code: result.exitCode };
 }
 
+describe('first install guard', () => {
+    test('first-only install accepts an empty installation', () => {
+        const serverDir = join(home, 'server');
+        const pkg = join(home, 'package');
+        mkdirSync(pkg);
+        writeFileSync(join(pkg, 'VERSION'), '2.0.0\n');
+        const result = sh(
+            `RELEASE_DIR='${pkg}'; check_release_dir() { :; }; flock() { :; }; have_systemd() { :; }; sc() { if [ "$4" = LoadState ]; then echo not-found; else echo inactive; fi; }; cmd_install --fresh-only --no-service`,
+            { CLOWDY_SERVER_DIR: serverDir }
+        );
+        expect(result.code).toBe(0);
+        expect(sh('current_version', { CLOWDY_SERVER_DIR: serverDir }).out).toBe('2.0.0\n');
+    });
+
+    test('first-only install refuses an existing release without changing it', () => {
+        const serverDir = join(home, 'server');
+        const pkg = join(home, 'package');
+        mkdirSync(join(serverDir, 'releases/1.0.0'), { recursive: true });
+        mkdirSync(pkg);
+        writeFileSync(join(pkg, 'VERSION'), '2.0.0\n');
+        symlinkSync('releases/1.0.0', join(serverDir, 'current'));
+        const result = sh(
+            `RELEASE_DIR='${pkg}'; check_release_dir() { :; }; flock() { :; }; cmd_install --fresh-only --no-service`,
+            { CLOWDY_SERVER_DIR: serverDir }
+        );
+        expect(result.code).not.toBe(0);
+        expect(sh('current_version', { CLOWDY_SERVER_DIR: serverDir }).out).toBe('1.0.0\n');
+        expect(readdirSync(join(serverDir, 'releases'))).toEqual(['1.0.0']);
+    });
+
+    test('first-only install refuses retained daemon data', () => {
+        const serverDir = join(home, 'server');
+        const data = join(home, 'data');
+        const pkg = join(home, 'package');
+        mkdirSync(data);
+        mkdirSync(pkg);
+        writeFileSync(join(data, 'clowdy.db'), 'saved history');
+        writeFileSync(join(pkg, 'VERSION'), '2.0.0\n');
+        const result = sh(
+            `RELEASE_DIR='${pkg}'; check_release_dir() { :; }; flock() { :; }; cmd_install --fresh-only --no-service`,
+            { CLOWDY_SERVER_DIR: serverDir, CLOWDY_DATA_DIR: data }
+        );
+        expect(result.code).not.toBe(0);
+        expect(readFileSync(join(data, 'clowdy.db'), 'utf8')).toBe('saved history');
+        expect(existsSync(join(serverDir, 'current'))).toBe(false);
+    });
+
+    test('first-only install rejects force before creating a lock', () => {
+        const serverDir = join(home, 'server');
+        const result = sh('check_release_dir() { :; }; cmd_install --fresh-only --force', {
+            CLOWDY_SERVER_DIR: serverDir,
+        });
+        expect(result.code).not.toBe(0);
+        expect(existsSync(serverDir)).toBe(false);
+    });
+
+    test('first-only install requires flock', () => {
+        const serverDir = join(home, 'server');
+        const result = sh('check_release_dir() { :; }; PATH=/nonexistent; cmd_install --fresh-only', {
+            CLOWDY_SERVER_DIR: serverDir,
+        });
+        expect(result.code).not.toBe(0);
+        expect(existsSync(serverDir)).toBe(false);
+    });
+
+    test('first-only install does not follow a lock link', () => {
+        const serverDir = join(home, 'server');
+        const retained = join(home, 'retained');
+        mkdirSync(serverDir);
+        writeFileSync(retained, 'saved');
+        symlinkSync(retained, join(serverDir, '.lock'));
+        const result = sh('check_release_dir() { :; }; flock() { :; }; cmd_install --fresh-only', {
+            CLOWDY_SERVER_DIR: serverDir,
+        });
+        expect(result.code).not.toBe(0);
+        expect(readFileSync(retained, 'utf8')).toBe('saved');
+    });
+
+    test('first-only install preserves lock contents when locking fails', () => {
+        const serverDir = join(home, 'server');
+        mkdirSync(serverDir);
+        writeFileSync(join(serverDir, '.lock'), 'retained');
+        const result = sh('check_release_dir() { :; }; flock() { return 1; }; cmd_install --fresh-only', {
+            CLOWDY_SERVER_DIR: serverDir,
+        });
+        expect(result.code).not.toBe(0);
+        expect(readFileSync(join(serverDir, '.lock'), 'utf8')).toBe('retained');
+    });
+
+    test.each([
+        'server/releases/.staging-old/partial',
+        '.local/bin/clowdy-server',
+        '.config/clowdy/server.env',
+        '.config/systemd/user/clowdy-daemon.service.new',
+    ])('first-only install preserves partial state at %s', path => {
+        const target = join(home, path);
+        mkdirSync(join(target, '..'), { recursive: true });
+        writeFileSync(target, 'retained');
+        const result = sh('check_release_dir() { :; }; flock() { :; }; cmd_install --fresh-only', {
+            CLOWDY_SERVER_DIR: join(home, 'server'),
+        });
+        expect(result.code).not.toBe(0);
+        expect(readFileSync(target, 'utf8')).toBe('retained');
+    });
+
+    test('first-only install preserves an existing empty data directory and its permissions', () => {
+        const data = join(home, 'data');
+        mkdirSync(data, { mode: 0o755 });
+        chmodSync(data, 0o755);
+        const result = sh('check_release_dir() { :; }; flock() { :; }; cmd_install --fresh-only', {
+            CLOWDY_SERVER_DIR: join(home, 'server'),
+            CLOWDY_DATA_DIR: data,
+        });
+        expect(result.code).not.toBe(0);
+        expect(statSync(data).mode & 0o777).toBe(0o755);
+    });
+
+    test('first-only install preserves a dangling service enablement link', () => {
+        const dir = join(home, '.config/systemd/user/default.target.wants');
+        mkdirSync(dir, { recursive: true });
+        symlinkSync('../clowdy-daemon.service', join(dir, 'clowdy-daemon.service'));
+        const result = sh('check_release_dir() { :; }; flock() { :; }; cmd_install --fresh-only', {
+            CLOWDY_SERVER_DIR: join(home, 'server'),
+        });
+        expect(result.code).not.toBe(0);
+        expect(readdirSync(dir)).toEqual(['clowdy-daemon.service']);
+    });
+});
+
 describe('versions', () => {
+    test('update-only rejects missing, unknown and newer installations and leaves an equal version alone', () => {
+        const server = join(home, 'server');
+        const pkg = join(home, 'package');
+        mkdirSync(pkg);
+        writeFileSync(join(pkg, 'VERSION'), '2.0.0\n');
+        const command = `RELEASE_DIR='${pkg}'; check_release_dir() { :; }; flock() { :; }; ctl() { '${process.execPath}' '${join(import.meta.dir, 'ctl.ts')}' "$@"; }; cmd_install --update-only`;
+        expect(sh(command, { CLOWDY_SERVER_DIR: server }).code).not.toBe(0);
+        mkdirSync(join(server, 'releases', '3.0.0'), { recursive: true });
+        writeFileSync(join(server, 'releases', '3.0.0', 'VERSION'), '3.0.0\n');
+        symlinkSync('releases/3.0.0', join(server, 'current'));
+        expect(sh(command, { CLOWDY_SERVER_DIR: server }).code).not.toBe(0);
+        writeFileSync(join(server, 'releases', '3.0.0', 'VERSION'), 'unknown\n');
+        expect(sh(command, { CLOWDY_SERVER_DIR: server }).code).not.toBe(0);
+        rmSync(join(server, 'current'));
+        mkdirSync(join(server, 'releases', '2.0.0'));
+        writeFileSync(join(server, 'releases', '2.0.0', 'VERSION'), '2.0.0\n');
+        symlinkSync('releases/2.0.0', join(server, 'current'));
+        expect(sh(command, { CLOWDY_SERVER_DIR: server }).code).toBe(0);
+    });
+
+    test('upgrade checks refuse active and unknown health even with force', () => {
+        expect(sh("read_health() { HEALTH='activeRuns=1'; }; refuse_active_runs 1 upgrade").code).toBe(3);
+        expect(sh('read_health() { return 1; }; refuse_active_runs 1 upgrade').code).not.toBe(0);
+        expect(sh("read_health() { HEALTH='activeRuns=0'; }; refuse_active_runs 0 upgrade").code).toBe(0);
+    });
+
+    test('a run started during preparation refuses the update before switching releases', () => {
+        const server = join(home, 'server');
+        const pkg = join(home, 'package');
+        mkdirSync(join(server, 'releases', '1'), { recursive: true });
+        mkdirSync(pkg);
+        writeFileSync(join(pkg, 'VERSION'), '2\n');
+        symlinkSync('releases/1', join(server, 'current'));
+        const result = sh(
+            `check_release_dir() { :; }; place_release() { PLACED=0; }; service_active() { :; }; count=0; read_health() { count=$((count + 1)); if [ "$count" -ge 3 ]; then HEALTH='activeRuns=1'; else HEALTH='activeRuns=0'; fi; }; upgrade_from_dir '${pkg}' 0`,
+            { CLOWDY_SERVER_DIR: server }
+        );
+        expect(result.code).toBe(3);
+        expect(sh('current_version', { CLOWDY_SERVER_DIR: server }).out.trim()).toBe('1');
+        expect(existsSync(join(server, 'state'))).toBe(false);
+    });
+
+    test('a retry in the same second keeps the refused update backup and makes a new one', () => {
+        const server = join(home, 'server');
+        const data = join(home, 'data');
+        const pkg = join(home, 'package');
+        mkdirSync(join(server, 'releases', '1'), { recursive: true });
+        mkdirSync(join(data, 'backups'), { recursive: true });
+        mkdirSync(pkg);
+        writeFileSync(join(data, 'clowdy.db'), 'database');
+        writeFileSync(join(data, 'backups', 'pre-upgrade-20261130T020104Z-from-1.db'), 'earlier backup');
+        writeFileSync(join(pkg, 'VERSION'), '2\n');
+        symlinkSync('releases/1', join(server, 'current'));
+        const result = sh(
+            `check_release_dir() { :; }; place_release() { PLACED=0; }; read_health() { HEALTH='activeRuns=0'; }; service_active() { return 1; }; have_systemd() { return 1; }; date() { echo 20261130T020104Z; }; ctl() { cp "$2/clowdy.db" "$3"; }; upgrade_from_dir '${pkg}' 0`,
+            { CLOWDY_SERVER_DIR: server, CLOWDY_DATA_DIR: data }
+        );
+        expect(result.code).toBe(0);
+        expect(readFileSync(join(data, 'backups', 'pre-upgrade-20261130T020104Z-from-1.db'), 'utf8')).toBe(
+            'earlier backup'
+        );
+        expect(
+            readFileSync(join(data, 'backups', 'pre-upgrade-20261130T020104Z-retry-00000001-from-1.db'), 'utf8')
+        ).toBe('database');
+        expect(sh('current_version', { CLOWDY_SERVER_DIR: server }).out.trim()).toBe('2');
+    });
     test('are limited to what a folder name can hold', () => {
         expect(sh('valid_version 1.0.0-rc.1+b2').code).toBe(0);
         expect(sh('valid_version ../x').code).not.toBe(0);
@@ -326,7 +522,7 @@ describe('placing a release', () => {
 });
 
 describe.skipIf(Bun.which('flock') === null)('one command at a time', () => {
-    test('refuses a second command while the first runs, and clears what a killed one left half done', async () => {
+    test('refuses a second command while the first runs and retains unfinished files', async () => {
         const serverDir = join(home, 'server');
 
         mkdirSync(join(serverDir, 'releases/.staging-1.0.0-99'), { recursive: true });
@@ -343,8 +539,7 @@ describe.skipIf(Bun.which('flock') === null)('one command at a time', () => {
         const reader = first.stdout.getReader();
 
         expect(new TextDecoder().decode((await reader.read()).value)).toBe('locked\n');
-        // The first command clears the leftovers once it holds the lock.
-        expect(readdirSync(join(serverDir, 'releases'))).toEqual([]);
+        expect(readdirSync(join(serverDir, 'releases'))).toEqual(['.staging-1.0.0-99']);
 
         mkdirSync(join(serverDir, 'releases/.staging-1.0.0-77'));
 
@@ -352,7 +547,7 @@ describe.skipIf(Bun.which('flock') === null)('one command at a time', () => {
 
         expect(second.code).not.toBe(0);
         expect(second.err).toContain('another clowdy-server command');
-        expect(readdirSync(join(serverDir, 'releases'))).toEqual(['.staging-1.0.0-77']);
+        expect(readdirSync(join(serverDir, 'releases')).sort()).toEqual(['.staging-1.0.0-77', '.staging-1.0.0-99']);
 
         first.kill();
         await first.exited;
