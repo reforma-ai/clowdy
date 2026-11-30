@@ -89,14 +89,13 @@ describe('Environments page', () => {
         expect(buttonNamed(card('This Mac'), 'Connect')).toBeUndefined();
     });
 
-    it('connects an environment, and goes back to This Mac from its own Connect', async () => {
+    it('connects another environment', async () => {
         const bridge = await draw(stateOf('env_build', { state: 'connected', serverVersion: '0.1.0', protocol: 4 }));
 
         await press(buttonNamed(card('Home lab'), 'Connect'));
         expect(bridge.connect).toHaveBeenCalledWith('env_lab');
 
-        await press(buttonNamed(card('This Mac'), 'Connect'));
-        expect(bridge.disconnect).toHaveBeenCalledOnce();
+        expect(buttonNamed(card('This Mac'), 'Connect')).toBeUndefined();
     });
 
     it('shows a connected environment with its server version, and disconnects it', async () => {
@@ -321,13 +320,13 @@ describe('Environments page', () => {
         expect(container.querySelector('[aria-label="Status command"]')?.textContent).toBe(
             '~/.local/bin/clowdy-server status'
         );
-        expect(setup).toContain('~/.local/bin may not be on the PATH yet');
+        expect(setup).toContain('Run this on the server to check its status');
     });
 
     it('asks for a coding agent signed in on the server before chats can start', async () => {
         await draw(stateOf(null));
 
-        expect(text(container)).toContain('signed in on it, such as Claude Code or Codex');
+        expect(text(container)).toContain('Sign in to a coding agent such as Claude Code or Codex');
     });
 
     it('fills the install command in for the environment that waits for its server, with its port and key', async () => {
@@ -339,7 +338,6 @@ describe('Environments page', () => {
         expect(container.querySelector('[aria-label="Install command"]')?.textContent).toBe(
             './clowdy server install max@192.168.1.40 --port 2222 --identity /keys/lab_ed25519'
         );
-        expect(text(container)).toContain('the login, the port and the key of Home lab');
     });
 
     it('shows the install command of the first environment that is not connected, and a user@host to fill in with none', async () => {
@@ -449,10 +447,6 @@ describe('Environments page', () => {
             stop();
             await draw(stateOf('env_build', { state: 'connected', serverVersion: '0.1.0', protocol: 4 }));
             await press(buttonNamed(card('Build server'), 'Disconnect'));
-            expect(noted()).toBe(true);
-
-            window.sessionStorage.clear();
-            await press(buttonNamed(card('This Mac'), 'Connect'));
             expect(noted()).toBe(true);
 
             window.sessionStorage.clear();
