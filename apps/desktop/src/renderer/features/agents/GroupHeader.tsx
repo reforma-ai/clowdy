@@ -27,6 +27,7 @@ export function GroupHeader({ name, icon, collapsed, onToggle, text, className, 
                     variant="filling"
                     color="inherit"
                     size="xs"
+                    truncate
                     className={styles.groupToggle}
                     contentClassName={styles.groupToggleContent}
                     aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${text}`}

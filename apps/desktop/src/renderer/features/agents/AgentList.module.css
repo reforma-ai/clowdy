@@ -183,37 +183,29 @@
     color: var(--color-warning-text);
 }
 
-/* The heading's one plate: it spans the row up to its actions, and the toggle inside fills it, so the whole of it presses and nothing is drawn twice. */
+/* The heading is one button, as wide as its icon and name: the plate is the button's own hover, and the row around it is empty. */
 .groupTitle {
     display: flex;
-    align-items: center;
+    width: fit-content;
+    max-width: 100%;
     min-width: 0;
     font-weight: 500;
-    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-}
-
-.groupTitle:is(:hover, :focus-within),
-.group[data-open] .groupTitle {
-    background-color: var(--color-secondary-muted-light);
 }
 
 .groupToggle {
     --clowdy-button-size: var(--spacing-20);
-    --clowdy-button-bg--hover: transparent;
 
-    flex: 1 1 0;
-    min-width: 0;
-    justify-content: flex-start;
     padding-inline: var(--spacing-4) var(--spacing-8);
     font: inherit;
 }
 
-/* The button centres its content; the heading starts at the left, with the icon beside the name. */
+/* The button keeps its plate while the menu of its group is open. */
+.group[data-open] .groupToggle {
+    --clowdy-button-bg: var(--color-secondary-muted-light);
+}
+
 .groupToggleContent {
-    justify-content: flex-start;
     gap: var(--spacing-xs);
-    min-width: 0;
 }
 
 .groupIcon,
@@ -225,12 +217,13 @@
     flex: none;
 }
 
+/* The chevron takes the icon's place under the pointer or the keyboard focus of the button, not of the row. */
 .groupChevron,
-.group:is(:hover, :focus-within) .groupIcon {
+.groupToggle:is(:hover, :focus-visible) .groupIcon {
     display: none;
 }
 
-.group:is(:hover, :focus-within) .groupChevron {
+.groupToggle:is(:hover, :focus-visible) .groupChevron {
     display: grid;
 }
 
@@ -276,7 +269,7 @@
 }
 
 /* Keep tooltip anchors measurable while the actions are hidden. */
-.worktreeHeader:not(:is(:hover, :focus-within, [data-open])) .worktreeActionButtons {
+.worktreeHeader:not(:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open])) .worktreeActionButtons {
     position: absolute;
     inset-inline-end: calc(100% + var(--spacing-xs));
     top: 50%;
@@ -285,7 +278,7 @@
     pointer-events: none;
 }
 
-.worktreeHeader:is(:hover, :focus-within, [data-open]) .worktreeStatus {
+.worktreeHeader:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open]) .worktreeStatus {
     display: none;
 }
 
