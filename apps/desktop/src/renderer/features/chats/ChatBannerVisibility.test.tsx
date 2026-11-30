@@ -113,6 +113,8 @@ beforeEach(async () => {
     store = new RootStore(new FixtureTransport({ data }));
     await store.load();
     await store.refreshAgents();
+    // With the side panel open, the summary button opens its popover at any window width.
+    store.ui.forProject(store.selectedProject!.id).openSidePanelTab('files');
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);

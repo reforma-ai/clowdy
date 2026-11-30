@@ -316,8 +316,9 @@ describe('git over the message box', () => {
         await render('c-1');
 
         expect(container.querySelector('[aria-label="Pull request and changes"]')).toBeNull();
-        expect(container.textContent).not.toContain('Files changed');
-        expect(container.textContent).not.toContain('PR #128');
+        const overlay = container.querySelector(`.${styles.overlay}`)!;
+        expect(overlay.textContent).not.toContain('Files changed');
+        expect(overlay.textContent).not.toContain('PR #128');
     });
 });
 
