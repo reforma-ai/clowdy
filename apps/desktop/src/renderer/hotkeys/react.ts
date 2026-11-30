@@ -61,13 +61,14 @@ export function useCommands(
 ): void {
     const latest = useRef(commands);
     const signature = JSON.stringify(
-        commands.map(({ id, title, group, keys, inInputs, inOverlays, repeat }) => [
+        commands.map(({ id, title, group, keys, inInputs, inOverlays, macDeadKey, repeat }) => [
             id,
             title,
             group,
             keys,
             inInputs,
             inOverlays,
+            macDeadKey,
             repeat,
         ])
     );

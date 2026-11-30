@@ -941,3 +941,33 @@ describe('claiming keys', () => {
         expect(handler).not.toHaveBeenCalled();
     });
 });
+
+describe('physical macOS dead-key shortcuts', () => {
+    it('takes only the opted-in physical key, including a non-Latin character, and ignores repeats', () => {
+        const handler = define('Alt+KeyI', { macDeadKey: true, inInputs: true });
+        const input = document.createElement('textarea');
+        body.append(input);
+        const dead = press(input, 'Dead', { code: 'KeyI', altKey: true });
+        const repeat = press(input, 'Dead', { code: 'KeyI', altKey: true, repeat: true });
+        const unrelated = press(input, 'Dead', { code: 'KeyE', altKey: true });
+        const nonLatin = press(input, 'ш', { code: 'KeyI', altKey: true });
+        expect([
+            dead.defaultPrevented,
+            repeat.defaultPrevented,
+            unrelated.defaultPrevented,
+            nonLatin.defaultPrevented,
+        ]).toEqual([true, true, false, true]);
+        expect(handler).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves composition and AltGr alone', () => {
+        const handler = define('Alt+KeyI', { macDeadKey: true });
+        const composing = press(body, 'Dead', { code: 'KeyI', altKey: true, isComposing: true });
+        const altGr = press(body, 'Dead', { code: 'KeyI', altKey: true, ctrlKey: true, altGraph: true });
+        expect([composing.defaultPrevented, altGr.defaultPrevented, handler.mock.calls.length]).toEqual([
+            false,
+            false,
+            0,
+        ]);
+    });
+});

@@ -53,6 +53,8 @@ export interface Command {
     inInputs?: boolean;
     /** Also runs while a dialog, menu or listbox is open. */
     inOverlays?: boolean;
+    /** Accept a macOS dead key for an explicitly physical key binding. */
+    macDeadKey?: boolean;
     /** Runs again while the key is held. */
     repeat?: boolean;
     handler: (event: KeyboardEvent) => void;
