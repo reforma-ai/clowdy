@@ -196,6 +196,30 @@ const drag = async (from: string, to: string, before = false) => {
     await draw();
 };
 
+describe('chat download', () => {
+    it('downloads the selected running chat from its row menu without changing the chat', async () => {
+        const saveMarkdown = vi.fn().mockResolvedValue(true);
+        Object.defineProperty(window, 'desktop', { configurable: true, value: { saveMarkdown } });
+        try {
+            await draw(() => {
+                ui().openChat('c-1');
+                project().runs.set('r-orch-2', { ...project().runs.get('r-orch-2')!, status: 'running' });
+            });
+            const command = vi.spyOn(store, 'command');
+            await press(rowOf('c-2').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+            await press(menuItem('Download'));
+            await vi.waitFor(() => expect(saveMarkdown).toHaveBeenCalledOnce());
+            const [filename, content] = saveMarkdown.mock.calls[0]!;
+            expect(filename).toMatch(/-conversation\.md$/);
+            expect(content).toContain('Chat: First version');
+            expect(content).toContain('## Assistant');
+            expect(command).not.toHaveBeenCalled();
+        } finally {
+            Reflect.deleteProperty(window, 'desktop');
+        }
+    });
+});
+
 describe('chat row handoff', () => {
     it('loads an unselected chat and opens its latest answer as an unsent draft', async () => {
         await draw(() => ui().openChat('c-1'));
@@ -1709,13 +1733,14 @@ describe('the archive', () => {
         expect(archiveRow('New chat').hasAttribute('data-open')).toBe(true);
     });
 
-    it('has a menu in each row, with Unarchive and Delete', async () => {
+    it('has a menu in each row, with Unarchive, Download and Delete', async () => {
         await archive('c-4', true);
         await openGlobalArchive();
         await press(archiveRow('New chat').querySelector<HTMLElement>('button[aria-label^="Actions of"]')!);
 
         expect([...document.body.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)).toEqual([
             'Unarchive',
+            'Download',
             'Delete',
         ]);
     });

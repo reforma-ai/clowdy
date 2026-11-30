@@ -48,6 +48,7 @@ import { perform } from '../chats/commands';
 import { draftOf, messageOf, useDraftRevision } from '../chats/composerDrafts';
 import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
 import { deleteChat } from '../chats/deleteChat';
+import { downloadChat } from '../chats/download';
 import { isDraftSending } from '../chats/draftSending';
 import { forkChat } from '../chats/forkChat';
 import { startHandoff } from '../chats/handoff';
@@ -134,6 +135,7 @@ const entryKey = (entry: ListEntry) =>
 interface ChatActions {
     rename: (chat: Chat) => void;
     branch: (chat: Chat, handoff: boolean) => void;
+    download: (chat: Chat) => void;
     canFork: (chat: Chat) => boolean;
     archive: (chat: Chat) => void;
     promote: (chat: Chat) => void;
@@ -201,6 +203,7 @@ export function AgentList({
     const runOf = (chat: Chat) => orchestratorOf(chat, project.runs);
     const branchBusy = useRef(false);
     const actions: ChatActions = {
+        download: chat => void downloadChat(root.transport, chat),
         canFork: chat =>
             Boolean(chat.orchestratorRunId) &&
             chatWritability(chat, runOf(chat), root.agents, root.agentsStatus).writable,
@@ -1078,6 +1081,7 @@ export function AgentList({
                             canFork={actions.canFork(chat)}
                             onFork={() => actions.branch(chat, false)}
                             onHandoff={() => actions.branch(chat, true)}
+                            onDownload={() => actions.download(chat)}
                             onRename={() => actions.rename(chat)}
                             onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
                             onArchive={() => actions.archive(chat)}
@@ -1194,6 +1198,7 @@ function RowEnd({
                             canFork={actions.canFork(chat)}
                             onFork={() => actions.branch(chat, false)}
                             onHandoff={() => actions.branch(chat, true)}
+                            onDownload={() => actions.download(chat)}
                             onRename={() => actions.rename(chat)}
                             onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
                             onArchive={() => actions.archive(chat)}
