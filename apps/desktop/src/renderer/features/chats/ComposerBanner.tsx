@@ -1,5 +1,5 @@
 import { Button } from '@clowdy/components/Button';
-import { CollapsibleContent } from '@clowdy/components/Collapsible';
+import { CollapsibleMotionContent } from '@clowdy/components/Collapsible';
 import { GridList } from '@clowdy/components/List';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
@@ -56,13 +56,13 @@ export function ComposerBannerList({
 
     if (variant === 'popover')
         return (
-            <CollapsibleContent asChild>
+            <CollapsibleMotionContent>
                 <div className={styles.listRows}>{list}</div>
-            </CollapsibleContent>
+            </CollapsibleMotionContent>
         );
 
     return (
-        <CollapsibleContent asChild>
+        <CollapsibleMotionContent>
             <Scrollable
                 className={styles.listViewport}
                 containerClass={styles.listScroll}
@@ -70,7 +70,7 @@ export function ComposerBannerList({
             >
                 {list}
             </Scrollable>
-        </CollapsibleContent>
+        </CollapsibleMotionContent>
     );
 }
 

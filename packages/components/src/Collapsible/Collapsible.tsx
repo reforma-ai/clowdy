@@ -1,6 +1,6 @@
 import { MOTION_TRANSITION_COLLAPSE } from '@clowdy/constants';
 import { mergeRefs } from '@clowdy/lib';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import { Children, createContext, createElement, Fragment, isValidElement, use, useMemo, useRef } from 'react';
 import { Focusable, mergeProps, useButton, useDisclosure } from 'react-aria';
 import { composeRenderProps } from 'react-aria-components';
@@ -159,27 +159,49 @@ export function CollapsibleContent({ asChild, children, className, ...rest }: Co
     );
 }
 
+/** The exiting panel stays visible briefly, but is no longer interactive. */
+function MotionPanel({
+    children,
+    className,
+    id,
+    panelRef,
+}: {
+    children: ReactNode;
+    className?: string;
+    id?: string;
+    panelRef: React.RefObject<HTMLDivElement | null>;
+}) {
+    const isPresent = useIsPresent();
+    const reduceMotion = useReducedMotion();
+
+    return (
+        <motion.div
+            id={id}
+            ref={panelRef}
+            className={className}
+            inert={!isPresent}
+            aria-hidden={!isPresent || undefined}
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={reduceMotion ? { duration: 0 } : MOTION_TRANSITION_COLLAPSE}
+            style={{ overflow: 'clip' }}
+        >
+            {children}
+        </motion.div>
+    );
+}
+
 /** Height panel; skips Aria `hidden` so exit is not `display: none`. */
 export function CollapsibleMotionContent({ children, className }: { children: ReactNode; className?: string }) {
     const { panelProps, panelRef, state } = useCollapsible();
-    const reduceMotion = useReducedMotion();
 
     return (
         <AnimatePresence initial={false}>
             {state.isExpanded && (
-                <motion.div
-                    key="collapsible-panel"
-                    id={panelProps.id}
-                    ref={panelRef}
-                    className={className}
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: 'auto' }}
-                    exit={{ height: 0 }}
-                    transition={reduceMotion ? { duration: 0 } : MOTION_TRANSITION_COLLAPSE}
-                    style={{ overflow: 'hidden' }}
-                >
+                <MotionPanel key="collapsible-panel" id={panelProps.id} panelRef={panelRef} className={className}>
                     {children}
-                </motion.div>
+                </MotionPanel>
             )}
         </AnimatePresence>
     );

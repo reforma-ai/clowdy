@@ -1,6 +1,10 @@
 import { Button } from '@clowdy/components/Button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger, useCollapsible } from '@clowdy/components/Collapsible';
-import { Show } from '@clowdy/components/Show';
+import {
+    Collapsible,
+    CollapsibleMotionContent,
+    CollapsibleTrigger,
+    useCollapsible,
+} from '@clowdy/components/Collapsible';
 import { ChevronDown } from '@clowdy/icons/8';
 import { cn } from '@clowdy/lib';
 
@@ -21,14 +25,12 @@ function WorkedTrigger({ label }: { label: string }) {
     );
 }
 
-/** The closed panel stays out of the page, so a long fold costs nothing until it is opened. */
+/** The closed panel stays out of the page until it is opened. */
 function WorkedPanel({ children, ruled }: { children: ReactNode; ruled?: boolean }) {
-    const { state } = useCollapsible();
-
     return (
-        <Show when={state.isExpanded}>
-            <CollapsibleContent className={cn(styles.panel, ruled && styles.ruled)}>{children}</CollapsibleContent>
-        </Show>
+        <CollapsibleMotionContent className={styles.collapse}>
+            <div className={cn(styles.panel, ruled && styles.ruled)}>{children}</div>
+        </CollapsibleMotionContent>
     );
 }
 
