@@ -9,7 +9,7 @@ import { CLI_ENTRY, installShim } from '../src/cli/shim';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { listLabels } from '../src/db/taskLabels';
-import { appendItem } from '../src/domain/items';
+import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { taskCommentsPage } from '../src/domain/taskComments';
 import { linkRunTask } from '../src/domain/tasks';
 import { ToolBridge } from '../src/engine/acp/bridge';
@@ -398,6 +398,53 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(denied.stdout).not.toContain('Private chat');
         expect((await shell('clowdy chat read cht_missing')).code).toBe(1);
         expect((await shell(`clowdy chat read ${target.id} --limit 51`)).code).not.toBe(0);
+    });
+
+    test('continues an oversized encoded chat page without losing Unicode or escaped text', async () => {
+        const { h, chat, chatOf, runOf, shell, json } = await setup();
+        const target = h.ok('chat.create', { projectId: chat.projectId, title: 'Large' }).chat as Chat;
+        h.ok('chat.send', { chatId: target.id, text: 'Start' });
+        await waitFor(
+            () => chatOf(target.id).orchestratorRunId && runOf(target.id).status === 'succeeded',
+            'target ends'
+        );
+        const text = '🙂"\\\n'.repeat(20_000);
+        appendItem(h.store, runOf(target.id).id, { kind: 'assistant', text, done: true });
+        const wrapped = await shell(`clowdy chat read ${target.id} --json`);
+        expect(wrapped.code).toBe(0);
+        expect(Buffer.byteLength(wrapped.stdout)).toBeLessThanOrEqual(32_768);
+        let page = await json(`clowdy chat read ${target.id}`);
+        let content = '';
+        while (true) {
+            expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(32_768);
+            content += page.fragment;
+            if (!page.nextCursor) break;
+            page = await json(`clowdy chat read ${target.id} --cursor ${page.nextCursor}`);
+        }
+        expect(JSON.parse(content).messages.at(-1).text).toBe(text);
+        expect((await shell(`clowdy chat read ${target.id} --cursor invalid`)).code).toBe(1);
+    });
+
+    test('rejects a fragmented page after the source item changes or is replaced', async () => {
+        const { h, chat, chatOf, runOf, shell, json } = await setup();
+        const target = h.ok('chat.create', { projectId: chat.projectId }).chat as Chat;
+        h.ok('chat.send', { chatId: target.id, text: 'Start' });
+        await waitFor(
+            () => chatOf(target.id).orchestratorRunId && runOf(target.id).status === 'succeeded',
+            'target ends'
+        );
+        const run = runOf(target.id);
+        const body = { kind: 'assistant' as const, text: 'x'.repeat(60_000), done: true };
+        const item = appendItem(h.store, run.id, body);
+        const first = await json(`clowdy chat read ${target.id}`);
+        updateItem(h.store, run.id, item.seq, { ...body, text: `${body.text}changed` });
+        const changed = await shell(`clowdy chat read ${target.id} --cursor ${first.nextCursor}`);
+        expect(changed.code).toBe(1);
+        updateItem(h.store, run.id, item.seq, body);
+        cutStream(h.store, run, item.seq);
+        appendItem(h.store, run.id, body);
+        const replaced = await shell(`clowdy chat read ${target.id} --cursor ${first.nextCursor}`);
+        expect(replaced.code).toBe(1);
     });
 
     test('finds and messages independent chats in its space', async () => {
