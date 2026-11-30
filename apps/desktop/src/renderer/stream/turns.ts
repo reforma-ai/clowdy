@@ -52,10 +52,8 @@ const needsAttention = (item: StreamItem) =>
     item.body.kind === 'error' ||
     item.body.kind === 'question' ||
     (item.body.kind === 'tool' &&
-        (isImageView(item.body) ||
-            isImageGenerationTool(item.body.name) ||
-            item.body.images !== undefined ||
-            Boolean(item.body.imageError))) ||
+        !isImageView(item.body) &&
+        (isImageGenerationTool(item.body.name) || item.body.images !== undefined || Boolean(item.body.imageError))) ||
     (item.body.kind === 'approval' && item.body.state === 'open');
 
 function plain(turn: StreamItem[], answer?: StreamItem): StreamBlock[] {
