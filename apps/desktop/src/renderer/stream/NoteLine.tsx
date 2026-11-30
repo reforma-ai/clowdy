@@ -6,7 +6,7 @@ import {
 } from '@clowdy/components/Collapsible';
 import { Marker, MarkerContent, MarkerIcon } from '@clowdy/components/Marker';
 import { ChevronDown } from '@clowdy/icons/8';
-import { BoltFilled, Terminal } from '@clowdy/icons/14';
+import { Autopilot, BoltFilled, Terminal } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import { formatMessageTime } from '../shared/time';
@@ -16,6 +16,7 @@ import toolStyles from './ToolCard.module.css';
 export interface NoteLineProps {
     text: string;
     at: number;
+    autopilot?: boolean;
 }
 
 function CommandHeader({ label, command, at }: { label: string; command: string; at: number }) {
@@ -40,8 +41,8 @@ function CommandHeader({ label, command, at }: { label: string; command: string;
 }
 
 /** Background command notifications use the same compact, expandable line as tool calls. */
-export function NoteLine({ text, at }: NoteLineProps) {
-    const command = /^(Background command (?:finished|stopped)): ([\s\S]*)$/.exec(text);
+export function NoteLine({ text, at, autopilot = false }: NoteLineProps) {
+    const command = !autopilot && /^(Background command (?:finished|stopped)): ([\s\S]*)$/.exec(text);
 
     if (command) {
         return (
@@ -58,10 +59,8 @@ export function NoteLine({ text, at }: NoteLineProps) {
 
     return (
         <Marker className={styles.note} title={`Recorded at ${formatMessageTime(at)}`}>
-            <MarkerIcon>
-                <BoltFilled />
-            </MarkerIcon>
-            <MarkerContent>{text}</MarkerContent>
+            <MarkerIcon>{autopilot ? <Autopilot /> : <BoltFilled />}</MarkerIcon>
+            <MarkerContent>{autopilot ? `Autopilot: ${text}` : text}</MarkerContent>
         </Marker>
     );
 }

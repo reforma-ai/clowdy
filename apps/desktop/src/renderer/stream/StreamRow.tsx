@@ -75,7 +75,7 @@ export function StreamRow({
                 return <ThreadNoticeCards turn={item.id} threads={body.from.threads} />;
 
             // The daemon's own nudge to an orchestrator that stopped with tasks open: a quiet line, not the person's bubble.
-            if (body.from?.kind === 'autopilot') return <NoteLine text={body.text} at={item.at} />;
+            if (body.from?.kind === 'autopilot') return <NoteLine text={body.text} at={item.at} autopilot />;
 
             if (editing?.itemId === item.id)
                 return (

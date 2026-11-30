@@ -44,6 +44,22 @@ const draw = (props: { active?: boolean; working?: boolean }) =>
 const worked = () =>
     [...container.querySelectorAll('button')].find(button => button.textContent?.startsWith('Worked for'));
 
+it('identifies an automatic continuation in the conversation', async () => {
+    await act(async () =>
+        root.render(
+            <StreamView
+                items={[
+                    item(1, { kind: 'user', text: 'Continue the work', from: { kind: 'autopilot' } }),
+                    item(2, { kind: 'user', text: 'My message' }),
+                ]}
+            />
+        )
+    );
+    expect(container.textContent).toContain('Autopilot: Continue the work');
+    expect(container.textContent).toContain('My message');
+    expect(container.textContent).not.toContain('Autopilot: My message');
+});
+
 describe('user message entrance', () => {
     it('animates marked messages once and leaves history and a message returning from edit still', async () => {
         const first = item(1, { kind: 'user', text: 'Earlier' });
