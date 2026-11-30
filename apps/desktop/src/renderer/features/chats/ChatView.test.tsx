@@ -359,7 +359,7 @@ describe('a chat on a provider that cannot run', () => {
         expect(store.ui.settingsPage).toBe('providers');
     });
 
-    it('opens the new-chat page with the conversation attached from Hand off to a new chat', async () => {
+    it('opens the new-chat page with a bounded reference from Hand off to a new chat', async () => {
         await start(claudeOff);
         await draw('c-1');
 
@@ -367,8 +367,12 @@ describe('a chat on a provider that cannot run', () => {
 
         await act(async () => button('Hand off to a new chat')!.click());
 
-        expect(ui().draft).toBe(true);
-        expect(ui().pendingFiles.map(file => file.name)).toEqual(['simplify-booking-conversation.md']);
+        await vi.waitFor(() => expect(ui().draft).toBe(true));
+        expect(ui().pendingFiles).toEqual([]);
+        const text = messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc);
+        expect(text).toContain('`chat:c-1`');
+        expect(text).toContain('--through ');
+        expect(text).toContain('--checkpoint ');
     });
 
     it('takes no files: no veil while files are dragged over, and a drop or a paste adds nothing', async () => {
@@ -1211,9 +1215,9 @@ describe('Fork in a chat', () => {
             await press(forkButtons()[index]);
             await press(menuItem('Hand off to'));
         };
-        const files = () => ui().pendingFiles;
+        const handoffText = () => messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc);
 
-        it('opens the new-chat page on the agent, with the conversation up to that answer attached, and sends nothing to the daemon', async () => {
+        it('opens the new-chat page with a reference bounded at the chosen answer and sends nothing', async () => {
             await start(undefined, withFork);
             // The fork chat holds two answers that can be forked at: the one it inherited, and its own.
             await draw(FIXTURE_FORK_CHAT_ID);
@@ -1226,25 +1230,30 @@ describe('Fork in a chat', () => {
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
             expect(ui().draftEngine).toBe('claude');
-            expect(files().map(file => file.name)).toEqual(['1-first-version-conversation.md']);
-
-            const transcript = await files()[0].text();
-
-            expect(transcript).toContain('Build the first version: fleet list, booking page, price calculation.');
-            expect(transcript).toContain(ANSWER);
-            // What came after the answer it was handed off at is left out.
-            expect(transcript).not.toContain('Add the weekend surcharge to the price.');
+            expect(ui().pendingFiles).toEqual([]);
+            const selected = data.items[chatOf(FIXTURE_FORK_CHAT_ID).orchestratorRunId!].find(
+                item => item.body.kind === 'assistant' && item.body.text === ANSWER
+            )!;
+            expect(handoffText()).toContain(`\`chat:${FIXTURE_FORK_CHAT_ID}\``);
+            expect(handoffText()).toContain(`--through ${selected.id}`);
+            expect(handoffText()).toContain('--checkpoint ');
+            expect(handoffText()).not.toContain('Add the weekend surcharge to the price.');
             expect(command).not.toHaveBeenCalled();
         });
 
-        it("takes the later answer's whole conversation when it is handed off there", async () => {
+        it('uses the later answer as the boundary when it is selected', async () => {
             await start(undefined, withFork);
             await draw(FIXTURE_FORK_CHAT_ID);
             await openAgents(1);
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
             expect(ui().draftEngine).toBe('claude');
-            expect(await files()[0].text()).toContain('The weekend surcharge is in `src/booking/price.ts`.');
+            const selected = data.items[chatOf(FIXTURE_FORK_CHAT_ID).orchestratorRunId!].find(
+                item =>
+                    item.body.kind === 'assistant' &&
+                    item.body.text === 'The weekend surcharge is in `src/booking/price.ts`.'
+            )!;
+            expect(handoffText()).toContain(`--through ${selected.id}`);
         });
 
         it('does not fork the chat: Fork stays the one that does', async () => {
@@ -1268,7 +1277,7 @@ describe('Fork in a chat', () => {
             fixtures.items['r-orch-2'][5] = answer;
         };
 
-        it("draws the same Fork on the answer, which opens a new-chat page on the chat's own agent with the conversation up to the answer attached", async () => {
+        it("opens a bounded reference on the chat's own agent from Fork", async () => {
             await start(undefined, unflagged);
             await draw('c-2');
 
@@ -1284,8 +1293,10 @@ describe('Fork in a chat', () => {
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
             expect(ui().draftEngine).toBe('claude');
-            expect(ui().pendingFiles.map(file => file.name)).toEqual(['first-version-conversation.md']);
-            expect(await ui().pendingFiles[0].text()).toContain(ANSWER);
+            expect(ui().pendingFiles).toEqual([]);
+            const text = messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc);
+            expect(text).toContain('`chat:c-2`');
+            expect(text).toContain(`--through ${data.items['r-orch-2'][5].id}`);
             // The daemon is asked for nothing: no chat exists until the first message of the page.
             expect(command).not.toHaveBeenCalled();
         });

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { newChatDraftKey } from '../chats/composerDrafts';
+import { draftOf, messageOf, newChatDraftKey } from '../chats/composerDrafts';
 import { filesOf, setFiles } from '../chats/composerFiles';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { Screen } from './Screen';
@@ -23,12 +23,11 @@ vi.mock('../../stream/Markdown', () => ({ Markdown: ({ text }: { text: string })
 
 /*
  * The Fork menu's second item from end to end on the fixture project: on the answer of First version (c-2, which ran on Claude Code, switched on),
- * Hand off to opens the new-chat page on the agent picked, with the conversation up to that answer attached, and nothing is made until its
+ * Hand off to opens the new-chat page on the agent picked, with a bounded reference to that answer, and nothing is made until its
  * first message is sent. The test build has no MobX observer plugin, so the screen is drawn again by hand after a change, as the observer does in the app.
  */
 
 const draftKey = () => `${newChatDraftKey(FIXTURE_PROJECT_ID)}:${ui().newChatDrafts.findPlace(null, null)?.id ?? ''}`;
-const FILE_NAME = 'first-version-conversation.md';
 
 const memoryStorage = (): KeyValueStorage => {
     const data: Record<string, string> = {};
@@ -82,7 +81,6 @@ async function forkTo() {
     await press(menuItem('Hand off to'));
     await vi.waitFor(() => expect(ui().draft).toBe(true));
     await draw();
-    // The upload of the file ends after the page has drawn.
     await act(async () => undefined);
 }
 
@@ -108,17 +106,16 @@ afterEach(() => {
 });
 
 describe('Hand off to', () => {
-    it('opens the new-chat page on the source agent, with the conversation attached and the draft filled', async () => {
+    it('opens the new-chat page on the source agent with a bounded chat reference', async () => {
         await forkTo();
 
         expect(container.textContent).toContain('What should we work on?');
         expect(modelLabel()).toContain('Opus 5.5');
-        expect(container.textContent).toContain(FILE_NAME);
-        expect(filesOf(draftKey()).map(file => file.name)).toEqual([FILE_NAME]);
-        expect(field()!.editor.getText()).toBe(
-            `Continue the work from the chat "First version". The conversation so far is attached as ${FILE_NAME}.`
-        );
-        // The page took the file: the window holds none any more.
+        expect(filesOf(draftKey())).toEqual([]);
+        expect(messageOf(draftOf(draftKey()))).toContain('`chat:c-2`');
+        expect(messageOf(draftOf(draftKey()))).toContain('--through ');
+        expect(messageOf(draftOf(draftKey()))).toContain('--checkpoint ');
+        expect(container.textContent).toContain('First version');
         expect(ui().pendingFiles).toEqual([]);
     });
 
@@ -135,12 +132,10 @@ describe('Hand off to', () => {
         expect(modelLabel()).toContain('Opus');
     });
 
-    it('sends the first message to the source agent, with the file, and that makes the chat', async () => {
+    it('sends the reference to the source agent when the user submits', async () => {
         const command = vi.spyOn(store, 'command');
 
         await forkTo();
-
-        const [held] = filesOf(draftKey());
 
         await act(async () => {
             field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
@@ -156,7 +151,9 @@ describe('Hand off to', () => {
             engine: 'claude',
             projectId: FIXTURE_PROJECT_ID,
         });
-        expect(sent.find(input => input.type === 'chat.send')).toMatchObject({ attachmentIds: [held!.attachment!.id] });
+        const message = sent.find(input => input.type === 'chat.send');
+        expect(message).toMatchObject({ text: expect.stringContaining('`chat:c-2`') });
+        expect(message?.type === 'chat.send' && (message.attachmentIds ?? [])).toEqual([]);
     });
 
     it('keeps the handoff draft and its agent after navigating away', async () => {
