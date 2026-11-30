@@ -23,7 +23,7 @@ import type { ComponentType, CSSProperties, SVGProps } from 'react';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
-const ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
+export const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
     file: Page,
     search: Search,
     edit: Edit,
@@ -86,7 +86,7 @@ function Title({ verb, state, reason }: { verb: string; state: ToolBody['state']
 function Header({ call }: { call: ToolBody }) {
     const { state } = useCollapsible();
     const view = describeTool(call.name, call.input, call.output, call);
-    const Icon = ICONS[view.icon];
+    const Icon = TOOL_ICONS[view.icon];
     const target = view.icon === 'terminal' && view.verb ? undefined : view.target;
     const verb = view.verb || (view.icon === 'terminal' ? 'Running command' : '');
 

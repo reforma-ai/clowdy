@@ -1,9 +1,10 @@
 import { capitalize, plural } from '@clowdy/lib';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 
-import { classifyTool } from './toolView';
+import { classifyTool, describeTool } from './toolView';
 
 import type { StreamItemBody } from '@clowdy/protocol';
+import type { ToolIcon } from './toolView';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
@@ -29,6 +30,25 @@ const CLAUSE_OF = {
 
 /** A call that names no file counts for itself: reading two unnamed files is two files. */
 const unique = (call: ToolBody, target?: string) => target ?? call.toolCallId;
+
+/** Use a shared activity icon only when all calls describe the same kind of work. */
+export function toolGroupIcon(calls: readonly ToolBody[]): ToolIcon {
+    if (!calls.length) return 'tool';
+    const first = calls[0];
+    const activity = classifyTool(first.name, first.input).activity;
+    const icon = describeTool(first.name, first.input, first.output, first).icon;
+    const name = first.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return calls.every(call => {
+        const current = classifyTool(call.name, call.input).activity;
+        return (
+            current === activity &&
+            describeTool(call.name, call.input, call.output, call).icon === icon &&
+            (activity !== 'other' || call.name.toLowerCase().replace(/[^a-z0-9]/g, '') === name)
+        );
+    })
+        ? icon
+        : 'tool';
+}
 
 /**
  * Summarizes finished calls by activity, in the order those activities first appear:
