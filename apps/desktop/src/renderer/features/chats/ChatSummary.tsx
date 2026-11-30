@@ -4,7 +4,9 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Summary } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
+import { commandTooltip, hotkeys, useCommands, useHotkeyScope } from '../../hotkeys';
 import styles from './ChatSummary.module.css';
+import { CHAT_SUMMARY_COMMAND, CHAT_SUMMARY_SCOPE, chatSummaryCommands } from './chatSummaryCommands';
 import { SummaryContext } from './SummaryBlocks';
 import { SummaryContent } from './SummaryContent';
 import { summaryColumnPreferences } from './summaryColumnPreferences';
@@ -33,7 +35,52 @@ export function ChatSummary({
     summaryInColumn?: boolean;
 }) {
     const [open, setOpen] = useState(false);
+    const popoverRef = useRef<HTMLDivElement>(null);
+    const previousFocus = useRef<HTMLElement | null>(null);
     const triggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
+
+    const toggle = (keyboard = false) => {
+        if (summaryRoom) {
+            summaryColumnPreferences.setEnabled(!summaryInColumn);
+        } else if (open) {
+            setOpen(false);
+            if (keyboard) {
+                const previous = previousFocus.current;
+                setTimeout(() => previous?.isConnected && previous.focus(), 0);
+            }
+        } else {
+            previousFocus.current =
+                keyboard && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            setOpen(true);
+        }
+    };
+
+    useHotkeyScope(CHAT_SUMMARY_SCOPE);
+    useCommands(
+        CHAT_SUMMARY_SCOPE,
+        chatSummaryCommands(
+            () => toggle(true),
+            () => {
+                if (triggerRef.current?.closest('[data-covered]')) return false;
+                const active = document.activeElement;
+                // On Windows keep this chord for editors and terminals, even when a chat is visible.
+                if (
+                    hotkeys.family === 'win' &&
+                    !active?.closest('[data-chat-composer]') &&
+                    active?.closest(
+                        'input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"], .xterm'
+                    )
+                )
+                    return false;
+                const overlays = document.querySelectorAll(
+                    '[data-modal-overlay], [data-modal-clickout-layer], [role="dialog"], [role="alertdialog"]'
+                );
+                return [...overlays].every(
+                    overlay => open && popoverRef.current && overlay.contains(popoverRef.current)
+                );
+            }
+        )
+    );
 
     // A resize can move the summary from a popover to a column. Keep the trigger mounted,
     // and discard the old popover state so it does not reopen on the next resize.
@@ -49,14 +96,11 @@ export function ChatSummary({
                 size="sm"
                 iconOnly
                 aria-label="Chat summary"
-                tooltip="Chat summary"
+                tooltip={commandTooltip('Chat summary', CHAT_SUMMARY_COMMAND) ?? 'Chat summary'}
                 aria-pressed={summaryRoom ? summaryInColumn : undefined}
                 aria-haspopup={summaryRoom ? undefined : 'dialog'}
                 aria-expanded={summaryRoom ? undefined : open}
-                onPress={() => {
-                    if (summaryRoom) summaryColumnPreferences.setEnabled(!summaryInColumn);
-                    else setOpen(value => !value);
-                }}
+                onPress={() => toggle()}
             >
                 <Summary />
             </Button>
@@ -69,7 +113,7 @@ export function ChatSummary({
                 width={360}
                 aria-label="Chat summary"
             >
-                <div className={styles.popover}>
+                <div ref={popoverRef} className={styles.popover}>
                     <CloseSummaryContext value={() => setOpen(false)}>
                         <ComposerBannerVariantContext value="popover">
                             <Scrollable className={styles.scroll}>

@@ -58,6 +58,14 @@ describe('Markdown', () => {
         expect(out).toContain('click');
     });
 
+    it('draws a known service mark on its link and none on another host', () => {
+        const out = html('[PR #62](https://github.com/reforma-ai/clowdy/pull/62) and [site](https://example.com/docs)');
+
+        expect(out).toContain('data-link-mark="GitHub"');
+        expect(out.match(/data-link-mark=/g)).toHaveLength(1);
+        expect(out).toContain('href="https://example.com/docs"');
+    });
+
     it('links what the app opens in the browser, https, and leaves the rest as text', () => {
         const out = html('[docs](https://example.com/a), [plain](http://example.com/b) and [mail](mailto:a@b.co)');
 

@@ -1,6 +1,6 @@
 import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { AttentionCircle, Commit, Oclock, Page, Upload } from '@clowdy/icons/14';
+import { AttentionCircle, Commit, FilePlus, Oclock, Upload } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { changesSummary } from '../changes/changesStage';
@@ -153,7 +153,7 @@ export function SummaryChanges({
             rows.push(
                 <SummaryRow
                     key="uncommitted"
-                    icon={<Page />}
+                    icon={<FilePlus />}
                     pressLabel={`Open Changes, ${line}`}
                     onPress={() => openChanges('uncommitted')}
                 >

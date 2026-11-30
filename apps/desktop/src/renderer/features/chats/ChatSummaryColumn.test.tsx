@@ -12,6 +12,7 @@ import {
     withFixtureWorkspace,
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { hotkeys, installDispatcher } from '../../hotkeys';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { DraftChat } from '../agents/DraftChat';
 import { RunDetail } from '../agents/RunDetail';
@@ -783,5 +784,148 @@ describe('the pages that have no column', () => {
         expect(column()).toBeNull();
         expect(button()).toBeNull();
         expect(page.subscriptions).toBe(0);
+    });
+});
+
+describe('summary shortcut', () => {
+    const originalFamily = hotkeys.family;
+    beforeEach(() => {
+        Object.defineProperty(hotkeys, 'family', { value: 'mac', configurable: true });
+    });
+    afterEach(() => {
+        Object.defineProperty(hotkeys, 'family', { value: originalFamily, configurable: true });
+    });
+    it('toggles the wide column from the composer without repeating or taking Cmd+I', async () => {
+        const uninstall = installDispatcher(hotkeys);
+        try {
+            await resize(WIDE);
+            await chatPage(CHAT_ID);
+            field()!.focus();
+            const key = (init: KeyboardEventInit) =>
+                field()!.dispatchEvent(
+                    new KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: 'KeyI', ...init })
+                );
+            await act(async () => {
+                key({ key: 'Dead', altKey: true });
+            });
+            expect(column()).toBeNull();
+            await act(async () => {
+                key({ key: 'Dead', altKey: true, repeat: true });
+            });
+            expect(column()).toBeNull();
+            await act(async () => {
+                key({ key: 'i', metaKey: true });
+            });
+            expect(column()).toBeNull();
+            await act(async () => {
+                key({ key: 'ш', altKey: true });
+            });
+            expect(column()).not.toBeNull();
+        } finally {
+            uninstall();
+        }
+    });
+
+    it('opens and closes the compact popover, restoring composer focus', async () => {
+        const uninstall = installDispatcher(hotkeys);
+        try {
+            await resize(NARROW);
+            await chatPage(CHAT_ID);
+            const target = field()!;
+            target.focus();
+            const key = (element: Element) =>
+                element.dispatchEvent(
+                    new KeyboardEvent('keydown', {
+                        key: 'Dead',
+                        code: 'KeyI',
+                        altKey: true,
+                        bubbles: true,
+                        cancelable: true,
+                    })
+                );
+            await act(async () => {
+                key(target);
+            });
+            await settle();
+            expect(popover()).not.toBeNull();
+            await act(async () => {
+                key(popover()!);
+            });
+            await settle();
+            expect(popover()).toBeNull();
+            expect(document.activeElement).toBe(target);
+        } finally {
+            uninstall();
+        }
+    });
+
+    it('leaves other overlays and a new chat alone', async () => {
+        const uninstall = installDispatcher(hotkeys);
+        const overlay = document.createElement('div');
+        try {
+            await resize(NARROW);
+            await chatPage(CHAT_ID);
+            overlay.setAttribute('data-modal-overlay', '');
+            document.body.append(overlay);
+            const key = () =>
+                field()!.dispatchEvent(
+                    new KeyboardEvent('keydown', {
+                        key: 'Dead',
+                        code: 'KeyI',
+                        altKey: true,
+                        bubbles: true,
+                        cancelable: true,
+                    })
+                );
+            await act(async () => {
+                key();
+            });
+            expect(popover()).toBeNull();
+            overlay.remove();
+            await act(async () => {
+                key();
+            });
+            await settle();
+            expect(popover()).not.toBeNull();
+            await chatPage(THREAD_ID);
+            expect(popover()).toBeNull();
+        } finally {
+            overlay.remove();
+            uninstall();
+        }
+    });
+
+    it('uses the Windows chord in the composer but leaves other text and terminal input alone', async () => {
+        Object.defineProperty(hotkeys, 'family', { value: 'win', configurable: true });
+        const uninstall = installDispatcher(hotkeys);
+        const terminal = document.createElement('textarea');
+        try {
+            await resize(WIDE);
+            await chatPage(CHAT_ID);
+            const key = (target: HTMLElement) =>
+                target.dispatchEvent(
+                    new KeyboardEvent('keydown', {
+                        key: 'U',
+                        code: 'KeyU',
+                        ctrlKey: true,
+                        shiftKey: true,
+                        bubbles: true,
+                        cancelable: true,
+                    })
+                );
+            terminal.className = 'xterm';
+            document.body.append(terminal);
+            terminal.focus();
+            expect(key(terminal)).toBe(true);
+            expect(column()).not.toBeNull();
+            field()!.focus();
+            await act(async () => {
+                key(field()!);
+            });
+            expect(column()).toBeNull();
+        } finally {
+            terminal.remove();
+            uninstall();
+        }
     });
 });

@@ -810,6 +810,12 @@
                     "name": "file-plus",
                     "sourceHash": "b2793bf63e00955282f8e8462d43c5d77efb8a59af6c388a7e740c06ce17aaf0"
                 },
+                "16812:136198": {
+                    "file": "file-plus.svg",
+                    "fingerprint": "db8b0dd75f1d0818d5b4f6eb7d4a7054ffa33192eba43d96359c583a187d4075",
+                    "name": "file-plus",
+                    "sourceHash": "b2793bf63e00955282f8e8462d43c5d77efb8a59af6c388a7e740c06ce17aaf0"
+                },
                 "1413:6364": {
                     "file": "folder.svg",
                     "fingerprint": "c8e938053bf80ca1be51a6fab648c9fbf41616d4b1155a60d8e871a9d89cbc42",
