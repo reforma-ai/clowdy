@@ -232,5 +232,6 @@ export function reopeningSettings(bridge: RemoteBridge): RemoteBridge {
         disconnect: guard(bridge.disconnect),
         trust: guard(bridge.trust),
         install: guard(bridge.install, true),
+        update: guard(bridge.update, true),
     };
 }

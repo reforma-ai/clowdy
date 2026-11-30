@@ -55,6 +55,8 @@ export interface RemoteState {
     status: RemoteStatus;
     /** The environment whose installation is still running, also after a window reload. */
     installingId?: string;
+    updatingId?: string;
+    updateResult?: { id: string; message: string; failed: boolean };
     /** Recent installation requests, including requests waiting for the service queue. */
     installations?: Record<string, 'pending' | 'failed' | 'succeeded'>;
 }
@@ -75,6 +77,8 @@ export interface RemoteBridge {
     /** Install only on a trusted, saved environment after checking for an existing server. */
     install: (id: string, operationId?: string) => Promise<void>;
     checkInstall: (id: string) => Promise<void>;
+    checkUpdate: (id: string) => Promise<{ version: number; available: boolean }>;
+    update: (id: string, operationId?: string) => Promise<void>;
     /** The state changed. Returns a function that stops listening. */
     onChange: (listener: (state: RemoteState) => void) => () => void;
 }
@@ -88,6 +92,8 @@ export const REMOTE_CHANNELS = {
     trust: 'desktop:remote-trust',
     install: 'desktop:remote-install',
     checkInstall: 'desktop:remote-check-install',
+    checkUpdate: 'desktop:remote-check-update',
+    update: 'desktop:remote-update',
     /** Main to renderer: the `RemoteState` changed. */
     changed: 'desktop:remote-changed',
 } as const;

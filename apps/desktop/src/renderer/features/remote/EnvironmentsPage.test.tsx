@@ -207,6 +207,41 @@ describe('Environments page', () => {
         expect(buttonNamed(card('Build server'), 'Disconnect')).toBeDefined();
     });
 
+    it('offers an update only after checking the installed release', async () => {
+        const state = stateOf('env_build', { state: 'connected', serverVersion: '1', protocol: 4 });
+        const bridge = mockBridge(state);
+        bridge.checkUpdate.mockResolvedValue({ version: 41, available: true });
+        await draw(state, bridge);
+        expect(buttonNamed(card('Build server'), 'Update server')).toBeUndefined();
+        await press(buttonNamed(card('Build server'), 'Check for server updates'));
+        await settle();
+        await press(buttonNamed(card('Build server'), 'Update server'));
+        expect(bridge.update).toHaveBeenCalledWith('env_build', expect.any(String));
+    });
+
+    it('shows an update in progress after reopening settings', async () => {
+        await draw({
+            ...stateOf('env_build', { state: 'connected', serverVersion: '1', protocol: 4 }),
+            updatingId: 'env_build',
+        });
+        expect(text(card('Build server'))).toContain('Updating server');
+        expect(buttonNamed(card('Build server'), 'Update server')).toBeUndefined();
+    });
+
+    it('shows an update failure after a successful availability check', async () => {
+        const state = stateOf('env_build', { state: 'connected', serverVersion: '1', protocol: 4 });
+        const bridge = mockBridge(state);
+        bridge.checkUpdate.mockResolvedValue({ version: 41, available: true });
+        bridge.update.mockRejectedValue(new Error('Update refused'));
+        await draw(state, bridge);
+        await press(buttonNamed(card('Build server'), 'Check for server updates'));
+        await press(buttonNamed(card('Build server'), 'Update server'));
+        await bridge.send({ ...state, updateResult: { id: 'env_build', message: 'Update refused', failed: true } });
+
+        expect(card('Build server').querySelector('[role="alert"]')?.textContent).toBe('Update refused');
+        expect(buttonNamed(card('Build server'), 'Check for server updates')).toBeDefined();
+    });
+
     it('checks the server before offering installation', async () => {
         const bridge = await draw(stateOf('env_build', { state: 'failed', failure: 'no-daemon', message: '' }));
 

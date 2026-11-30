@@ -43,6 +43,10 @@ const HEALTH = {
 };
 
 describe('health', () => {
+    test.each([undefined, -1, 1.5, '0'])('refuses an unknown active run count %p', async activeRuns => {
+        fakeDaemon({ ...HEALTH, activeRuns });
+        expect(await checkHealth(dir)).toEqual({ problem: expect.stringContaining('valid active run count') });
+    });
     test('reads the port from daemon.json and what the daemon answers', async () => {
         const port = fakeDaemon(HEALTH);
 

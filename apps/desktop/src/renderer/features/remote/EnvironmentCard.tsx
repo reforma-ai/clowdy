@@ -105,6 +105,8 @@ export interface EnvironmentCardProps {
     status: RemoteStatus;
     isActive: boolean;
     isInstalling?: boolean;
+    isUpdating?: boolean;
+    updateResult?: { message: string; failed: boolean };
     isInstallationRunning?: boolean;
 }
 
@@ -115,9 +117,15 @@ export function EnvironmentCard({
     status,
     isActive,
     isInstalling = false,
+    isUpdating = false,
+    updateResult,
     isInstallationRunning = false,
 }: EnvironmentCardProps) {
     const { running, call } = useBridgeCall();
+    const [updateCheck, setUpdateCheck] = useState<{ version: number; available: boolean }>();
+    const [updateError, setUpdateError] = useState('');
+    const [checkingUpdate, setCheckingUpdate] = useState(false);
+    const [updated, setUpdated] = useState(false);
     const [installChecked, setInstallChecked] = useState(false);
     const [checkingInstall, setCheckingInstall] = useState(false);
     const [checkError, setCheckError] = useState('');
@@ -159,7 +167,13 @@ export function EnvironmentCard({
                     <CardTitle
                         icon={<Cloud />}
                         name={environment.name}
-                        badge={isInstalling ? { label: 'Installing', tone: 'accent' } : statusView(status)}
+                        badge={
+                            isInstalling
+                                ? { label: 'Installing', tone: 'accent' }
+                                : isUpdating
+                                  ? { label: 'Updating', tone: 'accent' }
+                                  : statusView(status)
+                        }
                     />
                 }
                 description={<span className={styles.address}>{addressOf(environment)}</span>}
@@ -194,6 +208,34 @@ export function EnvironmentCard({
                             }
                         >
                             Try again
+                        </Button>
+                    )}
+                    {isActive && status.state === 'connected' && !isUpdating && (
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            isPending={checkingUpdate || running === 'update'}
+                            isDisabled={isInstallationRunning}
+                            onPress={() => {
+                                if (updateCheck?.available) {
+                                    setUpdateCheck(undefined);
+                                    void call('update', async () => {
+                                        await bridge.update(environment.id);
+                                        setUpdated(true);
+                                    });
+                                } else {
+                                    setCheckingUpdate(true);
+                                    setUpdateError('');
+                                    setUpdated(false);
+                                    void bridge
+                                        .checkUpdate(environment.id)
+                                        .then(setUpdateCheck, error => setUpdateError(reasonOf(error)))
+                                        .finally(() => setCheckingUpdate(false));
+                                }
+                            }}
+                        >
+                            {updateCheck?.available ? 'Update server' : 'Check for server updates'}
                         </Button>
                     )}
                     {needsInstallCheck && (
@@ -249,13 +291,29 @@ export function EnvironmentCard({
                         iconOnly
                         aria-label={`Remove ${environment.name}`}
                         tooltip="Remove"
-                        isDisabled={isInstalling}
+                        isDisabled={isInstalling || isUpdating}
                         onPress={() => removeEnvironment(bridge, environment, isActive)}
                     >
                         <Trash />
                     </Button>
                 </div>
             </SettingsLayout.Row>
+            {(isUpdating || updateError || updateCheck || updated || updateResult) && (
+                <SettingsLayout.Block>
+                    <span role={updateError || updateResult?.failed ? 'alert' : 'status'}>
+                        {isUpdating
+                            ? 'Updating server…'
+                            : updateError ||
+                              (updated
+                                  ? 'Server updated'
+                                  : updateCheck
+                                    ? updateCheck.available
+                                        ? `Server ${updateCheck.version} can be updated`
+                                        : `Server ${updateCheck.version} is up to date`
+                                    : updateResult?.message)}
+                    </span>
+                </SettingsLayout.Block>
+            )}
             {needsInstallCheck && !isInstalling && checkError && (
                 <SettingsLayout.Block>
                     <span role="alert">{checkError}</span>

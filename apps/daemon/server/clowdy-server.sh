@@ -191,14 +191,68 @@ cleanup() {
 
 # install, upgrade, rollback and uninstall change the same folders and the same service, so a second one at the same time is refused rather
 # than interleaved (two upgrades would both place the release and write the backup under one name). The lock is flock's, held on a descriptor
-# for as long as this process lives: it goes with the process however it ends. Hosts without flock (util-linux and BusyBox have it) go without.
+# for as long as this process lives: it goes with the process however it ends. flock is required.
 acquire_lock() {
-    command -v flock >/dev/null 2>&1 || return 0
+    command -v flock >/dev/null 2>&1 || die 'installation changes require flock'
+    check_fresh_path "$SERVER_DIR"
+    [ ! -L "$SERVER_DIR" ] || die 'installation refused: server path is a link'
+    [ ! -L "$SERVER_DIR/.lock" ] || die 'installation refused: lock is a link'
+    [ ! -e "$SERVER_DIR/.lock" ] || [ -f "$SERVER_DIR/.lock" ] || die 'installation refused: invalid lock file'
     mkdir -p "$SERVER_DIR"
-    exec 9>"$SERVER_DIR/.lock"
+    exec 9>>"$SERVER_DIR/.lock"
     flock -n 9 || die "another $PROG command is changing this installation: wait for it to finish"
-    # What a killed command left half done is ours to clear now.
-    rm -rf "$SERVER_DIR"/releases/.staging-*
+}
+
+check_fresh_path() {
+    local path="$1" parent
+    case $path in /*) ;; *) die 'first installation refused: paths must be absolute' ;; esac
+    parent=$(dirname "$path")
+    if [ "$parent" != "$path" ]; then
+        check_fresh_path "$parent"
+        if [ -e "$parent" ] || [ -L "$parent" ]; then
+            [ -d "$parent" ] || die "first installation refused: cannot inspect $parent"
+        fi
+    fi
+    if [ -e "$path" ] || [ -L "$path" ]; then
+        if [ -d "$path" ]; then
+            if [ ! -x "$path" ] || ! ls -A "$path" >/dev/null 2>&1; then
+                die "first installation refused: cannot inspect $path"
+            fi
+        fi
+    fi
+}
+
+# A fresh install must not reuse a partial installation or a data folder left by an uninstall.
+assert_fresh_install() {
+    local entry data state
+    for entry in "$SERVER_DIR"/* "$SERVER_DIR"/.[!.]* "$SERVER_DIR"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        case $entry in
+        "$SERVER_DIR/.lock") ;;
+        *) die 'first installation refused: server files already exist' ;;
+        esac
+    done
+    for entry in "$BIN_DIR/clowdy-server" "$UNIT_DIR/$UNIT" "$UNIT_DIR/$UNIT.new" "$ENV_FILE"; do
+        check_fresh_path "$entry"
+        [ ! -e "$entry" ] && [ ! -L "$entry" ] || die 'first installation refused: server configuration already exists'
+    done
+    if [ -d "$UNIT_DIR" ]; then
+        entry=$(find -L "$UNIT_DIR" -name "$UNIT" -print 2>/dev/null) || die 'first installation refused: cannot inspect service links'
+        [ -z "$entry" ] || die 'first installation refused: daemon service links already exist'
+    fi
+    data=$(data_dir)
+    for entry in "$data" "$HOME/.local/share/clowdy/daemon"; do
+        check_fresh_path "$entry"
+        [ ! -e "$entry" ] && [ ! -L "$entry" ] || die 'first installation refused: daemon data already exists'
+    done
+    if ! have_systemd; then
+        [ "${1:-0}" = 1 ] && return 0
+        die 'first installation refused: cannot inspect the user service manager'
+    fi
+    state=$(sc show "$UNIT" -p LoadState --value 2>/dev/null) || die 'first installation refused: cannot inspect the daemon service'
+    [ "$state" = not-found ] || die 'first installation refused: daemon service exists or its state is unknown'
+    state=$(sc show "$UNIT" -p ActiveState --value 2>/dev/null) || die 'first installation refused: cannot inspect the daemon service'
+    [ "$state" = inactive ] || die 'first installation refused: daemon service is active or its state is unknown'
 }
 
 # ---- releases and state -----------------------------------------------------------------------------------------------------------------------
@@ -439,14 +493,15 @@ cmd_help() {
 Usage: $PROG <command>
 
 Commands:
-  install [--force]            Install this package for the current user (no root) and start the service
+  install [--fresh-only | --update-only] [--no-service] [--force]
+                               Install this package for the current user
   status                       The service, and what the running daemon answers (version, protocol, active runs)
   start | stop | restart       Control the service
   logs [-f] [-n <lines>]       The daemon's log (journalctl --user -u clowdy-daemon)
   run                          Run the daemon in the foreground, for a host without systemd or a container
   upgrade <tarball> [--force] [--sha256 <hex>]
                                Install a newer package beside this one and switch to it, with a database backup first;
-                               refused (exit 3) while runs are active, unless --force
+                               refused (exit 3) while runs are active, or when health is unknown
   rollback [--restore-backup] [--force]
                                Switch back to the previous release; --restore-backup also puts back the database as it was before the upgrade
   backup [<file>]              A consistent copy of the database, while the daemon runs
@@ -474,19 +529,36 @@ cmd_print_unit() {
 # Installs the package this script belongs to. With nothing installed yet that is a fresh install; with another version current it is an upgrade
 # (backup, active-run check, health check, roll back on failure), so one command serves both.
 cmd_install() {
-    local force=0 no_service=0 unit_changed=0 version current
+    local force=0 no_service=0 fresh_only=0 update_only=0 unit_changed=0 version current comparison
     while [ $# -gt 0 ]; do
         case $1 in
         --force) force=1 ;;
         --no-service) no_service=1 ;;
+        --fresh-only) fresh_only=1 ;;
+        --update-only) update_only=1 ;;
         *) usage_error "install: unknown option $1" ;;
         esac
         shift
     done
     check_release_dir "$RELEASE_DIR"
+    [ "$fresh_only" != 1 ] || [ "$force" != 1 ] || usage_error 'install: --fresh-only cannot be combined with --force'
+    [ "$update_only" != 1 ] || { [ "$fresh_only" != 1 ] && [ "$force" != 1 ]; } || usage_error 'install: --update-only cannot be combined with --fresh-only or --force'
     acquire_lock
+    [ "$fresh_only" != 1 ] || assert_fresh_install "$no_service"
     version=$(cat "$RELEASE_DIR/VERSION")
     current=$(current_version || true)
+    if [ "$update_only" = 1 ]; then
+        [ -n "$current" ] && [ "$(readlink "$SERVER_DIR/current" 2>/dev/null || true)" = "releases/$current" ] &&
+            [ -f "$SERVER_DIR/releases/$current/VERSION" ] && [ "$(cat "$SERVER_DIR/releases/$current/VERSION")" = "$current" ] ||
+            die 'update refused: current installation is missing or unknown'
+        comparison=$(ctl compare-versions "$current" "$version") || die 'update refused: versions must be numeric'
+        [ "$comparison" != 1 ] || die 'update refused: installed version is newer than this package'
+        [ "$comparison" != 0 ] || { say "Clowdy server $current is installed and current already"; return 0; }
+    fi
+    if [ -n "$current" ] && [ "$current" = "$version" ]; then
+        say "Clowdy server $current is installed and current already"
+        return 0
+    fi
     command -v git >/dev/null 2>&1 || warn 'git is not installed: the daemon needs it for projects, worktrees and commits (apt install git)'
 
     if [ -n "$current" ] && [ "$current" != "$version" ] && [ -d "$SERVER_DIR/releases/$current" ]; then
@@ -682,8 +754,6 @@ cmd_upgrade() {
 
     acquire_lock
     verify_checksum "$tarball" "$sha"
-    # Before anything is unpacked or changed: a refused upgrade leaves no trace.
-    refuse_active_runs "$force" upgrade
 
     mkdir -p "$SERVER_DIR/releases"
     STAGING=$(mktemp -d "$SERVER_DIR/releases/.staging-unpack-XXXXXX")
@@ -716,6 +786,13 @@ verify_checksum() {
 ACTIVE_RUNS_CHECKED=0
 refuse_active_runs() {
     local force="$1" what="$2" runs
+    if [ "$what" = upgrade ]; then
+        read_health || die 'upgrade refused: daemon health is unknown; start or inspect the service and retry'
+        runs=$(health_value activeRuns)
+        case $runs in '' | *[!0-9]*) die 'upgrade refused: daemon health is unknown' ;; esac
+        [ "$runs" = 0 ] || refuse_runs "$runs" upgrade
+        return 0
+    fi
     [ "$ACTIVE_RUNS_CHECKED" = 0 ] || return 0
     ACTIVE_RUNS_CHECKED=1
     read_health || return 0
@@ -730,6 +807,10 @@ refuse_active_runs() {
 }
 
 refuse_runs() {
+    if [ "$2" = upgrade ]; then
+        printf '%s: upgrade refused: %s run(s) are active. Wait for them to finish and retry.\n' "$PROG" "$1" >&2
+        exit "$EXIT_ACTIVE_RUNS"
+    fi
     printf '%s: %s refused: %s run(s) are active, and restarting the daemon would interrupt them.\nWait for them to finish, or run again with --force.\n' "$PROG" "$2" "$1" >&2
     exit "$EXIT_ACTIVE_RUNS"
 }
@@ -740,7 +821,7 @@ BACKUP_FROM_BEFORE=
 
 # The upgrade proper, from an unpacked package: backup, switch, restart, and back again when the new daemon does not come up.
 upgrade_from_dir() {
-    local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' stamp unit_changed=0 data placed
+    local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' stamp suffix unit_changed=0 data placed
     check_release_dir "$src"
     new_ver=$(cat "$src/VERSION")
     old_ver=$(current_version)
@@ -748,7 +829,7 @@ upgrade_from_dir() {
         say "Clowdy server $new_ver is installed and current already"
         return 0
     fi
-    refuse_active_runs "$force" upgrade
+    refuse_active_runs 0 upgrade
     data=$(data_dir)
 
     place_release "$src" "$new_ver"
@@ -762,21 +843,21 @@ upgrade_from_dir() {
     if [ -f "$data/clowdy.db" ]; then
         stamp=$(date -u +%Y%m%dT%H%M%SZ)
         backup_file=$data/backups/pre-upgrade-$stamp-from-$old_ver.db
+        suffix=0
+        while [ -e "$backup_file" ] || [ -L "$backup_file" ]; do
+            suffix=$((suffix + 1))
+            backup_file=$data/backups/pre-upgrade-$stamp-retry-$(printf '%08d' "$suffix")-from-$old_ver.db
+        done
         if ! ctl backup "$data" "$backup_file"; then
             [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
             die "the database could not be backed up, so nothing was changed"
         fi
         say "backup:    $backup_file"
-        # Runs may have started while the package was unpacked and the database copied: look again just before the switch.
-        if [ "$force" != 1 ] && read_health && [ "$(health_value activeRuns)" -gt 0 ] 2>/dev/null; then
-            rm -f "$backup_file"
-            [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
-            refuse_runs "$(health_value activeRuns)" upgrade
-        fi
     else
         say "backup:    none (no database yet)"
     fi
 
+    refuse_active_runs 0 upgrade
     PREVIOUS_BEFORE=$(state_get previous)
     BACKUP_BEFORE=$(state_get backup)
     BACKUP_FROM_BEFORE=$(state_get backup_from)

@@ -56,7 +56,7 @@ clowdy-server upgrade clowdy-server-<version>-linux-<arch>.tar.gz
 
 If a `.sha256` file sits beside the tarball, it is checked first. Then:
 
-1. With runs active the upgrade stops here (exit 3), before anything is unpacked. `--force` goes on and interrupts them; the daemon marks them interrupted at its next start, as after any restart.
+1. The installer refuses the update if the daemon reports active runs (exit 3) or its health is unavailable. It checks again immediately before switching, including when `--force` is given. A run that starts after the last check can still be interrupted by the restart.
 2. The new release is unpacked beside the old one and its Bun is started once, to catch the wrong architecture or libc.
 3. The database is copied to `<data>/backups/pre-upgrade-<time>-from-<old>.db`.
 4. `current` moves to the new release in one step, the unit is rewritten if the new release changes it, and the service restarts.
@@ -65,7 +65,11 @@ If a `.sha256` file sits beside the tarball, it is checked first. Then:
 
 `clowdy-server rollback` switches to the previous release and restarts. A newer release may have migrated the database in a way the older one cannot read; `rollback --restore-backup` puts back the copy taken before the last upgrade (what is in the database now is saved first as `before-rollback-*.db`), and loses the changes made since the upgrade. A plain `rollback` keeps the record of that copy, so when the release it went back to cannot open the database, running `rollback --restore-backup` next puts the copy back under that release without switching again.
 
-`install`, `upgrade`, `rollback` and `uninstall` take a lock on the installation (`flock` on `server/.lock`, held for as long as the command runs), so a second one at the same time is refused instead of racing the first. A command that was killed leaves its half-unpacked folders behind; the next one clears them.
+`install --fresh-only` refuses an existing installation or retained data. `install --update-only` requires an existing installation, compares numeric versions under the installer lock, refuses an unknown or newer installed version, and leaves an equal version unchanged. Ordinary reinstall of the same version is also a no-op.
+
+If the last health check refuses, the existing release and service stay in place and the backup is retained.
+
+`install`, `upgrade`, `rollback` and `uninstall` take a lock on the installation (`flock` on `server/.lock`, held for as long as the command runs), so a second one at the same time is refused instead of racing the first. A command that was killed can leave half-unpacked folders behind.
 
 ## Settings
 

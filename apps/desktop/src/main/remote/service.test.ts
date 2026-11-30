@@ -109,7 +109,11 @@ class FakeConnection {
 
 const folders: string[] = [];
 
-async function setup(scripts: Record<string, Script> = {}, sshRunner: SshRunner = runner) {
+async function setup(
+    scripts: Record<string, Script> = {},
+    sshRunner: SshRunner = runner,
+    health: number | undefined = undefined
+) {
     const dir = mkdtempSync(path.join(tmpdir(), 'clowdy-remote-service-'));
 
     folders.push(dir);
@@ -128,7 +132,21 @@ async function setup(scripts: Record<string, Script> = {}, sshRunner: SshRunner 
         known,
         runner: sshRunner,
         paths: sshPaths(path.join(dir, 'known_hosts'), 'linux'),
-        get: async () => ({ kind: 'refused' }),
+        get: async () =>
+            health === undefined
+                ? { kind: 'refused' }
+                : {
+                      kind: 'answer',
+                      status: 200,
+                      body: JSON.stringify({
+                          ok: true,
+                          protocol: 1,
+                          version: '1',
+                          pid: 12,
+                          startedAt: 1,
+                          activeRuns: health,
+                      }),
+                  },
         freePort: async () => 51000,
         now: () => Date.now(),
         log: () => undefined,
@@ -732,6 +750,111 @@ describe('launching with an environment that was active', () => {
 
         expect(outcomeAtReload).toBe('succeeded');
         expect(service.state().status).toMatchObject({ state: 'connected', serverVersion: '1' });
+    });
+
+    test.each(['complete', 'cancel'] as const)('updates and reconnects: %s', async outcome => {
+        const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
+            privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+            publicKeyEncoding: { type: 'spki', format: 'pem' },
+        });
+        const archive = Buffer.from('verified package');
+        const entry = (arch: string) => ({
+            name: `clowdy-server-42-linux-${arch}.tar.gz`,
+            size: archive.length,
+            sha256: sha256(archive),
+        });
+        const manifest = signServerManifest(
+            { version: 42, protocol: 7, archives: { x64: entry('x64'), arm64: entry('arm64') } },
+            privateKey
+        );
+        const commands: string[] = [];
+        const sshRunner: SshRunner = {
+            ...runner,
+            run: async (_program, args, options) => {
+                if (args.includes('-G'))
+                    return { code: 0, signal: null, stderr: '', stdout: 'hostname build\nport 22\n' };
+                commands.push(args.at(-1)!);
+                return { code: 0, signal: null, stderr: '', stdout: options.input ? '' : 'x64 41' };
+            },
+        };
+        const { service, known, connections, states, scripts } = await setup({}, sshRunner, 0);
+        const { id } = await addEnvironment(service, 'build');
+        await known.add('build', shownKey, id);
+        await service.connect(id);
+        service.setPackageSource({
+            repo: 'example/repo',
+            shellVersion: '1.0.0',
+            bundleVersion: 42,
+            protocol: 7,
+            publicKey,
+            fetch: async url => new Response(url.endsWith('.json') ? manifest : archive),
+        });
+        if (outcome === 'cancel') scripts.build = { outcome: 'hang' };
+        const update = service.update(id);
+        if (outcome === 'cancel') {
+            await vi.waitFor(() => expect(connections).toHaveLength(2));
+            const disconnect = service.disconnect();
+            await expect(update).rejects.toThrow();
+            await disconnect;
+            expect(service.state()).toMatchObject({ activeId: null, updateResult: { id, failed: true } });
+            return;
+        }
+        await update;
+        expect(commands.at(-1)).toContain('--update-only');
+        expect(connections).toHaveLength(2);
+        expect(states.some(state => state.updatingId === id && state.status.state === 'connecting')).toBe(true);
+        expect(service.state()).toMatchObject({
+            activeId: id,
+            status: { state: 'connected' },
+            updateResult: { id, failed: false },
+        });
+    });
+
+    test('does not download an update when the server is already current', async () => {
+        const sshRunner: SshRunner = {
+            ...runner,
+            run: async (_program, args) => ({
+                code: 0,
+                signal: null,
+                stderr: '',
+                stdout: args.includes('-G') ? 'hostname build\nport 22\n' : 'x64 42',
+            }),
+        };
+        const { service, known } = await setup({}, sshRunner, 0);
+        const { id } = await addEnvironment(service, 'build');
+        await known.add('build', shownKey, id);
+        await service.connect(id);
+        const fetch = vi.fn();
+        service.setPackageSource({
+            repo: 'example/repo',
+            shellVersion: '1.0.0',
+            bundleVersion: 42,
+            protocol: 7,
+            publicKey: 'key',
+            fetch,
+        });
+        await expect(service.update(id)).rejects.toThrow();
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    test.each([undefined, 2])('refuses an update when health is unavailable or chats are active: %s', async health => {
+        const { service } = await setup({}, runner, health);
+        const { id } = await addEnvironment(service, 'build');
+        await service.connect(id);
+        service.setPackageSource({
+            repo: 'example/repo',
+            shellVersion: '1.0.0',
+            bundleVersion: 42,
+            protocol: 7,
+            publicKey: 'key',
+            fetch: async () => {
+                throw new Error('must not download');
+            },
+        });
+        await expect(service.update(id)).rejects.toThrow(
+            health === undefined ? 'health is unavailable' : 'Chats are active'
+        );
+        expect(service.state().updatingId).toBeUndefined();
     });
 
     test('dispose ends the connection without waiting', async () => {
