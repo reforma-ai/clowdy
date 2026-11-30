@@ -23,6 +23,7 @@ import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { bringBack, openChat, unarchiveChat } from '../chats/archiveChat';
 import { perform } from '../chats/commands';
 import { deleteChat } from '../chats/deleteChat';
+import { downloadChat } from '../chats/download';
 import styles from './ArchiveButton.module.css';
 import { ancestorChats, archiveGroups, orchestratorOf } from './agentTree';
 import { ChatIcon } from './ChatIcon';
@@ -211,6 +212,7 @@ export function ArchiveList({
                                                             isOpen={menuOpenId === chat.id}
                                                             onOpenChange={open => setMenuOpenId(open ? chat.id : null)}
                                                             ago={formatElapsed(now - chat.archivedAt!)}
+                                                            onDownload={() => void downloadChat(root.transport, chat)}
                                                             onUnarchive={() =>
                                                                 void (showContext
                                                                     ? bringBack(root, project, chat)
@@ -259,6 +261,7 @@ interface ArchivedEndProps {
     isOpen: boolean;
     onOpenChange: (isOpen: boolean) => void;
     ago: string;
+    onDownload: () => void;
     onUnarchive: () => void;
     onPromote?: () => void;
     onDelete: () => void;
@@ -268,7 +271,16 @@ interface ArchivedEndProps {
  * The end of an archived chat's row: how long ago it was put away, and the `⋯` menu with what can be done to it. They share one room, the time at rest and
  * the button in its place when the row is hovered, focused or has its menu open, so the row has no gap where the button waits.
  */
-function ArchivedEnd({ chat, isOpen, onOpenChange, ago, onUnarchive, onPromote, onDelete }: ArchivedEndProps) {
+function ArchivedEnd({
+    chat,
+    isOpen,
+    onOpenChange,
+    ago,
+    onDownload,
+    onUnarchive,
+    onPromote,
+    onDelete,
+}: ArchivedEndProps) {
     return (
         <RowControls className={styles.end}>
             <Text variant="xs" color="secondary" className={styles.time} data-show={listBoxItemDataShow.itemRest}>
@@ -291,6 +303,7 @@ function ArchivedEnd({ chat, isOpen, onOpenChange, ago, onUnarchive, onPromote, 
                                 onOpenChange(false);
 
                                 if (key === 'unarchive') onUnarchive();
+                                else if (key === 'download') onDownload();
                                 else if (key === 'promote') onPromote?.();
                                 else if (key === 'delete') onDelete();
                             }}
@@ -298,6 +311,7 @@ function ArchivedEnd({ chat, isOpen, onOpenChange, ago, onUnarchive, onPromote, 
                             <MenuItem id="unarchive" icon={<Archive />} textValue="Unarchive">
                                 Unarchive
                             </MenuItem>
+                            <MenuItem id="download" text="Download" />
                             {onPromote && (
                                 <MenuItem id="promote" icon={<ArrowUp />} textValue="Move to root chats">
                                     Move to root chats

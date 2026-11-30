@@ -10,6 +10,7 @@ export interface ChatMenuProps {
     onRename: () => void;
     onFork: () => void;
     onHandoff: () => void;
+    onDownload: () => void;
     canBranch: boolean;
     canFork: boolean;
     onPromote?: () => void;
@@ -24,6 +25,7 @@ export function ChatMenu({
     onRename,
     onFork,
     onHandoff,
+    onDownload,
     canBranch,
     canFork,
     onPromote,
@@ -40,6 +42,7 @@ export function ChatMenu({
 
                     if (key === 'fork') onFork();
                     else if (key === 'handoff') onHandoff();
+                    else if (key === 'download') onDownload();
                     else if (key === 'rename') onRename();
                     else if (key === 'promote') onPromote?.();
                     else if (key === 'archive') onArchive();
@@ -48,6 +51,7 @@ export function ChatMenu({
             >
                 <MenuItem id="fork" icon={<Split />} text="Fork" isDisabled={!canFork} />
                 <MenuItem id="handoff" icon={<NewChat />} text="Hand off to a new chat" isDisabled={!canBranch} />
+                <MenuItem id="download" text="Download" />
                 <MenuSeparator />
                 <MenuItem id="rename" icon={<EditPen />} textValue="Rename">
                     Rename
