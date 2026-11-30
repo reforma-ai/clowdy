@@ -98,6 +98,7 @@
         word-break: break-word;
         text-align: start;
         vertical-align: baseline;
+        font-weight: 500;
     }
 
     /* The service mark sits on the text line. A black mark follows the link; a coloured one keeps its own colour. */
