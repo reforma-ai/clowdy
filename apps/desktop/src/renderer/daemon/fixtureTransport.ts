@@ -330,7 +330,7 @@ export class FixtureTransport implements Transport {
                 if (isTerminalRunStatus(run.status)) continue;
 
                 run.status = 'succeeded';
-                delete run.activeSince;
+                run.finishedAt = Date.now();
             }
         }
 
@@ -1824,8 +1824,7 @@ export class FixtureTransport implements Transport {
     }
 
     #saveRun(run: Run): void {
-        if (isTerminalRunStatus(run.status)) delete run.activeSince;
-        else if (run.status === 'running') run.activeSince ??= Date.now();
+        if (run.status === 'running') run.activeSince ??= Date.now();
 
         this.#emit(run.projectId, { type: 'run.upserted', run });
     }
@@ -3153,6 +3152,7 @@ export class FixtureTransport implements Transport {
         this.#turns.set(run.id, turn);
 
         if (run.status !== 'running') {
+            if (isTerminalRunStatus(run.status)) delete run.activeSince;
             run.status = 'running';
             run.statusReason = undefined;
             delete run.finishedAt;
@@ -3226,6 +3226,7 @@ export class FixtureTransport implements Transport {
         const input = { title: 'Compact conversation' };
 
         this.#turns.set(run.id, turn);
+        if (isTerminalRunStatus(run.status)) delete run.activeSince;
         run.status = 'running';
         run.statusReason = undefined;
         delete run.finishedAt;

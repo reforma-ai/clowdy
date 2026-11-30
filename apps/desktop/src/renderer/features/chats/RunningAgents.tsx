@@ -59,23 +59,12 @@ function useToolCalls(runId: RunId | undefined): number | undefined {
 const callsText = (calls: number) => `${calls} ${calls === 1 ? 'call' : 'calls'}`;
 const toolCallsText = (calls: number) => `${calls} ${calls === 1 ? 'tool call' : 'tool calls'}`;
 
-function completedActivity(
-    elapsed: string | undefined,
-    finishedAt: number | undefined,
-    calls: number | undefined,
-    thread: boolean
-) {
+function completedActivity(elapsed: string | undefined, finishedAt: number | undefined, calls: number | undefined) {
     const finished =
         finishedAt !== undefined && Number.isFinite(new Date(finishedAt).getTime())
             ? `Finished at ${formatTime(finishedAt)}`
             : undefined;
-    return [
-        elapsed ? `Worked ${elapsed}` : undefined,
-        finished,
-        calls === undefined
-            ? undefined
-            : `${calls} ${calls === 1 ? 'tool call' : 'tool calls'}${thread ? ' total' : ''}`,
-    ]
+    return [elapsed ? `Worked ${elapsed}` : undefined, finished, calls === undefined ? undefined : toolCallsText(calls)]
         .filter(Boolean)
         .join(', ');
 }
@@ -156,7 +145,7 @@ function AgentRow({ run, now }: { run: Run; now: number }) {
     if (calls !== undefined && (calls > 0 || completed))
         metrics.push(summary ? toolCallsText(calls) : callsText(calls));
     const progress = metrics.join(', ');
-    const completedDetail = completed ? completedActivity(elapsed, run.finishedAt, calls, false) : undefined;
+    const completedDetail = completed ? completedActivity(elapsed, run.finishedAt, calls) : undefined;
     const badge = summary ? summaryStatus(run, progress) : undefined;
     const detail = badge ? badge.detail : waiting ? 'Waiting for you' : undefined;
     const detailLabel = badge ? badge.label : waiting ? 'Waiting for you' : undefined;
@@ -214,7 +203,7 @@ function ThreadRow({ chat, run, now }: { chat: Chat; run: Run | undefined; now: 
     ]
         .filter(Boolean)
         .join(', ');
-    const completedDetail = completed ? completedActivity(elapsed, run.finishedAt, calls, true) : undefined;
+    const completedDetail = completed ? completedActivity(elapsed, run.finishedAt, calls) : undefined;
     const badge = summary ? summaryStatus(run, progress) : undefined;
     const detail = badge ? badge.detail : run && threadStatus(run);
     const detailLabel = badge ? badge.label : detail;

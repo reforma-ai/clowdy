@@ -346,7 +346,6 @@ export class RunService {
 
             if (isTerminalRunStatus(status)) {
                 next.finishedAt = now;
-                delete next.activeSince;
                 // A run that ended has nothing open: its session is gone, and so is what it had running in the background and what it asked the person.
                 delete next.background;
                 delete next.awaitingUser;
@@ -363,6 +362,7 @@ export class RunService {
                     next.failureCode = options.failureCode;
                 }
             } else if (isTerminalRunStatus(run.status)) {
+                delete next.activeSince;
                 delete next.finishedAt;
                 delete next.result;
                 delete next.error;

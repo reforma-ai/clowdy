@@ -705,7 +705,7 @@ export interface Run {
     awaitingUser?: boolean;
     createdAt: number;
     startedAt?: number;
-    /** When the current uninterrupted period of work began, including subsequent waits. Cleared when the run ends. */
+    /** Start of the current or last completed uninterrupted period of work, including waits. Cleared when a finished run is queued again. */
     activeSince?: number;
     finishedAt?: number;
 }

@@ -95,7 +95,7 @@ describe('status machine', () => {
         expect(waiting.activeSince).toBe(firstStart);
         expect(runs.setStatus(runId, 'failed', { error: 'broke' })).toMatchObject({ status: 'failed', error: 'broke' });
         expect(h.run(runId).finishedAt).toBeNumber();
-        expect(h.run(runId).activeSince).toBeUndefined();
+        expect(h.run(runId).activeSince).toBe(firstStart);
         expect(() => runs.setStatus(runId, 'running')).toThrow(/Illegal/);
 
         await Bun.sleep(5);
@@ -269,7 +269,7 @@ describe('waiting for background work', () => {
         });
         expect(h.run(runId).statusReason).toBeUndefined();
         expect(h.run(runId).finishedAt).toBeNumber();
-        expect(h.run(runId).activeSince).toBeUndefined();
+        expect(h.run(runId).activeSince).toBe(activeSince);
     });
 
     test('ends as failed, cancelled or interrupted, and refuses every move that is not listed', async () => {

@@ -1054,7 +1054,27 @@ describe('the summary agents', () => {
         expect(row.textContent).not.toContain('total');
     });
 
-    it('reports thread calls across turns without inventing a completed turn duration', async () => {
+    it('reports the last thread period with the same format as an agent', async () => {
+        const run = runs().get('r-orch-6a')!;
+        put({
+            ...run,
+            status: 'succeeded',
+            startedAt: Date.now() - 500000,
+            activeSince: new Date(2026, 10, 17, 12, 39).getTime(),
+            finishedAt: new Date(2026, 10, 17, 12, 42).getTime(),
+        });
+        await renderSummary('c-6');
+        await renderSummary('c-6');
+        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
+        await act(async () => row.focus());
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+            'Worked 3m 00s, Finished at 12:42, 4 tool calls'
+        );
+        await act(async () => row.click());
+        await vi.waitFor(() => expect(ui().chatId).toBe('c-6a'));
+    });
+
+    it('omits duration for an older completed thread without a known period start', async () => {
         const run = runs().get('r-orch-6a')!;
         put({
             ...run,
@@ -1067,9 +1087,7 @@ describe('the summary agents', () => {
         await renderSummary('c-6');
         const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
         await act(async () => row.focus());
-        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Finished at 12:42, 4 tool calls total');
-        await act(async () => row.click());
-        await vi.waitFor(() => expect(ui().chatId).toBe('c-6a'));
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Finished at 12:42, 4 tool calls');
     });
 
     it.each(['succeeded', 'failed', 'cancelled'] as const)('keeps a %s thread navigable without Stop', async status => {
