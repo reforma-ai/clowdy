@@ -46,6 +46,7 @@ try {
 try {
     let pending: string[] = [];
     let unknown = false;
+    let startedAt: string | null = null;
     if (existsSync(journal)) {
         const state: unknown = JSON.parse(readFileSync(journal, 'utf8'));
         if (
@@ -56,6 +57,7 @@ try {
             !('pending' in state) ||
             !Array.isArray(state.pending) ||
             ('unknown' in state && typeof state.unknown !== 'boolean') ||
+            ('startedAt' in state && state.startedAt !== null && typeof state.startedAt !== 'string') ||
             !state.pending.every(
                 (file: unknown) =>
                     typeof file === 'string' &&
@@ -68,20 +70,27 @@ try {
             throw new Error('Invalid previous state; inspect it before removing it');
         pending = [...new Set(state.pending as string[])];
         unknown = 'unknown' in state && state.unknown === true;
+        startedAt = 'startedAt' in state && typeof state.startedAt === 'string' ? state.startedAt : null;
     } else if (mode === 'failed') {
         throw new Error('No previous recording exists; run bun run test first');
     }
 
     const save = () => {
         const temporary = `${journal}.tmp`;
-        writeFileSync(temporary, JSON.stringify({ version: 1, pending, unknown }, null, 2));
+        writeFileSync(temporary, JSON.stringify({ version: 1, pending, unknown, startedAt }, null, 2));
         renameSync(temporary, journal);
     };
+    if (mode === 'failed') {
+        console.log(
+            `Last actual full daemon test execution started: ${startedAt ?? 'time unknown'}. Turbo may have used a cached result since; this journal may not describe the latest command. Rerunning unresolved files is a partial check, not a full verification. Run bun run test for a current full result.`
+        );
+    }
     if (mode === 'failed' && unknown)
         throw new Error('The last full run could not discover its files; run bun run test again');
     if (mode === 'record') {
         // Invalidate before discovery, so a failed or interrupted discovery cannot expose stale results.
         unknown = true;
+        startedAt = new Date().toISOString();
         save();
         // Bun follows symlinks. Refuse them instead of silently omitting tests or
         // traversing outside the checkout, and keep hidden directories excluded.

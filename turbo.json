@@ -34,11 +34,6 @@
         },
         "clean": {
             "cache": false
-        },
-        "@clowdy/daemon#test": {
-            "dependsOn": ["^build"],
-            "outputs": [],
-            "cache": false
         }
     }
 }
