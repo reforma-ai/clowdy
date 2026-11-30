@@ -1,6 +1,5 @@
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
 import { cn } from '@clowdy/lib';
-import { animate } from 'motion/react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
@@ -94,54 +93,19 @@ function SideColumn({
     const id = useId();
     const { tabHasTree } = useSidePanel();
     const [animateInitially] = useState(animateOnMount);
-    const [animating, setAnimating] = useState(
-        () => animateInitially && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    );
-    const first = useRef(true);
-    const targetWidth = useRef(width);
-    const moving = useRef(animating);
     const closed = useRef(onClosed);
     closed.current = onClosed;
 
     useLayoutEffect(() => {
-        const initial = first.current;
-        first.current = false;
-        if (initial && !animateInitially) return;
-        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (reduced) {
-            if (!open) closed.current();
-            else setAnimating(false);
+        if (open) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            closed.current();
             return;
         }
-
-        setAnimating(true);
-        const interrupted = moving.current;
-        if (!open && !interrupted && panel.current) targetWidth.current = panel.current.getSize().inPixels;
-        moving.current = true;
-        let controls: ReturnType<typeof animate> | undefined;
-        let finishFrame: number | undefined;
-        const frame = requestAnimationFrame(() => {
-            const current = panel.current;
-            if (!current) return;
-            const start = current.getSize().inPixels;
-            controls = animate(start, open ? targetWidth.current : 0, {
-                duration: 0.18,
-                ease: [0.22, 1.08, 0.36, 1],
-                onUpdate: value => current.resize(Math.max(0, value)),
-                onComplete: () => {
-                    moving.current = false;
-                    // Restore the minimum in the next frame, after observers have seen the final animated size.
-                    if (open) finishFrame = requestAnimationFrame(() => setAnimating(false));
-                    else closed.current();
-                },
-            });
-        });
-        return () => {
-            cancelAnimationFrame(frame);
-            if (finishFrame !== undefined) cancelAnimationFrame(finishFrame);
-            controls?.stop();
-        };
-    }, [open, panel, animateInitially]);
+        // Keep the final layout while the panel fades; remove the column in one step afterwards.
+        const timer = window.setTimeout(() => closed.current(), 180);
+        return () => window.clearTimeout(timer);
+    }, [open]);
     // A tree beside a view needs its own least while it is beside the chat. Where it is in the chat's place the column is only kept, under it, and any window has room for the least of the others.
     const minSize = tabHasTree && !expanded ? TREE_PANEL_MIN_WIDTH : SIDE_PANEL_MIN_WIDTH;
 
@@ -149,15 +113,15 @@ function SideColumn({
         <>
             <ResizableHandle
                 aria-label="Resize the side panel"
-                className={cn(styles.edge, (expanded || animating || !open) && styles.edgeCovered)}
+                className={cn(styles.edge, (expanded || !open) && styles.edgeCovered)}
             />
 
             <ResizablePanel
                 id={id}
                 panelRef={panel}
                 className={styles.side}
-                defaultSize={animateInitially && animating ? 0 : width}
-                minSize={animating || !open ? 0 : minSize}
+                defaultSize={width}
+                minSize={minSize}
                 groupResizeBehavior="preserve-pixel-size"
             >
                 <SidePanel expanded={expanded} open={open} animateOnMount={animateInitially} />
