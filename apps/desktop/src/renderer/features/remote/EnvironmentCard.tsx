@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Cloud, EditPen, Laptop, Trash } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
@@ -57,8 +58,7 @@ function CardTitle({ icon, name, badge }: { icon: ReactNode; name: string; badge
 const LOCAL_BADGE: StatusView = { label: 'Connected', tone: 'success' };
 
 /** This computer's own daemon, always the first of the list: it is the one in use while no remote environment is active. */
-export function LocalCard({ bridge, isActive }: { bridge: RemoteBridge; isActive: boolean }) {
-    const { running, call } = useBridgeCall();
+export function LocalCard({ isActive }: { isActive: boolean }) {
     const name = thisComputerName();
 
     return (
@@ -66,19 +66,7 @@ export function LocalCard({ bridge, isActive }: { bridge: RemoteBridge; isActive
             <SettingsLayout.Row
                 title={<CardTitle icon={<Laptop />} name={name} badge={isActive ? LOCAL_BADGE : undefined} />}
                 description="Runs on this computer"
-            >
-                {!isActive && (
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        isPending={running === 'connect'}
-                        onPress={() => void call('connect', () => bridge.disconnect())}
-                    >
-                        Connect
-                    </Button>
-                )}
-            </SettingsLayout.Row>
+            />
         </SettingsLayout.Card>
     );
 }
@@ -300,7 +288,11 @@ export function EnvironmentCard({
             </SettingsLayout.Row>
             {(isUpdating || updateError || updateCheck || updated || updateResult) && (
                 <SettingsLayout.Block>
-                    <span role={updateError || updateResult?.failed ? 'alert' : 'status'}>
+                    <Text
+                        variant="sm"
+                        color={updateError || updateResult?.failed ? 'danger' : 'secondary'}
+                        role={updateError || updateResult?.failed ? 'alert' : 'status'}
+                    >
                         {isUpdating
                             ? 'Updating server…'
                             : updateError ||
@@ -311,17 +303,21 @@ export function EnvironmentCard({
                                         ? `Server ${updateCheck.version} can be updated`
                                         : `Server ${updateCheck.version} is up to date`
                                     : updateResult?.message)}
-                    </span>
+                    </Text>
                 </SettingsLayout.Block>
             )}
             {needsInstallCheck && !isInstalling && checkError && (
                 <SettingsLayout.Block>
-                    <span role="alert">{checkError}</span>
+                    <Text variant="sm" color="danger" role="alert">
+                        {checkError}
+                    </Text>
                 </SettingsLayout.Block>
             )}
             {isInstalling && status.state !== 'failed' && (
                 <SettingsLayout.Block>
-                    <span role="status">Installing server…</span>
+                    <Text variant="sm" color="secondary" role="status">
+                        Installing server…
+                    </Text>
                 </SettingsLayout.Block>
             )}
             {!isInstalling && status.state !== 'idle' && status.state !== 'connecting' && (

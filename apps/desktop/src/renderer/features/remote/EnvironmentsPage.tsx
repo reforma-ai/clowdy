@@ -42,7 +42,7 @@ function ServerSetup({ target }: { target: RemoteEnvironment | undefined }) {
     return (
         <SettingsLayout.Section
             title="How to set up a server"
-            description="The server runs on your Linux host and keeps working when this app is closed"
+            description="The server keeps working when this app is closed"
         >
             <SettingsLayout.Card divided>
                 <SettingsLayout.Block className={styles.step}>
@@ -56,12 +56,12 @@ function ServerSetup({ target }: { target: RemoteEnvironment | undefined }) {
                         </a>
                     </Text>
                     <Text variant="sm" weight="medium">
-                        1. Install it from a Clowdy checkout
+                        1. Install from a Clowdy checkout
                     </Text>
                     <Text variant="sm" color="secondary">
                         {target
-                            ? `Run this on a computer that has the checkout. It has the login, the port and the key of ${target.name}`
-                            : 'Run this on a computer that has the checkout, with the login you use for SSH'}
+                            ? `Run this from a Clowdy checkout using the login, port and identity file for ${target.name}`
+                            : 'Run this from a Clowdy checkout with your SSH login'}
                     </Text>
                     <CopyField
                         label="Install command"
@@ -73,8 +73,7 @@ function ServerSetup({ target }: { target: RemoteEnvironment | undefined }) {
                         2. Check that it runs
                     </Text>
                     <Text variant="sm" color="secondary">
-                        Run this on the server, from a new login or by its full path, since ~/.local/bin may not be on
-                        the PATH yet
+                        Run this on the server to check its status
                     </Text>
                     <CopyField label="Status command" value={STATUS_COMMAND} />
                 </SettingsLayout.Block>
@@ -83,8 +82,7 @@ function ServerSetup({ target }: { target: RemoteEnvironment | undefined }) {
                         3. Sign in a coding agent on the server
                     </Text>
                     <Text variant="sm" color="secondary">
-                        The server needs a coding agent signed in on it, such as Claude Code or Codex, before you can
-                        start chats from the app
+                        Sign in to a coding agent such as Claude Code or Codex on the server before starting chats
                     </Text>
                 </SettingsLayout.Block>
                 <SettingsLayout.Block className={styles.step}>
@@ -92,7 +90,7 @@ function ServerSetup({ target }: { target: RemoteEnvironment | undefined }) {
                         4. Add it here and connect
                     </Text>
                     <Text variant="sm" color="secondary">
-                        Clowdy uses your SSH keys and never asks for a password. It needs Linux with systemd, such as
+                        Clowdy uses SSH keys without a password prompt. The server needs Linux with systemd, such as
                         Ubuntu 22.04 or Debian 12 and newer.
                     </Text>
                 </SettingsLayout.Block>
@@ -138,10 +136,10 @@ export function EnvironmentsPage() {
         <SettingsLayout.Page description={DESCRIPTION}>
             <SettingsLayout.Section
                 title="Environments"
-                description="The window works on one environment at a time. The server listens on its own computer, and Clowdy reaches it through an SSH tunnel."
+                description="Use one environment at a time. Clowdy connects to remote servers through SSH."
             >
                 <div className={styles.list}>
-                    <LocalCard bridge={reopening} isActive={state.activeId === null} />
+                    <LocalCard isActive={state.activeId === null} />
                     {environments.map(environment => (
                         <EnvironmentCard
                             key={environment.id}

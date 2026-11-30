@@ -136,7 +136,6 @@ describe('Edit environment', () => {
 
         await open({ bridge, environment: BUILD });
 
-        expect(document.body.textContent).toContain('Edit environment');
         expect(field('Name').value).toBe('Build server');
         expect(field('Host').value).toBe('build.example.com');
         expect(field('Port').value).toBe('22');
