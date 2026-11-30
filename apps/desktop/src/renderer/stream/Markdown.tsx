@@ -5,8 +5,8 @@ import styles from './Markdown.module.css';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
 import './markdown/markdown.css';
 
-/** Phrase-sized fade: no per-word stagger, so a chunk of text lands as one piece. */
-const STREAM_FADE = { animation: 'fadeIn', duration: 180, stagger: 0 } as const satisfies AnimateOptions;
+/** Phrase-sized blur: no per-word stagger, so a chunk of text lands as one piece. */
+const STREAM_BLUR = { animation: 'blurIn', duration: 180, stagger: 0 } as const satisfies AnimateOptions;
 
 /** Promote only the first Markdown block, keeping the parsed inline content and later blocks intact. */
 function questionHeading() {
@@ -45,7 +45,7 @@ export function Markdown({ text, streaming = false, fromPerson = false, question
                 {...(question && { remarkPlugins: QUESTION_REMARK_PLUGINS })}
                 disallowedElements={[]}
                 mode={streaming ? 'streaming' : 'static'}
-                animated={streaming ? STREAM_FADE : false}
+                animated={streaming ? STREAM_BLUR : false}
                 isAnimating={streaming}
             >
                 {text}
