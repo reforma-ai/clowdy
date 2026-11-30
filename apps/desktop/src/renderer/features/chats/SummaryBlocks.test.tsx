@@ -252,8 +252,10 @@ describe('the environment block', () => {
         expect(text('Workspace')).toContain(tildePath(FIXTURE_WORKTREE_PATH, HOME));
         expect(text('Workspace')).not.toContain(HOME);
         expect(text('Workspace')).toContain('clowdy/ab12cd34');
-        expect(text('Workspace')).not.toContain('Worktree');
-        // The space's name and how far the branch is from its base are not here: the base is said by the changes, in the rail's words.
+        expect(text('Workspace')).toContain('Worktree');
+        expect(text('Workspace')).toContain('Comparison base');
+        expect(text('Workspace')).toContain('2 ahead, 1 behind');
+        // The space name is not a workspace fact.
         expect(text('Workspace')).not.toContain('Car Rental');
     });
 
@@ -264,6 +266,62 @@ describe('the environment block', () => {
         expect(text('Workspace')).toContain('~/car-rental');
         expect(text('Workspace')).toContain('main');
         expect(text('Workspace')).not.toContain('Worktree');
+        expect(text('Workspace')).toContain('Main folder');
+        expect(text('Workspace')).not.toContain('Parent:');
+    });
+
+    it('opens a parent only for a subthread', async () => {
+        await start({
+            tweak: data => {
+                data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.parentChatId = CHECKOUT_CHAT_ID;
+            },
+        });
+        await open();
+        const parent = store.selectedProject!.chats.get(CHECKOUT_CHAT_ID)!;
+        const row = rowIn('Workspace', `Open parent chat ${parent.title}`);
+        expect(row).toBeTruthy();
+        await press(row!);
+        expect(store.ui.forProject(FIXTURE_PROJECT_ID).chatId).toBe(CHECKOUT_CHAT_ID);
+    });
+
+    it('keeps unavailable comparison and upstream counts distinct', async () => {
+        await start({
+            wrap: transport =>
+                overrideTransport(transport, {
+                    getGitStatus: async (...args) => {
+                        const status = await transport.getGitStatus(...args);
+                        return status.isRepository
+                            ? {
+                                  ...status,
+                                  base: { state: 'no_base', name: 'deleted' },
+                                  upstream: { name: 'origin/feature', ahead: 0, behind: 0, gone: true },
+                              }
+                            : status;
+                    },
+                }),
+        });
+        await open();
+        expect(text('Workspace')).toContain('deleted unavailable');
+        expect(text('Workspace')).toContain('Upstream origin/featureUnavailable');
+        expect(text('Workspace')).not.toContain('0 to push');
+        expect(text('Workspace')).not.toContain('0 ahead');
+    });
+
+    it('names the upstream independently of the comparison', async () => {
+        await start({
+            wrap: transport =>
+                overrideTransport(transport, {
+                    getGitStatus: async (...args) => {
+                        const status = await transport.getGitStatus(...args);
+                        return status.isRepository
+                            ? { ...status, upstream: { name: 'origin/feature', ahead: 4, behind: 3 } }
+                            : status;
+                    },
+                }),
+        });
+        await open();
+        expect(text('Workspace')).toContain('2 ahead, 1 behind');
+        expect(text('Workspace')).toContain('Upstream origin/feature4 to push, 3 to pull');
     });
 
     it('says a place that is no repository is none, and a worktree that is not made yet is not', async () => {
@@ -1220,7 +1278,7 @@ describe('the last run in the changes group', () => {
 
     it('opens the last run in Changes and closes the popover', async () => {
         await openLastRun();
-        expect(lines('Workspace')[2]).toContain('clowdy/ab12cd34');
+        expect(lines('Workspace').some(line => line.includes('clowdy/ab12cd34'))).toBe(true);
         expect(rowIn('Workspace', 'Last run')!.hasAttribute('aria-haspopup')).toBe(false);
         await openChangesRow(rowIn('Workspace', 'Last run')!);
 

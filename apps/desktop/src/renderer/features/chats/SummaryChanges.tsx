@@ -7,6 +7,7 @@ import { changesSummary } from '../changes/changesStage';
 import { additionsWords, deletionsWords, filesWords, hasBranchFiles } from '../changes/gitSummary';
 import { baseStateWords, LIST_TEXT } from '../changes/listState';
 import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChanges';
+import { openChat } from './archiveChat';
 import { ChangesNote as SummaryNote, ChangesItem as SummaryRow, WorkspaceMenuOwner } from './ChangesItem';
 import { plateTotals } from './lastRunRows';
 import { SummaryPullRequests } from './SummaryBlocks';
@@ -110,12 +111,56 @@ export function SummaryChanges({
     const state = summaryGitState(git);
     const openChanges = useOpenChanges(git);
     const { facts } = git;
+    const root = useRootStore();
+    const project = useProjectState();
+    const ui = root.ui.forProject(project.id);
+    const closeSummary = useCloseSummary();
+    const parent = chat.parentChatId ? project.chats.get(chat.parentChatId) : undefined;
     const rows: ReactNode[] = [];
 
     if (state.kind === 'repository' && facts) {
         const summary = changesSummary(state.status, facts.pr);
         const line = summary?.uncommittedLine;
         const { branch } = facts;
+        const { base, upstream } = state.status;
+        rows.push(
+            <SummaryRow
+                key="comparison-base"
+                detail={
+                    base.state === 'ready'
+                        ? base.name
+                        : base.state === 'no_base'
+                          ? base.name
+                              ? `${base.name} unavailable`
+                              : 'Unavailable'
+                          : base.state === 'no_merge_base'
+                            ? `${base.name}, no shared history`
+                            : 'Unavailable'
+                }
+            >
+                Comparison base
+            </SummaryRow>
+        );
+        if (base.state === 'ready')
+            rows.push(
+                <SummaryRow key="divergence" detail={`${base.ahead} ahead, ${base.behind} behind`}>
+                    Compared with {base.name}
+                </SummaryRow>
+            );
+        rows.push(
+            <SummaryRow
+                key="upstream"
+                detail={
+                    upstream
+                        ? upstream.gone
+                            ? 'Unavailable'
+                            : `${upstream.ahead} to push, ${upstream.behind} to pull`
+                        : 'None'
+                }
+            >
+                {upstream ? `Upstream ${upstream.name}` : 'Upstream'}
+            </SummaryRow>
+        );
 
         if (branch?.baseState === 'ready') {
             const ahead = state.status.base.state === 'ready' ? state.status.base.ahead : undefined;
@@ -209,6 +254,20 @@ export function SummaryChanges({
             >
                 <WorkspaceMenuOwner>
                     <GridList aria-label="Changes in this chat" size="sm">
+                        {parent && (
+                            <SummaryRow
+                                pressLabel={`Open parent chat ${parent.title}`}
+                                onPress={() => {
+                                    void openChat(root, project, ui, parent.id);
+                                    closeSummary();
+                                }}
+                            >
+                                Parent: {parent.title}
+                            </SummaryRow>
+                        )}
+                        <SummaryRow detail={git.place.workspace ? 'Worktree' : 'Main folder'}>
+                            Workspace type
+                        </SummaryRow>
                         <FolderRow git={git} pending={state.kind === 'pending'} />
                         {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
                         {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
