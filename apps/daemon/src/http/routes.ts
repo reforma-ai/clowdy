@@ -126,6 +126,7 @@ const gitRemoteBody = z.object({ folderId: z.string(), workspaceId: z.string().o
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const gitPushBody = gitRemoteBody.extend({
     expectedHead: z.object({ branch: z.string().min(1), commit: gitCommitHash }).optional(),
+    syncBase: z.boolean().optional(),
 });
 const gitCreatePullRequestBody = gitRemoteBody.extend({
     branch: z.string().min(1).max(250),
@@ -758,7 +759,7 @@ export function createRoutes(context: RouteContext): Route[] {
                             action === 'push'
                                 ? await remote.push(place, body.expectedHead)
                                 : action === 'update'
-                                  ? await remote.update(place, () => gitBaseOf(place))
+                                  ? await remote.update(place, () => gitBaseOf(place), body.syncBase === true)
                                   : await remote[action as Exclude<GitRemoteAction, 'push'>](place)
                         );
                     } finally {

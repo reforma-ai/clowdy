@@ -241,6 +241,14 @@ export function syncButton(
 
 /** A conflict can be reported before the refreshed status reaches the commit section. Successful actions need no separate line. */
 export function remoteNotice(result: GitRemoteResult | GitSyncResult): { words: string; tone: 'warning' } | undefined {
+    if (result.state === 'done' && 'baseWarning' in result && result.baseWarning) {
+        const { branch, reason } = result.baseWarning;
+        const words =
+            reason === 'checked_out'
+                ? `Couldn't update local ${branch}: it's open in another worktree`
+                : `Couldn't update local ${branch}`;
+        return { words, tone: 'warning' };
+    }
     if (result.state !== 'conflicts' || result.conflicts === 0) return undefined;
 
     const { conflicts } = result;
