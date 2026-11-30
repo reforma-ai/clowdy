@@ -2535,7 +2535,7 @@ describe('worktree cards', () => {
                 `Collapse ${label}`
             );
             const actions = row.querySelector<HTMLButtonElement>('button[aria-label^="Worktree actions:"]')!;
-            expect(actions.textContent).toContain(branch);
+            expect(row.querySelector<HTMLButtonElement>('button[aria-expanded]')!.textContent).toContain(branch);
             expect(actions.hasAttribute('title')).toBe(false);
             expect(actions.querySelector('[title]')).toBeNull();
             expect([...row.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toContain(

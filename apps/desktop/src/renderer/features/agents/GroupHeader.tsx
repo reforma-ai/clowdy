@@ -27,7 +27,6 @@ export function GroupHeader({ name, icon, collapsed, onToggle, text, className, 
                     variant="filling"
                     color="inherit"
                     size="xs"
-                    iconOnly
                     className={styles.groupToggle}
                     aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${text}`}
                     aria-expanded={!collapsed}
@@ -37,8 +36,8 @@ export function GroupHeader({ name, icon, collapsed, onToggle, text, className, 
                     <span className={styles.groupChevron}>
                         {collapsed ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
                     </span>
+                    {name}
                 </Button>
-                {name}
             </RowControls>
         </GridListItem>
     );

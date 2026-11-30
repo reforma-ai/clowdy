@@ -202,6 +202,9 @@
     --clowdy-button-size: var(--spacing-20);
 
     flex: none;
+    min-width: 0;
+    max-width: 100%;
+    justify-content: flex-start;
     font: inherit;
 }
 
@@ -211,6 +214,7 @@
     place-items: center;
     width: 14px;
     height: 14px;
+    flex: none;
 }
 
 .groupChevron,
@@ -220,15 +224,6 @@
 
 .group:is(:hover, :focus-within) .groupChevron {
     display: grid;
-}
-
-.groupName {
-    flex: 1 1 0;
-    justify-content: flex-start;
-    min-width: 0;
-    max-width: 100%;
-    padding-inline-start: calc(var(--spacing-2) - var(--clowdy-button-border-width));
-    font: inherit;
 }
 
 /* The note of a group with no chat: a chat's own row, drawn in the muted colour, and nothing to press. */
@@ -300,6 +295,7 @@
     align-items: center;
     gap: var(--spacing-4);
     min-width: 0;
+    padding-inline-start: var(--spacing-2);
 }
 
 .worktreeTitle svg {
