@@ -2270,6 +2270,7 @@ describe('a chat whose orchestrator waits for an answer', () => {
         await act(async () => cancel()!.click());
 
         expect(command).toHaveBeenCalledWith({ type: 'run.cancelQuestion', runId: 'r-orch-3', questionId: 'q-store' });
+        await draw('c-3');
         expect(container.textContent).toContain('SQLite');
         expect(messageBox()).toBeNull();
     });
