@@ -164,7 +164,7 @@ export class ThreadNotices {
         const thread = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
         const background = run.status === 'waiting_background' ? (run.background ?? []).map(item => item.title) : [];
 
-        if (!thread?.parentChatId) {
+        if (!thread?.parentChatId || thread.workflowRunId !== undefined) {
             return;
         }
 
@@ -188,7 +188,8 @@ export class ThreadNotices {
 
         const thread = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
 
-        if (!thread?.parentChatId) {
+        // A workflow worker is a root chat that reports to nobody (the workflow service reads its run), whatever else its row says.
+        if (!thread?.parentChatId || thread.workflowRunId !== undefined) {
             return;
         }
 

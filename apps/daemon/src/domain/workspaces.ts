@@ -820,14 +820,15 @@ export function branchNameFor(
 }
 
 /**
- * Whether a chat can still give its worktree a name of its own: it is a chat the person started (a thread's branch is told to its parent when it is spawned), Clowdy made
+ * Whether a chat can still give its worktree a name of its own: it is a chat the person started (a thread's branch is told to its parent when it is spawned, and nobody reads a workflow worker's), Clowdy made
  * the worktree for it (`ownsWorktree`), and the branch still has the id8 for a name, as a new worktree has it. A chat whose branch was named is done with it.
  */
-export function canNameBranch(chat: Pick<Chat, 'id' | 'parentChatId' | 'workspace'>): boolean {
+export function canNameBranch(chat: Pick<Chat, 'id' | 'parentChatId' | 'workflowRunId' | 'workspace'>): boolean {
     const { workspace } = chat;
 
     return (
         chat.parentChatId === undefined &&
+        chat.workflowRunId === undefined &&
         workspace !== undefined &&
         workspace.ready &&
         ownsWorktree(chat, workspace) &&

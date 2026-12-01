@@ -67,6 +67,7 @@ import type { AttachmentRecord } from '../db/attachments';
 import type { RunProcess } from '../db/runs';
 import type { ApprovalRequest, EngineRegistry } from '../engine/types';
 import type { Store } from '../store';
+import type { WorkerResults } from './worker-tools';
 
 const CANCEL_REASON = 'Cancelled by user';
 
@@ -117,6 +118,8 @@ export class RunService {
     readonly limits: EngineLimits;
     /** Called after the commit in which a chat's orchestrator changed status, with the run as it is now. */
     onOrchestratorStatus: (run: Run) => void = () => undefined;
+    /** Takes what a workflow worker submits with `workflow_result` (`worker-tools.ts`); set by `WorkflowWorkers`, which owns the calls the workers answer. Absent where no workflow host is built. */
+    workerResults?: WorkerResults;
     /** Starts a new turn after a durable question is answered. */
     onDurableAnswer: (runId: string) => void = () => undefined;
     /**
@@ -287,12 +290,15 @@ export class RunService {
         });
     }
 
-    /** The mode of the chat a run belongs to, which decides whether its orchestrator may ask the user. A thread never asks, whatever its chat says: it reports to its parent. */
+    /**
+     * The mode of the chat a run belongs to, which decides whether its orchestrator may ask the user. A thread never asks, whatever its chat says: it reports to
+     * its parent. Nor does a workflow worker: nobody answers it.
+     */
     modeOf(run: Run): ChatMode {
         const chatId = run.chatId ?? getRun(this.store.db, run.rootRunId)?.chatId;
         const chat = chatId ? getChat(this.store.db, chatId) : undefined;
 
-        return chat?.parentChatId ? 'autopilot' : (chat?.mode ?? 'autopilot');
+        return chat?.parentChatId || chat?.workflowRunId !== undefined ? 'autopilot' : (chat?.mode ?? 'autopilot');
     }
 
     /* ------------------------------ Status machine ----------------------------- */

@@ -25,7 +25,7 @@ export interface LinkedTask {
 
 export interface ContinueInput {
     mode: ChatMode;
-    /** The chat is a thread of another chat: only the chat the person started is continued. */
+    /** The chat is a thread of another chat or a worker of a workflow run: only the chat the person started is continued. */
     thread: boolean;
     archived: boolean;
     /** The orchestrator's status; only a turn that ended on its own (`succeeded`) is continued. */
@@ -143,7 +143,7 @@ export class Autopilot {
                 const sent = streak && streak.tasks === state ? streak.sent : 0;
                 const decision = decideContinue({
                     mode: chat.mode,
-                    thread: Boolean(chat.parentChatId),
+                    thread: Boolean(chat.parentChatId) || chat.workflowRunId !== undefined,
                     archived: chat.archivedAt !== undefined,
                     status: run.status,
                     threadsWorking: listChildChats(store.db, chatId).some(thread => {
