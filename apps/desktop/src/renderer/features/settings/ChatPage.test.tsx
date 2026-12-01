@@ -15,7 +15,6 @@ import {
     type SummaryBlock,
 } from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
-import { SummaryColumnPreferences, summaryColumnPreferences } from '../chats/summaryColumnPreferences';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { named } from './accessibleName';
 import { ChatPage } from './ChatPage';
@@ -53,8 +52,6 @@ const press = (target: HTMLElement) =>
         target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
         target.click();
     });
-const SUMMARY_COLUMN = 'Show the summary beside the chat';
-const summarySwitch = () => named<HTMLInputElement>(container, 'input', SUMMARY_COLUMN)!;
 const finished = () => named<HTMLInputElement>(container, 'input', 'Show completed threads')!;
 const expanding = () => named<HTMLInputElement>(container, 'input', 'Expand working threads')!;
 const unusedWorktrees = () => named<HTMLInputElement>(container, 'input', 'Show unused worktrees')!;
@@ -67,7 +64,6 @@ function reset() {
     busyEnter.setMode('steer');
     for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
     swipeToReply.setEnabled(true);
-    summaryColumnPreferences.setEnabled(true);
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
     chatListPreferences.setShowFinishedThreads(true);
@@ -160,41 +156,6 @@ describe('ChatPage', () => {
         await press(choice);
         expect(composerBannerPreferences.above.agents).toBe('when-info-closed');
         expect(blockSelect('agents').textContent).toBe('When Info is closed');
-    });
-
-    it('has a Chat summary section after the status blocks with one switch for the column beside the chat, on by default', () => {
-        const text = container.textContent!;
-
-        expect(text).toContain('Chat summary');
-        expect(text.indexOf('Above the composer')).toBeLessThan(text.indexOf('Chat summary'));
-        expect(text.indexOf('Chat summary')).toBeLessThan(text.indexOf('Agents list'));
-        expect(text).toContain(SUMMARY_COLUMN);
-        expect(summarySwitch().checked).toBe(true);
-        expect(summaryColumnPreferences.enabled).toBe(true);
-    });
-
-    it('says what the summary switch does in a line with no period after it', () => {
-        const line =
-            "Show the chat's folder, branch, changes and pull requests beside the chat when the side panel is closed";
-
-        expect(container.textContent).toContain(line);
-        expect(container.textContent).not.toContain(`${line}.`);
-    });
-
-    it('keeps the summary switch on this computer, off and on again, and the status blocks as they were', () => {
-        act(() => summarySwitch().click());
-
-        expect(summaryColumnPreferences.enabled).toBe(false);
-        expect(summarySwitch().checked).toBe(false);
-        expect(localStorage.getItem('clowdy:show-summary-column')).toBe('false');
-        expect(new SummaryColumnPreferences(window.localStorage).enabled).toBe(false);
-        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual(['Always', 'Always', 'Always']);
-
-        act(() => summarySwitch().click());
-
-        expect(summaryColumnPreferences.enabled).toBe(true);
-        expect(summarySwitch().checked).toBe(true);
-        expect(localStorage.getItem('clowdy:show-summary-column')).toBe('true');
     });
 
     it('offers how a message sent while the agent works goes, steering by default', () => {

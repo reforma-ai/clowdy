@@ -2,6 +2,7 @@ import { PanelLoadingState } from '@clowdy/components/Panel';
 import { lazy, Suspense } from 'react';
 
 import { useProjectUi } from '../../stores';
+import { InfoTab } from '../chats/InfoTab';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
 import styles from './SidePanel.module.css';
 
@@ -34,6 +35,7 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
         >
             <section className={styles.plate} data-tab={chosen} aria-label={SIDE_PANEL_TAB_LABELS[chosen]}>
                 <div className={styles.content}>
+                    {chosen === 'info' && <InfoTab />}
                     {(chosen === 'files' || chosen === 'docs') && (
                         <Suspense fallback={<PanelLoadingState />}>
                             <FilesTab variant={chosen} />

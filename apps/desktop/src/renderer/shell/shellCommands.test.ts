@@ -468,6 +468,7 @@ describe('the keymap', () => {
             'sidePanel.toggle',
             'sidePanel.expand',
             'sidePanel.terminal',
+            'sidePanel.tab.info',
             'sidePanel.tab.files',
             'sidePanel.tab.changes',
             'sidePanel.tab.docs',
@@ -699,6 +700,21 @@ describe('the expanded side panel', () => {
         }
     });
 
+    it('does nothing on Info after switching from an expanded tab', () => {
+        const project = ui.forProject('p');
+        project.openSidePanelTab('files');
+        expand();
+        project.openSidePanelTab('info');
+
+        expect(project.sidePanelCoversChat).toBe(false);
+        const event = expand();
+        expect(event.defaultPrevented).toBe(false);
+        expect(project.sidePanelCoversChat).toBe(false);
+        expect(commandHint('sidePanel.expand', registry)).toBeUndefined();
+        project.openSidePanelTab('files');
+        expect(project.sidePanelCoversChat).toBe(true);
+    });
+
     it('does nothing on the Tasks tab, which is full already, and leaves the key to the page', () => {
         ui.forProject('p').openSidePanelTab('tasks');
 
@@ -745,7 +761,9 @@ describe('the tabs of the side panel', () => {
         expect(state()).toEqual({ open: true, tab: 'changes' });
 
         digit('0');
-        expect(state()).toEqual({ open: true, tab: 'changes' });
+        expect(state()).toEqual({ open: true, tab: 'info' });
+        digit('0');
+        expect(state()).toEqual({ open: false, tab: 'info' });
 
         digit('3');
         expect(state()).toEqual({ open: true, tab: 'docs' });
@@ -817,6 +835,7 @@ describe('the tabs of the side panel', () => {
     });
 
     it('has Cmd on a Mac and Ctrl elsewhere, and shows the key as the hint of the tab', () => {
+        expect(commandPresses({ keys: sidePanelTabKeys('info') }, 'win32')).toEqual([['ctrl', '0']]);
         expect(commandPresses({ keys: sidePanelTabKeys('terminal') }, 'win32')).toEqual([['ctrl', '4']]);
         expect(commandPresses({ keys: sidePanelTabKeys('tasks') }, 'win32')).toEqual([['ctrl', '5']]);
         expect(commandPresses({ keys: sidePanelTabKeys('changes') }, 'win32')).toEqual([['ctrl', '2']]);

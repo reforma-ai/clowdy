@@ -1,13 +1,12 @@
 @reference '@clowdy/styles/rulesets';
 
-/* The column beside the chat: its width is set in ChatSummaryColumn. */
+/* The Info panel keeps its own scroll and context footer. */
 .column {
     display: flex;
-    flex: none;
+    flex: 1;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    border-inline-start: 1px solid var(--color-surface-border);
 }
 
 .scroll {
