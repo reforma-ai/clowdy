@@ -217,6 +217,10 @@
         outline: none;
     }
 
+    .item[data-plateless='always'][data-focus-visible] {
+        @ruleset focus-ring;
+    }
+
     /* RAC keeps the drag source in-flow and inserts DropIndicator — two flex
        items, two gaps. Pull the source out; collapse the indicator's extra gap. */
     .item[data-dragging] {
@@ -257,6 +261,16 @@
         /* Primary side: take remaining space, may shrink; truncate on label/description */
         flex: 1 1 0;
         min-width: 0;
+    }
+
+    /* Some commands must remain readable when a long suffix has to give way. */
+    .item[data-preserve-label] .itemStart {
+        flex: 0 0 auto;
+    }
+
+    .item[data-preserve-label] .itemEnd {
+        flex: 1 1 0;
+        max-width: none;
     }
 
     .itemStacked {

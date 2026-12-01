@@ -98,6 +98,8 @@ export function SummaryBranchLists({
                                 {base.commits.length > 5 && (
                                     <GridListItem
                                         id="show-all"
+                                        plateless="always"
+                                        className={styles.reveal}
                                         aria-expanded={allCommits}
                                         textValue="Show commits"
                                         icon={
@@ -107,7 +109,12 @@ export function SummaryBranchLists({
                                             />
                                         }
                                     >
-                                        <Text slot="label" variant="xs" color="secondary">
+                                        <Text
+                                            slot="label"
+                                            variant="xs"
+                                            color="secondary"
+                                            className={styles.revealLabel}
+                                        >
                                             {allCommits
                                                 ? 'Show fewer commits'
                                                 : `Show all ${base.commits.length} commits`}
@@ -162,6 +169,8 @@ export function SummaryBranchLists({
                                 {changes && changes.files.length > 5 && (
                                     <GridListItem
                                         id="show-all"
+                                        plateless="always"
+                                        className={styles.reveal}
                                         aria-expanded={allFiles}
                                         textValue="Show files"
                                         icon={
@@ -171,7 +180,12 @@ export function SummaryBranchLists({
                                             />
                                         }
                                     >
-                                        <Text slot="label" variant="xs" color="secondary">
+                                        <Text
+                                            slot="label"
+                                            variant="xs"
+                                            color="secondary"
+                                            className={styles.revealLabel}
+                                        >
                                             {allFiles ? 'Show fewer files' : `Show all ${changes.files.length} files`}
                                         </Text>
                                     </GridListItem>

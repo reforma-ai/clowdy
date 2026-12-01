@@ -51,3 +51,11 @@
 .chevron[data-expanded] {
     transform: rotate(180deg);
 }
+
+.reveal:is([data-hovered], [data-focus-visible]) {
+    color: var(--color-text);
+}
+.reveal:is([data-hovered], [data-focus-visible]) .chevron,
+.reveal:is([data-hovered], [data-focus-visible]) .revealLabel {
+    color: var(--color-text);
+}
