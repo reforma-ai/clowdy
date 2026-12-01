@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { isTerminalRunStatus, projectChatMode } from '@clowdy/protocol';
 
-import { listChatDescendants, runsOfChat } from '../db/chats';
-import { setRunWork } from '../db/runs';
+import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
+import { getRun, listActiveRuns, setRunWork } from '../db/runs';
 import { listWorkflowRuns } from '../db/workflowRuns';
 import {
     chatFolder,
@@ -29,6 +29,7 @@ import { isAtRest } from '../runs/queue';
 
 import type { Chat, ChatWorkspaceChoice, ChatWorktreeChoice, Task } from '@clowdy/protocol';
 import type { RepositoryFacts } from '../domain/workspaces';
+import type { Store } from '../store';
 import type { AsyncHandlers, CommandOf, Handlers, Services } from './context';
 
 type ChatCommand =
@@ -45,52 +46,105 @@ type ChatCommand =
     | 'chat.moveQueued'
     | 'chat.sendQueued';
 
+interface WorkflowTree {
+    chatId: string;
+    tree: Chat[];
+    live: Set<string>;
+}
+
 /**
  * A chat that is archived or deleted takes the workflows its tree started with it (spec section 7): their runs are cancelled, and the workers that are working for them are stopped
  * now, because the archive and the delete refuse a tree with an agent still working ("Stop it first"), and the host would stop the workers only a moment after the runs are cancelled.
- * Nothing is cancelled unless the command can then go on: a chat whose own agents, or a thread that is not a worker of one of these runs, are still working is refused as it always
- * was, with its workflows still running, and the person stops that work first.
+ * Nothing is cancelled unless every tree can then go on: a chat whose own agents, or a thread that is not a worker of one of these runs, are still working is refused as it always
+ * was, with its workflows still running, and the person stops that work first. Several trees are judged before any of them is cancelled, so one refusal leaves the others running.
  */
-function cancelWorkflowsOfTree({ store, runs, workflows }: Services, chatId: string, reason: string): void {
-    const tree: Chat[] = [requireChat(store, chatId), ...listChatDescendants(store.db, chatId).map(each => each.chat)];
-    const live = new Set(
-        tree.flatMap(chat =>
-            listWorkflowRuns(store.db, { originChatId: chat.id, states: ['queued', 'running'] }).map(run => run.id)
-        )
-    );
+export function cancelWorkflowsOfTrees(services: Services, chatIds: readonly string[], reason: string): void {
+    const plans = chatIds.map(chatId => workflowTree(services.store, chatId));
 
-    if (live.size === 0) {
-        return;
+    for (const plan of plans) {
+        if (plan.live.size > 0) refuseBusyTree(services, plan);
     }
 
-    const isWorker = (chat: Chat) => chat.workflowRunId !== undefined && live.has(chat.workflowRunId);
+    for (const plan of plans) {
+        if (plan.live.size > 0) stopWorkflowTree(services, plan, reason);
+    }
+}
+
+function cancelWorkflowsOfTree(services: Services, chatId: string, reason: string): void {
+    cancelWorkflowsOfTrees(services, [chatId], reason);
+}
+
+function workflowTree(store: Store, chatId: string): WorkflowTree {
+    const tree = [requireChat(store, chatId), ...listChatDescendants(store.db, chatId).map(each => each.chat)];
+
+    return {
+        chatId,
+        tree,
+        live: new Set(
+            tree.flatMap(chat =>
+                listWorkflowRuns(store.db, { originChatId: chat.id, states: ['queued', 'running'] }).map(run => run.id)
+            )
+        ),
+    };
+}
+
+/** An agent run that is not a worker of a workflow still queued or running in this space. Deleting the space must refuse it and cancel nothing. */
+export function activeWorkOutsideLiveWorkflows(store: Store, projectId: string): boolean {
+    const live = new Set(listWorkflowRuns(store.db, { projectId, states: ['queued', 'running'] }).map(run => run.id));
+
+    return listActiveRuns(store.db).some(run => {
+        if (run.projectId !== projectId) return false;
+
+        const chatId = run.chatId ?? getRun(store.db, run.rootRunId)?.chatId;
+        const chat = chatId ? getChat(store.db, chatId) : undefined;
+
+        return !(chat?.workflowRunId !== undefined && live.has(chat.workflowRunId));
+    });
+}
+
+function refuseBusyTree({ store }: Services, plan: WorkflowTree): void {
+    const isWorker = (chat: Chat) => chat.workflowRunId !== undefined && plan.live.has(chat.workflowRunId);
     const busy = (chat: Chat) => runsOfChat(store.db, chat.id).some(run => !isTerminalRunStatus(run.status));
 
-    for (const chat of tree) {
+    for (const chat of plan.tree) {
         assertChatAvailable(store, chat.id);
 
         // Refused as the command would refuse it (`stoppedSubtree`), but naming the chat that is in the way: it is no worker, so nothing here stops it.
         if (!isWorker(chat) && busy(chat)) {
             throw conflict(
-                chat.id === chatId
+                chat.id === plan.chatId
                     ? 'The agents of this chat are still working. Stop the chat first.'
                     : `The thread "${chat.title}" below this chat is still working. Stop it first.`
             );
         }
     }
+}
 
-    for (const chat of tree) {
+function stopWorkflowTree({ store, runs, workflows }: Services, plan: WorkflowTree, reason: string): void {
+    const isWorker = (chat: Chat) => chat.workflowRunId !== undefined && plan.live.has(chat.workflowRunId);
+
+    for (const chat of plan.tree) {
         workflows.cancelForChat(chat.id, reason);
     }
 
-    for (const chat of tree.filter(isWorker)) {
-        for (const run of runsOfChat(store.db, chat.id)) {
-            // A sub-agent's run goes with the run it is in.
-            if (!isTerminalRunStatus(runs.require(run.id).status)) {
-                runs.cancel(run.id, reason);
-            }
+    for (const chat of plan.tree.filter(isWorker)) {
+        for (const listed of runsOfChat(store.db, chat.id)) {
+            const run = runs.require(listed.id);
+
+            // A sub-agent is ended by cancelling the run it is inside, including one whose own turn has already finished. Cancelling the sub-agent
+            // itself is refused while that run is the one that owns it.
+            if (run.origin === 'native') continue;
+
+            runs.cancel(run.id, reason);
         }
     }
+}
+
+/** Roots of the space: a workflow a thread started is reached from the thread's root, and judged with it. */
+export function projectChatRoots(store: Store, projectId: string): string[] {
+    return listChats(store.db, projectId)
+        .filter(chat => chat.parentChatId === undefined)
+        .map(chat => chat.id);
 }
 
 /** The worktree a `chat.create` asks for: `main` is the folder's own checkout, which has no worktree row. */

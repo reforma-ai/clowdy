@@ -1,5 +1,14 @@
-import { addProject, deleteProject, reorderProjects, updateProject, updateProjectFolder } from '../domain/projects';
+import {
+    addProject,
+    deleteProject,
+    reorderProjects,
+    requireProject,
+    updateProject,
+    updateProjectFolder,
+} from '../domain/projects';
 import { assertProjectChatsAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
+import { conflict } from '../errors';
+import { activeWorkOutsideLiveWorkflows, cancelWorkflowsOfTrees, projectChatRoots } from './chat';
 
 import type { Handlers } from './context';
 
@@ -32,8 +41,28 @@ export const projectHandlers: Pick<
         return { project: updateProjectFolder(store, command.projectId, command.folderId, command.settings) };
     },
 
-    'project.delete': ({ store, attachments, skills }, command) => {
+    'project.delete': (services, command) => {
+        const { store, attachments, skills } = services;
+
         assertProjectChatsAvailable(store, command.projectId);
+
+        const project = requireProject(store, command.projectId);
+
+        if (project.personal) {
+            throw conflict('The personal space cannot be removed');
+        }
+
+        // Workers of a live workflow are the run's own agents: they stop with the space, as they do when its chat is deleted. Any other agent
+        // still working is refused first, and nothing is cancelled.
+        if (activeWorkOutsideLiveWorkflows(store, command.projectId)) {
+            throw conflict('The agents of this space are still working. Stop them first.');
+        }
+
+        cancelWorkflowsOfTrees(
+            services,
+            projectChatRoots(store, command.projectId),
+            'The space that started the workflow was deleted'
+        );
         deleteProject(store, command.projectId, { attachments, skills });
 
         return { projectId: command.projectId };
