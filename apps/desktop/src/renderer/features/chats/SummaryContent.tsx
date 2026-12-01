@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useProjectState, useRootStore } from '../../stores';
 import styles from './ChatSummary.module.css';
@@ -83,15 +83,6 @@ export function SummaryContent({
               ? undefined
               : null;
     const commits = useRef<HTMLDivElement>(null);
-    const files = useRef<HTMLDivElement>(null);
-    const [scrollTarget, setScrollTarget] = useState<{ section: 'commits' | 'files' }>();
-
-    // The target's height changes when it expands; measure it only after React has committed the rows.
-    useLayoutEffect(() => {
-        if (!scrollTarget) return;
-        const target = scrollTarget.section === 'commits' ? commits.current : files.current;
-        target?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    }, [scrollTarget]);
 
     return (
         <div className={styles.blocks} data-summary-content tabIndex={-1}>
@@ -100,16 +91,11 @@ export function SummaryContent({
                 git={git}
                 lastRun={lastRun}
                 branchChanges={changes}
-                onCommits={() => {
-                    setScrollTarget({ section: 'commits' });
-                }}
-                onFiles={() => {
-                    setScrollTarget({ section: 'files' });
-                }}
+                onCommits={() => commits.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
             />
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
             <RunningAgents chat={chat} />
-            <SummaryBranchLists git={git} changes={changes} commitsRef={commits} filesRef={files} />
+            <SummaryBranchLists git={git} changes={changes} commitsRef={commits} />
         </div>
     );
 }

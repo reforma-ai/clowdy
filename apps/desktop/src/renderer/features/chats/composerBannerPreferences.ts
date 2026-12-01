@@ -6,6 +6,7 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 export type SummaryBlock = 'agents' | 'changes' | 'tasks';
 
 export const SUMMARY_BLOCKS: readonly SummaryBlock[] = ['agents', 'changes', 'tasks'];
+export type BannerVisibility = 'when-info-closed' | 'always' | 'hidden';
 
 const KEYS: Record<SummaryBlock, string> = {
     agents: 'clowdy:show-composer-agents',
@@ -15,26 +16,30 @@ const KEYS: Record<SummaryBlock, string> = {
 
 /** Whether each status block of a chat stands above the message box on this device. The summary popover holds them all whatever this says. */
 export class ComposerBannerPreferences {
-    above: Record<SummaryBlock, boolean>;
+    above: Record<SummaryBlock, BannerVisibility>;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
-        this.above = {
-            agents: readStored(storage, KEYS.agents) !== false,
-            changes: readStored(storage, KEYS.changes) === true,
-            tasks: readStored(storage, KEYS.tasks) !== false,
+        const read = (block: SummaryBlock, defaultShown: boolean): BannerVisibility => {
+            const stored = readStored(storage, KEYS[block]);
+            if (stored === 'when-info-closed' || stored === 'always' || stored === 'hidden') return stored;
+            if (stored === true) return 'when-info-closed';
+            if (stored === false) return 'hidden';
+            return defaultShown ? 'when-info-closed' : 'hidden';
         };
+        this.above = { agents: read('agents', true), changes: read('changes', false), tasks: read('tasks', true) };
         makeAutoObservable(this);
     }
 
-    isShownAbove(block: SummaryBlock): boolean {
-        return this.above[block];
+    isShownAbove(block: SummaryBlock, infoOpen = false): boolean {
+        const visibility = this.above[block];
+        return visibility === 'always' || (visibility === 'when-info-closed' && !infoOpen);
     }
 
-    setShownAbove(block: SummaryBlock, shown: boolean): void {
-        this.above[block] = shown;
-        writeStored(this.#storage, KEYS[block], shown);
+    setVisibility(block: SummaryBlock, visibility: BannerVisibility): void {
+        this.above[block] = visibility;
+        writeStored(this.#storage, KEYS[block], visibility);
     }
 }
 
