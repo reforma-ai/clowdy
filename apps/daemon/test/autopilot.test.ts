@@ -49,7 +49,7 @@ describe('decideContinue', () => {
 
         expect(decideContinue(stopped({ tasks }))).toEqual({ send: true, keys: ['CLO-1', 'CLO-2'] });
         expect(continueText(['CLO-1', 'CLO-2'])).toBe(
-            'Your tasks CLO-1, CLO-2 are still open. Continue, or mark a task Blocked with a comment if it waits on me.'
+            'Your tasks CLO-1, CLO-2 are still open. Continue, or mark a task Blocked with a comment if it waits on user.'
         );
     });
 

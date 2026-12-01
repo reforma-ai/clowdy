@@ -73,7 +73,7 @@ export function decideContinue(input: ContinueInput): ContinueDecision {
 
 /** What the orchestrator is told. */
 export function continueText(keys: readonly string[]): string {
-    return `Your tasks ${keys.join(', ')} are still open. Continue, or mark a task Blocked with a comment if it waits on me.`;
+    return `Your tasks ${keys.join(', ')} are still open. Continue, or mark a task Blocked with a comment if it waits on user.`;
 }
 
 /** What the cap counts for one chat: the nudges since the last progress, and the state of the linked tasks when the last one went. */
