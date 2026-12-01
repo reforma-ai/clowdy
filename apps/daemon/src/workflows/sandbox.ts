@@ -134,7 +134,8 @@ interface Engine {
 /**
  * A QuickJS engine of its own for one run. Its WebAssembly memory has a hard maximum of `heapBytes`, so a script that makes strings or buffers
  * (which QuickJS's own memory limit cannot count here) hits a wall at that size, fails with "out of memory", and leaves nothing behind: the memory
- * goes with the engine, and neither another run nor the daemon feels it. Making one takes about 10 ms, on the daemon's thread (a run costs that much of the event loop, as does a child workflow); the WASM is a string inside the package.
+ * goes with the engine, and neither another run nor the daemon feels it. Making one takes about 10 ms on the daemon's own thread, and a child workflow
+ * makes another; the WASM is a string inside the package.
  *
  * The engine prints nothing: the only thing it ever writes to stderr is the `Aborted(...)` line of an engine that cannot be closed (see
  * `Execution.finish`), which is counted in `sandboxStats` and is no news to whoever reads the daemon's log. The same text comes with the exception.
@@ -197,7 +198,7 @@ export function sandboxStats(): { open: number; abandoned: number } {
     return { ...stats };
 }
 
-/** The limits a caller asked for: each one may be smaller than the sandbox allows and never larger, or a test could build an engine the checks do not hold for. */
+/** The limits a caller asked for: each may be smaller than the sandbox allows, never larger, or a test could build an engine the other checks do not hold for. */
 function narrow(limits: Readonly<SandboxLimits>, asked: Partial<SandboxLimits> = {}): SandboxLimits {
     const narrowed = { ...limits };
 
@@ -769,10 +770,10 @@ class Execution {
         );
     }
 
-    /** An interrupt that a promise swallowed, or one the script was past, still means it ran too long. */
+    /** An interrupt that a promise swallowed, or one the script was past, still means it ran too long, unless the heap was what it ran out of. */
     private checkDeadline(): void {
         if (this.timedOut) {
-            throw this.timeoutError();
+            throw this.heapFull() ? new WorkflowRuntimeError(this.outOfMemory()) : this.timeoutError();
         }
     }
 
@@ -848,10 +849,11 @@ class Execution {
             if (message === 'out of memory') {
                 return new WorkflowRuntimeError(this.outOfMemory(), line);
             }
+        }
 
-            if (message === 'stack overflow') {
-                return new WorkflowRuntimeError(TOO_DEEP, line);
-            }
+        // `JSON.parse` of a text that nests too deeply reports it as a `SyntaxError`, when QuickJS notices before the daemon's own stack gives out.
+        if (message === 'stack overflow' && (name === 'InternalError' || name === 'SyntaxError')) {
+            return new WorkflowRuntimeError(TOO_DEEP, line);
         }
 
         const prefix = typeof name === 'string' && name !== 'Error' ? `${name}: ` : '';

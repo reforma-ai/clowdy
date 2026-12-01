@@ -1544,8 +1544,8 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
         ['a chain of promises', 'let p = Promise.resolve(); for (;;) p = p.then(() => {});'],
         ['a replace that doubles a huge string', "return 'a'.repeat(1e7).replace(/a/g, 'bb').length;"],
         [
-            'a flood of microtasks',
-            'const spin = () => Promise.resolve().then(spin); spin(); await new Promise(() => {});',
+            'a flood of microtasks that keeps what it makes',
+            'const keep = []; const spin = () => { keep.push(new Array(1000).fill(0)); Promise.resolve().then(spin); }; spin(); await new Promise(() => {});',
         ],
     ])('stops a memory bomb: %s', async (_name, script) => {
         const started = performance.now();
@@ -1555,6 +1555,19 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
         expect(error.message).toMatch(
             /ran out of memory|invalid (string|array) length|string too long|too large|exceeds/i
         );
+        expect(performance.now() - started).toBeLessThan(4000);
+    });
+
+    // This chain of promises grows by a few hundred bytes a turn and turns about as fast as the heap fills in a second: it is stopped by the memory or by
+    // the time, whichever comes first, and a run of this script has ended either way.
+    test('stops a flood of microtasks that nests promises, by the memory or by the time', async () => {
+        const started = performance.now();
+        const error = await failure(
+            new Host().run('const spin = () => Promise.resolve().then(spin); spin(); await new Promise(() => {});')
+        );
+
+        expect(error).toBeInstanceOf(WorkflowRuntimeError);
+        expect(error.message).toMatch(/^The workflow ran (out of memory|for more than 1 s without waiting)/);
         expect(performance.now() - started).toBeLessThan(4000);
     });
 
@@ -1596,6 +1609,8 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
             'return new Proxy({}, { get(target, key, receiver) { return receiver[key]; } }).x;',
         ],
         ['a list that holds itself', 'const a = []; a[0] = a; return String(a).length;'],
+        // What `JSON.parse` of a text nested too deeply throws when QuickJS notices before the daemon's stack gives out: about one run in seven at this limit.
+        ['a SyntaxError that says stack overflow', "throw new SyntaxError('stack overflow');"],
         ['JSON.parse of a deeply nested text', "return JSON.parse('['.repeat(1000000)).length;"],
         [
             'flat of a very deep list',
