@@ -77,11 +77,20 @@ describe('archiveChat', () => {
 
     it('puts the chat in the archive, and moves the page off it when it was the one open', async () => {
         ui().openChat('c-4');
-        await archiveChat(store, ui(), project().chats.get('c-4')!, true);
+        const chat = project().chats.get('c-4')!;
+        await archiveChat(store, ui(), chat, true);
         await archived('c-4', true);
 
         expect(ui().chatId).not.toBe('c-4');
         expect(project().chats.get(ui().chatId!)?.archivedAt).toBeUndefined();
+        expect(toast.show).toHaveBeenCalledWith(
+            expect.objectContaining({
+                message: `Chat “${chat.title}” was archived`,
+                action: expect.objectContaining({ label: 'Undo' }),
+            })
+        );
+        expect(await undoStack.undoLatest(FIXTURE_PROJECT_ID)).toBe(true);
+        expect(toast.success).toHaveBeenCalledWith({ message: `Chat “${chat.title}” was restored` });
     });
 
     it('keeps the side panel in the worktree of the chat shown after archiving', async () => {
