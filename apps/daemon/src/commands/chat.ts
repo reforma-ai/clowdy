@@ -21,7 +21,7 @@ import { requireProject } from '../domain/projects';
 import { linkChatTask, requireStartableTask } from '../domain/tasks';
 import { removeChatWorkspace } from '../domain/workspaceRemoval';
 import { assertChatAvailable, placeOf, readRepository } from '../domain/workspaces';
-import { invalid } from '../errors';
+import { conflict, invalid } from '../errors';
 import { prepareEdit } from '../runs/edit';
 import { prepareFork } from '../runs/fork';
 import { requireEnabled, sendMessage } from '../runs/messages';
@@ -69,9 +69,13 @@ function cancelWorkflowsOfTree({ store, runs, workflows }: Services, chatId: str
     for (const chat of tree) {
         assertChatAvailable(store, chat.id);
 
-        // Left to the command, which refuses with the name of the chat that is working.
+        // Refused as the command would refuse it (`stoppedSubtree`), but naming the chat that is in the way: it is no worker, so nothing here stops it.
         if (!isWorker(chat) && busy(chat)) {
-            return;
+            throw conflict(
+                chat.id === chatId
+                    ? 'The agents of this chat are still working. Stop the chat first.'
+                    : `The thread "${chat.title}" below this chat is still working. Stop it first.`
+            );
         }
     }
 

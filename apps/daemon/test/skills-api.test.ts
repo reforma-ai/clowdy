@@ -49,7 +49,9 @@ describe('GET /v1/skills', () => {
         const h = await start();
         const { entries, tokens, warnings } = await catalogOf(h);
 
-        expect(entries.map(entry => entry.name)).toEqual(['orchestrate', 'thread'].map(name => `clowdy:${name}`));
+        expect(entries.map(entry => entry.name)).toEqual(
+            ['orchestrate', 'thread', 'workflows'].map(name => `clowdy:${name}`)
+        );
         expect(
             entries.every(
                 entry => entry.source === 'system' && entry.enabled && entry.tokens > 0 && entry.path === undefined
