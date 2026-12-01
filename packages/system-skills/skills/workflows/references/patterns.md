@@ -174,7 +174,7 @@ Three angles and three criteria are 6 calls. Judges that disagree are a result t
 
 ## 4. A gate: steps in order, stop at the first failure
 
-Fixed steps with a machine-checkable outcome each. The calls are one after another, because a later step is pointless after a failed one; a restart replays the steps that passed and goes on from the one that was running. The steps only read and run, so repeating one is harmless.
+Fixed steps with a machine-checkable outcome each. The calls are one after another, because a later step is pointless after a failed one; a restart replays the steps that passed and goes on from the one that was running. The steps only read and run, so repeating one is harmless. A step the worker reports as failed (`ok: false`) is still a call that succeeded: its answer is recorded and a resume replays it. So the prompt mentions an attempt number from `args` once it is above 1, which is how you run one step again after you fixed the project, without touching the steps before it.
 
 ```js
 export const meta = {
@@ -183,9 +183,12 @@ export const meta = {
     phases: [{ title: 'Gate' }],
 };
 
+const attempts = args.attempts ?? {};
 const results = [];
 for (const step of args.steps) {
-    const result = await agent(`Run \`${step.command}\` in the repository root. Do not fix anything. ok is true only when the command exited with status 0. evidence is the command, its exit status and the last 20 lines of its output.`, {
+    const attempt = attempts[step.name] ?? 1;
+    const again = attempt > 1 ? ` This is attempt ${attempt}: the project may have changed, so run it again from scratch.` : '';
+    const result = await agent(`Run \`${step.command}\` in the repository root. Do not fix anything. ok is true only when the command exited with status 0. evidence is the command, its exit status and the last 20 lines of its output.${again}`, {
         label: step.name,
         phase: 'Gate',
         role: 'review',
@@ -206,7 +209,7 @@ return {
 };
 ```
 
-`--args '{"steps":[{"name":"build","command":"bun run build"},{"name":"test","command":"bun run test"},{"name":"lint","command":"bun run lint"}]}'`. The `evidence` is what you read afterwards: a `passed: true` is only as good as the output it carries.
+`--args '{"steps":[{"name":"build","command":"bun run build"},{"name":"test","command":"bun run test"},{"name":"lint","command":"bun run lint"}]}'`. The `evidence` is what you read afterwards: a `passed: true` is only as good as the output it carries. After a failure, fix the project and resume with the same steps plus `"attempts":{"test":2}`: `build` is replayed, `test` and `lint` run live.
 
 ## 5. Loop until dry
 
@@ -318,4 +321,4 @@ clowdy workflow run --resume wfr_... --script-file - <<'EOF'
 EOF
 ```
 
-What a resume replays: a call whose prompt, selection and schema are unchanged and whose every earlier call was replayed too. An edit to the first prompt reruns all that follows; an edit to the last reruns one call. `--resume` without a script takes the old script and `args`, which retries the failed call as it was (useful after a transient failure that outlasted the retries, or after you fixed the cause in the project). It is refused when you now work in another folder than the old run did.
+What a resume replays: a call whose prompt, selection and schema are unchanged and whose every earlier call was replayed too. An edit to the first prompt reruns all that follows; an edit to the last reruns one call. `--resume` without a script takes the old script and `args`, which retries a call that failed as it was (useful after a transient failure that outlasted the retries). A call whose worker answered, even with "it failed", succeeded and is replayed: change what it asks to run it again (pattern 4 shows an attempt number). It is refused when you now work in another folder than the old run did.
