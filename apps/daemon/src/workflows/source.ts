@@ -673,8 +673,14 @@ function inside(root: string, candidate: string): boolean {
 }
 
 async function readSource(file: string, shown: string): Promise<string> {
-    // Without `O_NONBLOCK`, opening a named pipe waits for a writer that may never come, and holds a thread of the file system for ever.
-    const handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    // Without `O_NONBLOCK`, opening a named pipe waits for a writer that may never come, and holds a thread of the file system for ever. `file` is a real path
+    // already, so `O_NOFOLLOW` only matters when its last part was swapped for a link after it was checked: that open is refused instead of followed.
+    const handle = await open(
+        file,
+        constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0)
+    ).catch((error: NodeJS.ErrnoException) => {
+        throw error.code === 'ELOOP' ? new Error(`${shown} leads outside the folder the workflow runs in`) : error;
+    });
 
     try {
         const info = await handle.stat();
