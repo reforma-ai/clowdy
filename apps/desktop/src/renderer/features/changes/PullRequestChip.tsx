@@ -83,7 +83,7 @@ export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; st
                 <Text variant="xs" color="secondary" className={styles.metadata}>
                     {`PR #${pr.number}`}
                     {finished && (
-                        <span className={styles.status}>
+                        <span className={styles.status} data-state={pr.state}>
                             <FinishedIcon className={styles.prMark} data-state={pr.state} aria-hidden="true" />
                             {PULL_REQUEST_STATE_LABEL[pr.state]}
                         </span>
