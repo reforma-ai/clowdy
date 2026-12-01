@@ -66,6 +66,17 @@ afterEach(() => {
 });
 
 describe('creating a described PR', () => {
+    it.each(['https://gitlab.com/group/subgroup/repo.git', 'git@ghe.example.com:team/repo.git'])(
+        'rejects creation for an unsupported or unknown host %s',
+        async address => {
+            git('remote', 'set-url', 'origin', address);
+            await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
+                code: 'invalid',
+            });
+            expect(existsSync(join(dir, 'created'))).toBe(false);
+        }
+    );
+
     it('rejects a stale displayed comparison before calling the agent', async () => {
         let generated = false;
         const action = service(

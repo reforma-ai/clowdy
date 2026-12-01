@@ -953,6 +953,8 @@ export type FixturePullRequestScript =
     | 'closed'
     | 'no_gh'
     | 'not_signed_in'
+    | 'unsupported'
+    | 'unknown_host'
     | 'no_remote'
     | 'unavailable';
 
@@ -992,7 +994,8 @@ export function fixtureGitPullRequest(
 
     if (script === 'no_remote' || !repo) return { isRepository: true, access: 'no_remote' };
 
-    if (script === 'no_gh' || script === 'not_signed_in') return { isRepository: true, access: script, repo };
+    if (script === 'no_gh' || script === 'not_signed_in' || script === 'unsupported' || script === 'unknown_host')
+        return { isRepository: true, access: script, repo };
 
     const pullRequest = (
         number: number,
@@ -1009,7 +1012,10 @@ export function fixtureGitPullRequest(
         ...fields,
     });
     const found: Record<
-        Exclude<FixturePullRequestScript, 'none' | 'no_gh' | 'not_signed_in' | 'no_remote' | 'unavailable'>,
+        Exclude<
+            FixturePullRequestScript,
+            'none' | 'no_gh' | 'not_signed_in' | 'unsupported' | 'unknown_host' | 'no_remote' | 'unavailable'
+        >,
         GitPullRequest
     > = {
         open: pullRequest(128, 'Charge a weekend surcharge', {

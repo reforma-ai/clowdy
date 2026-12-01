@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from 'node:path';
 
 import { openDatabase } from '../src/db/connection';
+import { writePullRequestHistory } from '../src/db/pullRequests';
 import { CommandError } from '../src/errors';
 import { parseRemote } from '../src/git/githubRemote';
 import { PullRequests } from '../src/git/pullRequest';
@@ -502,19 +503,16 @@ withStandIn('PullRequests', () => {
         });
 
         test('says gh is not signed in for the host by the exit code of auth status, and names the host', async () => {
-            const { place } = repoOn('git@ghe.example.com:team/app.git');
+            const { place } = repoOn();
 
             gh.signOut();
 
             expect(await pullRequests.read(place)).toEqual({
                 isRepository: true,
                 access: 'not_signed_in',
-                repo: { host: 'ghe.example.com', owner: 'team', name: 'app' },
+                repo: { host: 'github.com', owner: 'acme', name: 'app' },
             });
-            expect(gh.calls()).toEqual([
-                ['--version'],
-                ['auth', 'status', '--hostname', 'ghe.example.com', '--active'],
-            ]);
+            expect(gh.calls()).toEqual([['--version'], ['auth', 'status', '--hostname', 'github.com', '--active']]);
         });
 
         test('asks about the active account alone, so a second account of the host with a bad token does not sign the person out', async () => {
@@ -545,6 +543,29 @@ withStandIn('PullRequests', () => {
 
             now += 60_000;
             expect(ready(await pullRequests.read(place)).access).toBe('not_signed_in');
+        });
+
+        test('identifies GitLab and nested unknown hosts without invoking gh', async () => {
+            const gitlab = repoOn('https://user:secret@gitlab.com/group/subgroup/app.git');
+            const unknown = repoOn('git@git.example.com:group/subgroup/app.git');
+            const enterprise = repoOn('git@ghe.example.com:team/app.git');
+
+            expect(await pullRequests.read(gitlab.place)).toEqual({
+                isRepository: true,
+                access: 'unsupported',
+                repo: { host: 'gitlab.com', owner: 'group/subgroup', name: 'app' },
+            });
+            expect(await pullRequests.read(unknown.place)).toEqual({
+                isRepository: true,
+                access: 'unknown_host',
+                repo: { host: 'git.example.com', owner: 'group/subgroup', name: 'app' },
+            });
+            expect(await pullRequests.read(enterprise.place)).toEqual({
+                isRepository: true,
+                access: 'unknown_host',
+                repo: { host: 'ghe.example.com', owner: 'team', name: 'app' },
+            });
+            expect(gh.calls()).toEqual([]);
         });
 
         test('says there is no remote for a repository with no origin, and runs no gh', async () => {
@@ -1702,6 +1723,29 @@ withStandIn('Branch pull request history', () => {
         const [latest] = (await withGitSilentOnCommits(() => read(place))).pullRequests;
 
         expect([latest?.number, latest?.movedPast]).toEqual([10, undefined]);
+    });
+
+    test('retains saved history and allows archiving when a host is no longer identified', async () => {
+        const { place } = repoOn('git@ghe.example.com:team/app.git');
+        const repo = { host: 'ghe.example.com', owner: 'team', name: 'app' };
+        writePullRequestHistory(store.db, 'ghe.example.com/team/app', 'feature', [
+            {
+                number: 1,
+                title: 'Change',
+                url: 'https://ghe.example.com/team/app/pull/1',
+                state: 'closed',
+                base: 'main',
+                head: 'feature',
+                updatedAt: 1,
+            },
+        ]);
+        expect(await read(place)).toMatchObject({ access: 'unknown_host', stale: true, pullRequests: [{ number: 1 }] });
+        expect(await pullRequests.archiveHistory(store, place, 'feature', 1, true, repo)).toMatchObject({
+            access: 'unknown_host',
+            stale: true,
+            pullRequests: [{ number: 1, archived: true }],
+        });
+        expect(gh.calls()).toEqual([]);
     });
 
     test('keeps the complete stored history and archive across restarts, partial failures, offline reads and restores', async () => {
