@@ -3,7 +3,7 @@
 - Result: passed with limits
 - Date: 2026-12-01
 - Tasks: CLO-283, CLO-396
-- State checked: branch `kachurun/durable-agent-workflows` at `3bd15c56` (the merge of `next` and of the workflow skills; the only uncommitted changes were these documents), macOS 26.4, Bun 1.4.4, Claude Code through `@agentclientprotocol/claude-agent-acp` 0.109.0, model `haiku` for the origin chats and the workers
+- State checked: branch `kachurun/durable-agent-workflows` at `3bd15c56` (the merge of `next` and of the workflow skills; the only uncommitted changes were these documents). The review fixes of the wiring (`f4d8c41e`, `11f913f0`) and a refusal of a swapped script link came after it, macOS 26.4, Bun 1.4.4, Claude Code through `@agentclientprotocol/claude-agent-acp` 0.109.0, model `haiku` for the origin chats and the workers
 
 ## What was run
 A throwaway daemon from the worktree with its own `CLOWDY_DATA_DIR`, port, personal, projects and workspaces folders and an empty user-skills folder (`CLOWDY_ENGINE=claude`), a scratch git repository as the project, commands over `POST /v1/commands`. Each origin chat is a real Claude Code chat in autopilot that was told to run one `clowdy workflow run --script-file -` command with the script given, and to stop. Nothing was typed into a worker by hand.
@@ -19,12 +19,17 @@ A throwaway daemon from the worktree with its own `CLOWDY_DATA_DIR`, port, perso
 The rows of the scratch database agree (`workflow_runs`: states `succeeded`, `succeeded`, `cancelled`, `succeeded`, notice `delivered` for all; `workflow_calls`: attempts 1 except call 1 of the restart run, 2).
 
 ## Gates
+Run on the final tree, branch `kachurun/durable-agent-workflows` at `b4ad2a4b`, nothing uncommitted, the machine otherwise idle.
+
 | Command | Result |
 | --- | --- |
-| `bun test --timeout 20000` in `apps/daemon` on the merged tree (before the skills merge), the machine busy with three other jobs | 3704 pass, 9 skip, 4 fail in 1672 s; the four (`workflow-workers` transient retry, `git-last-fetched`, `task-hierarchy`, `worktree-base`) ran 20 s to 460 s and passed when rerun alone: 105 pass, 0 fail in 20 s |
-| `bun run typecheck`, `bun run lint` in `apps/daemon`, `apps/desktop`, `packages/system-skills` | exit 0 each, after the merge, after the skills merge |
+| `bun test --timeout 20000` in `apps/daemon` | exit 0: 3715 pass, 9 skip, 0 fail in 803 s, 129 files |
+| `bun run typecheck` in `apps/daemon`, `apps/desktop`, `packages/system-skills` | exit 0 each |
+| `bun run lint` at the root, in `apps/daemon` and `apps/desktop` | exit 0 each |
 | `bun run test` in `packages/system-skills` | exit 0 (3 skills OK) |
-| `bunx vitest run src/renderer/features/chats src/renderer/stream` in `apps/desktop` | 3 failures in `ChatView.test.tsx`, which fail the same on `next` alone (`0ac56cf3`, checked in a clean worktree), none in the files this work touches |
+| `bunx vitest run src/renderer/features/chats src/renderer/stream` in `apps/desktop` (run before the last review fixes, which touch no desktop file) | 3 failures in `ChatView.test.tsx`, which fail the same on `next` alone (`0ac56cf3`, checked in a clean worktree); the rest pass, among them the new transcript test for a workflow message |
+
+An earlier whole-suite run on the merged tree, with three other jobs on the machine, ended with 4 failures that ran 20 s to 460 s and passed when rerun alone (105 pass, 0 fail in 20 s): the load, not the code.
 
 ## Known limits
 - Windows and Linux were not run. The QuickJS WebAssembly is a string inside the bundled `main.js` (`test/bundle.test.ts` runs the bundle with a scripted agent), but the packaged app and the Linux server package were not started with a real agent.
