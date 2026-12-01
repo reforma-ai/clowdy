@@ -17,7 +17,7 @@ Spec: [spec.md](spec.md). Research: [research/format.md](research/format.md), [r
 - The format is the one Claude Code's `Workflow` tool and BB's workflows plugin share: a JS file with a literal `meta`, the globals `agent`, `pipeline`, `parallel`, `phase`, `log`, `args`, `budget`, `workflow`; no filesystem, shell, network, import, clock or randomness [3].
 - The sandbox is QuickJS (WASM): `quickjs-emscripten-core` and `@jitl/quickjs-singlefile-cjs-release-sync`, both `0.32.0`, pinned exactly as the daemon pins its other dependencies. Added without asking the user because the task forbade questions; BB uses the same pair and the single-file variant needs no sidecar file. No `acorn`, no `ajv`: the literal `meta` has a small hand-written parser, and the schema subset has a hand-written validator [3.1, 3.4].
 - `agent()` rejects on a failed call; `parallel` and `pipeline` turn a rejection into `null` [3.2, 3.6].
-- A worker is a root chat marked `workflowRunId` and `workflowCall`, in autopilot, without a parent: it does not wake the origin and does not count against the origin's thread limits. Its system prompt carries a short worker frame, not the `thread` skill [5.1].
+- A worker is an ordinary thread of the origin chat (decided by the user, 2026-12-01: no hidden root chats; the run interface comes later, BB's run panel is the reference), marked `workflowRunId` and `workflowCall`, in autopilot. The marker only removes its thread notices to the origin (the origin is told once, when the run ends), exempts it from `maxThreads` and `maxActiveThreads`, and keeps it out of `thread_list` unless asked. Its system prompt carries a short worker frame, not the `thread` skill [5.1].
 - The origin is told once when the run ends, by a message whose source is `{ kind: 'workflow' }` [4.3].
 - Replay key: SHA-256 over prompt, resolved selection and mode, isolation, schema and the protocol version; no chain to the previous call. A call's identity is its key plus its occurrence among calls with that key, so it does not depend on the order in which concurrent answers arrive (a later `pipeline` stage is invoked in completion order, which differs in a replay). Restart of the same run replays every recorded success by identity; resume of a finished run replays only while nothing has run live yet [6.2 to 6.4].
 - A call interrupted by a restart runs again with a note by default; `onRestart: 'fail'` makes it fail instead. A succeeded call is never run again by a restart. Effects are at least once, never undone [6.5].
@@ -80,7 +80,7 @@ Stages that run side by side agree on these; a stage that must change one tells 
   - [ ] Migration 38 creates the three tables and the two chat columns; a run and its calls are removed with the origin chat
   - [ ] `db/workflowRuns.ts` reads and writes runs, calls and log lines with the row mapping conventions of the other `db/*.ts`
   - [ ] Protocol: types, events (`workflow.run.upserted`, `workflow.call.upserted`), `Chat.workflowRunId` and `workflowCall`, `MessageSource` kind `workflow`, id prefix `wfr`, routes `GET /v1/projects/:id/workflow-runs` and `GET /v1/workflow-runs/:id` (run, calls, log)
-  - [ ] The renderer compiles and shows a `workflow` message source as one plain line; `agentTree` leaves workflow workers out of the Agents list
+  - [ ] The renderer compiles and shows a `workflow` message source as one plain line; workers are shown in the Agents list like any thread (no special case)
   - [ ] Deleting a chat deletes the workers of its runs
 
 **Files**
@@ -129,11 +129,11 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **Depends on:** Stage 2.
 
-**This stage:** the `WorkflowHost` over real chats and runs. A call becomes a root worker chat in autopilot with the origin's agent, model and effort or the call's own, in the origin's folder or a worktree of its own; it is told it is a worker; its final answer or its submitted value is the result; it never wakes the origin; the end of a run is delivered to the origin as a message. It implements spec section 5 and the notice of 4.3.
+**This stage:** the `WorkflowHost` over real chats and runs. A call becomes a worker thread of the origin chat in autopilot with the origin's agent, model and effort or the call's own, in the origin's folder or a worktree of its own; it is told it is a worker; its final answer or its submitted value is the result; it never wakes the origin; the end of a run is delivered to the origin as a message. It implements spec section 5 and the notice of 4.3.
 
 - [ ] Complete
   - [ ] `select` resolves role, engine, model and effort as `ThreadService.spawn` does and refuses an unknown agent
-  - [ ] `execute` makes the worker chat (marked, autopilot, no parent), sends the framed prompt, awaits its run through `Store.subscribe`, and stops it when the signal aborts
+  - [ ] `execute` makes the worker chat (a thread of the origin, marked, autopilot), sends the framed prompt, awaits its run through `Store.subscribe`, and stops it when the signal aborts
   - [ ] Text result from the run's result or `lastTurnText`; a worker with background work open is not finished; empty text fails
   - [ ] `workflow_result` is a tool only on chats of structured calls; invalid values are answered with the validation error, the third fails; a turn that ends without a value is told once
   - [ ] Failure classification: the run's failure code decides `transient`
