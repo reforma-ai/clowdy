@@ -172,6 +172,8 @@ export function SummaryChanges({
             );
         }
 
+        if (lastRun) rows.push(<LastRunRow key={`last-run-${lastRun.scope}`} chat={chat} lastRun={lastRun} />);
+
         if (line)
             rows.push(
                 <SummaryRow
@@ -251,7 +253,9 @@ export function SummaryChanges({
                                 status={state.status}
                             />
                         )}
-                        {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
+                        {lastRun && !(state.kind === 'repository' && facts) && (
+                            <LastRunRow key={`last-run-${lastRun.scope}`} chat={chat} lastRun={lastRun} />
+                        )}
                         {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
                     </GridList>
                 </WorkspaceMenuOwner>
