@@ -383,6 +383,8 @@ export interface Transport {
     getHealth: () => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
+    getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
+    setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     /** Every agent the daemon knows, with who is signed in to it, its usage and its settings. */
     getAgents: () => Promise<AgentInfo[]>;
     /** The models an agent offers, with the reasoning levels of each. The daemon reads them from the agent's own program and keeps them for ten minutes. */

@@ -82,6 +82,22 @@ async function setup(
 }
 
 describe('the tool vocabulary', () => {
+    test('an agent reads the current attribution preference each time it consults the command', async () => {
+        const { h, exec, orchestrator } = await setup();
+        expect(await exec(orchestrator, 'git_pr_attribution')).toEqual({ enabled: true });
+        h.daemon.services.store.db
+            .query("INSERT INTO app_settings (key, value) VALUES ('pullRequestAttribution', 'false')")
+            .run();
+        expect(await exec(orchestrator, 'git_pr_attribution')).toEqual({ enabled: false });
+    });
+
+    test('an attribution conflict is an error rather than an enabled preference', async () => {
+        const { h, exec, orchestrator } = await setup();
+        h.daemon.services.store.db
+            .query("INSERT INTO app_settings (key, value) VALUES ('pullRequestAttributionConflict', 'true')")
+            .run();
+        await expect(exec(orchestrator, 'git_pr_attribution')).rejects.toMatchObject({ code: 'conflict' });
+    });
     test('an orchestrator has the task, thread, workflow and chat tools, and ask_user only in the default mode', async () => {
         const { orchestrator, toolsOf } = await setup();
         const names = (run: Run) => toolsOf(run).map(tool => tool.name);
@@ -104,6 +120,7 @@ describe('the tool vocabulary', () => {
         ];
 
         expect(names(orchestrator)).toEqual([
+            'git_pr_attribution',
             'task_get',
             'task_list',
             'task_comments',
@@ -128,6 +145,7 @@ describe('the tool vocabulary', () => {
         const asking = await setup(undefined, {}, 'default');
 
         expect(asking.toolsOf(asking.orchestrator).map(tool => tool.name)).toEqual([
+            'git_pr_attribution',
             'task_get',
             'task_list',
             'task_comments',
@@ -202,9 +220,9 @@ describe('the tool vocabulary', () => {
             'chat_tell',
         ];
 
-        expect(shell()).toEqual([...taskTools, ...chatTools]);
-        expect(shell('cli')).toEqual([...taskTools, ...chatTools]);
-        expect(shell('mcp')).toEqual(chatTools);
+        expect(shell()).toEqual(['git_pr_attribution', ...taskTools, ...chatTools]);
+        expect(shell('cli')).toEqual(['git_pr_attribution', ...taskTools, ...chatTools]);
+        expect(shell('mcp')).toEqual(['git_pr_attribution', ...chatTools]);
         expect(tools('mcp').map(tool => tool.name)).toEqual(tools('cli').map(tool => tool.name));
         expect(tools('mcp').find(tool => tool.name === 'task_get')?.cli).toBeUndefined();
 
@@ -231,10 +249,14 @@ describe('the tool vocabulary', () => {
             expect(viaShell.server).toBeUndefined();
             expect(viaMcp.server).toBeDefined();
             expect(viaShell.cli && (await listed(viaShell.cli.url, viaShell.cli.auth, '/cli/tools'))).toEqual([
+                'git_pr_attribution',
                 ...taskTools,
                 ...chatTools,
             ]);
-            expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/cli/tools'))).toEqual(chatTools);
+            expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/cli/tools'))).toEqual([
+                'git_pr_attribution',
+                ...chatTools,
+            ]);
             expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/tools'))).toEqual(taskTools);
         } finally {
             bridge.stop();

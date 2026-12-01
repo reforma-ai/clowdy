@@ -134,14 +134,13 @@ describe('Settings', () => {
         await draw();
 
         const toggle = named<HTMLInputElement>(container, 'input', 'Clowdy attribution')!;
-        expect(new SourceControlPreferences().pullRequestAttribution).toBe(true);
         expect(toggle.checked).toBe(true);
         try {
             await press(toggle);
             expect(toggle.checked).toBe(false);
-            expect(new SourceControlPreferences(window.localStorage).pullRequestAttribution).toBe(false);
+            expect(await store.transport.getPullRequestAttribution()).toEqual({ enabled: false });
         } finally {
-            act(() => sourceControlPreferences.setPullRequestAttribution(true));
+            await store.transport.setPullRequestAttribution(true);
         }
     });
 

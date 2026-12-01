@@ -2,6 +2,8 @@
 
 Load this when you are about to hand work to another agent: a thread, or the engine's own sub-agents ([sub-agents](sub-agents.md) has their prompt template).
 
+Before creating a pull request, consult `clowdy git pr-attribution` and follow the turn's attribution instruction. Pass that instruction to delegated agents creating PRs.
+
 A thread is a chat below yours with an agent of its own. You start it with a brief, it works alongside you, and its last message of each turn is its report, which the daemon delivers to you as a message each time it stops. The user sees it in the app and can write to it. You drive threads with the shell command `clowdy thread`; `clowdy thread --help` lists the commands and `clowdy thread <command> --help` their options. If your shell does not find `clowdy`, `"$CLOWDY_CLI"` is the same command.
 
 ## 1. Who does the work

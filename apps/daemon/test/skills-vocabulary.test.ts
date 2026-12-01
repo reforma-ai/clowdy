@@ -19,11 +19,11 @@ const VOCABULARY = ['ask_user'];
 const REMOVED = ['run_spawn', 'run_inspect', 'run_wait', 'run_cancel', 'report_result'];
 /**
  * What reads as a tool name in a skill. The prefixes include the removed tools' on purpose, so that naming one is caught, and the task, thread and workflow
- * tools', which the skills teach as `clowdy task`, `clowdy thread`, `clowdy chat` and `clowdy workflow` commands and never as tools.
+ * tools', which the skills teach as `clowdy task`, `clowdy thread`, `clowdy chat`, `clowdy workflow` and `clowdy git` commands and never as tools.
  */
-const TOOL_NAME = /\b(?:task|run|ask|report|thread|chat|workflow)_[a-z]+\b/g;
+const TOOL_NAME = /\b(?:(?:task|run|ask|report|thread|chat|workflow)_[a-z]+|git_[a-z_]+)\b/g;
 /** A Clowdy shell command as a skill writes it, with the rest of its line or code span, where its options are. */
-const COMMAND = /\bclowdy (task|thread|chat|workflow) ([a-z][a-z-]*)([^`\n]*)/g;
+const COMMAND = /\bclowdy (task|thread|chat|workflow|git) ([a-z][a-z-]*)([^`\n]*)/g;
 
 /** The tool names a text mentions, once each, sorted. */
 function toolNamesIn(text: string): string[] {
@@ -77,7 +77,7 @@ async function daemonTools() {
         for (const tool of tools.filter(candidate => candidate.cli)) {
             const { group, command } = commandOf(tool);
 
-            expect(['task', 'thread', 'chat', 'workflow']).toContain(group);
+            expect(['task', 'thread', 'chat', 'workflow', 'git']).toContain(group);
             commands.set(`${group} ${command}`, {
                 ...tool,
                 positional: [...(tool.cli?.positional ?? [])],
@@ -116,11 +116,14 @@ describe('the system skills and the tools the daemon gives agents', () => {
         expect(taught).toEqual([...commands.keys()].sort());
         expect(
             commandsIn(
-                'Then run `clowdy thread fork cht_1`, `clowdy task delete CLW-1` and `clowdy thread spawn --prompt-file -`.'
+                'Then run `clowdy thread fork cht_1`, `clowdy task delete CLW-1`, `clowdy git invent` and `clowdy thread spawn --prompt-file -`.'
             )
-        ).toEqual(['task delete', 'thread fork', 'thread spawn']);
+        ).toEqual(['git invent', 'task delete', 'thread fork', 'thread spawn']);
+        expect(commands.has('git invent')).toBe(false);
         expect(commands.has('thread fork')).toBe(false);
         expect(commands.has('task delete')).toBe(false);
+        expect(toolNamesIn('call git_pr_attribution({}).')).toEqual(['git_pr_attribution']);
+        expect(VOCABULARY).not.toContain('git_pr_attribution');
     });
 
     test('write only options a clowdy command has', async () => {
@@ -162,9 +165,9 @@ describe('the system skills and the tools the daemon gives agents', () => {
                 ).matchAll(/'([a-z-]+)'/g),
             ].map(match => `${group} ${match[1]}`);
 
-        expect([...listed('task'), ...listed('thread'), ...listed('chat'), ...listed('workflow')].sort()).toEqual(
-            [...commands.keys()].sort()
-        );
+        expect(
+            [...listed('task'), ...listed('thread'), ...listed('chat'), ...listed('workflow'), ...listed('git')].sort()
+        ).toEqual([...commands.keys()].sort());
     });
 
     test('list the same tools in the validator of the skills package', () => {

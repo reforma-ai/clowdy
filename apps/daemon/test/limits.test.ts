@@ -13,6 +13,7 @@ import {
     testConfig,
     untilAborted,
     waitFor,
+    withAttribution,
 } from './helpers';
 
 import type { EngineId } from '@clowdy/protocol';
@@ -334,7 +335,7 @@ describe('subscription limits', () => {
 
         expect({ resumeSessionId: resumed?.resumeSessionId, prompt: resumed?.prompt }).toEqual({
             resumeSessionId: 's1',
-            prompt: CONTINUE_MESSAGE,
+            prompt: withAttribution(CONTINUE_MESSAGE),
         });
         expect(h.run(first)).toMatchObject({ result: 'finished after the reset', sessionId: 's1' });
         expect(h.run(first).usageLimitUntil).toBeUndefined();
@@ -442,7 +443,7 @@ describe('transient engine failures', () => {
         await waitFor(() => h.run(runId).status === 'succeeded', 'the retry to succeed');
         expect({ resumeSessionId: engine.turns[1].resumeSessionId, prompt: engine.turns[1].prompt }).toEqual({
             resumeSessionId: 's1',
-            prompt: CONTINUE_MESSAGE,
+            prompt: withAttribution(CONTINUE_MESSAGE),
         });
         expect(h.run(runId).result).toBe('recovered');
     });

@@ -22,6 +22,7 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { hotkeys, installDispatcher } from '../../hotkeys';
+import { undoStack } from '../../hotkeys/undo';
 import { NEW_CHAT_COMMAND, shellCommands } from '../../shell/shellCommands';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
@@ -153,6 +154,7 @@ const openProjectSubmenu = async (name: 'Layout' | 'Display') => {
 };
 
 beforeEach(async () => {
+    undoStack.clear();
     chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowFinishedThreads(true);
     // These tests read the list as it was before working agents opened their chats by themselves; `AgentListWorking.test.tsx` has the setting on.
@@ -392,6 +394,28 @@ describe('the list', () => {
         expect(menuItem('Delete')).toBeDefined();
     });
 
+    it('restores an archived chat with the undo shortcut', async () => {
+        const uninstall = installDispatcher(hotkeys);
+        try {
+            await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Archive"]')!);
+            await vi.waitFor(() => expect(project().chats.get('c-4')?.archivedAt).toBeDefined());
+            await act(async () => {
+                document.body.dispatchEvent(
+                    new KeyboardEvent('keydown', {
+                        key: 'z',
+                        metaKey: hotkeys.family === 'mac',
+                        ctrlKey: hotkeys.family !== 'mac',
+                        bubbles: true,
+                        cancelable: true,
+                    })
+                );
+            });
+            await vi.waitFor(() => expect(project().chats.get('c-4')?.archivedAt).toBeUndefined());
+        } finally {
+            uninstall();
+        }
+    });
+
     it('shows progress and prevents another archive while a request is pending', async () => {
         const command = store.command.bind(store);
         let release!: () => void;
@@ -401,7 +425,11 @@ describe('the list', () => {
         const requests = vi.spyOn(store, 'command').mockImplementation(async input => {
             if (input.type === 'chat.setArchived') {
                 await pending;
-                return { ok: true, requestId: 'archive', data: {} };
+                return {
+                    ok: true,
+                    requestId: 'archive',
+                    data: { chat: { ...project().chats.get('c-4')!, archivedAt: Date.now() } },
+                };
             }
             return command(input);
         });

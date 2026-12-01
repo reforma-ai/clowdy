@@ -85,16 +85,10 @@ export function ProjectSelect() {
 
         return (
             <span className={styles.affix}>
-                {activity?.working && (
-                    <span role="img" aria-label="Agents working">
-                        <StatusDot tone="success" />
-                    </span>
-                )}
-                {activity?.unread && (
-                    <span role="img" aria-label="Unseen completed chats">
-                        <StatusDot tone="warning" />
-                    </span>
-                )}
+                <span className={styles.indicators} data-show={listBoxItemDataShow.itemRest}>
+                    {activity?.working && <StatusDot tone="success" />}
+                    {activity?.unread && <StatusDot tone="warning" />}
+                </span>
                 <SettingsButton
                     project={project}
                     held={held}

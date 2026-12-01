@@ -102,6 +102,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
+import { scriptLines } from './fake-acp-prompt';
+
 import type { AgentContext, SessionUpdate } from '@agentclientprotocol/sdk/experimental/v2/unstable';
 
 interface FakeSession {
@@ -997,7 +999,7 @@ async function turn(session: FakeSession, sessionId: string, text: string, clien
     let stopReason = 'end_turn';
     let error: { code: number; message: string } | undefined;
     const later: { ms: number; title: string }[] = [];
-    const lines = text.split('\n');
+    const lines = scriptLines(text);
 
     session.cancel = new AbortController();
     session.count += 1;

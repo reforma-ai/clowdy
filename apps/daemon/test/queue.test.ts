@@ -19,6 +19,7 @@ import {
     startHarness,
     untilAborted,
     waitFor,
+    withAttribution,
 } from './helpers';
 
 import type { Attachment, Chat, QueuedMessage, Run, StreamItemBody } from '@clowdy/protocol';
@@ -135,7 +136,7 @@ describe('a message to a busy orchestrator', () => {
         release(1);
         await waitFor(() => engine.turns.length === 2, 'the queued turn');
 
-        expect(engine.turns[1]).toMatchObject({ prompt: 'And the footer', resumeSessionId: 's1' });
+        expect(engine.turns[1]).toMatchObject({ prompt: withAttribution('And the footer'), resumeSessionId: 's1' });
         expect(queue()).toEqual([]);
         // The bubble comes after everything the first turn said.
         expect(bodies(runId).map(body => body.kind)).toEqual(['user', 'assistant', 'user', 'assistant']);
@@ -167,7 +168,7 @@ describe('a message to a busy orchestrator', () => {
             release(turn - 1);
             await waitFor(() => engine.turns.length === turn, `turn ${turn}`);
 
-            expect(engine.turns[turn - 1].prompt).toBe(prompt);
+            expect(engine.turns[turn - 1].prompt).toBe(withAttribution(prompt));
         }
 
         expect(queue()).toEqual([]);
@@ -182,7 +183,7 @@ describe('a message to a busy orchestrator', () => {
         send('Now this', { mode: 'steer' });
         await waitFor(() => engine.turns.length === 2, 'the second turn');
 
-        expect(engine.turns[1].prompt).toBe('Now this');
+        expect(engine.turns[1].prompt).toBe(withAttribution('Now this'));
         expect(queue()).toEqual([]);
     });
 
@@ -236,13 +237,13 @@ describe('Stop and failure', () => {
         expect(h.ok('chat.sendQueued', { chatId: chat.id, itemId: second.id })).toEqual({ chatId: chat.id, runId });
         await waitFor(() => engine.turns.length === 2, 'the message sent now');
 
-        expect(engine.turns[1].prompt).toBe('second');
+        expect(engine.turns[1].prompt).toBe(withAttribution('second'));
         expect(chatNow().queuePaused).toBeUndefined();
 
         release(2);
         await waitFor(() => engine.turns.length === 3, 'the rest of the queue');
 
-        expect(engine.turns[2].prompt).toBe('first');
+        expect(engine.turns[2].prompt).toBe(withAttribution('first'));
     });
 
     test('a failed turn holds the queue as failed', async () => {
@@ -269,7 +270,7 @@ describe('Stop and failure', () => {
         send('a fresh start');
         await waitFor(() => engine.turns.length === 2, 'the fresh message');
 
-        expect(engine.turns[1].prompt).toBe('a fresh start');
+        expect(engine.turns[1].prompt).toBe(withAttribution('a fresh start'));
         expect(chatNow().queuePaused).toBe('stopped');
 
         release(2);
@@ -390,7 +391,7 @@ describe('steering', () => {
         release(1);
         await waitFor(() => engine.turns.length === 2, 'the next turn');
 
-        expect(engine.turns[1].prompt).toBe('steered later');
+        expect(engine.turns[1].prompt).toBe(withAttribution('steered later'));
         expect(queue().map(brief)).toEqual([['queue', 'queued first']]);
     });
 
@@ -432,7 +433,7 @@ describe('steering', () => {
             answer(true);
             await waitFor(() => engine.turns.length === 2, 'the queued turn');
 
-            expect(engine.turns[1].prompt).toBe('queued');
+            expect(engine.turns[1].prompt).toBe(withAttribution('queued'));
             expect(people(runId)).toEqual(['Start', 'steer me', 'queued']);
             expect(queue()).toEqual([]);
         });
@@ -443,13 +444,13 @@ describe('steering', () => {
             answer(false);
             await waitFor(() => engine.turns.length === 2, 'the steer as the next turn');
 
-            expect(engine.turns[1].prompt).toBe('steer me');
+            expect(engine.turns[1].prompt).toBe(withAttribution('steer me'));
             expect(queue().map(brief)).toEqual([['queue', 'queued']]);
 
             release(2);
             await waitFor(() => engine.turns.length === 3, 'the queued turn');
 
-            expect(engine.turns[2].prompt).toBe('queued');
+            expect(engine.turns[2].prompt).toBe(withAttribution('queued'));
             expect(people(runId)).toEqual(['Start', 'steer me', 'queued']);
         });
     });
@@ -655,7 +656,10 @@ describe('stop and send for an agent that cannot steer', () => {
         await waitFor(() => engine.turns.length === 2, 'the message as the next turn');
 
         // The agent is told the runtime ended its turn; the person's bubble is their words alone.
-        expect(engine.turns[1]).toMatchObject({ prompt: `${STOPPED_TURN_MESSAGE}\n\nsecond`, resumeSessionId: 's1' });
+        expect(engine.turns[1]).toMatchObject({
+            prompt: withAttribution(`${STOPPED_TURN_MESSAGE}\n\nsecond`),
+            resumeSessionId: 's1',
+        });
         expect(people(runId)).toEqual(['Start', 'second']);
         // What the stopped turn had said stays, closed, before the bubble.
         expect(bodies(runId).slice(0, 3)).toEqual([
@@ -678,7 +682,7 @@ describe('stop and send for an agent that cannot steer', () => {
         release(2);
         await waitFor(() => engine.turns.length === 3, 'the rest of the queue');
 
-        expect(engine.turns[2].prompt).toBe('first');
+        expect(engine.turns[2].prompt).toBe(withAttribution('first'));
         expect(chatNow().queuePaused).toBeUndefined();
     });
 
@@ -750,7 +754,7 @@ describe('stop and send for an agent that cannot steer', () => {
         await waitFor(() => h.run(runId).status === 'succeeded', 'the sent turn to end');
 
         expect(engine.turns).toHaveLength(2);
-        expect(engine.turns[1].prompt).toBe(`${STOPPED_TURN_MESSAGE}\n\nnow please`);
+        expect(engine.turns[1].prompt).toBe(withAttribution(`${STOPPED_TURN_MESSAGE}\n\nnow please`));
         expect(trail(h, runId)).not.toContain('failed');
         expect(trail(h, runId)).not.toContain('blocked');
         expect(bodies(runId).some(body => body.kind === 'error')).toBe(false);
@@ -766,12 +770,12 @@ describe('stop and send for an agent that cannot steer', () => {
         h.ok('chat.sendQueued', { chatId: chat.id, itemId: queue()[1].id });
         await waitFor(() => engine.turns.length === 2, 'the first message as the next turn');
 
-        expect(engine.turns[1].prompt).toBe(`${STOPPED_TURN_MESSAGE}\n\none`);
+        expect(engine.turns[1].prompt).toBe(withAttribution(`${STOPPED_TURN_MESSAGE}\n\none`));
 
         release(2);
         await waitFor(() => engine.turns.length === 3, 'the second message as the turn after it');
 
-        expect(engine.turns[2].prompt).toBe('two');
+        expect(engine.turns[2].prompt).toBe(withAttribution('two'));
         expect(queue()).toEqual([]);
     });
 
@@ -794,7 +798,7 @@ describe('stop and send for an agent that cannot steer', () => {
         release(1);
         await waitFor(() => engine.turns.length === 2, 'the steer as the next turn');
 
-        expect(engine.turns[1].prompt).toBe('later');
+        expect(engine.turns[1].prompt).toBe(withAttribution('later'));
         expect(stoppedToSend(h, runId)).toBe(false);
     });
 
@@ -823,7 +827,7 @@ describe('stop and send for an agent that cannot steer', () => {
         answer.release();
         await waitFor(() => engine.turns.length === 2, 'the message as the next turn');
 
-        expect(engine.turns[1].prompt).toBe('now please');
+        expect(engine.turns[1].prompt).toBe(withAttribution('now please'));
         expect(stoppedToSend(h, runId)).toBe(false);
         expect(trail(h, runId)).toContain('succeeded');
     });
@@ -843,7 +847,7 @@ describe('stop and send for an agent that cannot steer', () => {
         send('a fresh start');
         await waitFor(() => engine.turns.length === 2, 'the fresh message');
 
-        expect(engine.turns[1].prompt).toBe('a fresh start');
+        expect(engine.turns[1].prompt).toBe(withAttribution('a fresh start'));
     });
 
     test('a Stop while the turn is ending is a Stop: the queue is held, the message stays, and sending it later carries no word of a stop and send', async () => {
@@ -865,7 +869,7 @@ describe('stop and send for an agent that cannot steer', () => {
         h.ok('chat.sendQueued', { chatId: chat.id, itemId: queue()[0].id });
         await waitFor(() => engine.turns.length === 2, 'the message sent from the held queue');
 
-        expect(engine.turns[1].prompt).toBe('now please');
+        expect(engine.turns[1].prompt).toBe(withAttribution('now please'));
         expect(chatNow().queuePaused).toBeUndefined();
     });
 

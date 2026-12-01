@@ -21,6 +21,7 @@ import {
     cleanTempDirs,
     git,
     latch,
+    messageOf,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -254,7 +255,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     async function setup(worktree = false) {
         const routes: [string, Script][] = [];
         const engine = new ScriptEngine(async function* (turn) {
-            const route = routes.find(([ending]) => turn.options.prompt.endsWith(ending));
+            const route = routes.find(([ending]) => messageOf(turn.options.prompt).endsWith(ending));
 
             if (route) {
                 yield* route[1](turn);
@@ -593,7 +594,8 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         await waitFor(
             () =>
                 engine.turns.some(
-                    turn => turn.prompt.includes('[Message from chat') && turn.prompt.endsWith('Please check')
+                    turn =>
+                        turn.prompt.includes('[Message from chat') && messageOf(turn.prompt).endsWith('Please check')
                 ),
             'queued message'
         );
@@ -651,8 +653,13 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         await waitFor(() => runOf(target.id).status === 'succeeded', 'target worktree ready');
         expect(chat.workspace?.path).not.toBe(target.workspace?.path);
         expect(await json(`clowdy chat tell ${target.id} Continue work`)).toEqual({ delivery: 'started' });
-        await waitFor(() => engine.turns.some(turn => turn.prompt.endsWith('Continue work')), 'continued turn');
-        expect(engine.turns.find(turn => turn.prompt.endsWith('Continue work'))?.cwd).toBe(target.workspace?.path);
+        await waitFor(
+            () => engine.turns.some(turn => messageOf(turn.prompt).endsWith('Continue work')),
+            'continued turn'
+        );
+        expect(engine.turns.find(turn => messageOf(turn.prompt).endsWith('Continue work'))?.cwd).toBe(
+            target.workspace?.path
+        );
         expect((await json(`clowdy chat read ${target.id}`)).messages).toContainEqual(
             expect.objectContaining({
                 text: 'Continue work',
@@ -769,7 +776,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
 
         // Its first turn makes the worktree, and its agent starts in it.
         const turn = await waitFor(
-            () => engine.turns.find(candidate => candidate.prompt.endsWith('Rework the importer')),
+            () => engine.turns.find(candidate => messageOf(candidate.prompt).endsWith('Rework the importer')),
             "the thread's agent to start"
         );
 
@@ -1364,6 +1371,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'chat_read',
             'chat_search',
             'chat_tell',
+            'git_pr_attribution',
             'task_archive',
             'task_comment',
             'task_comments',

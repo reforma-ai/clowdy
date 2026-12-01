@@ -5,6 +5,7 @@ import { gitAnswer, gitRead } from '../domain/git';
 import { conflict, invalid, unavailable } from '../errors';
 import { runProgram } from '../process/run';
 import { PullRequestDescriptionError } from '../providers/prDescription';
+import { PULL_REQUEST_ATTRIBUTION } from '../runs/prompts';
 import { parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString } from './pullRequestRollup';
 import { workingTreeRoot } from './state';
@@ -14,6 +15,14 @@ import type { Place } from '../domain/places';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { ProvidersService } from '../providers/service';
 import type { BaseOptions } from './status';
+
+/** The generated body plus the footer when attribution is on, without a second copy, and without a trailing footer when it is off. */
+function pullRequestBody(body: string, attribution: boolean | undefined): string {
+    const footer = `\n\n${PULL_REQUEST_ATTRIBUTION}`;
+    if (attribution) return body.includes(PULL_REQUEST_ATTRIBUTION) ? body : `${body}${footer}`;
+    if (body.trim() === PULL_REQUEST_ATTRIBUTION) return '';
+    return body.endsWith(footer) ? body.slice(0, -footer.length) : body;
+}
 
 interface DescriptionWriter {
     generate(input: {
@@ -225,7 +234,7 @@ export class CreatePullRequests {
                     '-f',
                     `title=${description.title}`,
                     '-f',
-                    `body=${description.body}${target.attribution ? '\n\nMade with [Clowdy](https://github.com/reforma-ai/clowdy)' : ''}`,
+                    `body=${pullRequestBody(description.body, target.attribution)}`,
                     '-f',
                     `head=${target.branch}`,
                     '-f',

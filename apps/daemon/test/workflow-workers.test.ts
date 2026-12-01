@@ -20,7 +20,17 @@ import {
     WorkflowWorkers,
     workerPrompt,
 } from '../src/workflows/workers';
-import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, tempDir, toolDeps, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    latch,
+    ScriptEngine,
+    scriptEngines,
+    startHarness,
+    tempDir,
+    toolDeps,
+    waitFor,
+    withAttribution,
+} from './helpers';
 
 import type { Chat, StreamItemBody, WorkflowCall, WorkflowCallOptions, WorkflowRun } from '@clowdy/protocol';
 import type { RunNotice, WorkerOutcome, WorkerRequest } from '../src/workflows/host';
@@ -329,7 +339,7 @@ describe('a text call', () => {
 
         const turn = engine.turns.find(candidate => candidate.prompt.includes('Review the parser'));
 
-        expect(turn?.prompt).toBe(`Workflow "${NAME}", call #0.\n\nReview the parser`);
+        expect(turn?.prompt).toBe(withAttribution(`Workflow "${NAME}", call #0.\n\nReview the parser`));
         expect(turn?.systemPrompt).toContain(`You are a worker of the Clowdy workflow "${NAME}", call #0`);
         expect(turn?.systemPrompt).toContain('Nobody can answer a question here');
         expect(turn?.systemPrompt).toContain('Space: ');

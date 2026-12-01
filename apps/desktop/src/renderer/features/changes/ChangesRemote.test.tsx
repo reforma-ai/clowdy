@@ -1440,7 +1440,7 @@ describe('Create PR in the sidebar', () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         const create = vi.spyOn(transport, 'createGitPullRequest');
         try {
-            act(() => sourceControlPreferences.setPullRequestAttribution(false));
+            await transport.setPullRequestAttribution(false);
             await press(createPRButton()!);
             expect(create).toHaveBeenCalledWith(
                 FIXTURE_PROJECT_ID,
@@ -1448,7 +1448,7 @@ describe('Create PR in the sidebar', () => {
                 expect.objectContaining({ attribution: false })
             );
         } finally {
-            act(() => sourceControlPreferences.setPullRequestAttribution(true));
+            await transport.setPullRequestAttribution(true);
         }
     });
 

@@ -16,6 +16,7 @@ import {
     tempDir,
     untilAborted,
     waitFor,
+    withAttribution,
 } from './helpers';
 
 import type { BackgroundItem, Chat } from '@clowdy/protocol';
@@ -323,8 +324,8 @@ describe('chat.compact', () => {
         h.ok('chat.send', { chatId: chat.id, text: 'more' });
         await turnEnded(h, claude, runId, 5);
         expect(claude.turns.slice(3).map(({ prompt, resumeSessionId }) => ({ prompt, resumeSessionId }))).toEqual([
-            { prompt: 'more', resumeSessionId: 's1' },
-            { prompt: CONTINUE_MESSAGE, resumeSessionId: 's1' },
+            { prompt: withAttribution('more'), resumeSessionId: 's1' },
+            { prompt: withAttribution(CONTINUE_MESSAGE), resumeSessionId: 's1' },
         ]);
     });
 
@@ -478,9 +479,9 @@ describe('chat.compact', () => {
             release(3);
             await turnEnded(h, claude, runId, 3);
             expect(claude.turns.map(turn => turn.prompt)).toEqual([
-                'Follow clowdy:orchestrate.\n\nhello',
+                withAttribution('Follow clowdy:orchestrate.\n\nhello'),
                 '/compact',
-                'then this',
+                withAttribution('then this'),
             ]);
         });
 
@@ -526,7 +527,11 @@ describe('chat.compact', () => {
             await waitFor(() => claude.turns.length === 4, 'the compact turn');
             release(4);
             await turnEnded(h, claude, runId, 4);
-            expect(claude.turns.map(turn => turn.prompt).slice(1)).toEqual(['/compact', 'more', '/compact']);
+            expect(claude.turns.map(turn => turn.prompt).slice(1)).toEqual([
+                '/compact',
+                withAttribution('more'),
+                '/compact',
+            ]);
             expect(
                 storedStream(h, runId)
                     .filter(body => body.kind === 'user')
@@ -583,7 +588,10 @@ describe('chat.compact', () => {
                 () => claude.turns.at(-1)?.prompt === '/compact' && h.run(runId).status === 'succeeded',
                 'the compact turn to end'
             );
-            expect(claude.turns.map(turn => turn.prompt)).toEqual(['Follow clowdy:orchestrate.\n\nhello', '/compact']);
+            expect(claude.turns.map(turn => turn.prompt)).toEqual([
+                withAttribution('Follow clowdy:orchestrate.\n\nhello'),
+                '/compact',
+            ]);
             expect(chatOf(h, chat.id).queue).toBeUndefined();
         });
     });

@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { executeCommandAsync, waitsForAgent } from '../commands';
-import { readThreadLimits } from '../db/appSettings';
+import { readPullRequestAttribution, readThreadLimits, writePullRequestAttribution } from '../db/appSettings';
 import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
@@ -283,6 +283,22 @@ export function createRoutes(context: RouteContext): Route[] {
                 } satisfies Health),
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/pull-request-attribution$/,
+            handle: () => json({ enabled: readPullRequestAttribution(store.db) }),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/pull-request-attribution$/,
+            handle: async request => {
+                const { enabled, migrate } = await readJson(
+                    request,
+                    z.object({ enabled: z.boolean(), migrate: z.boolean().optional() })
+                );
+                return json({ enabled: writePullRequestAttribution(store.db, enabled, migrate) });
+            },
+        },
         {
             method: 'POST',
             pattern: /^\/v1\/power$/,

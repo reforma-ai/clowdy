@@ -1,6 +1,10 @@
 import { makeAutoObservable } from 'mobx';
 
-import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
+import { browserStorage, type KeyValueStorage, readStored, removeStored, writeStored } from '../../stores/storage';
+
+import type { Transport } from '../../daemon/transport';
+
+type AttributionTransport = Pick<Transport, 'getPullRequestAttribution' | 'setPullRequestAttribution'>;
 
 const COLLAPSE_DIFFS_KEY = 'clowdy:collapse-diffs-by-default';
 // Keep the saved preference from the earlier Push after commit and merge setting.
@@ -11,14 +15,12 @@ const PR_ATTRIBUTION_KEY = 'clowdy:pull-request-attribution';
 export class SourceControlPreferences {
     collapseDiffs: boolean;
     autoSync: boolean;
-    pullRequestAttribution: boolean;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
         this.collapseDiffs = readStored(storage, COLLAPSE_DIFFS_KEY) !== false;
         this.autoSync = readStored(storage, AUTO_SYNC_KEY) !== false;
-        this.pullRequestAttribution = readStored(storage, PR_ATTRIBUTION_KEY) !== false;
         makeAutoObservable(this);
     }
 
@@ -31,11 +33,31 @@ export class SourceControlPreferences {
         this.autoSync = enabled;
         writeStored(this.#storage, AUTO_SYNC_KEY, enabled);
     }
-
-    setPullRequestAttribution(enabled: boolean): void {
-        this.pullRequestAttribution = enabled;
-        writeStored(this.#storage, PR_ATTRIBUTION_KEY, enabled);
-    }
 }
 
 export const sourceControlPreferences = new SourceControlPreferences(browserStorage());
+
+/** Drop the legacy opt-out after the daemon has accepted a choice. A failed delete must not leave the opt-out to migrate again. */
+function clearLegacyPullRequestAttribution(): void {
+    const storage = browserStorage();
+    removeStored(storage, PR_ATTRIBUTION_KEY);
+    if (readStored(storage, PR_ATTRIBUTION_KEY) === false) writeStored(storage, PR_ATTRIBUTION_KEY, null);
+}
+
+/** Import an old opt-out only if the daemon has no explicit value. Keep a conflicting opt-out for the user to resolve. */
+export async function currentPullRequestAttribution(transport: AttributionTransport): Promise<boolean> {
+    const storage = browserStorage();
+    if (readStored(storage, PR_ATTRIBUTION_KEY) === false) {
+        const result = await transport.setPullRequestAttribution(false, true);
+        if (result.enabled) throw new Error('The saved attribution preference differs from this daemon’s setting');
+        clearLegacyPullRequestAttribution();
+        return false;
+    }
+    return (await transport.getPullRequestAttribution()).enabled;
+}
+
+export async function savePullRequestAttribution(transport: AttributionTransport, enabled: boolean): Promise<boolean> {
+    const result = await transport.setPullRequestAttribution(enabled);
+    clearLegacyPullRequestAttribution();
+    return result.enabled;
+}

@@ -591,6 +591,14 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.power, { sleepMode });
     }
 
+    getPullRequestAttribution(): Promise<{ enabled: boolean }> {
+        return this.#get(ROUTES.pullRequestAttribution);
+    }
+
+    setPullRequestAttribution(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
+        return this.#write(ROUTES.pullRequestAttribution, { enabled, migrate });
+    }
+
     getHealth(): Promise<Health> {
         // Sent bare, as `main` probes it: a daemon of another protocol major refuses a request that names its own, and then the version of the daemon that most needs reading could not be read.
         return this.#get(ROUTES.health, {});

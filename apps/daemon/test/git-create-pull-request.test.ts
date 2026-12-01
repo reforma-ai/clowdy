@@ -79,6 +79,28 @@ describe('creating a described PR', () => {
         expect(readFileSync(join(dir, 'post-args'), 'utf8')).not.toContain('Made with [Clowdy]');
     });
 
+    it('drops a trailing attribution footer when attribution is disabled', async () => {
+        const body = 'Checks unknown\n\nMade with [Clowdy](https://github.com/reforma-ai/clowdy)';
+        await service(writer(async () => ({ title: 'Change', body }))).create(
+            place(),
+            { ...target(), attribution: false },
+            new AbortController().signal
+        );
+        const posted = readFileSync(join(dir, 'post-args'), 'utf8');
+        expect(posted).toContain('body=Checks unknown\n');
+        expect(posted).not.toContain('Made with [Clowdy]');
+    });
+
+    it('does not add the footer twice when it is already in the generated body', async () => {
+        const footer = 'Made with [Clowdy](https://github.com/reforma-ai/clowdy)';
+        await service(writer(async () => ({ title: 'Change', body: `Checks unknown\n\n${footer}` }))).create(
+            place(),
+            { ...target(), attribution: true },
+            new AbortController().signal
+        );
+        expect(readFileSync(join(dir, 'post-args'), 'utf8').split(footer)).toHaveLength(2);
+    });
+
     it.each(['https://gitlab.com/group/subgroup/repo.git', 'git@git.example.com:team/subgroup/repo.git'])(
         'rejects creation for an unsupported or unknown host %s',
         async address => {
