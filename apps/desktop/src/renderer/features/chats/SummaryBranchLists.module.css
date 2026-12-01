@@ -23,12 +23,22 @@
 .dot {
     position: relative;
     display: block;
+    flex: 0 0 13px;
     width: 13px;
     height: 13px;
-    border: 1px solid var(--color-secondary-muted-text);
-    border-radius: 50%;
-    background: var(--color-background);
-    scale: 0.55;
+}
+
+.dot::after {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: var(--spacing-8);
+    height: var(--spacing-8);
+    box-sizing: border-box;
+    border: 1px solid var(--color-secondary-border);
+    border-radius: var(--radius-full);
+    background: var(--color-surface-float);
+    transform: translate(-50%, -50%);
 }
 
 .path {
