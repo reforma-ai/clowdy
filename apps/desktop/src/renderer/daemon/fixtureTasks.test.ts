@@ -525,18 +525,21 @@ describe('task.start', () => {
             event.data.type === 'task.upserted' && event.data.task.id === taskId ? [event.data.task.statusId] : []
         );
 
-    it('moves a task that waits to In progress when its run starts, and to Review when the run finishes: To do, and Backlog too', async () => {
+    it('keeps waiting task statuses when a run starts and finishes', async () => {
         const { send, task, events } = await connected();
 
-        await send({ type: 'task.start', taskId: 't-27' });
-        await send({ type: 'task.start', taskId: 't-28' });
+        const before = [(await task('t-27')).statusId, (await task('t-28')).statusId];
+        expect(before).toEqual(['todo', 'backlog']);
+        expect(await send({ type: 'task.start', taskId: 't-27' })).toMatchObject({ ok: true });
+        expect(await send({ type: 'task.start', taskId: 't-28' })).toMatchObject({ ok: true });
 
-        expect([(await task('t-27')).statusId, (await task('t-28')).statusId]).toEqual(['active', 'active']);
+        expect([(await task('t-27')).statusId, (await task('t-28')).statusId]).toEqual(before);
 
         await vi.advanceTimersByTimeAsync(3000);
 
-        expect([(await task('t-27')).statusId, (await task('t-28')).statusId]).toEqual(['review', 'review']);
-        expect(statusesOf(events, 't-27')).toEqual(['active', 'review']);
+        expect([(await task('t-27')).statusId, (await task('t-28')).statusId]).toEqual(before);
+        expect(statusesOf(events, 't-27')).toEqual([]);
+        expect(statusesOf(events, 't-28')).toEqual([]);
     });
 
     it('leaves a task that is not waiting where it is when the run starts: in review, done or canceled', async () => {
@@ -564,19 +567,20 @@ describe('task.start', () => {
         expect(await task('t-22')).toMatchObject({ statusId: 'done', closedAt });
     });
 
-    it('leaves a task that is in progress there when the run starts, and moves it to Review when the run finishes', async () => {
+    it('keeps a task in progress when the run starts and finishes', async () => {
         const { send, task, events } = await connected();
 
         expect((await task('t-25')).statusId).toBe('active');
 
         // An agent works on it already, so the second run is forced.
-        await send({ type: 'task.start', taskId: 't-25', force: true });
+        expect(await send({ type: 'task.start', taskId: 't-25', force: true })).toMatchObject({ ok: true });
 
         expect(statusesOf(events, 't-25')).toEqual([]);
 
         await vi.advanceTimersByTimeAsync(3000);
 
-        expect(statusesOf(events, 't-25')).toEqual(['review']);
+        expect(statusesOf(events, 't-25')).toEqual([]);
+        expect((await task('t-25')).statusId).toBe('active');
     });
 
     it('does not move a task to Review that someone took out of In progress while the run worked', async () => {
