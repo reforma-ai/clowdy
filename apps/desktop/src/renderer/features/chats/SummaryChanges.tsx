@@ -4,8 +4,9 @@ import { AttentionCircle, Commit, FilePlus, Oclock, Upload } from '@clowdy/icons
 
 import { useProjectState, useRootStore } from '../../stores';
 import { changesSummary } from '../changes/changesStage';
-import { additionsWords, deletionsWords, filesWords, hasBranchFiles } from '../changes/gitSummary';
-import { baseStateWords, LIST_TEXT } from '../changes/listState';
+import { summarize } from '../changes/gitFacts';
+import { additionsWords, deletionsWords, filesWords } from '../changes/gitSummary';
+import { baseStateWords } from '../changes/listState';
 import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChanges';
 import { openChat } from './archiveChat';
 import { ChangesNote as SummaryNote, ChangesItem as SummaryRow, WorkspaceMenuOwner } from './ChangesItem';
@@ -18,7 +19,7 @@ import { useCloseSummary } from './summaryContext';
 import { type SummaryWords, stateNote } from './summaryNotes';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
-import type { Chat, GitScope } from '@clowdy/protocol';
+import type { Chat, GitChanges, GitScope } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { LastRunPlateData } from './LastRunPlate';
 
@@ -103,10 +104,16 @@ export function SummaryChanges({
     chat,
     git,
     lastRun,
+    onCommits,
+    onFiles,
+    branchChanges,
 }: {
     chat: Chat;
     git: SummaryGit;
     lastRun: LastRunPlateData | undefined;
+    onCommits: () => void;
+    onFiles: () => void;
+    branchChanges: Extract<GitChanges, { isRepository: true }> | null | undefined;
 }) {
     const state = summaryGitState(git);
     const openChanges = useOpenChanges(git);
@@ -121,7 +128,7 @@ export function SummaryChanges({
     if (state.kind === 'repository' && facts) {
         const summary = changesSummary(state.status, facts.pr);
         const line = summary?.uncommittedLine;
-        const { branch } = facts;
+        const branch = branchChanges ? summarize(branchChanges) : undefined;
         const { base, upstream } = state.status;
         rows.push(
             <SummaryRow
@@ -164,25 +171,21 @@ export function SummaryChanges({
 
         if (branch?.baseState === 'ready') {
             const ahead = state.status.base.state === 'ready' ? state.status.base.ahead : undefined;
-            const committed =
-                hasBranchFiles(branch) || (ahead !== undefined && ahead > 0)
-                    ? `${ahead !== undefined ? `${ahead} ${ahead === 1 ? 'commit' : 'commits'}, ` : ''}${filesWords(branch.files)}`
-                    : null;
-
             rows.push(
+                <SummaryRow key="commits" icon={<Commit />} pressLabel="Show branch commits" onPress={onCommits}>
+                    {ahead === undefined ? 'Commits unavailable' : `${ahead} ${ahead === 1 ? 'commit' : 'commits'}`}
+                </SummaryRow>,
                 <SummaryRow
-                    key="branch"
-                    icon={<Commit />}
-                    detail={
-                        committed && <Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />
-                    }
-                    pressLabel={`Open Changes, ${committed ?? LIST_TEXT.nothingOnBranch}${committed ? `, ${additionsWords(branch)} ${deletionsWords(branch)}` : ''}`}
-                    onPress={() => openChanges('branch')}
+                    key="files"
+                    icon={<FilePlus />}
+                    detail={<Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />}
+                    pressLabel="Show branch files"
+                    onPress={onFiles}
                 >
-                    {committed ?? LIST_TEXT.nothingOnBranch}
+                    {filesWords(branch.files)}
                 </SummaryRow>
             );
-        } else if (!branch && facts.changes.error && facts.changes.value === undefined) {
+        } else if (branchChanges === null) {
             rows.push(<SummaryNote key="branch-error">{WORDS.unreadable}</SummaryNote>);
         } else if (branch) {
             rows.push(
