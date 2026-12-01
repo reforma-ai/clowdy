@@ -100,6 +100,33 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     thread_wait: ['clowdy thread wait <thread> --timeout-seconds 60  # a short wait only'],
     thread_output: ['clowdy thread output <thread>'],
     thread_stop: ['clowdy thread stop <thread>'],
+    workflow_validate: [
+        "clowdy workflow validate --script-file - <<'EOF'      # checks a script without running it; errors come with their line",
+        '<the script: export const meta = { name, description }; then the body>',
+        'EOF',
+        'clowdy workflow validate --name review-change        # the file .clowdy/workflows/review-change.js of your folder; --script-path takes any file inside it',
+    ],
+    workflow_run: [
+        'clowdy workflow run --script-file - --args \'{"areas":["api","ui"]}\' <<\'EOF\'',
+        '<the script>',
+        'EOF',
+        'clowdy workflow run --name review-change             # a script kept in the project; --resume <run> replays what a finished run did',
+        '# then end your turn: the daemon sends you one message when the run ends, with its result; do not poll workflow status',
+    ],
+    workflow_status: [
+        'clowdy workflow status <run>          # state, calls by state, the result cut at 4,000 characters; it does not wait',
+    ],
+    workflow_history: [
+        'clowdy workflow history <run>                     # the calls, 20 at a time; --cursor <nextCursor> for the next page, --limit up to 100',
+        'clowdy workflow history <run> --call 3            # one call in full: its prompt and its result',
+    ],
+    workflow_list: [
+        'clowdy workflow list                              # the runs this chat started, newest first',
+        'clowdy workflow list --all                        # the runs of the whole project',
+    ],
+    workflow_stop: [
+        'clowdy workflow stop <run>            # cancels a run that is not over: its workers stop, nothing is undone',
+    ],
     chat_read: [
         'clowdy chat read <chat>                   # read a mentioned chat in your space',
         'clowdy chat read <chat> --before <nextBefore>   # read the preceding page',

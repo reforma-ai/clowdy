@@ -174,11 +174,15 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
 
         defineTool(
             'thread_list',
-            `Lists your threads, the ones you started, or with all every thread below you (depth 1 is yours, 2 one of theirs). Each comes with its threadId, title, parent, state, agent and model, what it has open in the background, and when its chat last had a message. ${STATES}`,
+            `Lists your threads, the ones you started, or with all every thread below you (depth 1 is yours, 2 one of theirs). Each comes with its threadId, title, parent, state, agent and model, what it has open in the background, and when its chat last had a message. The workers of workflow runs you started are threads too, but they are left out unless you ask for them with workers, and the answer says how many it left out. ${STATES}`,
             z.object({
                 all: z.boolean().optional().describe('Also the threads of your threads'),
+                workers: z
+                    .boolean()
+                    .optional()
+                    .describe('Also the workers of the workflow runs you started, which are left out by default'),
             }),
-            input => threads.list(run, input.all ?? false),
+            input => threads.list(run, input.all ?? false, input.workers ?? false),
             { cli: {} }
         ),
     ];

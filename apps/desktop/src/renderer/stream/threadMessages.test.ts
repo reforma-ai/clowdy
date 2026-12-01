@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { worstOutcome } from './threadMessages';
+import { workflowLine, worstOutcome } from './threadMessages';
 
 describe('worstOutcome', () => {
     it('is the one outcome when the threads share it', () => {
@@ -14,5 +14,17 @@ describe('worstOutcome', () => {
         expect(worstOutcome([{ outcome: 'interrupted' }, { outcome: 'failed' }, { outcome: 'finished' }])).toBe(
             'failed'
         );
+    });
+});
+
+describe('workflowLine', () => {
+    it('says which workflow ended and how, as one plain line', () => {
+        const line = (state: 'succeeded' | 'failed' | 'cancelled' | 'interrupted') =>
+            workflowLine({ kind: 'workflow', runId: 'wfr_1', name: 'review-change', state });
+
+        expect(line('succeeded')).toBe('Workflow review-change succeeded');
+        expect(line('failed')).toBe('Workflow review-change failed');
+        expect(line('cancelled')).toBe('Workflow review-change was cancelled');
+        expect(line('interrupted')).toBe('Workflow review-change was interrupted');
     });
 });

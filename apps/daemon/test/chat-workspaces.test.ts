@@ -53,6 +53,7 @@ import {
     scriptEngines,
     startHarness,
     tempDir,
+    toolDeps,
     waitFor,
 } from './helpers';
 
@@ -2246,9 +2247,8 @@ describe('what a turn works in', () => {
         h.ok('chat.send', { chatId: chat.id, text: 'Hold the line' });
         await waitFor(() => engine.turns.length === 1 && runOf(chat.id).status === 'running', 'the first turn to hold');
 
-        const { runs, threads } = h.daemon.services;
         const exec = (input: Record<string, unknown>) =>
-            toolsFor({ store, runs, threads }, runOf(chat.id), 'autopilot')
+            toolsFor(toolDeps(h.daemon.services), runOf(chat.id), 'autopilot')
                 .find(tool => tool.name === 'thread_spawn')!
                 .execute(input, new AbortController().signal) as Promise<{ threadId: string }>;
         const thread = await exec({ prompt: 'Look around' });

@@ -11,16 +11,24 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import { Unavailable } from '../../shared/Unavailable';
 import { useProjectState, useRootStore } from '../../stores';
 import { OutcomeMark } from '../../stream/OutcomeMark';
-import { worstOutcome } from '../../stream/threadMessages';
+import { workflowLine, worstOutcome } from '../../stream/threadMessages';
 import { AgentMark } from '../agents/AgentMark';
 import styles from './ComposerQueue.module.css';
 import { chatEngine } from './chatProvider';
 import { perform } from './commands';
 
-import type { Chat, MessageSource, QueuedMessage, QueuePause } from '@clowdy/protocol';
+import type { Chat, MessageSource, QueuedMessage, QueuePause, ThreadOutcome, WorkflowEndState } from '@clowdy/protocol';
 
 /** What a thread's row can come from: the daemon's own nudges (`autopilot`) are never queued. */
 type ThreadSource = Exclude<MessageSource, { kind: 'autopilot' }>;
+
+/** How a workflow that ended is marked in the queue, as the thread that stopped the same way. */
+const WORKFLOW_OUTCOME: Record<WorkflowEndState, ThreadOutcome> = {
+    succeeded: 'finished',
+    failed: 'failed',
+    cancelled: 'interrupted',
+    interrupted: 'interrupted',
+};
 
 const filesLabel = (count: number) => (count === 1 ? '1 file' : `${count} files`);
 
@@ -31,6 +39,8 @@ const filesLabel = (count: number) => (count === 1 ? '1 file' : `${count} files`
 export function queuedLabel(item: QueuedMessage): string {
     const count = item.attachments?.length ?? 0;
     const words = item.text.trim() || (count > 0 ? filesLabel(count) : 'Queued message');
+
+    if (item.from?.kind === 'workflow') return workflowLine(item.from);
 
     return item.from?.kind === 'thread' || item.from?.kind === 'chat' ? `${item.from.title}: ${words}` : words;
 }
@@ -367,12 +377,14 @@ function ThreadItemRow({ from, label, isFirst, steering, busy, onSendNow, onRemo
 
 /**
  * The mark that opens a thread's row, the same as on its card in the stream: the outcome of the threads that stopped (a check for a finished one, and for several the
- * worst of them), or the agent of the chat that wrote the message.
+ * worst of them) or of the workflow that ended, or the agent of the chat that wrote the message.
  */
 function ThreadRowMark({ from }: { from: ThreadSource }) {
     const project = useProjectState();
 
     if (from.kind === 'threadNotice') return <OutcomeMark outcome={worstOutcome(from.threads)} />;
+
+    if (from.kind === 'workflow') return <OutcomeMark outcome={WORKFLOW_OUTCOME[from.state]} />;
 
     return <AgentMark engine={chatEngine(project.chats, project.runs, from.chatId)} />;
 }

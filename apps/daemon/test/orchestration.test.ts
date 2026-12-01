@@ -17,6 +17,7 @@ import {
     scriptEngines,
     startHarness,
     tempDir,
+    toolDeps,
     untilAborted,
     waitFor,
 } from './helpers';
@@ -594,7 +595,7 @@ describe('the prompts of a run', () => {
         await waitFor(() => engine.turns.length === 1, 'the parent to start');
 
         const parent = runs.require(getChat(store.db, chat.id)?.orchestratorRunId as string);
-        const spawn = toolsFor({ store, runs, threads }, parent, 'autopilot').find(
+        const spawn = toolsFor(toolDeps(h.daemon.services), parent, 'autopilot').find(
             candidate => candidate.name === 'thread_spawn'
         );
 

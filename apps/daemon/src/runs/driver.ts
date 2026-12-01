@@ -7,6 +7,7 @@ import { getAttachment } from '../db/attachments';
 import { getChat } from '../db/chats';
 import { findQuestion, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
 import { getRun, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
+import { getWorkflowCall, getWorkflowRun } from '../db/workflowRuns';
 import { getWorkspace } from '../db/workspaces';
 import { gitLine } from '../domain/git';
 import { appendItem, markRewindPoint, updateItem } from '../domain/items';
@@ -180,10 +181,25 @@ function additionalFolders(
     return terminalsDir && isFolder(terminalsDir) ? [...granted, terminalsDir] : granted;
 }
 
-/** What the system prompt says about a run's chat: none for a run without one, the parent's id and title for a thread (`Chat.parentChatId`). */
+/**
+ * What the system prompt says about a run's chat: none for a run without one, the parent's id and title for a thread (`Chat.parentChatId`), and the workflow and the
+ * call for a worker (`Chat.workflowRunId`).
+ */
 function promptChat(store: Store, chat: Chat | undefined): PromptChat | undefined {
     if (!chat) {
         return undefined;
+    }
+
+    if (chat.workflowRunId !== undefined && chat.workflowCall !== undefined) {
+        const call = getWorkflowCall(store.db, chat.workflowRunId, chat.workflowCall);
+
+        return {
+            worker: {
+                name: getWorkflowRun(store.db, chat.workflowRunId)?.name ?? chat.workflowRunId,
+                index: chat.workflowCall,
+                structured: call?.options.schema !== undefined,
+            },
+        };
     }
 
     const parent = chat.parentChatId ? getChat(store.db, chat.parentChatId) : undefined;
@@ -660,7 +676,8 @@ export class RunDriver {
                     terminalsDir,
                     config.systemSkillsDir
                 ),
-                skillPrompt(config.systemSkillsDir, chat?.parent !== undefined),
+                // A worker has its frame in the system prompt and follows no skill.
+                chat?.worker ? '' : skillPrompt(config.systemSkillsDir, chat?.parent !== undefined),
             ]
                 .filter(Boolean)
                 .join('\n\n'),

@@ -1,8 +1,11 @@
 import { z } from 'zod';
 
 import type { QuestionOption } from '@clowdy/protocol';
+import type { Config } from '../config';
+import type { ThreadLimitKey } from '../db/appSettings';
 import type { ToolDefinition } from '../engine/types';
 import type { Store } from '../store';
+import type { WorkflowService } from '../workflows/service';
 import type { RunService } from './service';
 import type { ThreadService } from './threads';
 
@@ -10,6 +13,17 @@ export interface ToolDeps {
     store: Store;
     runs: RunService;
     threads: ThreadService;
+    /** Runs the scripts of the `workflow_*` tools. */
+    workflows: WorkflowService;
+    /** The limits the tools tell the agent about and the depth they enforce: the thread limits (`readThreadLimits`) and the `workflow*` settings. */
+    config: Pick<
+        Config,
+        | ThreadLimitKey
+        | 'workflowMaxAgentCalls'
+        | 'workflowMaxConcurrentAgents'
+        | 'workflowRunTimeoutMs'
+        | 'workflowCallTimeoutMs'
+    >;
     pauseQuestion?: (
         runId: string,
         question: { text: string; options: QuestionOption[]; recommended?: string }

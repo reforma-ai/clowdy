@@ -148,7 +148,11 @@ export function sendMessage(
             effort: chat.effort,
             cwd: input.start?.cwd,
             assigned: input.start?.assigned ?? bound,
-            nextPrompt: firstMessage([content, ...bound.map(boundNote)].join('\n\n')),
+            // A workflow worker is not told to follow the orchestrator skill: its system prompt is its own frame (`workerIntro`).
+            nextPrompt:
+                chat.workflowRunId === undefined
+                    ? firstMessage([content, ...bound.map(boundNote)].join('\n\n'))
+                    : content,
             nextAttachments: files.map(file => file.id),
         });
 

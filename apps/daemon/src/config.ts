@@ -31,6 +31,18 @@ export interface Config {
     maxActiveThreads: number;
     /** Threads one chat may start over its life (its direct ones), finished ones included. */
     maxThreads: number;
+    /** Workflow runs evaluating at once across the daemon, read live; further runs wait `queued` (spec section 4.2). */
+    workflowMaxActiveRuns: number;
+    /** The next four are copied into each workflow run when it is made, so a change affects later runs only. Workers of one run at once. */
+    workflowMaxConcurrentAgents: number;
+    /** `agent()` invocations of one run, replayed ones included. */
+    workflowMaxAgentCalls: number;
+    /** Wall time of a run from its first start, in milliseconds. */
+    workflowRunTimeoutMs: number;
+    /** Wall time of one worker attempt, in milliseconds. */
+    workflowCallTimeoutMs: number;
+    /** How many daemon restarts continue the same run automatically. */
+    workflowMaxRecoveries: number;
     timings: Timings;
     /** Multiplier of the fake engine's delays; 0 removes them (tests). */
     fakeSpeed: number;
@@ -104,6 +116,10 @@ function numberFrom(
 }
 
 const isCap = (value: number) => Number.isInteger(value) && value >= 1;
+const inRange = (min: number, max: number) => (value: number) =>
+    Number.isInteger(value) && value >= min && value <= max;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 
 function ripgrepFrom(env: Env): Config['ripgrep'] {
     const raw = env.CLOWDY_RG?.trim();
@@ -156,6 +172,48 @@ export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = p
         maxThreadDepth: numberFrom(env, 'CLOWDY_MAX_THREAD_DEPTH', 3, isCap, 'a positive integer'),
         maxActiveThreads: numberFrom(env, 'CLOWDY_MAX_ACTIVE_THREADS', 30, isCap, 'a positive integer'),
         maxThreads: numberFrom(env, 'CLOWDY_MAX_THREADS', 300, isCap, 'a positive integer'),
+        workflowMaxActiveRuns: numberFrom(
+            env,
+            'CLOWDY_WORKFLOW_MAX_ACTIVE_RUNS',
+            4,
+            inRange(1, 32),
+            'a whole number from 1 to 32'
+        ),
+        workflowMaxConcurrentAgents: numberFrom(
+            env,
+            'CLOWDY_WORKFLOW_MAX_CONCURRENT_AGENTS',
+            8,
+            inRange(1, 64),
+            'a whole number from 1 to 64'
+        ),
+        workflowMaxAgentCalls: numberFrom(
+            env,
+            'CLOWDY_WORKFLOW_MAX_AGENT_CALLS',
+            100,
+            inRange(1, 1000),
+            'a whole number from 1 to 1000'
+        ),
+        workflowRunTimeoutMs: numberFrom(
+            env,
+            'CLOWDY_WORKFLOW_RUN_TIMEOUT_MS',
+            24 * HOUR_MS,
+            inRange(MINUTE_MS, 7 * 24 * HOUR_MS),
+            'a whole number of milliseconds from 1 minute to 7 days'
+        ),
+        workflowCallTimeoutMs: numberFrom(
+            env,
+            'CLOWDY_WORKFLOW_CALL_TIMEOUT_MS',
+            HOUR_MS,
+            inRange(MINUTE_MS, 24 * HOUR_MS),
+            'a whole number of milliseconds from 1 minute to 24 hours'
+        ),
+        workflowMaxRecoveries: numberFrom(
+            env,
+            'CLOWDY_WORKFLOW_MAX_RECOVERIES',
+            3,
+            inRange(0, 10),
+            'a whole number from 0 to 10'
+        ),
         timings: {
             ...DEFAULT_TIMINGS,
             noticeWindowMs: numberFrom(

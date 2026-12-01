@@ -15,6 +15,9 @@ import type {
     TaskLabel,
     TaskLabelId,
     TaskStatus,
+    WorkflowCall,
+    WorkflowRun,
+    WorkflowRunId,
 } from './domain';
 
 /**
@@ -53,6 +56,10 @@ export type EventData =
     /** A comment was deleted (the person's command). A task that goes takes its comments with `task.deleted` instead. */
     | { type: 'task.comment.deleted'; taskId: TaskId; commentId: string }
     | { type: 'run.upserted'; run: Run }
+    /** A workflow run was made or changed (its state, phase, result, restart count or the notice to its origin). The run is gone with the chat that started it: see `chat.deleted`. */
+    | { type: 'workflow.run.upserted'; run: WorkflowRun }
+    /** A call of a workflow run was made or changed (its state, attempts, worker chats or result). */
+    | { type: 'workflow.call.upserted'; runId: WorkflowRunId; call: WorkflowCall }
     /** A stream item was appended or updated in place (streaming text, a tool changing state, an answered question). */
     | { type: 'stream.item'; item: StreamItem }
     /**

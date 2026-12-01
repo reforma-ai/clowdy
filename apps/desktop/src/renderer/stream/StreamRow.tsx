@@ -14,6 +14,7 @@ import { isSubagentTool } from './subagents';
 import { ThreadMessageCard, ThreadNoticeCards } from './ThreadCards';
 import { ToolCard, ToolImages } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
+import { workflowLine } from './threadMessages';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
 import { UserBubble } from './UserBubble';
 import { ViewedImages } from './ViewedImages';
@@ -76,6 +77,9 @@ export function StreamRow({
 
             // The daemon's own nudge to an orchestrator that stopped with tasks open: a quiet line, not the person's bubble.
             if (body.from?.kind === 'autopilot') return <NoteLine text={body.text} at={item.at} autopilot />;
+
+            // A workflow run that ended: one plain line, the run's details are what the agent was told.
+            if (body.from?.kind === 'workflow') return <NoteLine text={workflowLine(body.from)} at={item.at} />;
 
             if (editing?.itemId === item.id)
                 return (

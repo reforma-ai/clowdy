@@ -1902,4 +1902,25 @@ describe('StreamView', () => {
             expect(divider()?.querySelector('time')).toBeNull();
         });
     });
+
+    describe('a workflow that ended', () => {
+        const ended = item(0, {
+            kind: 'user',
+            text: 'Workflow wfr_1 (review-change) failed after 3 min.\n\nError: a call failed',
+            from: { kind: 'workflow', runId: 'wfr_1', name: 'review-change', state: 'failed' },
+        });
+
+        it("is one plain line of the run's name and end, not the person's bubble and not the long message", async () => {
+            await act(async () =>
+                root.render(
+                    <StreamView items={[ended, item(1, { kind: 'assistant', text: 'It failed.', done: true })]} />
+                )
+            );
+
+            expect(container.textContent).toContain('Workflow review-change failed');
+            expect(container.textContent).not.toContain('a call failed');
+            expect(container.textContent).not.toContain('wfr_1');
+            expect(container.querySelector('[data-turn-card]')).toBeNull();
+        });
+    });
 });

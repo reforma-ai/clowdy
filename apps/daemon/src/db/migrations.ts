@@ -684,4 +684,82 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 41,
+        up(db) {
+            // Workflow runs (see `WorkflowRun`): one row per execution of a script, its `agent()` calls and the lines it logged. A run belongs to the chat that started it
+            // and goes with it; a call and a log line go with their run. `source` is the script as it was when the run started and is never rewritten, so a restart
+            // evaluates the same text; it is read for the service only and is in no protocol type. `phases`, `args`, `result`, `limits` and `options` are JSON text, NULL where
+            // there is none. `resumed_from` and the `replayed_from_*` pair name an earlier run and its call without a key: that run may be gone, as a fork's source may be.
+            // `chats` of a call lists the worker chats in the order of the attempts; the chats are not linked by key: they are threads of the origin chat and are deleted
+            // with it (`deleteChat`), which also removes their runs and streams.
+            db.run(`
+                CREATE TABLE workflow_runs (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    origin_chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    phases TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    source_hash TEXT NOT NULL,
+                    args TEXT,
+                    state TEXT NOT NULL,
+                    phase TEXT,
+                    result TEXT,
+                    error TEXT,
+                    limits TEXT NOT NULL,
+                    folder TEXT NOT NULL,
+                    resumed_from TEXT,
+                    recoveries INTEGER NOT NULL DEFAULT 0,
+                    cancel_requested_at INTEGER,
+                    notice TEXT NOT NULL DEFAULT 'pending',
+                    created_at INTEGER NOT NULL,
+                    started_at INTEGER,
+                    finished_at INTEGER
+                );
+                CREATE INDEX workflow_runs_project ON workflow_runs(project_id, created_at);
+                CREATE INDEX workflow_runs_origin ON workflow_runs(origin_chat_id, created_at);
+                CREATE INDEX workflow_runs_state ON workflow_runs(state);
+
+                CREATE TABLE workflow_calls (
+                    run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+                    idx INTEGER NOT NULL,
+                    cache_key TEXT NOT NULL,
+                    label TEXT,
+                    phase TEXT,
+                    prompt TEXT NOT NULL,
+                    options TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    chats TEXT NOT NULL DEFAULT '[]',
+                    result TEXT,
+                    error TEXT,
+                    replayed_from_run TEXT,
+                    replayed_from_idx INTEGER,
+                    created_at INTEGER NOT NULL,
+                    started_at INTEGER,
+                    finished_at INTEGER,
+                    PRIMARY KEY (run_id, idx)
+                );
+
+                CREATE TABLE workflow_logs (
+                    run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+                    seq INTEGER NOT NULL,
+                    phase TEXT,
+                    message TEXT NOT NULL,
+                    at INTEGER NOT NULL,
+                    PRIMARY KEY (run_id, seq)
+                );
+            `);
+
+            // What marks a chat as a worker of a run (see `Chat.workflowRunId`): NULL for every chat that exists, written when the chat is made and never changed. A worker is a
+            // thread of the chat that started the run, so it goes with that chat as its threads do; there is no key to the run.
+            db.run(`
+                ALTER TABLE chats ADD COLUMN workflow_run_id TEXT;
+                ALTER TABLE chats ADD COLUMN workflow_call INTEGER;
+                CREATE INDEX chats_workflow_run ON chats(workflow_run_id) WHERE workflow_run_id IS NOT NULL;
+            `);
+        },
+    },
 ];

@@ -41,6 +41,10 @@ import { toolsFor } from './runs/tools';
 import { SkillsService } from './skills/service';
 import { Store } from './store';
 import { TerminalService } from './terminals/service';
+import { recoverWorkflows } from './workflows';
+import { validateValue } from './workflows/schema';
+import { type Delay, WorkflowService } from './workflows/service';
+import { WorkflowWorkers } from './workflows/workers';
 
 import type { DaemonInfo } from '@clowdy/protocol';
 import type { Services } from './commands';
@@ -80,6 +84,8 @@ export interface DaemonOptions {
     /** The system assertion is supplied by the entry point; test daemons do not change host sleep. */
     sleepBlocker?: SleepBlocker;
     heartbeatMs?: number;
+    /** Replaces the wait between the attempts of a workflow call and between the tries of a notice; tests use it to retry at once. */
+    workflowDelay?: Delay;
     /** Called once the daemon has stopped because a client asked (`POST /v1/shutdown`); the entry point exits the process here. */
     onShutdown?: () => void;
 }
@@ -138,6 +144,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         store,
                         runs,
                         threads,
+                        workflows,
+                        config,
                         ...(agents.questionElicitation(run.engine) === false && {
                             pauseQuestion: (id, question) => driver.pauseQuestion(id, question),
                         }),
@@ -156,6 +164,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
         const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents });
         const threads = new ThreadService({ store, config, runs, driver, queue, attachments, agents, notices });
+        // After the threads, whose selection and depth rules the workers follow. The workers take over `RunService.workerResults`, the door of the `workflow_result` tool.
+        const workers = new WorkflowWorkers(
+            { store, config, runs, driver, queue, attachments, agents, threads, autopilot },
+            { validate: validateValue }
+        );
+        const workflows = new WorkflowService({ store, host: workers, config, delay: options.workflowDelay });
         const providers =
             options.providers ??
             new ProvidersService({
@@ -177,6 +191,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             queue,
             autopilot,
             threads,
+            workflows,
             files,
             fs: new FsService(files, {}, { ripgrep: config.ripgrep }),
             attachments,
@@ -214,6 +229,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
 
         const stop = () =>
             (stopping ??= (async () => {
+                // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
+                // workers' runs are still there to be stopped, and the store is still open.
+                await workflows.shutdown();
                 // Notices still in their window are lost: their timers must not write to a store that is closing.
                 notices.stop();
                 unsubscribePower?.();
@@ -232,6 +250,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.commitMessages.stop();
                 await pruning;
                 await driver.stop();
+                // Once more: a `workflow_run` that was still reading its script when the first call let go of the runs begins its evaluation after it, and the store closes next.
+                await workflows.shutdown();
                 created?.stop();
                 providers.stop();
                 services.models.stop();
@@ -249,6 +269,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Before the watchers, so the personal space is watched like any project.
         ensurePersonalProject(store, config);
         skills.watchFolders(listProjects(store.db));
+        // Between `runs.recover()` and `driver.resumeWaiting()`, and before the queues resume: see `recoverWorkflows` for why that order.
+        recoverWorkflows({ store, runs, queue, workflows });
         driver.resumeWaiting();
         queue.resumePending();
         server = startServer({

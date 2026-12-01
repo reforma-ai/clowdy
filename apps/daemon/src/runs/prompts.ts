@@ -60,9 +60,23 @@ export interface PromptWorkspace {
     nameable?: boolean;
 }
 
-/** What the system prompt says about the run's chat: present for every run of a chat, with the parent when the chat is a thread and the worktree when it works in one. */
+/** The workflow call a worker's chat carries out. */
+export interface PromptWorker {
+    /** The workflow's name (`meta.name`). */
+    name: string;
+    /** The number of the call within its run, from 0. */
+    index: number;
+    /** The call asks for a structured result: the worker submits it with `workflow_result`. */
+    structured: boolean;
+}
+
+/**
+ * What the system prompt says about the run's chat: present for every run of a chat, with the parent when the chat is a thread, the call when it is a workflow worker, and
+ * the worktree when it works in one.
+ */
 export interface PromptChat {
     parent?: PromptParent;
+    worker?: PromptWorker;
     workspace?: PromptWorkspace;
 }
 
@@ -90,6 +104,21 @@ function threadIntro(parent: PromptParent, threadEnabled: boolean): string {
     ]
         .filter(Boolean)
         .join(' ');
+}
+
+/**
+ * What the agent of a workflow worker is told in place of the orchestrator's and a thread's instructions: who started it, that its final message is a value for a
+ * program, and that nobody can answer it. Short on purpose: the assignment is the first message, and the worker has no skills to follow. A change of its words bumps
+ * `WORKER_PROTOCOL_VERSION` (`workflows/key.ts`), which every replay key folds in.
+ */
+export function workerIntro({ name, index, structured }: PromptWorker): string {
+    return [
+        `You are a worker of the Clowdy workflow "${name}", call #${index}: a script that coordinates several agents started you to do one piece of its work, and the first message is your assignment.`,
+        structured
+            ? 'The script receives the value you submit with the `workflow_result` tool, so submit it once it is final and correct it when the tool says it does not match the schema. After it is accepted, end your turn with one short line.'
+            : 'The script receives your final message of the turn as the result, so write it as data for a program, not as a message to a person: no greeting, and no account of what you did unless the assignment asks for one.',
+        'Nobody can answer a question here, so decide within the assignment and continue independently. What you cannot decide, or what blocks you, say in your final message.',
+    ].join(' ');
 }
 
 /**
@@ -128,7 +157,7 @@ function projectFacts(project: Project, cwd: string, worktreeOf?: string): strin
 
 /**
  * The system prompt: where the system skills are, whether to ask the person, the facts about the project and, for a run of a chat, a paragraph on threads; a thread's
- * run is also told whose thread it is. `terminalsDir`, when given, is where that project's terminal logs are. Everything else is in the skills. `cwd` is
+ * run is also told whose thread it is, and a workflow worker's has its own frame in place of all of those (`workerIntro`). `terminalsDir`, when given, is where that project's terminal logs are. Everything else is in the skills. `cwd` is
  * the folder the run works in.
  */
 export function systemPrompt(
@@ -140,11 +169,17 @@ export function systemPrompt(
     skillsDir?: string
 ): string {
     return [
-        'Clowdy is a desktop app where the user chats with an orchestrator and watches tasks, agents and documents while agents do the engineering.',
-        skillAvailable(skillsDir, ENTRY_SKILL) ? INTRO : 'You are the orchestrator of a Clowdy chat.',
+        !chat?.worker &&
+            'Clowdy is a desktop app where the user chats with an orchestrator and watches tasks, agents and documents while agents do the engineering.',
+        chat?.worker
+            ? workerIntro(chat.worker)
+            : skillAvailable(skillsDir, ENTRY_SKILL)
+              ? INTRO
+              : 'You are the orchestrator of a Clowdy chat.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
-        // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent.
+        // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent. A worker is told in `workerIntro`.
         !chat?.parent &&
+            !chat?.worker &&
             (mode === 'default'
                 ? 'Ask the user about significant unresolved product or scope decisions with ask_user; if it is unavailable or fails, ask in chat. Decide routine matters yourself.'
                 : 'Do not ask the user. Decide within the user’s request and continue independently, like a developer who wants the feature released; consult a sub-agent as an advisor when useful, including for a grill. Report your choices, reasons and assumptions, and note each assumption on its task. Stop only when the work needs what only the user can provide, such as a secret, an account or a choice the request leaves open, and say what.'),
@@ -152,9 +187,10 @@ export function systemPrompt(
         terminalsDir &&
             `The app's terminal logs for this space are in ${terminalsDir}, one plain file per shell. Read one when the user mentions the terminal.`,
         chat?.workspace && workspaceFacts(chat.workspace),
-        TASKS,
-        chat && CHAT_MENTIONS,
-        chat && THREADS,
+        // A worker's frame is all it is told: what it has of tasks and threads it finds in its tools.
+        !chat?.worker && TASKS,
+        chat && !chat.worker && CHAT_MENTIONS,
+        chat && !chat.worker && THREADS,
     ]
         .filter(Boolean)
         .join('\n');

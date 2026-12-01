@@ -4,6 +4,7 @@ import { getChat, listChildChats, taskIdsOfChat } from '../db/chats';
 import { getRun } from '../db/runs';
 import { listLabels } from '../db/taskLabels';
 import { getTask } from '../db/tasks';
+import { countWorkflowRuns } from '../db/workflowRuns';
 import { queueOf } from '../domain/queue';
 import { categoryOf } from '../domain/tasks';
 import { errorMessage } from '../errors';
@@ -30,7 +31,7 @@ export interface ContinueInput {
     archived: boolean;
     /** The orchestrator's status; only a turn that ended on its own (`succeeded`) is continued. */
     status: RunStatus;
-    /** A thread of the chat still works. */
+    /** A thread of the chat still works, or a workflow run it started does: its workers may not have started yet, and the chat is told when the run ends. */
     threadsWorking: boolean;
     /** The chat's queue holds a message or is held: the queue decides what comes next. */
     queued: boolean;
@@ -72,7 +73,7 @@ export function decideContinue(input: ContinueInput): ContinueDecision {
 
 /** What the orchestrator is told. */
 export function continueText(keys: readonly string[]): string {
-    return `Your tasks ${keys.join(', ')} are still open. Continue, or mark a task Blocked with a comment if it waits on me.`;
+    return `Your tasks ${keys.join(', ')} are still open. Continue, or mark a task Blocked with a comment if it waits on user.`;
 }
 
 /** What the cap counts for one chat: the nudges since the last progress, and the state of the linked tasks when the last one went. */
@@ -146,13 +147,14 @@ export class Autopilot {
                     thread: Boolean(chat.parentChatId),
                     archived: chat.archivedAt !== undefined,
                     status: run.status,
-                    threadsWorking: listChildChats(store.db, chatId).some(thread => {
-                        const threadRun = thread.orchestratorRunId
-                            ? getRun(store.db, thread.orchestratorRunId)
-                            : undefined;
+                    threadsWorking:
+                        listChildChats(store.db, chatId).some(thread => {
+                            const threadRun = thread.orchestratorRunId
+                                ? getRun(store.db, thread.orchestratorRunId)
+                                : undefined;
 
-                        return !threadRun || !isTerminalRunStatus(threadRun.status);
-                    }),
+                            return !threadRun || !isTerminalRunStatus(threadRun.status);
+                        }) || countWorkflowRuns(store.db, { originChatId: chatId, states: ['queued', 'running'] }) > 0,
                     queued: queueOf(chat).length > 0 || chat.queuePaused !== undefined,
                     tasks,
                     sent,

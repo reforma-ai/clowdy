@@ -109,12 +109,13 @@ export function describeItem({ body }: StreamItem): string {
                 return `notice: ${from.threads.map(thread => `"${thread.title}" ${thread.outcome}`).join(', ')}`;
             }
 
-            const writer =
-                from?.kind === 'autopilot'
-                    ? 'autopilot'
-                    : from
-                      ? `${from.kind} "${from.title}" (${from.chatId})`
-                      : 'person';
+            const writer = !from
+                ? 'person'
+                : from.kind === 'autopilot'
+                  ? 'autopilot'
+                  : from.kind === 'workflow'
+                    ? `workflow "${from.name}" (${from.runId}) ${from.state}`
+                    : `${from.kind} "${from.title}" (${from.chatId})`;
             const files = body.attachments?.length
                 ? ` [files: ${body.attachments.map(file => file.name).join(', ')}]`
                 : '';
@@ -165,11 +166,20 @@ export interface SpawnInput {
     branch?: string;
 }
 
-/** What a thread's own worktree is checked against, read before `spawn`'s transaction (`ThreadService.readStart`). */
-interface ThreadStart {
+/** What a thread's own worktree is checked against, read before `spawn`'s transaction (`ThreadService.readStartOf`). */
+export interface ThreadStart {
     repository: RepositoryFacts;
     /** Where the caller's worktree has HEAD, when it works in one that is there. */
     worktreeHead?: Head;
+}
+
+/** What a thread or a workflow worker runs on, as `ThreadService.resolveSelection` resolved it. */
+export interface Selection {
+    engine: string;
+    model?: string;
+    effort?: string;
+    /** The agent was picked by the configured role alone: a model it names is not swapped for another when the agent lacks it (`RunWork.strictModel`). */
+    strictModel: boolean;
 }
 
 /** What `spawn` gives back: the thread, and for one with a worktree of its own where it is and the branch to merge when it is done. */
@@ -193,7 +203,17 @@ export interface ThreadSummary {
     /** Titles of what it has open in the background. */
     open: string[];
     archived?: true;
+    /** Set on a worker of a workflow run: the run and the call it carries out. */
+    workflow?: { runId: string; call: number };
     updatedAt: string;
+}
+
+/** What `list` gives back: the threads, and how many workers of workflow runs it left out. */
+export interface ThreadList {
+    threads: ThreadSummary[];
+    /** How many workers of workflow runs the answer leaves out (they are not listed unless asked for); absent when none were left out. */
+    workflowWorkers?: number;
+    note?: string;
 }
 
 /**
@@ -224,14 +244,13 @@ export class ThreadService {
      */
     async spawn(caller: Run, input: SpawnInput): Promise<Spawned> {
         const { store, config, runs } = this.deps;
-        const start = input.worktree === true ? await this.readStart(caller) : undefined;
+        const start = input.worktree === true ? await this.readStartOf(caller.chatId) : undefined;
 
         return store.tx(() => {
             const current = this.requireLive(caller);
             const parent = this.callerChat(caller);
             const project = runs.projectOf(current);
             const depth = chatDepth(store, parent);
-            const settings = readDelegation(store.db);
             const { maxThreadDepth, maxThreads, maxActiveThreads } = readThreadLimits(store.db, config);
 
             if (depth + 1 > maxThreadDepth) {
@@ -240,7 +259,8 @@ export class ThreadService {
                 );
             }
 
-            const threads = listChildChats(store.db, parent.id);
+            // The workers of a workflow run are threads of the chat that started it, but not the agent's: the caps are on what the agent starts.
+            const threads = listChildChats(store.db, parent.id).filter(thread => thread.workflowRunId === undefined);
 
             if (threads.length >= maxThreads) {
                 throw conflict(
@@ -256,23 +276,7 @@ export class ThreadService {
                 );
             }
 
-            const selected = (input.role && settings[input.role]) ?? settings.default;
-            const configured = selected?.kind === 'model' ? selected : undefined;
-            const preferredEngine = input.engine ?? configured?.engine ?? current.engine;
-            const preferredModel = input.model ?? (input.engine === undefined ? configured?.model : undefined);
-            const preferredEffort =
-                input.effort ??
-                (input.engine === undefined && input.model === undefined ? configured?.effort : undefined);
-
-            // The fake engine is for demos and tests: a model that picked it would report work nobody did.
-            if (input.engine === 'fake' || (input.engine === undefined && configured?.engine === 'fake')) {
-                throw invalid(
-                    'The fake engine is not available to agents. Leave engine unset to use your own agent, or name an installed one.'
-                );
-            }
-
-            const engine = runs.resolveEngine(project, preferredEngine);
-            const inherits = engine === current.engine && preferredModel === undefined;
+            const selection = this.resolveSelection(current, project, input);
 
             if (input.worktree && input.cwd !== undefined) {
                 throw invalid(
@@ -306,9 +310,9 @@ export class ThreadService {
                 projectId: project.id,
                 title: input.title,
                 mode: 'autopilot',
-                engine,
-                model: inherits ? current.model : preferredModel,
-                effort: preferredEffort ?? (inherits ? current.effort : undefined),
+                engine: selection.engine,
+                model: selection.model,
+                effort: selection.effort,
                 parentChatId: parent.id,
                 // The thread works where its parent does, unless the call names a folder of its own (`cwd`, which the run keeps): in its folder, and in
                 // its worktree (the same row, not a copy), or a worktree of its own (`worktree`, in the parent's folder).
@@ -325,7 +329,7 @@ export class ThreadService {
                 start: { cwd: input.cwd, assigned: tasks },
             });
 
-            if (configured && input.engine === undefined && input.model === undefined) {
+            if (selection.strictModel) {
                 setRunWork(store.db, runId, { strictModel: true });
             }
 
@@ -348,16 +352,57 @@ export class ThreadService {
     }
 
     /**
+     * What a new thread runs on, for a caller that runs on `current`: the call's explicit agent, model and effort take precedence over the role's selection,
+     * then Default. With no selection, or inherit selected, it is the caller's own agent and, when it keeps that agent without naming a model, its model and
+     * effort. `invalid` for the fake engine, which is for demos and tests, and `unavailable` for an agent that is not in this daemon. A model that agent does
+     * not offer is not checked here: the run says so when its turn starts, and with `strictModel` it does not swap the model for another one.
+     */
+    resolveSelection(
+        current: Pick<Run, 'engine' | 'model' | 'effort'>,
+        project: Project,
+        input: Pick<SpawnInput, 'role' | 'engine' | 'model' | 'effort'>
+    ): Selection {
+        const settings = readDelegation(this.deps.store.db);
+        const selected = (input.role && settings[input.role]) ?? settings.default;
+        const configured = selected?.kind === 'model' ? selected : undefined;
+        const preferredEngine = input.engine ?? configured?.engine ?? current.engine;
+        const preferredModel = input.model ?? (input.engine === undefined ? configured?.model : undefined);
+        const preferredEffort =
+            input.effort ?? (input.engine === undefined && input.model === undefined ? configured?.effort : undefined);
+
+        // The fake engine is for demos and tests: a model that picked it would report work nobody did.
+        if (input.engine === 'fake' || (input.engine === undefined && configured?.engine === 'fake')) {
+            throw invalid(
+                'The fake engine is not available to agents. Leave engine unset to use your own agent, or name an installed one.'
+            );
+        }
+
+        const engine = this.deps.runs.resolveEngine(project, preferredEngine);
+        const inherits = engine === current.engine && preferredModel === undefined;
+        const model = inherits ? current.model : preferredModel;
+        const effort = preferredEffort ?? (inherits ? current.effort : undefined);
+
+        return {
+            engine,
+            ...(model && { model }),
+            ...(effort && { effort }),
+            strictModel: configured !== undefined && input.engine === undefined && input.model === undefined,
+        };
+    }
+
+    /**
      * The chat of a new thread, in its parent's worktree when the parent has one (`workspaceId`), or with a worktree of its own (`own`): a new workspace for the parent's
      * folder, started from `own.base`, else from the branch the parent has checked out now, in its worktree (`threadBase`) or in the folder itself (`checkoutBranch`), and
      * else from the folder's default branch. Its branch is `own.branch`, else made of the thread's title (`branchNameFor`), else the thread's id. A refusal of the repository
-     * (not the root of one, no commit, a base or a name that is not right) is said as the reason there is no worktree for the thread.
+     * (not the root of one, no commit, a base or a name that is not right) is said as the reason there is no worktree for the thread. A workflow worker
+     * (`what` is `worker`) is made the same way, its caller's chat standing where the parent does.
      */
-    private createThreadChat(
+    createThreadChat(
         parent: Chat,
         project: Project,
         own: false | { base?: string; branch?: string; start?: ThreadStart },
-        input: NewChat
+        input: NewChat,
+        what: 'thread' | 'worker' = 'thread'
     ): Chat {
         const { store, config } = this.deps;
 
@@ -405,7 +450,7 @@ export class ThreadService {
             );
         } catch (error) {
             throw error instanceof CommandError && error.code === 'invalid'
-                ? invalid(`Cannot give the thread a worktree of its own. ${error.message}`)
+                ? invalid(`Cannot give the ${what} a worktree of its own. ${error.message}`)
                 : error;
         }
     }
@@ -588,15 +633,27 @@ export class ThreadService {
         };
     }
 
-    /** The caller's threads: the ones its chat started, or with `all` every chat below it, a parent before its threads. */
-    list(caller: Run, all: boolean): { threads: ThreadSummary[] } {
+    /**
+     * The caller's threads: the ones its chat started, or with `all` every chat below it, a parent before its threads. The workers of workflow runs
+     * (`Chat.workflowRunId`) are threads too, but a workflow of a hundred calls would bury the threads the agent started: they are left out unless `workers` is
+     * set, and the answer says how many it left out.
+     */
+    list(caller: Run, all: boolean, workers = false): ThreadList {
         const { store } = this.deps;
         const chat = this.callerChat(caller);
         const entries = all
             ? listChatDescendants(store.db, chat.id)
             : listChildChats(store.db, chat.id).map(thread => ({ chat: thread, depth: 1 }));
+        const shown = workers ? entries : entries.filter(entry => entry.chat.workflowRunId === undefined);
+        const left = entries.length - shown.length;
 
-        return { threads: entries.map(entry => this.summary(entry.chat, all ? entry.depth : undefined)) };
+        return {
+            threads: shown.map(entry => this.summary(entry.chat, all ? entry.depth : undefined)),
+            ...(left > 0 && {
+                workflowWorkers: left,
+                note: `${left} ${left === 1 ? 'worker' : 'workers'} of workflow runs ${left === 1 ? 'is' : 'are'} not listed: thread_list with workers lists ${left === 1 ? 'it' : 'them'}.`,
+            }),
+        };
     }
 
     /* --------------------------------- Helpers -------------------------------- */
@@ -656,6 +713,10 @@ export class ThreadService {
             ...(model && { model }),
             open: openOf(run),
             ...(chat.archivedAt !== undefined && { archived: true as const }),
+            ...(chat.workflowRunId !== undefined &&
+                chat.workflowCall !== undefined && {
+                    workflow: { runId: chat.workflowRunId, call: chat.workflowCall },
+                }),
             updatedAt: new Date(chat.updatedAt).toISOString(),
         };
     }
@@ -672,11 +733,11 @@ export class ThreadService {
     }
 
     /**
-     * What a thread's own worktree is checked against: the repository of the folder the caller's chat works in, and where the caller's worktree has HEAD. Read
-     * with the async git before `spawn`'s transaction. Nothing for a caller with no chat, or a folder that is gone, which the transaction refuses.
+     * What a thread's own worktree is checked against: the repository of the folder the chat `chatId` works in, and where its worktree has HEAD. Read with
+     * the async git before `spawn`'s transaction. Nothing for no chat, or a folder that is gone, which the transaction refuses.
      */
-    private async readStart(caller: Run): Promise<ThreadStart | undefined> {
-        const chat = caller.chatId ? getChat(this.deps.store.db, caller.chatId) : undefined;
+    async readStartOf(chatId: string | undefined): Promise<ThreadStart | undefined> {
+        const chat = chatId ? getChat(this.deps.store.db, chatId) : undefined;
         const project = chat && getProject(this.deps.store.db, chat.projectId);
         const folder =
             project &&
