@@ -90,7 +90,8 @@ async function busyProject(name: string) {
     const project = h.openRepo(name);
     const { task } = h.ok('task.create', { projectId: project.id, title: 'Hold the line' });
 
-    h.ok('task.start', { taskId: task.id });
+    const { chatId } = h.ok('task.start', { taskId: task.id });
+    h.ok('chat.setMode', { chatId, mode: 'default' });
     await waitFor(() => gate.isStarted(task.key), 'the agent to start');
 
     return { h, gate, project, task };

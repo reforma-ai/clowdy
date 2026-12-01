@@ -588,7 +588,7 @@ describe('thread_spawn', () => {
             store.db.query('SELECT chat_id FROM chat_task_links WHERE task_id = ? ORDER BY rowid').all(a.id)
         ).toContainEqual({ chat_id: first.threadId });
         await waitFor(() => first.run().status === 'running', 'the thread on A to run');
-        expect((await exec(parent.run, 'task_get', { taskId: a.key })).task.category).toBe('active');
+        expect((await exec(parent.run, 'task_get', { taskId: a.key })).task.category).toBe('todo');
 
         // A second thread on the same task would do the work twice.
         const twice = exec(parent.run, 'thread_spawn', { prompt: 'Do A again', tasks: [a.key] });

@@ -192,6 +192,7 @@ describe('task.start', () => {
             yield { type: 'done', result: `turn ${number}` };
         });
         const { runId, chatId } = h.ok('task.start', { taskId: task('x'.repeat(100)).id });
+        h.ok('chat.setMode', { chatId, mode: 'default' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn');
         expect((h.store.db.query('SELECT title FROM chats WHERE id = ?').get(chatId) as { title: string }).title).toBe(
@@ -392,6 +393,7 @@ describe('the record of a conversation for an agent that lost its session', () =
             yield { type: 'done' };
         });
         const { runId, chatId } = h.ok('task.start', { taskId: task('Fix the footer').id });
+        h.ok('chat.setMode', { chatId, mode: 'default' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn');
         h.ok('chat.send', { chatId, text: 'And the header?' });
