@@ -19,3 +19,12 @@ export function thoughtLabel(done: boolean, durationMs?: number): string {
 
     return minutes % 60 === 0 ? `Thought ${hours}h` : `Thought ${hours}h ${minutes % 60}m`;
 }
+
+/** Extract a standalone opening bold heading, leaving all other Markdown untouched. */
+export function splitThought(text: string): { title?: string; body: string } {
+    const match = /^\s*\*\*([^\n*]+)\*\*(?=\s*(?:\r?\n|$))[^\S\r\n]*(?:\r?\n)?/.exec(text);
+
+    if (!match || !match[1].trim()) return { body: text };
+
+    return { title: match[1].trim(), body: text.slice(match[0].length).trimStart() };
+}

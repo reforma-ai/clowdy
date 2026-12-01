@@ -310,6 +310,26 @@ describe("the agent's reasoning", () => {
     const line = (label: string) =>
         [...container.querySelectorAll('button')].find(button => button.textContent === label);
 
+    it('shows an opening heading in the line and only opens the remaining text', async () => {
+        await act(async () =>
+            root.render(
+                <StreamView items={[asked, thought(1, '**Checking tests**\n\nDetails', true, 2000)]} active working />
+            )
+        );
+        expect(line('Checking tests 2s')).toBeDefined();
+        expect(container.textContent).not.toContain('Details');
+        await act(async () => line('Checking tests 2s')!.click());
+        expect(container.textContent).toContain('Details');
+    });
+
+    it('does not offer an empty disclosure for a heading alone', async () => {
+        await act(async () =>
+            root.render(<StreamView items={[asked, thought(1, '**Checking tests**')]} active working />)
+        );
+        expect(container.textContent).toContain('Checking tests');
+        expect(line('Checking tests')).toBeUndefined();
+    });
+
     it('is a line that says how long it took, closed, and a press opens the words', async () => {
         await act(async () =>
             root.render(
