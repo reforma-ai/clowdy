@@ -36,6 +36,15 @@ describe('side panel width', () => {
         expect(readSidePanelWidth(storage)).toBe(500);
     });
 
+    it('keeps Info and the existing shared preference independently', () => {
+        const storage = memory({ 'clowdy:side-panel-width': '700' });
+        expect(readSidePanelWidth(storage, 'info')).toBe(380);
+        writeSidePanelWidth(storage, 420, 'info');
+        expect([readSidePanelWidth(storage, 'info'), readSidePanelWidth(storage)]).toEqual([420, 700]);
+        writeSidePanelWidth(storage, 800);
+        expect([readSidePanelWidth(storage, 'info'), readSidePanelWidth(storage)]).toEqual([420, 800]);
+    });
+
     it('has no widest, so a wide window can give the panel what it was left at, and keeps it from being narrower than its least', () => {
         expect(readSidePanelWidth(memory({ 'clowdy:side-panel-width': '2000' }))).toBe(2000);
         expect(readSidePanelWidth(memory({ 'clowdy:side-panel-width': '10' }))).toBe(SIDE_PANEL_MIN_WIDTH);
