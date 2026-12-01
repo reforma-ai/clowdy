@@ -1,0 +1,32 @@
+# Claude Code VS Code extension: context cleanup
+
+Research snapshot: 2026-12-01. This inspects the official `anthropic.claude-code` extension version 2.1.332 installed in Cursor on macOS arm64. Its bundle was read, not installed or run, and no user conversation was accessed. Its `resources/native-binary/claude` SHA-256 is `5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f`. The bundle contains minified JavaScript modules; these implementation details are version-specific and not supported interfaces.
+
+## Two different operations
+
+The extension's `claude-code-settings.schema.json` contains `idleCompaction` and `precomputeCompactionEnabled`. The binary contains notices for compaction during idle and for applying a summary written while away. Anthropic's [settings reference](https://code.claude.com/docs/en/settings-reference#idlecompaction) explicitly says the VS Code panel applies a summary. Thus this named setting is summarizing compaction.
+
+Separately, the same bundled binary contains a **tool-result clearing after idle** implementation, which is much closer to the requested behavior. In the minified module at byte offset 318092911, configuration `aze` sets `minIdleSeconds` to 3,900, `keepToolUses` to 12, and `clearAtLeastTokens` to 20,000. The planner `MSo` around offset 318093784 inspects message timestamps and gating conditions; `Ujn` around offset 318098644 constructs an API `clear_tool_uses_20250919` edit with keep/trigger values and exclusions. This runs as part of making a subsequent model request, not as a separately exposed user command. The next request can therefore be fast without a summary call, but the observed bundle alone does not prove speed or exact savings in a live session.
+
+This path is conditional: code checks an internal feature-flag mode (`on`, `shadow`, `off`, or an unknown fallback), model support for the API edit, request conditions, and estimated clearing criteria. It retains some recent calls and builds exclusions; the defaults above are not a promise that every idle session is edited. The same module logs API rejection and stops requesting the edit for a model in that process. Replacing outputs risks removing information needed later; the binary includes a reminder that placeholders do not mean calls failed and side effects should not be repeated solely because output is hidden.
+
+The binary also contains a distinct client-side keep-recent microcompact path: `uxi`, `qln`, and `Kal` near offsets 318087520–318089125 choose eligible old tool results, preserve recent ones, and substitute a placeholder or persisted-output reference. The `createContextHintController` near offset 336296000 uses this path for eligible context-hint rejection or streaming fallback, retaining five recent results and requiring 20,000 estimated tokens saved. Its controller checks first-party betas and a query source beginning with `repl_main_thread`. It is not established that this path runs in Clowdy's SDK sessions or that it is callable by a client.
+
+## Connection to Clowdy
+
+The extension includes a native Claude executable and `extension.js`; the latter constructs `stream-json` input and output arguments at byte offset 2161731. This does not by itself establish equivalence to Clowdy's ACP lifecycle or runtime configuration. Clowdy pins `@agentclientprotocol/claude-agent-acp@0.109.0` and uses an Agent SDK session, normally with a process per turn. Its currently configured executable can differ from this bundled extension binary. No public ACP or SDK method to request either selective path was found in the earlier interface inspection.
+
+The timestamp-based planner reads message history, so process shutdown alone does not prove that the clearing path is unavailable after resume. Whether the SDK request source, feature flags, supported model, history restoration, and accounting allow it to activate in Clowdy needs an isolated live experiment. Compare otherwise identical disposable sessions with large tool outputs before and after a 65-minute idle, including a new process and subsequent request, and observe actual model-bound context or trustworthy usage and edit metadata. Do not infer a pass from a UI token counter alone. Codex remains a separate investigation.
+
+## Pinned SDK runtime and probe feasibility
+
+The platform package cached alongside the pinned SDK, `@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.328`, contains a Claude 2.1.328 executable. Static inspection found the same 3,900-second idle threshold, 12-result keep count, 20,000-token minimum and `clear_tool_uses_20250919` edit construction in that executable, as well as the internal flag `tengu_jiggly_blossom`. Its SHA-256 is `e85547190ef8cd983033ba61b17194045a6fea00035da349efeabed86badacc9`. The adapter normally chooses that platform binary; `CLAUDE_CODE_EXECUTABLE` or the bundled adapter distribution can select a different binary. A configured Clowdy session's actual executable and flag state were not observed. The version match establishes code presence, not that the SDK path is eligible or active.
+
+An isolated local stub is possible in principle, but a negative test would not resolve the central question if the internal feature flag is unavailable or off, or the stub does not faithfully reproduce supported model capabilities and the response metadata needed for the planner. This build's `getEnvironmentOverrides` and `readConfigOverrides` are empty, and the flag host is fixed at `https://api.anthropic.com/`. A later loopback probe did run and is recorded in [pinned SDK resume probe](sdk-resume-probe.md): resume sent no `clear_tool_uses_20250919`, and a disk value of `on` did not change the request. The flag mode of a signed-in session is still unknown.
+
+## Sources and limits
+
+- Local extension: `/Users/bionic/.cursor/extensions/anthropic.claude-code-2.1.332-darwin-arm64/`, `package.json`, `extension.js`, `claude-code-settings.schema.json`, and `resources/native-binary/claude`.
+- [Anthropic settings reference](https://code.claude.com/docs/en/settings-reference#idlecompaction), read 2026-12-01.
+- [Anthropic context editing](https://platform.claude.com/docs/en/build-with-claude/context-editing), read 2026-12-01.
+- Static inspection only. No Claude or ACP process was run, no session was created, and no actual request, cache behavior, eligibility, feature flag state, or model output was measured. Minified symbols and offsets may change in another build. The examination was targeted and does not prove no other private control exists.
