@@ -109,8 +109,13 @@ export function describeItem({ body }: StreamItem): string {
                 return `notice: ${from.threads.map(thread => `"${thread.title}" ${thread.outcome}`).join(', ')}`;
             }
 
-            const writer =
-                from?.kind === 'autopilot' ? 'autopilot' : from ? `thread "${from.title}" (${from.chatId})` : 'person';
+            const writer = !from
+                ? 'person'
+                : from.kind === 'autopilot'
+                  ? 'autopilot'
+                  : from.kind === 'workflow'
+                    ? `workflow "${from.name}" (${from.runId}) ${from.state}`
+                    : `thread "${from.title}" (${from.chatId})`;
             const files = body.attachments?.length
                 ? ` [files: ${body.attachments.map(file => file.name).join(', ')}]`
                 : '';
