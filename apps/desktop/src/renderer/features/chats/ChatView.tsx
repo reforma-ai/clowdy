@@ -8,7 +8,6 @@ import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEn
 import { CancelledAnswerDraft } from './CancelledAnswerDraft';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
-import { ChatSummaryColumn } from './ChatSummaryColumn';
 import styles from './ChatView.module.css';
 import { Composer, type ComposerHandle } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
@@ -22,7 +21,6 @@ import { LastRunBanner } from './LastRunBanner';
 import { chatProgress } from './progress';
 import { ReadOnlyNotice } from './ReadOnlyNotice';
 import { RunningAgents } from './RunningAgents';
-import { summaryColumnPreferences } from './summaryColumnPreferences';
 import { swipeToReply } from './swipeReplyPreference';
 import { TasksBanner } from './TasksBanner';
 import { useCompact } from './useCompact';
@@ -31,23 +29,17 @@ import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
 import { questionAnswerKey, useOwnAnswer } from './useOwnAnswer';
 import { useStreamLinks } from './useStreamLinks';
-import { useSummaryColumn } from './useSummaryColumn';
 
 import type { Chat, StreamItem } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
 /**
- * One chat: the conversation page (`ConversationView`) with the composer banners above the message box (the ones the person did not switch off in Settings; the header's summary, `ChatSummary`, holds them all) and the composer in the box's place. When the chat's provider cannot run
+ * One chat: the conversation page (`ConversationView`) with the composer banners above the message box (the ones the person did not switch off in Settings; the Info panel holds them all) and the composer in the box's place. When the chat's provider cannot run
  * (switched off, not installed, signed out) the stream stays as it is and a notice stands in place of the composer. A thread is a chat like
  * any other, with the same header over its stream (`ConversationHeader`) that names the path down to it. `controls` are what the line under the message box holds at its
  * start (where the chat works, read only), the line the new-chat page drew with controls that change; the composer adds the mode at the end of that line, so a chat
  * that can be written to always has the line, and a read only one has it only when the caller has `controls`.
  *
- * With the side panel shut, the summary stands as a column to the right of the conversation (`useSummaryColumn`, `ChatSummaryColumn`) and the header button toggles it. The
- * conversation stays where it is in the tree whether the column is there or not, so showing it rebuilds nothing: the draft in the box and the stream's place are kept.
- *
- * The page reads the stream's items only while the run rests (its question, the failure to compact, the edited message by id), so a streamed chunk draws the
- * stream again and not the composer or the banners; what it hands the stream is kept stable for the same reason.
  */
 export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode }) {
     const root = useRootStore();
@@ -65,8 +57,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const { fork, forking } = useFork(chat);
     const composer = useRef<ComposerHandle>(null);
     const streamView = useRef<StreamViewHandle>(null);
-    const summaryRoom = useSummaryColumn();
-    const summaryColumn = summaryRoom && summaryColumnPreferences.enabled;
+    const summaryColumn = ui.sidePanelOpen && ui.sidePanelTab === 'info';
     const stream = useChatStream(chat);
     const run = chat.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const handOff = useHandoff(chat, run);
@@ -156,15 +147,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                     run={run}
                     stream={stream}
                     links={links}
-                    top={
-                        <ConversationHeader
-                            chat={chat}
-                            run={run}
-                            stream={stream}
-                            summaryInColumn={summaryColumn}
-                            summaryRoom={summaryRoom}
-                        />
-                    }
+                    top={<ConversationHeader chat={chat} />}
                     scrollMemory={scrollMemory}
                     messageActions={messageActions}
                     editing={editing}
@@ -223,8 +206,6 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                     }
                 />
             </ChatDropZone>
-
-            {summaryColumn && <ChatSummaryColumn chat={chat} run={run} stream={stream} />}
         </div>
     );
 }

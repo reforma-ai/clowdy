@@ -1,5 +1,4 @@
 import { agentCommands } from '../features/agents/agentCommands';
-import { chatSummaryCommands } from '../features/chats/chatSummaryCommands';
 import { filesCommands } from '../features/files/filesCommands';
 import { quickSearchCommands } from '../features/quickSearch/quickSearchCommands';
 import { type TaskCommandDeps, taskCommands } from '../features/tasks/taskCommands';
@@ -28,7 +27,6 @@ export function wholeKeymap(): Command[] {
         ...taskCommands(nothing as TaskCommandDeps),
         ...agentCommands({ list: () => null, ids: () => [], openId: () => undefined }),
         ...filesCommands({ toggleHidden: () => undefined }),
-        ...chatSummaryCommands(() => undefined),
     ];
 }
 

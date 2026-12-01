@@ -1101,7 +1101,7 @@ describe('UiStore', () => {
         ).toBe('terminal');
         expect(
             new UiStore(memoryStorage({ 'clowdy:ui:p1': '{"sidePanelTab":"info"}' })).forProject('p1').sidePanelTab
-        ).toBe('files');
+        ).toBe('info');
         // A stored tab that is none (one a later version had, or damage) falls back to Files.
         expect(
             new UiStore(memoryStorage({ 'clowdy:ui:p1': '{"sidePanelTab":"checks"}' })).forProject('p1').sidePanelTab

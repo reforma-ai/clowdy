@@ -19,15 +19,23 @@ afterEach(() => panelOrder.reset());
 
 describe('panel order', () => {
     it('uses rail order by default and repairs old, incomplete and duplicate entries', () => {
-        expect(new PanelOrder().order).toEqual(['files', 'changes', 'docs', 'terminal', 'tasks']);
-        expect(new PanelOrder(memory('["tasks","info","tasks","files"]')).order).toEqual([
+        expect(new PanelOrder().order).toEqual(['info', 'files', 'changes', 'docs', 'terminal', 'tasks']);
+        expect(new PanelOrder(memory('["tasks","tasks","files"]')).order).toEqual([
+            'info',
             'tasks',
             'files',
             'changes',
             'docs',
             'terminal',
         ]);
-        expect(new PanelOrder(memory('not json')).order).toEqual(['files', 'changes', 'docs', 'terminal', 'tasks']);
+        expect(new PanelOrder(memory('not json')).order).toEqual([
+            'info',
+            'files',
+            'changes',
+            'docs',
+            'terminal',
+            'tasks',
+        ]);
     });
     it('persists the order and resets it', () => {
         const storage = memory();
@@ -35,10 +43,11 @@ describe('panel order', () => {
         order.setOrder(['tasks', 'files', 'changes', 'docs', 'terminal']);
         expect(new PanelOrder(storage).order).toEqual(order.order);
         order.reset();
-        expect(new PanelOrder(storage).order[0]).toBe('files');
+        expect(new PanelOrder(storage).order[0]).toBe('info');
     });
     it('uses the current position for both commands and the shortcuts page on each platform', () => {
-        panelOrder.setOrder(['tasks', 'files', 'changes', 'terminal', 'docs']);
+        panelOrder.setOrder(['tasks', 'files', 'info', 'changes', 'terminal', 'docs']);
+        expect(commandPresses({ keys: sidePanelTabKeys('info') }, 'win32')).toEqual([['ctrl', '0']]);
         expect(commandPresses({ keys: sidePanelTabKeys('tasks') }, 'darwin')).toEqual([['meta', '1']]);
         expect(commandPresses({ keys: sidePanelTabKeys('docs') }, 'win32')).toEqual([['ctrl', '5']]);
         const task = shortcutEntries('darwin').find(entry => entry.command.id === 'sidePanel.tab.tasks')!;

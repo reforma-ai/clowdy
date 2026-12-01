@@ -18,10 +18,12 @@ export const SIDE_PANEL_EXPAND_KEYS = '$mod+Shift+Enter';
 export const sidePanelTabCommand = (tab: SidePanelTab) => `sidePanel.tab.${tab}`;
 
 /** The digit follows the tab's current position in the rail. */
-export const sidePanelTabKeys = (tab: SidePanelTab) => `$mod+${panelOrder.order.indexOf(tab) + 1}`;
+export const sidePanelTabKeys = (tab: SidePanelTab) =>
+    tab === 'info' ? '$mod+0' : `$mod+${panelOrder.order.filter(item => item !== 'info').indexOf(tab) + 1}`;
 
 /** The tabs' names, on the rail, the tooltips and the shortcuts page. */
 export const SIDE_PANEL_TAB_LABELS: Record<SidePanelTab, string> = {
+    info: 'Info',
     files: 'Files',
     docs: 'Docs',
     terminal: 'Terminal',
