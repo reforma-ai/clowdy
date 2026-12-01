@@ -249,7 +249,7 @@ export class WorkflowService {
         if (place) {
             this.begin(run.id);
         } else {
-            this.waiting.push(run.id);
+            this.enqueue(run.id);
         }
 
         return { runId: run.id, state: run.state };
@@ -423,6 +423,13 @@ export class WorkflowService {
         return this.waiting.length === 0 && this.active.size < this.config.workflowMaxActiveRuns;
     }
 
+    /** Puts a run in line for a place, once. A second `recover` or a start that races one must not run it twice. */
+    private enqueue(runId: string): void {
+        if (!this.active.has(runId) && !this.waiting.includes(runId)) {
+            this.waiting.push(runId);
+        }
+    }
+
     /** Starts the runs that wait, as many as there are places for. */
     private pump(): void {
         while (!this.closing && this.waiting.length > 0 && this.active.size < this.config.workflowMaxActiveRuns) {
@@ -440,9 +447,14 @@ export class WorkflowService {
 
     /* ---------------------------------- Evaluation --------------------------------- */
 
-    /** Takes a place and evaluates the run, which is in the database as `running`. */
+    /** Takes a place and evaluates the run, which is in the database as `running`. A run already being evaluated is left to that evaluation. */
     private begin(runId: string): void {
+        if (this.active.has(runId)) {
+            return;
+        }
+
         const run = getWorkflowRun(this.store.db, runId) as WorkflowRun;
+        const calls = listWorkflowCalls(this.store.db, runId);
         const old = run.resumedFrom === undefined ? undefined : getWorkflowRun(this.store.db, run.resumedFrom);
         const logged = listWorkflowLogs(this.store.db, runId);
         const known = new Map<string, number>();
@@ -457,12 +469,13 @@ export class WorkflowService {
             run,
             controller: new AbortController(),
             mode: 'running',
-            book: new CallBook(listWorkflowCalls(this.store.db, runId)),
+            book: new CallBook(calls),
             ...(old && {
                 resume: {
                     runId: old.id,
                     book: new CallBook(listWorkflowCalls(this.store.db, old.id)),
-                    replaying: true,
+                    // A call this run made itself (no `replayedFrom`) already ran live, so nothing copied from the old run may be used again.
+                    replaying: calls.every(call => call.replayedFrom !== undefined),
                 },
             }),
             stats: { live: 0, replayed: 0 },
@@ -473,13 +486,28 @@ export class WorkflowService {
         };
 
         this.active.set(runId, ctx);
-        this.stats.set(runId, ctx.stats);
-
-        if (this.stats.size > 500) {
-            this.stats.delete(this.stats.keys().next().value as string);
-        }
+        this.remember(runId, ctx.stats);
 
         ctx.done = this.evaluate(ctx);
+    }
+
+    /** Keeps the counts of the runs being watched, and drops a finished run's once more than 500 are remembered. A run still in `active` keeps its own. */
+    private remember(runId: string, stats: RunStats): void {
+        this.stats.set(runId, stats);
+
+        if (this.stats.size <= 500) {
+            return;
+        }
+
+        for (const id of this.stats.keys()) {
+            if (this.stats.size <= 500) {
+                return;
+            }
+
+            if (id !== runId && !this.active.has(id)) {
+                this.stats.delete(id);
+            }
+        }
     }
 
     private async evaluate(ctx: RunCtx): Promise<void> {
@@ -901,6 +929,11 @@ export class WorkflowService {
         const runs = listWorkflowRuns(this.store.db, { states: ['queued', 'running'] }).reverse();
 
         for (const run of runs) {
+            // This process already has the run: it did not crash, and marking its calls interrupted would start them a second time.
+            if (this.active.has(run.id) || this.waiting.includes(run.id)) {
+                continue;
+            }
+
             if (run.state === 'running') {
                 if (run.recoveries >= run.limits.maxRecoveries) {
                     const closed = this.close(run.id, {
@@ -936,11 +969,11 @@ export class WorkflowService {
                 if (place) {
                     this.begin(run.id);
                 } else {
-                    this.waiting.push(run.id);
+                    this.enqueue(run.id);
                 }
             } else {
                 report.queued += 1;
-                this.waiting.push(run.id);
+                this.enqueue(run.id);
             }
         }
 
