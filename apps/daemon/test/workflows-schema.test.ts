@@ -104,6 +104,52 @@ describe('assertSchema', () => {
         expect(reason({ type: [] })).toContain('schema.type');
     });
 
+    test('accepts the exclusive bounds, multipleOf and the annotations that change nothing', () => {
+        expect(reason({ type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1, multipleOf: 0.25 })).toBe('accepted');
+        expect(reason({ exclusiveMinimum: -1.5, exclusiveMaximum: 1e9, multipleOf: 3 })).toBe('accepted');
+        expect(
+            reason({
+                $schema: 'https://json-schema.org/draft/2020-12/schema',
+                $id: 'https://example.com/finding',
+                $comment: 'Written by the review workflow',
+                deprecated: true,
+                readOnly: false,
+                writeOnly: false,
+                properties: { a: { $comment: 'nested', deprecated: true } },
+            })
+        ).toBe('accepted');
+    });
+
+    test('refuses the new keywords when they are of the wrong kind', () => {
+        for (const keyword of ['exclusiveMinimum', 'exclusiveMaximum']) {
+            expect(reason({ [keyword]: '1' })).toBe(`schema.${keyword} must be a finite number`);
+            expect(reason({ [keyword]: true })).toBe(`schema.${keyword} must be a finite number`);
+            // Infinity is not JSON at all, and is refused before any keyword is read.
+            expect(reason({ [keyword]: Number.POSITIVE_INFINITY })).toContain('not a finite number');
+        }
+
+        for (const step of [0, -1, '2', null, Number.NaN, Number.POSITIVE_INFINITY]) {
+            expect(reason({ multipleOf: step })).toContain('schema.multipleOf');
+        }
+
+        for (const keyword of ['$comment', '$schema', '$id']) {
+            expect(reason({ [keyword]: 1 })).toBe(`schema.${keyword} must be a string`);
+            expect(reason({ [keyword]: null })).toBe(`schema.${keyword} must be a string`);
+        }
+
+        for (const keyword of ['deprecated', 'readOnly', 'writeOnly']) {
+            expect(reason({ [keyword]: 'yes' })).toBe(`schema.${keyword} must be true or false`);
+            expect(reason({ [keyword]: 1 })).toBe(`schema.${keyword} must be true or false`);
+        }
+    });
+
+    test('still refuses what is not in the subset', () => {
+        expect(reason({ $defs: {} })).toContain('schema.$defs is not supported');
+        expect(reason({ $ref: '#/x' })).toContain('schema.$ref is not supported');
+        expect(reason({ readonly: true })).toContain('not a keyword');
+        expect(reason({ divisibleBy: 2 })).toContain('not a keyword');
+    });
+
     test('refuses a tuple form of items and keywords of the wrong kind', () => {
         expect(reason({ items: [{ type: 'string' }] })).toContain('tuple');
         expect(reason({ required: [1] })).toContain('schema.required');
@@ -287,6 +333,47 @@ describe('validateValue', () => {
         expect(validateValue({ minimum: 1, maximum: 3 }, 2)).toEqual([]);
         expect(validateValue({ minimum: 1 }, 0)).toEqual(['$: 0 is below the minimum of 1']);
         expect(validateValue({ maximum: 3 }, 4)).toEqual(['$: 4 is above the maximum of 3']);
+    });
+
+    test('checks the exclusive bounds', () => {
+        expect(validateValue({ exclusiveMinimum: 0, exclusiveMaximum: 10 }, 5)).toEqual([]);
+        expect(validateValue({ exclusiveMinimum: 0 }, 0)).toEqual(['$: 0 is not above 0']);
+        expect(validateValue({ exclusiveMinimum: 0 }, -1)).toEqual(['$: -1 is not above 0']);
+        expect(validateValue({ exclusiveMinimum: 0 }, 0.001)).toEqual([]);
+        expect(validateValue({ exclusiveMaximum: 10 }, 10)).toEqual(['$: 10 is not below 10']);
+        expect(validateValue({ exclusiveMaximum: 10 }, 11)).toEqual(['$: 11 is not below 10']);
+        expect(validateValue({ exclusiveMaximum: 10 }, 9.999)).toEqual([]);
+        expect(validateValue({ minimum: 0, exclusiveMinimum: 0 }, 0)).toEqual(['$: 0 is not above 0']);
+        expect(validateValue({ exclusiveMinimum: 0 }, 'a')).toEqual([]);
+    });
+
+    test('checks multipleOf as a whole number of steps, with no tolerance', () => {
+        expect(validateValue({ multipleOf: 3 }, 9)).toEqual([]);
+        expect(validateValue({ multipleOf: 3 }, 0)).toEqual([]);
+        expect(validateValue({ multipleOf: 3 }, -6)).toEqual([]);
+        expect(validateValue({ multipleOf: 3 }, 10)).toEqual(['$: 10 is not a multiple of 3']);
+        expect(validateValue({ multipleOf: 0.5 }, 6)).toEqual([]);
+        expect(validateValue({ multipleOf: 0.25 }, 1.75)).toEqual([]);
+        expect(validateValue({ multipleOf: 0.5 }, 6.25)).toEqual(['$: 6.25 is not a multiple of 0.5']);
+        // A step that a binary number cannot hold exactly: 0.3 / 0.1 is 2.9999999999999996, so it is not a whole number of steps.
+        expect(validateValue({ multipleOf: 0.1 }, 0.3)).toEqual(['$: 0.3 is not a multiple of 0.1']);
+        expect(validateValue({ multipleOf: 0.1 }, 0.5)).toEqual([]);
+        expect(validateValue({ multipleOf: 3 }, 'a')).toEqual([]);
+    });
+
+    test('ignores the annotations when it checks a value', () => {
+        const annotated: JsonSchema = {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            $id: 'x',
+            $comment: 'y',
+            deprecated: true,
+            readOnly: true,
+            writeOnly: true,
+            type: 'string',
+        };
+
+        expect(validateValue(annotated, 'text')).toEqual([]);
+        expect(validateValue(annotated, 3)).toEqual(['$: expected string, got number']);
     });
 
     test('counts the length of a text in characters, not in UTF-16 units', () => {
