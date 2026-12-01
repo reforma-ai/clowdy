@@ -7,8 +7,8 @@ import type { ResolvedSelection } from '../src/workflows/host';
 
 const selection: ResolvedSelection = { engine: 'claude', model: 'opus', effort: 'high', mode: 'autopilot' };
 
-function key(overrides: Partial<Parameters<typeof callKey>[1]> = {}, previous: string | null = null): string {
-    return callKey(previous, { prompt: 'Review the change', selection, schema: null, ...overrides });
+function key(overrides: Partial<Parameters<typeof callKey>[0]> = {}): string {
+    return callKey({ prompt: 'Review the change', selection, schema: null, ...overrides });
 }
 
 describe('canonical JSON', () => {
@@ -125,11 +125,11 @@ describe('assertJsonValue', () => {
 });
 
 describe('call key', () => {
-    test('is a SHA-256 hex of the canonical JSON of its inputs, the key of the call before and the protocol version', () => {
+    test('is a SHA-256 hex of the canonical JSON of the request and the protocol version, and of nothing else', () => {
         const expected = createHash('sha256')
             .update(
-                '{"isolation":null,"previous":null,"prompt":"Review the change","protocol":1,"schema":null,' +
-                    '"selection":{"effort":"high","engine":"claude","mode":"autopilot","model":"opus"},"version":"workflow-call-v1"}'
+                '{"isolation":null,"prompt":"Review the change","protocol":1,"schema":null,' +
+                    '"selection":{"effort":"high","engine":"claude","mode":"autopilot","model":"opus"},"version":"workflow-call-v2"}'
             )
             .digest('hex');
 
@@ -138,7 +138,25 @@ describe('call key', () => {
         expect(key()).toMatch(/^[0-9a-f]{64}$/);
     });
 
-    test('is the same for the same inputs, whatever the order of keys in the schema', () => {
+    test('is the same for the same request made twice, wherever it is made', () => {
+        expect(key()).toBe(key());
+        expect(key({ isolation: 'worktree', schema: { type: 'string' } })).toBe(
+            key({ isolation: 'worktree', schema: { type: 'string' } })
+        );
+    });
+
+    test('does not depend on any other call: it takes no previous key', () => {
+        expect(callKey.length).toBe(1);
+
+        // A key that was passed as a second argument, as the first version took it, changes nothing.
+        const extra = callKey as unknown as (input: Parameters<typeof callKey>[0], previous: string) => string;
+
+        expect(extra({ prompt: 'p', selection, schema: null }, 'abc')).toBe(
+            extra({ prompt: 'p', selection, schema: null }, 'def')
+        );
+    });
+
+    test('is the same whatever the order of keys in the schema', () => {
         const one = key({ schema: { type: 'object', required: ['a'], properties: { a: { type: 'string' } } } });
         const two = key({ schema: { properties: { a: { type: 'string' } }, required: ['a'], type: 'object' } });
 
@@ -146,7 +164,6 @@ describe('call key', () => {
     });
 
     test.each([
-        ['the previous key', () => key({}, 'abc')],
         ['the prompt', () => key({ prompt: 'Review the other change' })],
         ['the engine', () => key({ selection: { ...selection, engine: 'codex' } })],
         ['the model', () => key({ selection: { ...selection, model: 'sonnet' } })],
@@ -156,6 +173,19 @@ describe('call key', () => {
         ['the schema', () => key({ schema: { type: 'string' } })],
     ])('changes with %s', (_name, change) => {
         expect(change()).not.toBe(key());
+    });
+
+    test('changes with the protocol version', () => {
+        // The version is part of the text that is hashed; the key of version 1 is not the key of the same request under another version.
+        const text = (protocol: number) =>
+            createHash('sha256')
+                .update(
+                    `{"isolation":null,"prompt":"Review the change","protocol":${protocol},"schema":null,"selection":{"effort":"high","engine":"claude","mode":"autopilot","model":"opus"},"version":"workflow-call-v2"}`
+                )
+                .digest('hex');
+
+        expect(key()).toBe(text(WORKER_PROTOCOL_VERSION));
+        expect(key()).not.toBe(text(WORKER_PROTOCOL_VERSION + 1));
     });
 
     test('tells a boolean schema from none', () => {
@@ -173,17 +203,9 @@ describe('call key', () => {
     });
 
     test('ignores everything that is not part of the key, such as a label, a phase and onRestart', () => {
-        const extra = { label: 'one', phase: 'Review', onRestart: 'fail' } as unknown as Parameters<typeof callKey>[1];
+        const extra = { label: 'one', phase: 'Review', onRestart: 'fail' } as unknown as Parameters<typeof callKey>[0];
 
         expect(key(extra)).toBe(key());
-    });
-
-    test('chains: the key of a call depends on every call before it', () => {
-        const first = key({ prompt: 'one' });
-        const second = key({ prompt: 'two' }, first);
-
-        expect(second).not.toBe(key({ prompt: 'two' }, key({ prompt: 'other' })));
-        expect(second).toBe(key({ prompt: 'two' }, first));
     });
 
     test('refuses a schema that is not plain JSON', () => {

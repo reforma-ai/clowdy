@@ -6,7 +6,7 @@ import type { JsonSchema, JsonValue } from './types';
 /** The version of the frame a worker is given and of the way its result is submitted. A change of either must change every replay key (spec section 6.2). */
 export const WORKER_PROTOCOL_VERSION = 1;
 
-const CALL_KEY_VERSION = 'workflow-call-v1';
+const CALL_KEY_VERSION = 'workflow-call-v2';
 
 /** How deep a JSON value may nest. Deeper values are refused so that walking one can never overflow the stack. */
 export const MAX_JSON_DEPTH = 256;
@@ -150,7 +150,7 @@ export function assertJsonValue(value: unknown, path = '$', strictKeys = false):
     visit(value, path, 0, new Set(), strictKeys ? PROTOTYPE_KEYS : POISON_KEYS);
 }
 
-/** What the replay key of one call depends on, besides the call before it (spec section 6.2). `label`, `phase` and `onRestart` are not here on purpose. */
+/** What the replay key of one call depends on (spec section 6.2). `label`, `phase` and `onRestart` are not here on purpose. */
 export interface CallKeyInput {
     prompt: string;
     selection: ResolvedSelection;
@@ -158,12 +158,15 @@ export interface CallKeyInput {
     schema: JsonSchema | null;
 }
 
-/** The replay key of a call: a SHA-256 hex of the canonical JSON of its inputs and the key of the call invoked before it (`null` for the first). */
-export function callKey(previous: string | null, input: CallKeyInput): string {
+/**
+ * The replay key of a call: a SHA-256 hex of the canonical JSON of its request and nothing else. It has no link to any other call, so the same request
+ * has the same key wherever and whenever it is made. A call's identity in a run is this key plus which occurrence of it the call is; the service does
+ * that matching.
+ */
+export function callKey(input: CallKeyInput): string {
     const { engine, model, effort, mode } = input.selection;
     const text = canonicalJson({
         version: CALL_KEY_VERSION,
-        previous,
         prompt: input.prompt,
         // A missing model and an explicit `undefined` are the same agent, so both are written as `null`.
         selection: { engine, model: model ?? null, effort: effort ?? null, mode },
