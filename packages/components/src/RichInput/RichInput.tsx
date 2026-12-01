@@ -448,6 +448,27 @@ export function RichInput({
     bridge.onEscape = onEscape;
 
     const triggerKey = triggers.map(t => `${t.char}:${t.position ?? 'any'}`).join('|');
+    const focusInterrupted = useRef(false);
+    const stopWatchingFocus = useRef<(() => void) | undefined>(undefined);
+
+    // The editor is created after the first commit. A user may interact before it exists.
+    useLayoutEffect(() => {
+        focusInterrupted.current = false;
+        const interrupt = () => {
+            focusInterrupted.current = true;
+        };
+        document.addEventListener('focusin', interrupt, true);
+        document.addEventListener('pointerdown', interrupt, true);
+        document.addEventListener('keydown', interrupt, true);
+        const stop = () => {
+            document.removeEventListener('focusin', interrupt, true);
+            document.removeEventListener('pointerdown', interrupt, true);
+            document.removeEventListener('keydown', interrupt, true);
+        };
+        stopWatchingFocus.current = stop;
+        return stop;
+    }, [triggerKey, markdown]);
+
     // Previous editor root, so a recreate can see where focus was before TipTap swaps the DOM.
     const [yieldRoot, setYieldRoot] = useState<Element | null>(null);
 
@@ -455,7 +476,6 @@ export function RichInput({
         {
             immediatelyRender: false,
             editable: !disabled,
-            autofocus: autoFocus && !shouldYieldRichInputAutofocus(yieldRoot) ? 'end' : false,
             extensions: [
                 Document,
                 Paragraph,
@@ -646,10 +666,6 @@ export function RichInput({
         [triggerKey, markdown]
     );
 
-    useLayoutEffect(() => {
-        setYieldRoot(mountedEditorDom(editor));
-    }, [editor]);
-
     bridge.getEditorDoc = () => (editor?.getJSON() as ComposerDoc | undefined) ?? emptyComposerDoc();
     bridge.insertContent = content => {
         editor?.chain().focus().insertContent(content).run();
@@ -674,6 +690,17 @@ export function RichInput({
             }
         }
     }, [editor, value]);
+
+    useLayoutEffect(() => {
+        if (editor) {
+            stopWatchingFocus.current?.();
+            if (autoFocus && !focusInterrupted.current && !shouldYieldRichInputAutofocus(yieldRoot)) {
+                editor.commands.setTextSelection(editor.state.doc.content.size);
+                editor.view.focus();
+            }
+        }
+        setYieldRoot(mountedEditorDom(editor));
+    }, [editor]);
 
     useEffect(() => {
         editor?.setEditable(!disabled);
