@@ -11,6 +11,7 @@ import { z } from 'zod';
 
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { executeCommandAsync, waitsForAgent } from '../commands';
+import { readThreadLimits } from '../db/appSettings';
 import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
@@ -298,7 +299,15 @@ export function createRoutes(context: RouteContext): Route[] {
                 return json({ ok: true });
             },
         },
-        { method: 'GET', pattern: /^\/v1\/snapshot$/, handle: () => json(rootSnapshot(store)) },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/snapshot$/,
+            handle: () =>
+                json({
+                    ...rootSnapshot(store),
+                    threadLimits: readThreadLimits(store.db, services.config),
+                }),
+        },
         // `info` is not a project id (they all start with `prj_`), and the pattern is exact, so no route below can take it for one.
         {
             method: 'GET',

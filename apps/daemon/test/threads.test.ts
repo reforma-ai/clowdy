@@ -1090,6 +1090,54 @@ describe('thread_list', () => {
 });
 
 describe('thread limits', () => {
+    test('snapshot keeps each configured limit and role independently after restart', async () => {
+        const { h, engine } = await setup({ maxActiveThreads: 12, maxThreads: 120 });
+        h.ok('settings.setThreadLimit', { key: 'maxThreads', value: 50 });
+        h.ok('settings.setDelegation', { settings: { default: { kind: 'inherit' } } });
+        h.ok('settings.setThreadLimit', { key: 'maxThreadDepth', value: 2 });
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        const response = await restarted.fetch('/v1/snapshot');
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+            threadLimits: { maxActiveThreads: 12, maxThreads: 50, maxThreadDepth: 2 },
+            delegation: { default: { kind: 'inherit' } },
+        });
+    });
+
+    test('a saved active limit applies to new threads without a restart', async () => {
+        const { h, exec, root, spawn } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('settings.setThreadLimit', { key: 'maxActiveThreads', value: 1 });
+        await spawn(parent.run, 'First job', held(latch()));
+        await expect(exec(parent.run, 'thread_spawn', { prompt: 'Second job' })).rejects.toMatchObject({
+            code: 'conflict',
+        });
+        h.ok('settings.setThreadLimit', { key: 'maxActiveThreads', value: 2 });
+        expect((await spawn(parent.run, 'Second job', held(latch()))).state).toBe('working');
+    });
+
+    test('a saved total limit counts finished threads', async () => {
+        const { h, exec, root, spawn } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('settings.setThreadLimit', { key: 'maxThreads', value: 1 });
+        const first = await spawn(parent.run, 'First job', says('One'));
+        await waitFor(() => first.run().status === 'succeeded', 'the first thread to finish');
+        await expect(exec(parent.run, 'thread_spawn', { prompt: 'Second job' })).rejects.toMatchObject({
+            code: 'conflict',
+        });
+    });
+
+    test('a saved depth limit applies to existing chats', async () => {
+        const { h, exec, root } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('settings.setThreadLimit', { key: 'maxThreadDepth', value: 1 });
+        await expect(exec(parent.run, 'thread_spawn', { prompt: 'Child job' })).rejects.toMatchObject({
+            code: 'conflict',
+        });
+    });
+
     test('a tree is three levels deep: a thread of a thread starts none', async () => {
         const { exec, root, spawn } = await setup();
         const parent = await root('Plan the release', latch());

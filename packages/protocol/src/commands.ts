@@ -549,6 +549,12 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
 
     z.object({ ...base, type: z.literal('settings.setDelegation'), settings: delegationSettingsSchema }),
+    z.object({
+        ...base,
+        type: z.literal('settings.setThreadLimit'),
+        key: z.enum(['maxThreadDepth', 'maxActiveThreads', 'maxThreads']),
+        value: z.number().int().positive().safe(),
+    }),
     z.object({ ...base, type: z.literal('settings.setBranchPrefix'), prefix: z.string().max(500) }),
 
     /* Skills */

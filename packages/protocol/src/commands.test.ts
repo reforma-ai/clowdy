@@ -481,3 +481,16 @@ describe('workspace.remove', () => {
         expect(commandSchema.safeParse({ ...request, chatDisposition: 'keep' }).success).toBe(false);
     });
 });
+
+describe('delegation thread limits', () => {
+    test.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])('rejects an invalid active limit %s', limit => {
+        expect(
+            commandSchema.safeParse({
+                requestId: 'request-limit',
+                type: 'settings.setThreadLimit',
+                key: 'maxActiveThreads',
+                value: limit,
+            }).success
+        ).toBe(false);
+    });
+});

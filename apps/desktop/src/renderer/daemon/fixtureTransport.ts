@@ -275,6 +275,11 @@ export class FixtureTransport implements Transport {
     readonly #data: FixtureData;
     #systemSkillsEnabled = true;
     #delegation: NonNullable<RootSnapshot['delegation']> = {};
+    #threadLimits: NonNullable<RootSnapshot['threadLimits']> = {
+        maxThreadDepth: 3,
+        maxActiveThreads: 30,
+        maxThreads: 300,
+    };
     readonly #timeline: boolean;
     readonly #startedAt = Date.now();
     readonly #log: ClowdyEvent[] = [];
@@ -413,6 +418,7 @@ export class FixtureTransport implements Transport {
             },
             home: '/Users/dev',
             delegation: this.#delegation,
+            threadLimits: this.#threadLimits,
         });
     }
 
@@ -2734,6 +2740,9 @@ export class FixtureTransport implements Transport {
                 return fail('unavailable', 'The demo data cannot add or remove agents');
             case 'agent.update':
                 return this.#updateAgent(command);
+            case 'settings.setThreadLimit':
+                this.#threadLimits = { ...this.#threadLimits, [command.key]: command.value };
+                return ok({ value: command.value });
             case 'settings.setDelegation':
                 this.#delegation = structuredClone(command.settings);
                 return ok({ settings: command.settings });

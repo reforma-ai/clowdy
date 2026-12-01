@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { isTerminalRunStatus, mainFolder, shownRunReason, shownRunStatus } from '@clowdy/protocol';
 
-import { readBranchPrefix, readDelegation } from '../db/appSettings';
+import { readBranchPrefix, readDelegation, readThreadLimits } from '../db/appSettings';
 import { getChat, listChatDescendants, listChildChats } from '../db/chats';
 import { lastUserSeq, listItems, nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
@@ -231,30 +231,31 @@ export class ThreadService {
             const parent = this.callerChat(caller);
             const project = runs.projectOf(current);
             const depth = chatDepth(store, parent);
+            const settings = readDelegation(store.db);
+            const { maxThreadDepth, maxThreads, maxActiveThreads } = readThreadLimits(store.db, config);
 
-            if (depth + 1 > config.maxThreadDepth) {
+            if (depth + 1 > maxThreadDepth) {
                 throw conflict(
-                    `Threads nest ${config.maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start threads. Do this work yourself or with your own sub-agents.`
+                    `Threads nest ${maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start threads. Do this work yourself or with your own sub-agents.`
                 );
             }
 
             const threads = listChildChats(store.db, parent.id);
 
-            if (threads.length >= config.maxThreads) {
+            if (threads.length >= maxThreads) {
                 throw conflict(
-                    `This chat has started ${config.maxThreads} threads, the most one chat may start (finished ones count too). Give more work to the threads you have with thread_tell, or do it yourself.`
+                    `This chat has started ${maxThreads} threads, the most one chat may start (finished ones count too). Give more work to the threads you have with thread_tell, or do it yourself.`
                 );
             }
 
             const working = threads.filter(thread => !this.isOver(thread)).length;
 
-            if (working >= config.maxActiveThreads) {
+            if (working >= maxActiveThreads) {
                 throw conflict(
                     `This chat has ${working} threads at work, the most it may have at once; a thread whose turn is over counts while its background work runs. Start the next when one is done (you are told each time one stops), or stop one with thread_stop.`
                 );
             }
 
-            const settings = readDelegation(store.db);
             const selected = (input.role && settings[input.role]) ?? settings.default;
             const configured = selected?.kind === 'model' ? selected : undefined;
             const preferredEngine = input.engine ?? configured?.engine ?? current.engine;
