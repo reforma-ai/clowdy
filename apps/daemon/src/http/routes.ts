@@ -26,7 +26,7 @@ import { taskCommentsPage } from '../domain/taskComments';
 import { DEFAULT_LIMIT } from '../domain/taskQuery';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
 import { projectWorktrees } from '../domain/worktrees';
-import { CommandError, invalid, notFound, unavailable } from '../errors';
+import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
 import { projectFolderGit } from '../git/state';
@@ -238,6 +238,7 @@ export function createRoutes(context: RouteContext): Route[] {
         );
     /** The base of the place's pull request, when `GET .../git/pull-request` found one lately, for the reads that compare a place with its base: they never ask GitHub themselves. */
     const gitBaseOf = async (place: Place): Promise<BaseOptions> => {
+        if (place.workspace?.comparisonBase || (!place.workspace && place.folder.settings?.baseBranch)) return {};
         const base = await services.pullRequests.baseHint(place);
 
         return base === undefined ? {} : { base };
@@ -759,7 +760,24 @@ export function createRoutes(context: RouteContext): Route[] {
                             action === 'push'
                                 ? await remote.push(place, body.expectedHead)
                                 : action === 'update'
-                                  ? await remote.update(place, () => gitBaseOf(place), body.syncBase === true)
+                                  ? await remote.update(
+                                        place,
+                                        async () => {
+                                            const latest = resolvePlace(
+                                                store,
+                                                requireProject(store, id),
+                                                body.folderId,
+                                                body.workspaceId
+                                            );
+                                            if (
+                                                latest.workspace?.comparisonBase !== place.workspace?.comparisonBase ||
+                                                latest.folder.settings?.baseBranch !== place.folder.settings?.baseBranch
+                                            )
+                                                throw conflict('The comparison base changed; refresh and try again');
+                                            return gitBaseOf(latest);
+                                        },
+                                        body.syncBase === true
+                                    )
                                   : await remote[action as Exclude<GitRemoteAction, 'push'>](place)
                         );
                     } finally {

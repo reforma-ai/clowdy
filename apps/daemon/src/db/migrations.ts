@@ -663,4 +663,10 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE runs ADD COLUMN next_attachments TEXT');
         },
     },
+    {
+        version: 39,
+        up(db) {
+            db.run('ALTER TABLE workspaces ADD COLUMN comparison_base TEXT');
+        },
+    },
 ];

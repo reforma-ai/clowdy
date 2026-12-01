@@ -142,6 +142,33 @@ describe('useGitFacts', () => {
         expect(facts.generation).toBe(before + 1);
     });
 
+    it('refreshes observed facts when another chat changes the worktree comparison', async () => {
+        await render(['rail']);
+        await settle();
+        const read = vi.spyOn(transport, 'getGitStatus');
+        const result = await store.command({
+            type: 'workspace.setComparisonBase',
+            projectId: FIXTURE_PROJECT_ID,
+            workspaceId: place.workspace!.id,
+            baseBranch: 'origin/dev',
+        });
+        expect(result.ok).toBe(true);
+        await settle();
+        const project = store.selectedProject!;
+        place = chatPlace(project.project.folders, project.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!);
+        expect(place.workspace?.comparisonBase).toBe('origin/dev');
+        await render(['rail']);
+        await settle();
+        expect(read).toHaveBeenCalled();
+        expect(
+            gitFactsOf(transport).of({
+                projectId: FIXTURE_PROJECT_ID,
+                folderId: place.folder.id,
+                workspaceId: place.workspace!.id,
+            }).base
+        ).toMatchObject({ state: 'ready', name: 'origin/dev' });
+    });
+
     it('reads nothing for no project', async () => {
         const read = vi.spyOn(transport, 'getGitStatus');
 

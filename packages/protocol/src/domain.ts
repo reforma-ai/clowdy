@@ -274,6 +274,8 @@ export interface ChatWorkspace {
     path: string;
     /** The branch it was made or picked with, which the agent may since have switched (the branch it has now is `ProjectWorkspaceInfo.branch`). Absent for a worktree on a detached HEAD. */
     branch?: string;
+    /** The explicitly chosen comparison branch, shared by chats in this worktree. */
+    comparisonBase?: string;
     /** Clowdy made it (under the workspaces folder), so Clowdy may remove it; false for a worktree it merely found. */
     managed: boolean;
     /** The worktree exists and is set up; false until the first turn made it. */

@@ -115,6 +115,59 @@ describe('creating a described PR', () => {
         expect(readFileSync(join(dir, 'post-args'), 'utf8')).toContain('base=next\n');
     });
 
+    it('targets the explicit worktree base even when a PR hint names another branch', async () => {
+        git('update-ref', 'refs/remotes/origin/next', base);
+        const configured = place();
+        configured.workspace = {
+            id: 'w',
+            projectId: 'p',
+            folderId: 'f',
+            path: dir,
+            managed: false,
+            ready: true,
+            createdAt: 1,
+            comparisonBase: 'origin/next',
+        };
+        await service().create(
+            configured,
+            { ...target(), base: { name: 'origin/next', commit: base } },
+            new AbortController().signal,
+            async () => ({ place: configured, options: { base: 'main' } })
+        );
+        expect(readFileSync(join(dir, 'post-args'), 'utf8')).toContain('base=next\n');
+    });
+
+    it('refuses creation when a worktree comparison changes during generation', async () => {
+        git('update-ref', 'refs/remotes/origin/next', base);
+        const configured = place();
+        configured.workspace = {
+            id: 'w',
+            projectId: 'p',
+            folderId: 'f',
+            path: dir,
+            managed: false,
+            ready: true,
+            createdAt: 1,
+            comparisonBase: 'origin/next',
+        };
+        let latest = configured;
+        const action = service(
+            writer(async () => {
+                latest = { ...configured, workspace: { ...configured.workspace!, comparisonBase: 'main' } };
+                return { title: 'Change', body: 'Checks unknown' };
+            })
+        );
+        await expect(
+            action.create(
+                configured,
+                { ...target(), base: { name: 'origin/next', commit: base } },
+                new AbortController().signal,
+                async () => ({ place: latest, options: {} })
+            )
+        ).rejects.toMatchObject({ code: 'conflict' });
+        expect(existsSync(join(dir, 'created'))).toBe(false);
+    });
+
     it('refuses a comparison setting changed during generation', async () => {
         git('update-ref', 'refs/remotes/origin/next', base);
         const initial = place();

@@ -118,6 +118,16 @@ export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Prom
 
     if (!head) return { state: 'unborn' };
 
+    const explicit =
+        place.workspace?.comparisonBase ?? (!place.workspace ? place.folder.settings?.baseBranch : undefined);
+    if (explicit) {
+        const base = await resolveRef(cwd, explicit);
+        if (!base) return { state: 'no_base', name: explicit };
+        const mergeBase = await gitAnswer(cwd, ['merge-base', base.commit, head]);
+        return mergeBase
+            ? { state: 'ready', name: base.name, commit: base.commit, mergeBase, head }
+            : { state: 'no_merge_base', name: base.name, commit: base.commit };
+    }
     const asked = [options.base, place.workspace?.base].filter(
         (name): name is string => name !== undefined && name !== ''
     );

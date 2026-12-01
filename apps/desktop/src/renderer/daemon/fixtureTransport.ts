@@ -423,7 +423,7 @@ export class FixtureTransport implements Transport {
     }
 
     async getGitStatus(projectId: ProjectId, place: PlaceRef): Promise<GitStatus> {
-        const { head, workspace } = this.#gitPlace(projectId, place);
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
 
         const remotePlace = this.#remotePlace(head, workspace, place);
         const upstream = this.#gitRemote.upstreamOf(remotePlace);
@@ -436,6 +436,8 @@ export class FixtureTransport implements Transport {
             ...(script && { head: script }),
         });
 
+        const chosen = workspace ? workspace.comparisonBase : folder.settings?.baseBranch;
+        if (chosen && status.isRepository && status.base.state === 'ready') status.base.name = chosen;
         if (status.isRepository && status.head.kind === 'branch') {
             const updated = this.#gitRemote.updatedHeadOf(remotePlace);
             if (updated) {
@@ -2178,6 +2180,23 @@ export class FixtureTransport implements Transport {
 
                 // Like the daemon: `{ project }`.
                 return ok({ project: structuredClone(project) });
+            }
+            case 'workspace.setComparisonBase': {
+                const project = data.projects.find(candidate => candidate.id === command.projectId);
+                if (!project) return fail('not_found', 'No such space');
+                const opened = this.#opened.get(command.workspaceId);
+                const matching = data.chats.filter(
+                    chat => chat.projectId === project.id && chat.workspace?.id === command.workspaceId
+                );
+                if (!matching.length && opened?.projectId !== project.id) return fail('not_found', 'No such worktree');
+                const name = command.baseBranch.trim();
+                if (!name) return fail('invalid', 'The base branch is empty');
+                if (opened?.projectId === project.id) opened.workspace.comparisonBase = name;
+                for (const chat of matching) {
+                    chat.workspace!.comparisonBase = name;
+                    this.#emit(project.id, { type: 'chat.upserted', chat: structuredClone(chat) });
+                }
+                return ok({ baseBranch: name });
             }
             case 'project.updateFolder': {
                 const project = data.projects.find(candidate => candidate.id === command.projectId);

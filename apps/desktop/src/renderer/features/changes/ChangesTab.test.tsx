@@ -712,6 +712,23 @@ const commitRows = [
     expect.stringMatching(/^Price a booking by the day(?:\d{1,2} Nov(?: 2026)?, )?\d{2}:\d{2} \(a155555\)$/),
 ];
 
+describe('comparison base', () => {
+    it('selects a worktree base and refreshes its facts', async () => {
+        await start();
+        await draw();
+        const picker = button('Comparison base');
+        expect(picker).toBeTruthy();
+        await press(picker);
+        await vi.waitFor(() => expect(options().some(option => option.textContent === 'origin/dev')).toBe(true));
+        await press(options().find(option => option.textContent === 'origin/dev')!);
+        await settle();
+        await vi.waitFor(() => expect(picker.textContent).toContain('origin/dev'));
+        expect(store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace?.comparisonBase).toBe(
+            'origin/dev'
+        );
+    });
+});
+
 describe('the scope', () => {
     it('has the entries of the scope menu: all changes, the branch, what is not committed and each commit of the branch, newest first', async () => {
         await start();
