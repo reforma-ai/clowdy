@@ -2,10 +2,9 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Fragment, useMemo } from 'react';
 
-import { hotkeys, PressesHotkey } from '../../hotkeys';
+import { PressesHotkey } from '../../hotkeys';
 import { groupHelpEntries, type HelpEntry } from '../../hotkeys/helpEntries';
 import { shortcutEntries } from '../../shell/keymap';
-import { CHAT_SUMMARY_COMMAND } from '../chats/chatSummaryCommands';
 import { panelOrder } from '../sidePanel/panelOrder';
 import styles from './ShortcutsPage.module.css';
 
@@ -23,15 +22,7 @@ export function ShortcutsPage() {
                 <SettingsLayout.Section key={group.name} title={group.name}>
                     <SettingsLayout.Card divided>
                         {group.entries.map(({ command, sequences }) => (
-                            <SettingsLayout.Row
-                                key={command.id}
-                                title={command.title}
-                                description={
-                                    command.id === CHAT_SUMMARY_COMMAND && hotkeys.family === 'mac'
-                                        ? 'Option+I opens the summary instead of typing its accent while a chat is active'
-                                        : undefined
-                                }
-                            >
+                            <SettingsLayout.Row key={command.id} title={command.title}>
                                 <Keys sequences={sequences} />
                             </SettingsLayout.Row>
                         ))}

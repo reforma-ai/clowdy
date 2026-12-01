@@ -403,7 +403,7 @@ describe('isAppShortcut', () => {
             expect(isAppShortcut(key({ code, ctrlKey: true }), 'darwin')).toBe(false);
         }
 
-        expect(isAppShortcut(key({ code: 'Digit0', ctrlKey: true }), 'win32')).toBe(false);
+        expect(isAppShortcut(key({ code: 'Digit0', ctrlKey: true }), 'win32')).toBe(true);
         expect(isAppShortcut(key({ code: 'Digit6', ctrlKey: true }), 'win32')).toBe(false);
         expect(isAppShortcut(key({ code: 'Digit1', ctrlKey: true, shiftKey: true }), 'win32')).toBe(false);
         expect(isAppShortcut(key({ code: 'Digit1', ctrlKey: true, altKey: true }), 'win32')).toBe(false);

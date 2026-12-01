@@ -16,6 +16,7 @@ function normalized(value: unknown): SidePanelTab[] {
             if (tab && !order.includes(tab)) order.push(tab);
         }
     }
+    if (!order.includes('info')) order.unshift('info');
     for (const tab of SIDE_PANEL_TABS) if (!order.includes(tab)) order.push(tab);
     return order;
 }

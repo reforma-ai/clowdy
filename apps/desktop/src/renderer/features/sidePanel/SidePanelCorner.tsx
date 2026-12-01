@@ -21,7 +21,7 @@ import type { SidePanelSize } from '../../stores';
  * is pressed (`aria-pressed`, and lit) while the panel is shown, in either size, and its icon (`PanelIcon`) draws the panel as it is.
  */
 export function SidePanelCorner() {
-    const { available, open, expanded, noHalf, setSize } = useSidePanel();
+    const { available, open, expanded, noHalf, setSize, tab } = useSidePanel();
     const [isOpen, setOpen] = useState(false);
 
     const size = currentPanelSize({ open, expanded });
@@ -57,7 +57,13 @@ export function SidePanelCorner() {
                         <PanelIcon state={panelIconState(size)} />
                     </Button>
                     <Popover placement="bottom end" spacing="md" aria-label="Side panel size">
-                        <SidePanelSizes size={size} options={panelSizeOptions(noHalf)} onSelect={choose} />
+                        <SidePanelSizes
+                            size={size}
+                            options={panelSizeOptions(noHalf).filter(
+                                option => tab !== 'info' || option.size !== 'wide'
+                            )}
+                            onSelect={choose}
+                        />
                     </Popover>
                 </PopoverTrigger>
             )}

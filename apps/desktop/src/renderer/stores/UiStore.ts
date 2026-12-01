@@ -38,7 +38,7 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 export type TasksView = 'board' | 'list';
 
 /** The tabs of the side panel's header, in the order they appear there. */
-export const SIDE_PANEL_TABS = ['files', 'changes', 'docs', 'terminal', 'tasks'] as const;
+export const SIDE_PANEL_TABS = ['info', 'files', 'changes', 'docs', 'terminal', 'tasks'] as const;
 
 export type SidePanelTab = (typeof SIDE_PANEL_TABS)[number];
 
@@ -741,7 +741,7 @@ export class ProjectUi {
 
     /** Makes the open side panel take the place of the chat, or gives the place back. */
     toggleSidePanelExpanded(): void {
-        this.sidePanelExpanded = !this.sidePanelExpanded;
+        if (this.sidePanelTab !== 'info') this.sidePanelExpanded = !this.sidePanelExpanded;
     }
 
     /**
@@ -752,7 +752,8 @@ export class ProjectUi {
     setSidePanelSize(size: SidePanelSize): void {
         this.sidePanelOpen = size !== 'hide';
 
-        if (size !== 'hide' && !this.sidePanelTabIsFull) this.sidePanelExpanded = size === 'wide';
+        if (size !== 'hide' && this.sidePanelTab !== 'info' && !this.sidePanelTabIsFull)
+            this.sidePanelExpanded = size === 'wide';
     }
 
     /**
@@ -777,7 +778,7 @@ export class ProjectUi {
 
     /** The panel is, or comes back, in the place of the chat: the project has it expanded, or the tab is a full one. */
     get sidePanelIsFull(): boolean {
-        return this.sidePanelExpanded || this.sidePanelTabIsFull;
+        return this.sidePanelTab !== 'info' && (this.sidePanelExpanded || this.sidePanelTabIsFull);
     }
 
     /** The panel is drawn in the place of the chat: it is open, and full. */
