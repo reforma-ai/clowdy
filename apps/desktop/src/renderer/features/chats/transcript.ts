@@ -1,6 +1,6 @@
 import { MAX_ATTACHMENT_BYTES } from '@clowdy/protocol';
 
-import { noticeLine } from '../../stream/threadMessages';
+import { noticeLine, workflowLine } from '../../stream/threadMessages';
 
 import type { Chat, MessageSource, StreamItem } from '@clowdy/protocol';
 
@@ -16,6 +16,8 @@ function threadWords(from: MessageSource, text: string): string {
         return [`Message from ${oneLine(from.title)}`, text.trim()].filter(Boolean).join('\n\n');
 
     if (from.kind === 'autopilot') return text.trim();
+
+    if (from.kind === 'workflow') return [workflowLine(from), text.trim()].filter(Boolean).join('\n\n');
 
     return from.threads
         .map(notice =>

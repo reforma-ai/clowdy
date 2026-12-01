@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { QuestionOption } from '@clowdy/protocol';
 import type { Config } from '../config';
+import type { ThreadLimitKey } from '../db/appSettings';
 import type { ToolDefinition } from '../engine/types';
 import type { Store } from '../store';
 import type { WorkflowService } from '../workflows/service';
@@ -14,10 +15,10 @@ export interface ToolDeps {
     threads: ThreadService;
     /** Runs the scripts of the `workflow_*` tools. */
     workflows: WorkflowService;
-    /** The limits the tools tell the agent about and the depth they enforce: `maxThreadDepth` and the `workflow*` settings. */
+    /** The limits the tools tell the agent about and the depth they enforce: the thread limits (`readThreadLimits`) and the `workflow*` settings. */
     config: Pick<
         Config,
-        | 'maxThreadDepth'
+        | ThreadLimitKey
         | 'workflowMaxAgentCalls'
         | 'workflowMaxConcurrentAgents'
         | 'workflowRunTimeoutMs'

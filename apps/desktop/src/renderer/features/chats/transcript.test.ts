@@ -87,6 +87,20 @@ describe('turnsOf', () => {
         ]);
     });
 
+    it('keeps the end of a workflow with the threads, headed by the line that names it', () => {
+        const turns = turnsOf(
+            items({
+                kind: 'user',
+                text: 'Run wfr_1 returned 3 findings',
+                from: { kind: 'workflow', runId: 'wfr_1', name: 'review-change', state: 'succeeded' },
+            })
+        );
+
+        expect(turns).toEqual([
+            { role: 'thread', text: 'Workflow review-change succeeded\n\nRun wfr_1 returned 3 findings' },
+        ]);
+    });
+
     it("keeps what other threads told the chat apart from the person's words: who wrote, and each thread that stopped with its words", () => {
         const turns = turnsOf(
             items(
