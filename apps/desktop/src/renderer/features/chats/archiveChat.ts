@@ -3,7 +3,7 @@ import { when } from 'mobx';
 
 import { undoStack } from '../../hotkeys/undo';
 import { ancestorChats, ancestorRuns, chatOfRun, visibleChats } from '../agents/agentTree';
-import { recordUndo, showUndone } from '../tasks/taskUndo';
+import { recordUndo } from '../tasks/taskUndo';
 import { perform } from './commands';
 
 import type { Chat, ChatId, Run, RunId } from '@clowdy/protocol';
@@ -24,7 +24,8 @@ export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, is
     if (result.ok && affected.length > 0 && project) {
         const archivedAt = (result.data as { chat: Chat }).chat.archivedAt;
         if (archivedAt !== undefined) {
-            const label = 'Archived chat';
+            const name = chat.title.trim() || 'New chat';
+            const label = `Chat “${name}” was archived`;
             recordUndo(undoStack, chat.projectId, label, async () => {
                 // Wait for the archive events before checking whether a later change superseded them.
                 try {
@@ -51,7 +52,7 @@ export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, is
                     toast.error({ message: 'Some chats changed since they were archived' });
                     return false;
                 }
-                showUndone(label);
+                toast.success({ message: `Chat “${name}” was restored` });
                 return true;
             });
         }
