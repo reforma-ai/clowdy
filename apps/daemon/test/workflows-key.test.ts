@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 
-import { assertJsonValue, callKey, canonicalJson, WORKER_PROTOCOL_VERSION } from '../src/workflows/key';
+import { assertJsonValue, callKey, canonicalJson, MAX_JSON_DEPTH, WORKER_PROTOCOL_VERSION } from '../src/workflows/key';
 
 import type { ResolvedSelection } from '../src/workflows/host';
 
@@ -45,6 +45,15 @@ describe('canonical JSON', () => {
 
     test('names the path of what it refuses', () => {
         expect(() => canonicalJson({ a: { b: [1, Number.NaN] } })).toThrow('$.a.b[1]');
+    });
+
+    test.each([
+        [undefined, '$.a is undefined, which is not JSON'],
+        [() => 1, '$.a is a function, which is not JSON'],
+        [Symbol('x'), '$.a is a symbol, which is not JSON'],
+        [1n, '$.a is a bigint, which is not JSON'],
+    ])('says what it refuses as a sentence: %p', (value, message) => {
+        expect(() => canonicalJson({ a: value })).toThrow(message);
     });
 
     test('refuses a cycle but not a value used twice', () => {
@@ -106,6 +115,22 @@ describe('canonical JSON', () => {
         }
 
         expect(() => canonicalJson(deep)).toThrow('deeper than 256');
+    });
+
+    test('takes a value nested exactly 256 levels deep, and not one more', () => {
+        const nested = (levels: number): unknown => {
+            let value: unknown = 1;
+
+            for (let level = 0; level < levels; level += 1) {
+                value = [value];
+            }
+
+            return value;
+        };
+
+        expect(MAX_JSON_DEPTH).toBe(256);
+        expect(canonicalJson(nested(256))).toBe(`${'['.repeat(256)}1${']'.repeat(256)}`);
+        expect(() => canonicalJson(nested(257))).toThrow('deeper than 256');
     });
 });
 

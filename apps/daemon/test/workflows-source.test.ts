@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -206,6 +207,15 @@ return 1;`;
         expect(failure("export const meta = {\n name: 'a',\n description: 'd'")).toEqual([3, 'meta is never closed']);
     });
 
+    test('allows meta nested 64 levels deep, which the field then refuses for what it holds, and 65 not at all', () => {
+        const nested = (levels: number) =>
+            `export const meta = { name: 'a', description: 'd', phases: ${'['.repeat(levels)}${']'.repeat(levels)} };\nreturn 1`;
+
+        // `phases` is the first level, so 64 arrays is 64 levels below the object.
+        expect(failure(nested(64))[1]).toBe('meta.phases[0] must be an object with a title');
+        expect(failure(nested(65))[1]).toContain('deeper than 64');
+    });
+
     test('refuses meta nested too deeply instead of overflowing the stack', () => {
         const [line, message] = failure(
             `export const meta = { name: 'a', description: 'd', inputSchema: ${'['.repeat(300)}${']'.repeat(300)} };\nreturn 1`
@@ -364,6 +374,36 @@ return 1;`;
                     `export const meta = { name: 'a', description: 'd' };\nconst a = '${String.fromCharCode(0xd800)}';`
                 )[1]
             ).toContain('well-formed');
+        });
+
+        test('refuses the control characters of the C1 block, which editors draw as nothing', () => {
+            expect(failure(`export const meta = { name: 'a', description: 'd' };\nconst a = '\u0085';`)[1]).toContain(
+                'U+0085'
+            );
+            expect(failure(`export const meta = { name: 'a', description: 'd' };\nconst a = '\u009f';`)[1]).toContain(
+                'U+009F'
+            );
+            expect(failure(`export const meta = { name: 'a', description: 'd' };\nconst a = '\u007f';`)[1]).toContain(
+                'U+007F'
+            );
+            // U+00A0, the first character after the block, is a space.
+            expect(() =>
+                parseWorkflow(`export const meta = { name: 'a', description: 'd' };\nreturn '\u00a0';`)
+            ).not.toThrow();
+        });
+
+        test('takes a source of exactly 512 KiB in bytes, and refuses one more', () => {
+            const head = "export const meta = { name: 'a', description: 'd' };\nreturn 1;\n// ";
+            const fill = (bytes: number) =>
+                head + '\u00e9'.repeat((bytes - head.length) / 2) + (bytes % 2 === head.length % 2 ? '' : 'x');
+
+            expect(MAX_SOURCE_BYTES).toBe(524288);
+            expect(Buffer.byteLength(fill(524288))).toBe(524288);
+            expect(() => parseWorkflow(fill(524288))).not.toThrow();
+            expect(failure(`${fill(524288)}x`)).toEqual([
+                1,
+                'The workflow source is 524289 bytes, over the limit of 524288',
+            ]);
         });
 
         test('refuses a source over 512 KiB', () => {
@@ -642,6 +682,22 @@ describe('resolveSource', () => {
             'scripts/latin.js is not valid UTF-8 text'
         );
     });
+
+    // `mkfifo` is POSIX only. Opening a named pipe for reading waits for a writer, so a pipe named like a workflow must be refused without being opened blocking.
+    test.skipIf(process.platform === 'win32')(
+        'refuses a named pipe at once instead of waiting for a writer',
+        async () => {
+            const { root } = folder();
+
+            execFileSync('mkfifo', [join(root, 'scripts', 'pipe.js')]);
+            symlinkSync(join(root, 'scripts', 'pipe.js'), join(root, '.clowdy', 'workflows', 'pipe-link.js'));
+
+            expect(await refused(resolveSource({ scriptPath: 'scripts/pipe.js' }, root))).toBe(
+                'scripts/pipe.js is not a file'
+            );
+            expect(await refused(resolveSource({ name: 'pipe-link' }, root))).toBe('pipe-link is not a file');
+        }
+    );
 
     test('refuses a folder that does not exist', async () => {
         expect(

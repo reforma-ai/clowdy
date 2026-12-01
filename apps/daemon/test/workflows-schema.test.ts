@@ -150,6 +150,41 @@ describe('assertSchema', () => {
         expect(reason({ type: 'object', properties })).toContain(`more than ${MAX_SCHEMA_NODES} nodes`);
     });
 
+    test('keeps the limits the spec gives: 64 KiB, 4,096 nodes and 32 levels', () => {
+        expect([MAX_SCHEMA_BYTES, MAX_SCHEMA_NODES, MAX_SCHEMA_DEPTH]).toEqual([65536, 4096, 32]);
+    });
+
+    test('accepts a schema that is exactly at each limit, and refuses one more', () => {
+        const overhead = JSON.stringify({ description: '' }).length;
+
+        expect(reason({ description: 'x'.repeat(65536 - overhead) })).toBe('accepted');
+        expect(reason({ description: 'x'.repeat(65536 - overhead + 1) })).toContain('over the limit of 65536');
+        // The limit counts bytes: this text is half the limit in characters and over it in bytes.
+        expect(reason({ description: '\u00e9'.repeat(32768) })).toContain('over the limit');
+
+        // The object, its `type`, its `properties` and each property are a node each.
+        const wide = (count: number): JsonSchema => ({
+            type: 'object',
+            properties: Object.fromEntries(Array.from({ length: count }, (_, at) => [`p${at}`, true])),
+        });
+
+        expect(reason(wide(4093))).toBe('accepted');
+        expect(reason(wide(4094))).toContain('more than 4096 nodes');
+
+        const nested = (levels: number): JsonSchema => {
+            let schema: JsonSchema = { type: 'string' };
+
+            for (let level = 0; level < levels; level += 1) {
+                schema = { type: 'array', items: schema };
+            }
+
+            return schema;
+        };
+
+        expect(reason(nested(31))).toBe('accepted');
+        expect(reason(nested(32))).toContain('deeper than 32');
+    });
+
     test('refuses a schema nested deeper than 32 levels', () => {
         let schema: JsonValue = { type: 'string' };
 
@@ -213,6 +248,39 @@ describe('validateValue', () => {
         expect(validateValue({ const: 'bug' }, 'bug')).toEqual([]);
         expect(validateValue({ const: null }, 'x')).toEqual(['$: expected null']);
         expect(validateValue({ const: 'bug' }, { a: 1 })).toEqual(['$: expected "bug"']);
+    });
+
+    test('accepts a value that sits on a bound, and refuses the one past it', () => {
+        const rules: [JsonSchema, JsonValue, JsonValue][] = [
+            [{ minimum: 1, maximum: 3 }, 1, 0],
+            [{ minimum: 1, maximum: 3 }, 3, 4],
+            [{ minLength: 2 }, 'ab', 'a'],
+            [{ maxLength: 2 }, 'ab', 'abc'],
+            [{ minItems: 2 }, [1, 2], [1]],
+            [{ maxItems: 2 }, [1, 2], [1, 2, 3]],
+            [{ minProperties: 1 }, { a: 1 }, {}],
+            [{ maxProperties: 1 }, { a: 1 }, { a: 1, b: 2 }],
+        ];
+
+        for (const [schema, on, past] of rules) {
+            expect(validateValue(schema, on)).toEqual([]);
+            expect(validateValue(schema, past)).toHaveLength(1);
+        }
+    });
+
+    test('treats a property named like a method of Object as any other name', () => {
+        expect(
+            validateValue({ type: 'object', properties: { a: {} }, additionalProperties: false }, { toString: 1 })
+        ).toEqual(['$: the property "toString" is not allowed']);
+        expect(
+            validateValue(
+                { type: 'object', additionalProperties: { type: 'string' } },
+                { constructor: 1, hasOwnProperty: 'x' }
+            )
+        ).toEqual(['$.constructor: expected string, got number']);
+        expect(validateValue({ type: 'object', required: ['toString'] }, {})).toEqual([
+            '$: missing the property "toString"',
+        ]);
     });
 
     test('checks numeric bounds', () => {

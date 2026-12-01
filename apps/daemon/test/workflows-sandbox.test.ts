@@ -267,6 +267,14 @@ describe('the script and its globals', () => {
         expect(Object.hasOwn(host.calls[0].options, 'phase')).toBe(false);
     });
 
+    test('tells the host of a phase once, however often the script says it', async () => {
+        const host = new Host();
+
+        await host.run("for (let i = 0; i < 1000; i++) phase('A'); phase('B'); phase('B'); phase('A');");
+
+        expect(host.phases).toEqual(['A', 'B', 'A']);
+    });
+
     test('refuses a phase title that is not text', async () => {
         const host = new Host();
 
@@ -1077,6 +1085,41 @@ describe('what a script may return', () => {
 });
 
 describe('errors', () => {
+    test.each([
+        [
+            'an error with a very long message',
+            "throw new Error('x'.repeat(5 * 1024 * 1024));",
+            /^x{2000}\.\.\. \(line 1\)$/,
+        ],
+        ['a thrown text', "throw 'y'.repeat(5 * 1024 * 1024);", /^The workflow threw "y{1999}\.\.\.$/],
+        [
+            'an error with a very long name',
+            "const e = new Error('m'); e.name = 'N'.repeat(5 * 1024 * 1024); throw e;",
+            /^N{2000}\.\.\. \(line 1\)$/,
+        ],
+    ])('cuts what the script threw at 2,000 characters: %s', async (_name, script, shape) => {
+        const error = await failure(new Host().run(script));
+
+        expect(error.message).toMatch(shape);
+        expect(error.message.length).toBeLessThan(2100);
+    });
+
+    test('refuses a limit larger than the sandbox allows, and a limit that is not a positive number', async () => {
+        const host = new Host();
+
+        for (const limits of [
+            { stackBytes: 8 * 1024 * 1024 },
+            { deadlineMs: 5000 },
+            { heapBytes: 2 ** 31 },
+            { deadlineMs: 0 },
+            { memoryBytes: Number.NaN },
+        ]) {
+            await expect(host.run('return 1;', { sandbox: limits })).rejects.toThrow(RangeError);
+        }
+
+        expect(await host.run('return 1;', { sandbox: { deadlineMs: 500, stackBytes: 128 * 1024 } })).toBe(1);
+    });
+
     test('names the line of the file for a script that throws', async () => {
         const source = `export const meta = {
     name: 'broken',
@@ -1226,6 +1269,32 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
 
         expect(error).toBeInstanceOf(WorkflowRuntimeError);
         expect(error.message).toContain(message);
+    });
+
+    test('hands the host nothing a poisoned built-in made up: workflow arguments are checked where they cross', async () => {
+        const host = new Host();
+        const asked: unknown[] = [];
+
+        host.capabilities.workflow = async (_reference, args) => {
+            asked.push(args);
+
+            return null;
+        };
+
+        // `JSON` is frozen, but the helpers that write the text are plain methods of `Array.prototype`, which a script may replace.
+        const error = await failure(
+            host.run(`
+                const join = Array.prototype.join;
+                Array.prototype.join = function () {
+                    return this.length === 1 && this[0] === '"x":1' ? '"__proto__":{"polluted":true},"x":1' : join.apply(this, arguments);
+                };
+                await workflow('child', { x: 1 });
+            `)
+        );
+
+        expect(error.message).toContain('the workflow arguments has the key "__proto__"');
+        expect(asked).toEqual([]);
+        expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
     });
 
     test('has no require, process, fetch, timers, console or any other name of the host', async () => {
@@ -1475,8 +1544,8 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
         ['a chain of promises', 'let p = Promise.resolve(); for (;;) p = p.then(() => {});'],
         ['a replace that doubles a huge string', "return 'a'.repeat(1e7).replace(/a/g, 'bb').length;"],
         [
-            'a flood of microtasks',
-            'const spin = () => Promise.resolve().then(spin); spin(); await new Promise(() => {});',
+            'a flood of microtasks that keeps what it makes',
+            'const keep = []; const spin = () => { keep.push(new Array(1000).fill(0)); Promise.resolve().then(spin); }; spin(); await new Promise(() => {});',
         ],
     ])('stops a memory bomb: %s', async (_name, script) => {
         const started = performance.now();
@@ -1486,6 +1555,19 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
         expect(error.message).toMatch(
             /ran out of memory|invalid (string|array) length|string too long|too large|exceeds/i
         );
+        expect(performance.now() - started).toBeLessThan(4000);
+    });
+
+    // This chain of promises grows by a few hundred bytes a turn and turns about as fast as the heap fills in a second: it is stopped by the memory or by
+    // the time, whichever comes first, and a run of this script has ended either way.
+    test('stops a flood of microtasks that nests promises, by the memory or by the time', async () => {
+        const started = performance.now();
+        const error = await failure(
+            new Host().run('const spin = () => Promise.resolve().then(spin); spin(); await new Promise(() => {});')
+        );
+
+        expect(error).toBeInstanceOf(WorkflowRuntimeError);
+        expect(error.message).toMatch(/^The workflow ran (out of memory|for more than 1 s without waiting)/);
         expect(performance.now() - started).toBeLessThan(4000);
     });
 
@@ -1527,6 +1609,8 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
             'return new Proxy({}, { get(target, key, receiver) { return receiver[key]; } }).x;',
         ],
         ['a list that holds itself', 'const a = []; a[0] = a; return String(a).length;'],
+        // What `JSON.parse` of a text nested too deeply throws when QuickJS notices before the daemon's stack gives out: about one run in seven at this limit.
+        ['a SyntaxError that says stack overflow', "throw new SyntaxError('stack overflow');"],
         ['JSON.parse of a deeply nested text', "return JSON.parse('['.repeat(1000000)).length;"],
         [
             'flat of a very deep list',
@@ -1541,15 +1625,178 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
         );
     });
 
-    test('lets a script that floats a loop of promises return, and drops the loop with the sandbox', async () => {
+    test.each([
+        [
+            'a loop of promises floated while the script returns',
+            'async function loop() { for (;;) await null; } loop(); return 1;',
+        ],
+        [
+            'a chain of promise jobs that never ends',
+            'const spin = () => { Promise.resolve().then(spin); }; spin(); return 1;',
+        ],
+        [
+            'a loop of promises floated while the script waits for an agent',
+            "async function loop() { for (;;) await null; } loop(); return await agent('a');",
+        ],
+    ])('fails a script that keeps the engine busy in jobs, whether it waits or returns: %s', async (_name, script) => {
+        const started = performance.now();
+        const error = await failure(new Host().run(script, { sandbox: { deadlineMs: 150 } }));
+
+        expect(error).toBeInstanceOf(WorkflowRuntimeError);
+        expect(error.message).toContain('ran for more than 0.15 s without waiting');
+        expect(performance.now() - started).toBeLessThan(2000);
+    });
+
+    // QuickJS reports the interrupt as an exception, and these turn it into a rejection or drop it, so the loop around them goes on. A regression
+    // here does not fail a test: it blocks the thread that runs the tests, for ever.
+    test.each([
+        ['an async function called in a loop', 'for (;;) { (async () => { for (let i = 0; i < 100000; i++) {} })(); }'],
+        [
+            'a promise executor made in a loop',
+            'for (;;) { new Promise(() => { for (let i = 0; i < 100000; i++) {} }); }',
+        ],
+        [
+            'an await in a try inside a loop',
+            'async function spin() { for (;;) { try { await Promise.resolve().then(() => { for (;;) {} }); } catch (error) {} } } await spin();',
+        ],
+        [
+            'a catch that starts the loop again',
+            "const spin = () => Promise.resolve().then(() => { for (;;) {} }).catch(() => spin()); spin(); await agent('a');",
+        ],
+        [
+            'a regular expression that backtracks, in a promise executor made in a loop',
+            "for (;;) { new Promise(() => { /(a+)+$/.test('a'.repeat(60) + '!'); }); }",
+        ],
+        [
+            'a slow comparison of a sort in an async function called in a loop',
+            'for (;;) { (async () => { [3, 2, 1].sort(() => { for (let i = 0; i < 100000; i++) {} return 0; }); })(); }',
+        ],
+        [
+            'the close of an iterator, which drops what the close throws',
+            'const items = { [Symbol.iterator]() { return { next() { return { value: 1, done: false }; }, return() { for (let i = 0; i < 100000; i++) {} return {}; } }; } }; for (;;) { try { for (const x of items) { throw 1; } } catch (error) {} }',
+        ],
+    ])('stops a script that swallows the interrupt: %s', async (_name, script) => {
+        const started = performance.now();
+        const abandoned = sandboxStats().abandoned;
+        const error = await failure(new Host().run(script, { sandbox: { deadlineMs: 150 } }));
+
+        expect(error).toBeInstanceOf(WorkflowRuntimeError);
+        expect(error.message).toBe(
+            'The workflow ran for more than 0.15 s without waiting for an agent (an endless loop?)'
+        );
+        expect(performance.now() - started).toBeLessThan(2000);
+        // Cut off half-way through a call, the engine is dropped and never closed.
+        expect(sandboxStats().abandoned).toBe(abandoned + 1);
+    });
+
+    test('cancels a script that swallows the interrupt, without waiting for the time limit', async () => {
+        const host = new Host();
+        const controller = new AbortController();
         const started = performance.now();
 
-        expect(
-            await new Host().run('async function loop() { for (;;) await null; } loop(); return 1;', {
-                sandbox: { deadlineMs: 150 },
+        host.capabilities.log = () => controller.abort();
+
+        const error = await failure(
+            host.run("log('go'); for (;;) { (async () => { for (let i = 0; i < 100000; i++) {} })(); }", {
+                signal: controller.signal,
             })
-        ).toBe(1);
-        expect(performance.now() - started).toBeLessThan(2000);
+        );
+
+        expect(error).toBeInstanceOf(WorkflowCancelledError);
+        expect(performance.now() - started).toBeLessThan(500);
+    });
+
+    test('stops a script that swallows the interrupt at the full second the spec gives it', async () => {
+        const started = performance.now();
+        const error = await failure(
+            new Host().run('for (;;) { (async () => { for (let i = 0; i < 100000; i++) {} })(); }')
+        );
+        const took = performance.now() - started;
+
+        expect(error.message).toBe(
+            'The workflow ran for more than 1 s without waiting for an agent (an endless loop?)'
+        );
+        expect(took).toBeGreaterThan(900);
+        expect(took).toBeLessThan(5000);
+    });
+
+    test('goes on with the other runs after a hard stop, and prints nothing for an engine it could not close', async () => {
+        const host = new Host();
+        const written: unknown[][] = [];
+        const { error } = console;
+
+        // The engine writes its last words with the `console.error` it finds when it is made.
+        console.error = (...args: unknown[]) => {
+            written.push(args);
+        };
+
+        try {
+            const beside = host.run("await agent('beside'); return 'finished';");
+
+            await failure(
+                host.run('for (;;) { (async () => { for (let i = 0; i < 100000; i++) {} })(); }', {
+                    sandbox: { deadlineMs: 100 },
+                })
+            );
+            // A chain of promises this deep cannot be freed by QuickJS: closing the engine aborts it.
+            const abandoned = sandboxStats().abandoned;
+
+            await host.run(
+                'let n = 0; const f = () => Promise.resolve().then(() => { n += 1; return n < 30000 ? f() : 1; }); return await f();'
+            );
+
+            expect(sandboxStats().abandoned).toBe(abandoned + 1);
+            expect(await beside).toBe('finished');
+            expect(await host.run("return await agent('after');")).toBe('answer:after');
+        } finally {
+            console.error = error;
+        }
+
+        expect(written).toEqual([]);
+    });
+
+    // The daemon's own stack ends, in QuickJS's count, at about 230 KiB for the worst of these and a little over 500 KiB for plain recursion: the limit
+    // keeps QuickJS's error, which a script can catch and the engine can close on, ahead of it. See `SANDBOX_LIMITS`.
+    test.each([
+        ['plain recursion', 'let d = 0; function f() { d += 1; f(); } f();'],
+        ['recursion of an async function', 'async function f() { await f(); } await f();'],
+        ['recursion through map', 'function f() { [1].map(f); } f();'],
+        ['recursion through toJSON', 'const o = { toJSON() { return JSON.stringify(o); } }; JSON.stringify(o);'],
+        ['recursion through toString', 'const o = { toString() { return String(o); } }; String(o);'],
+        ['recursion through a getter', 'const o = { get x() { return this.x; } }; o.x;'],
+        ['recursion through apply', 'function f(...a) { f.apply(null, a); } f();'],
+    ])(
+        "ends %s with the error of QuickJS, which closes the engine, not an overflow of the daemon's stack",
+        async (_name, script) => {
+            const abandoned = sandboxStats().abandoned;
+            const error = await failure(new Host().run(script));
+
+            expect(error.message).toBe(
+                "The workflow nests code or calls deeper than the sandbox's stack allows (endless recursion?)"
+            );
+            expect(sandboxStats().abandoned).toBe(abandoned);
+        }
+    );
+
+    test('passes a value 256 levels deep in and out, the deepest the sandbox allows', async () => {
+        let deep: JsonValue = 1;
+
+        for (let level = 0; level < 255; level += 1) {
+            deep = { a: [deep] };
+        }
+
+        // 255 levels of an object and a list make 510 levels, over the limit of 256: the value that fits is half as deep.
+        let fits: JsonValue = 1;
+
+        for (let level = 0; level < 127; level += 1) {
+            fits = { a: [fits] };
+        }
+
+        expect(await new Host().run('return args;', { args: fits })).toEqual(fits);
+        expect(await new Host().run('let v = 1; for (let i = 0; i < 127; i++) v = { a: [v] }; return v;')).toEqual(
+            fits
+        );
+        await expect(new Host().run('return 1;', { args: deep })).rejects.toThrow(TypeError);
     });
 
     test('lets a script catch a stack overflow and go on', async () => {

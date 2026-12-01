@@ -15,8 +15,9 @@ export const MAX_JSON_DEPTH = 256;
 const PROTOTYPE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 const POISON_KEYS: ReadonlySet<string> = new Set(['__proto__']);
 
+/** What a value is, as a noun phrase in a sentence about it: `a function`, `undefined`. */
 function describe(value: unknown): string {
-    return value === null ? 'null' : typeof value;
+    return value === null || value === undefined ? String(value) : `a ${typeof value}`;
 }
 
 /** A path through a deep value would fill the message; the end of it is the part that helps. */
@@ -51,7 +52,7 @@ function visit(
         case 'object':
             break;
         default:
-            throw new TypeError(`${shorten(path)} is a ${describe(value)}, which is not JSON`);
+            throw new TypeError(`${shorten(path)} is ${describe(value)}, which is not JSON`);
     }
 
     if (depth >= MAX_JSON_DEPTH) {
