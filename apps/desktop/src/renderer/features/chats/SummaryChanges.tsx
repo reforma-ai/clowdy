@@ -1,6 +1,6 @@
 import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { AttentionCircle, Commit, Diff, FilePlus, Oclock, Upload } from '@clowdy/icons/14';
+import { AttentionCircle, Commit, Diff, FilePlus, Message, Oclock, Upload } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { changesSummary } from '../changes/changesStage';
@@ -242,13 +242,15 @@ export function SummaryChanges({
                     <GridList aria-label="Changes in this chat" size="sm">
                         {parent && (
                             <SummaryRow
+                                icon={<Message aria-hidden="true" />}
+                                detail={<span title={parent.title}>{parent.title}</span>}
                                 pressLabel={`Open parent chat ${parent.title}`}
                                 onPress={() => {
                                     void openChat(root, project, ui, parent.id);
                                     closeSummary();
                                 }}
                             >
-                                Parent: {parent.title}
+                                Parent
                             </SummaryRow>
                         )}
                         <FolderRow git={git} pending={state.kind === 'pending'} />
