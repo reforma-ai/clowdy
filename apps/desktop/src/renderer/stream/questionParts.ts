@@ -13,9 +13,6 @@ export function splitQuestion(text: string): { title: string; paragraphs: string
     return { title, paragraphs };
 }
 
-/** What the Skip button gives the agent: the person chose not to answer, and the agent decides the point itself. */
-export const SKIPPED_ANSWER = 'Skipped';
-
 type QuestionItem = StreamItem & { body: Extract<StreamItemBody, { kind: 'question' }> };
 
 /** The question the run waits on: the newest one that has neither an answer nor a state (stopped, withdrawn, expired). */

@@ -40,12 +40,12 @@ export function pullRequestRows(
     return rows;
 }
 
-export function BranchPullRequestList({ rows }: { rows: readonly PullRequestRow[] }) {
+export function BranchPullRequestList({ rows, onOpen }: { rows: readonly PullRequestRow[]; onOpen?: () => void }) {
     const [expanded, setExpanded] = useState(false);
     const { visible, archived } = partitionPullRequests(rows);
     if (!rows.length) return null;
 
-    const row = (pr: PullRequestRow) => <PullRequestChip key={pr.url} pr={pr} stale={pr.stale} />;
+    const row = (pr: PullRequestRow) => <PullRequestChip key={pr.url} pr={pr} stale={pr.stale} onOpen={onOpen} />;
 
     return (
         <div className={styles.list} role="group" aria-label="Branch pull requests">

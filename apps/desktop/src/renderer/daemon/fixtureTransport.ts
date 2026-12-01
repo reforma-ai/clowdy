@@ -2749,6 +2749,18 @@ export class FixtureTransport implements Transport {
 
             case 'run.cancel':
                 return this.#cancelRun(command.runId);
+            case 'run.cancelQuestion': {
+                const run = this.#data.runs.find(candidate => candidate.id === command.runId);
+                const item = this.#data.items[command.runId]?.find(
+                    candidate => candidate.body.kind === 'question' && candidate.body.questionId === command.questionId
+                );
+                if (!run || !item || item.body.kind !== 'question') return fail('not_found', 'No such question');
+                if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined)
+                    return fail('conflict', 'This question is no longer open');
+                this.#saveItem(run, { ...item, body: { ...item.body, state: 'dismissed' } });
+                this.#endRun(run);
+                return ok({ runId: command.runId });
+            }
             case 'run.setArchived':
                 return this.#setRunArchived(command.runId, command.archived);
             case 'run.stopAgents':

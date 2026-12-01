@@ -867,7 +867,7 @@ export type StreamItemBody =
           answer?: string;
           /** The files the answer carries, shown as the files of a message are. */
           attachments?: Attachment[];
-          state?: 'preparing' | 'cancelled' | 'expired';
+          state?: 'preparing' | 'cancelled' | 'expired' | 'dismissed';
           /** The question survives the agent session and starts a new turn when answered. */
           durable?: boolean;
           /** A continuation containing this answer completed. */

@@ -2,9 +2,10 @@ import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import { useCallback, useMemo, useRef } from 'react';
 
-import { useAgents, useChatStream, useProjectState, useProjectUi } from '../../stores';
+import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openQuestion, type StreamEditing, type StreamMessageActions, type StreamViewHandle } from '../../stream';
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
+import { CancelledAnswerDraft } from './CancelledAnswerDraft';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
 import { ChatSummaryColumn } from './ChatSummaryColumn';
@@ -15,6 +16,7 @@ import { ConversationView } from './ConversationView';
 import { canCompactChat, chatProvider, chatWritability } from './chatProvider';
 import { isRunActive, overflowed } from './chatRun';
 import { chatScrollMemory } from './chatScrollMemory';
+import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
 import { LastRunBanner } from './LastRunBanner';
 import { chatProgress } from './progress';
@@ -27,7 +29,7 @@ import { useCompact } from './useCompact';
 import { useEditMessage } from './useEditMessage';
 import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
-import { useOwnAnswer } from './useOwnAnswer';
+import { questionAnswerKey, useOwnAnswer } from './useOwnAnswer';
 import { useStreamLinks } from './useStreamLinks';
 import { useSummaryColumn } from './useSummaryColumn';
 
@@ -48,6 +50,7 @@ import type { ReactNode } from 'react';
  * stream again and not the composer or the banners; what it hands the stream is kept stable for the same reason.
  */
 export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode }) {
+    const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
     const scrollMemory = useMemo(() => chatScrollMemory(ui, chat.id), [ui, chat.id]);
@@ -134,6 +137,12 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const followLatest = useCallback(() => streamView.current?.followLatest(), []);
     // The question the orchestrator waits on is answered in the stream, where its card draws the field of this box; the message box is out of the way meanwhile.
     const ownAnswer = useOwnAnswer(chat, run, asked?.questionId);
+    const cancelQuestion = async () => {
+        if (!run || !asked) return;
+        const answerKey = questionAnswerKey(chat.id, asked.questionId);
+        const result = await perform(root, { type: 'run.cancelQuestion', runId: run.id, questionId: asked.questionId });
+        if (result.ok) composer.current?.acceptQuestionDraft(answerKey);
+    };
 
     return (
         <div className={styles.page}>
@@ -162,7 +171,21 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                     forkedFrom={origin}
                     emptyState={EMPTY_CHAT}
                     errorAction={errorAction}
-                    ownAnswer={asked && { questionId: asked.questionId, own: ownAnswer }}
+                    ownAnswer={
+                        asked && {
+                            questionId: asked.questionId,
+                            own: ownAnswer,
+                            cancel: cancelQuestion,
+                            cancelBlocked: ownAnswer.uploading,
+                        }
+                    }
+                    cancelledAnswer={questionId => (
+                        <CancelledAnswerDraft
+                            chatId={chat.id}
+                            questionId={questionId}
+                            restore={key => void composer.current?.acceptQuestionDraft(key)}
+                        />
+                    )}
                     banners={
                         <>
                             {composerBannerPreferences.isShownAbove('agents', summaryColumn) && (

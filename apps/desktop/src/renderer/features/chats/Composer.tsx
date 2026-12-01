@@ -30,6 +30,7 @@ import { perform } from './commands';
 import { useRegisterComposer } from './composerBridge';
 import {
     draftOf,
+    dropDraft,
     isDoc,
     messageOf,
     newChatDraftKey,
@@ -114,6 +115,7 @@ interface DraftJournal {
 
 /** What a page around the composer may ask of it. */
 export interface ComposerHandle {
+    acceptQuestionDraft: (questionKey: string) => boolean;
     /** Adds files to the message, as if they were picked with the attach button. */
     addFiles: (files: readonly File[]) => void;
     /** Takes files pasted on the page: the ones that are in the project's folders become chips, and the rest are added as `addFiles` does. */
@@ -428,6 +430,16 @@ export function Composer({
     useImperativeHandle(
         ref,
         () => ({
+            acceptQuestionDraft: questionKey => {
+                if (messageOf(draftOf(key)) || filesOf(key).length || replyQuoteOf(key)) return false;
+                const doc = draftOf(questionKey);
+                if (!setFiles(key, filesOf(questionKey))) return false;
+                saveDraft(key, doc);
+                takeFiles(questionKey);
+                dropDraft(questionKey);
+                setShown({ key, doc });
+                return true;
+            },
             // While a question waits, the box under the chat is its answer's: the files go there, not into the message that is hidden.
             addFiles: files => {
                 const answering = answerBoxOf(chat?.id);

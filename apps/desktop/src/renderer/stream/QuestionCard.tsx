@@ -2,9 +2,9 @@ import { Text } from '@clowdy/components/Text';
 import { use } from 'react';
 
 import { AssistantMessage } from './AssistantMessage';
-import { OwnAnswerContext } from './ownAnswerContext';
+import { CancelledAnswerContext, OwnAnswerContext } from './ownAnswerContext';
 import styles from './QuestionCard.module.css';
-import { QuestionPanel } from './QuestionPanel';
+import { CancelledQuestionOptions, QuestionPanel } from './QuestionPanel';
 import { UserBubble } from './UserBubble';
 
 import type { StreamItemBody } from '@clowdy/protocol';
@@ -17,7 +17,7 @@ export interface QuestionCardProps {
     itemId?: string;
     /** When the question was asked. */
     at: number;
-    /** Called with the label of the chosen option, the person's own words, or `Skipped`, and the ids of the files that go with the words. Without it the question is read-only. */
+    /** Called with the chosen option or the person's own words and files. Without it the question is read-only. */
     onAnswer?: (answer: string, attachmentIds?: string[]) => void | Promise<void>;
 }
 
@@ -29,6 +29,7 @@ export interface QuestionCardProps {
 export function QuestionCard({ question, itemId, at, onAnswer }: QuestionCardProps) {
     const { text, answer, attachments, state } = question;
     const given = use(OwnAnswerContext);
+    const cancelledAnswer = use(CancelledAnswerContext);
     // The field of the chat's message box is for the question the chat waits on, not for an old one in the stream.
     const own = given?.questionId === question.questionId ? given.own : undefined;
 
@@ -37,6 +38,11 @@ export function QuestionCard({ question, itemId, at, onAnswer }: QuestionCardPro
             <AssistantMessage itemId={itemId} text={text} at={at} question />
             {answer !== undefined ? (
                 <UserBubble text={answer} attachments={attachments} at={at} />
+            ) : state === 'dismissed' ? (
+                <>
+                    <CancelledQuestionOptions question={question} />
+                    {cancelledAnswer?.(question.questionId)}
+                </>
             ) : state ? (
                 <Text variant="sm" color="secondary" className={styles.note}>
                     {state === 'preparing'
@@ -46,7 +52,13 @@ export function QuestionCard({ question, itemId, at, onAnswer }: QuestionCardPro
                           : 'Question withdrawn'}
                 </Text>
             ) : (
-                <QuestionPanel question={question} onAnswer={onAnswer} own={own} />
+                <QuestionPanel
+                    question={question}
+                    onAnswer={onAnswer}
+                    own={own}
+                    onCancel={given?.questionId === question.questionId ? given.cancel : undefined}
+                    cancelBlocked={given?.cancelBlocked}
+                />
             )}
         </div>
     );

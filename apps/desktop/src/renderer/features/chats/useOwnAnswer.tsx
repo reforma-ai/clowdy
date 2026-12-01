@@ -15,13 +15,15 @@ import type { OwnAnswer } from '../../stream/ownAnswer';
 
 /**
  * The key a question's own answer is kept under, for its words (`draftOf`) and its files (`composerFiles`) alike, as `editDraftKey` does for the edit of a
- * message: under the chat's own key it would share the draft and the files with the message box, which is hidden while the question waits.
+ * message: under the chat's own key it would share the draft and the files with the message box, which is hidden while the question waits. Question drafts
+ * survive reloads, including when a cancelled question cannot move its draft into an occupied message box.
  */
 export function questionAnswerKey(chatId: string, questionId: string): string {
     return `question:${chatId}:${questionId}`;
 }
 
 export interface OwnAnswerBox extends OwnAnswer {
+    uploading: boolean;
     /** Adds files to the answer, as if they were picked with the attach button. */
     addFiles: (files: readonly File[]) => void;
     /** Takes files pasted on the page: the ones that are in the project's folders become chips in the words, and the rest are added as `addFiles` does. */
@@ -66,6 +68,7 @@ export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: strin
     );
 
     return {
+        uploading: attach.uploading,
         render: controls => (
             <AnswerField
                 draftKey={key}

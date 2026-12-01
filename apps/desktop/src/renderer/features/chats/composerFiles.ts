@@ -53,7 +53,7 @@ export function subscribeDraftFiles(listener: () => void): () => void {
 export function filesOf(key: string): readonly DraftFile[] {
     const cached = drafts.get(key);
     if (cached) return cached;
-    if (key.startsWith('edit:') || key.startsWith('question:')) return NONE;
+    if (key.startsWith('edit:')) return NONE;
     const stored = existingChatKey(key)
         ? existingState(key).files
         : (readNewChatFiles(key) ?? readStored(browserStorage(), `clowdy:composer-files:${key}`));

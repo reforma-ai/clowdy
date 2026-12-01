@@ -4,7 +4,7 @@ export { AssistantMessage, type AssistantMessageProps } from './AssistantMessage
 export { ErrorLine } from './ErrorLine';
 export { Markdown } from './Markdown';
 export { NoteLine, type NoteLineProps } from './NoteLine';
-export { OwnAnswerContext, type QuestionOwnAnswer } from './ownAnswerContext';
+export { CancelledAnswerContext, OwnAnswerContext, type QuestionOwnAnswer } from './ownAnswerContext';
 export { QuestionCard, type QuestionCardProps } from './QuestionCard';
 export { QuestionPanel, type QuestionPanelProps } from './QuestionPanel';
 export { openQuestion } from './questionParts';

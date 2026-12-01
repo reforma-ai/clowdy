@@ -2215,8 +2215,8 @@ describe('a chat whose orchestrator waits for an answer', () => {
     // c-3 is a chat with Autopilot off whose orchestrator waits at the question "Where should bookings be stored?".
     const form = () => container.querySelector('form');
     const send = () => form()?.querySelector<HTMLButtonElement>('button[aria-label="Next"]');
-    const skip = () =>
-        [...(form()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(b => b.textContent === 'Skip');
+    const cancel = () =>
+        [...(form()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(b => b.textContent === 'Cancel');
     // The message box stands in the overlay under the stream; while a question waits it is out of the way, not taken apart.
     const messageBox = () =>
         container
@@ -2261,15 +2261,17 @@ describe('a chat whose orchestrator waits for an answer', () => {
         expect(container.textContent).toContain('SQLite');
     });
 
-    it('answers Skipped from Skip', async () => {
+    it('cancels the question without answering it', async () => {
         await start();
         await draw('c-3');
 
         const command = vi.spyOn(store, 'command');
 
-        await act(async () => skip()!.click());
+        await act(async () => cancel()!.click());
 
-        expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'run.answer', answer: 'Skipped' }));
+        expect(command).toHaveBeenCalledWith({ type: 'run.cancelQuestion', runId: 'r-orch-3', questionId: 'q-store' });
+        expect(container.textContent).toContain('SQLite');
+        expect(messageBox()).toBeNull();
     });
 
     it('shows the attach button only while the own answer is selected', async () => {
