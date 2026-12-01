@@ -21,9 +21,9 @@
 
 **This stage:** Present parent, workspace type, folder, branch, base and both kinds of divergence without changing Git operations. Identify pull requests while retaining their state and checks.
 
-- [ ] Complete
-  - [ ] Facts and parent navigation work in both Info surfaces, including unavailable values
-  - [ ] PR rows show GitHub and retain state and checks
+- [x] Complete
+  - [x] Facts and parent navigation work in both Info surfaces, including unavailable values
+  - [x] PR rows show GitHub and retain state and checks
 
 **Files**
 
@@ -34,7 +34,7 @@
 
 **Done when:** Both surfaces distinguish parent, workspace, base and upstream facts correctly.
 **Verify:** `bunx vitest run src/renderer/features/chats/SummaryBlocks.test.tsx src/renderer/features/chats/ChatSummaryColumn.test.tsx` in `apps/desktop`.
-**Commits:** `cec8f87a` — workspace facts and PR mark. Checked: focused Info tests, 105 passed; desktop typecheck and Biome passed. Not checked: Electron layout and keyboard flow; combined work remains. Stage remains open until those checks.
+**Commits:** `cec8f87a` — workspace facts and PR mark. Checked: focused Info tests, 105 passed; desktop typecheck and Biome passed. Combined checks: isolated Electron fixtures at 093b89ec and 9f002917, plus integrated affected gate at 34df9cf6, passed. Physical keyboard focus restoration and a live daemon were not verified.
 
 ## Stage 2 — Persisted comparison choice
 
@@ -81,3 +81,7 @@
 **Done when:** Both Info surfaces expose the branch's commits and files against the chosen base and preserve the other scopes.
 **Verify:** Focused Info tests and isolated Electron interaction checks.
 **Commits:** `093b89ec` — Info branch lists. Checked: 147 focused tests, desktop typecheck and Biome passed; isolated Electron fixture expanded and scrolled in the popover, and the column opened a branch diff. Not checked: real Git through Electron or physical keyboard interaction.
+
+## Integrated verification
+
+At `34df9cf6` on macOS arm64, `bunx turbo run build lint typecheck test --affected --concurrency=1 --output-logs=errors-only` exited 0 (30 tasks, 21 cached). The only unrelated untracked item was `.briefback/test-speed/`. Independent checks at `9f002917` exercised the worktree picker in an isolated Electron fixture and passed the affected gate. Synthetic interaction covered the narrow Info popover, scrolling and file navigation. Not checked: live GitHub PR creation or preservation, a real daemon through Electron, and physical keyboard focus restoration.
