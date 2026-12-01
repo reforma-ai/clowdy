@@ -1054,7 +1054,7 @@ export function AgentList({
                 >
                     <GridList
                         aria-label="Agents"
-                        size="md"
+                        size="sm"
                         selectionMode="single"
                         disallowEmptySelection
                         selectedKeys={selectedId}
