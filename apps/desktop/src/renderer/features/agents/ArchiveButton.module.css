@@ -60,18 +60,6 @@
     white-space: nowrap;
 }
 
-.indent {
-    display: inline-flex;
-    align-items: center;
-    margin-inline-start: calc(var(--depth) * var(--spacing-lg));
-}
-
-.list[data-size] {
-    /* A 24px row action fits inside the same 30px row as the branch picker. */
-    --clowdy-listbox-item-padding: calc((var(--spacing-30) - var(--spacing-24)) / 2)
-        var(--clowdy-listbox-item-padding-inline);
-}
-
 .level {
     @ruleset visually-hidden;
 }
