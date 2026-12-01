@@ -105,14 +105,15 @@ export function failureOf(error: unknown): string {
     return errorMessage(error);
 }
 
-/** Why a call is refused before a worker is asked for, or `undefined` (the bounds the sandbox leaves to the service). */
-export function refusalOf(prompt: string, options: AgentOptions): string | undefined {
+/** Why a prompt is refused before a worker is asked for, or `undefined`. A prompt this long is a different request: it is part of the replay key. */
+export function promptRefusal(prompt: string): string | undefined {
     const bytes = Buffer.byteLength(prompt, 'utf8');
 
-    if (bytes > MAX_PROMPT_BYTES) {
-        return `The prompt is ${bytes} bytes, over the limit of ${MAX_PROMPT_BYTES}`;
-    }
+    return bytes > MAX_PROMPT_BYTES ? `The prompt is ${bytes} bytes, over the limit of ${MAX_PROMPT_BYTES}` : undefined;
+}
 
+/** Why a label or a phase is refused, or `undefined`. Neither is part of the replay key, so a recorded answer can still stand. */
+export function labelRefusal(options: AgentOptions): string | undefined {
     for (const field of ['label', 'phase'] as const) {
         const value = options[field];
 
@@ -122,6 +123,11 @@ export function refusalOf(prompt: string, options: AgentOptions): string | undef
     }
 
     return undefined;
+}
+
+/** Why a call is refused before a worker is asked for, or `undefined` (the bounds the sandbox leaves to the service). */
+export function refusalOf(prompt: string, options: AgentOptions): string | undefined {
+    return promptRefusal(prompt) ?? labelRefusal(options);
 }
 
 /** The options of a call as they are stored: what was asked for, and the agent it resolved to. */

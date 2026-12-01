@@ -34,9 +34,15 @@ export class CallBook {
 
         this.invoked.set(key, occurrence + 1);
 
-        const stored = this.byKey.get(key)?.[occurrence];
+        return { occurrence, stored: this.at(key, occurrence) };
+    }
 
-        return stored ? { occurrence, stored } : { occurrence };
+    /**
+     * The `occurrence`-th stored call with `key` (0 is the first), without counting an invocation. A resume reads the old run this way: the new run's
+     * occurrence is the identity, including after a restart that already copied the earlier ones.
+     */
+    at(key: string, occurrence: number): WorkflowCall | undefined {
+        return this.byKey.get(key)?.[occurrence];
     }
 
     /** The number of a call that no stored call stands for. */

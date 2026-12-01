@@ -9,6 +9,7 @@ import {
     listWorkflowRuns,
 } from '../db/workflowRuns';
 import { invalid, notFound } from '../errors';
+import { cut } from '../runs/tool-kit';
 
 import type { Database } from 'bun:sqlite';
 import type {
@@ -54,16 +55,22 @@ export interface Cut {
 }
 
 export function cutText(text: string, max: number): Cut {
-    return text.length > max
-        ? { text: text.slice(0, max), chars: text.length, truncated: true }
-        : { text, chars: text.length, truncated: false };
+    if (text.length <= max) {
+        return { text, chars: text.length, truncated: false };
+    }
+
+    // `cut` stops before a lone surrogate, so a cut result is still text and never longer than the cap.
+    const kept = max > 0 ? cut(text, max) : '';
+
+    return { text: kept, chars: text.length, truncated: true };
 }
 
 /** The text a value shows as: a string as it is, anything else as JSON. */
 export const textOf = (value: unknown): string =>
     typeof value === 'string' ? value : (JSON.stringify(value) ?? 'null');
 
-export const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+export const clip = (text: string, max: number): string =>
+    text.length > max ? `${max > 1 ? cut(text, max - 1) : ''}…` : text;
 
 export const isFinalRun = (state: WorkflowRunState): boolean => state !== 'queued' && state !== 'running';
 
@@ -346,7 +353,6 @@ export function noticeOf(db: Database, run: WorkflowRun, now: number, stats?: Ru
     const counts = countCalls(db, run.id, stats);
     const state = run.state as RunNotice['state'];
     const text = 'result' in run ? JSON.stringify(run.result === undefined ? null : run.result) : undefined;
-    const cut = text === undefined ? undefined : cutText(text, NOTICE_RESULT_CHARS);
 
     return {
         runId: run.id,
@@ -354,7 +360,22 @@ export function noticeOf(db: Database, run: WorkflowRun, now: number, stats?: Ru
         state,
         durationMs: durationOf(run, now) ?? 0,
         calls: { total: counts.total, live: counts.live, replayed: counts.replayed, failed: counts.failed },
-        ...(cut && { result: cut.truncated ? `${cut.text}… (cut, ${cut.chars} characters in all)` : cut.text }),
+        ...(text !== undefined && { result: noticeResult(text) }),
         ...(run.error !== undefined && { error: clip(run.error, ERROR_CHARS) }),
     };
+}
+
+/**
+ * The value in the notice, at most `NOTICE_RESULT_CHARS` characters including the note that it was cut. The host cuts again at the same cap, so a note
+ * hung on past it would be cut a second time.
+ */
+function noticeResult(text: string): string {
+    if (text.length <= NOTICE_RESULT_CHARS) {
+        return text;
+    }
+
+    const note = `… (cut, ${text.length} characters in all)`;
+    const room = NOTICE_RESULT_CHARS - note.length;
+
+    return `${room > 0 ? cut(text, room) : ''}${note}`;
 }

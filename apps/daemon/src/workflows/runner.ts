@@ -3,10 +3,12 @@ import { saveWorkflowCall } from '../domain/workflowRuns';
 import { errorMessage } from '../errors';
 import {
     INTERRUPTED_BY_RESTART,
+    labelRefusal,
     MAX_ATTEMPTS,
+    MAX_LABEL_CHARS,
     MAX_RESULT_BYTES,
+    promptRefusal,
     RETRY_DELAYS_MS,
-    refusalOf,
     storedOptions,
     UNRESOLVED,
     vanish,
@@ -53,10 +55,13 @@ export class CallRunner {
         this.assertRunning(ctx);
 
         const { prompt, options } = call;
-        let refusal = refusalOf(prompt, options);
+        // A label or a phase is not part of the key, so it is checked only once a recorded answer cannot stand in. A prompt that is too long is a
+        // different request, and resolving an agent for it would not find the old one.
+        const promptProblem = promptRefusal(prompt);
+        let refusal = promptProblem;
         let selection: ResolvedSelection | undefined;
 
-        if (refusal === undefined) {
+        if (promptProblem === undefined) {
             try {
                 selection = this.host.select(ctx.run.originChatId, {
                     ...(options.role !== undefined && { role: options.role }),
@@ -75,8 +80,65 @@ export class CallRunner {
             ...(options.isolation !== undefined && { isolation: options.isolation }),
             schema: options.schema ?? null,
         });
-        const { stored } = ctx.book.claim(key);
+        const { occurrence, stored } = ctx.book.claim(key);
         const index = stored?.index ?? ctx.book.takeIndex();
+
+        if (answered(stored)) {
+            // A record of this identity in this run: its answer is the call's, wherever in the order of invocation it falls (spec section 6.3).
+            ctx.stats.replayed += 1;
+
+            if (ctx.resume && stored.replayedFrom === undefined) {
+                ctx.resume.replaying = false;
+            }
+
+            return stored.result as JsonValue;
+        }
+
+        if (ctx.resume?.replaying) {
+            // The same occurrence in the old run. A counter of its own would start over after a restart and hand out the first record again.
+            const old = ctx.resume.book.at(key, occurrence);
+
+            if (stored === undefined && answered(old)) {
+                const at = this.now();
+                const row: WorkflowCall = {
+                    ...this.rowOf(call, key, index, selection, undefined),
+                    state: 'succeeded',
+                    attempts: 0,
+                    chats: [],
+                    result: old.result as JsonValue,
+                    replayedFrom: { runId: ctx.resume.runId, index: old.index },
+                    startedAt: at,
+                    finishedAt: at,
+                };
+
+                // The label and the phase are not part of the key. One that is over the limit is not stored; the record's own is.
+                if (options.label !== undefined && options.label.length > MAX_LABEL_CHARS) {
+                    if (old.label === undefined) {
+                        delete row.label;
+                    } else {
+                        row.label = old.label;
+                    }
+                }
+
+                if (options.phase !== undefined && options.phase.length > MAX_LABEL_CHARS) {
+                    if (old.phase === undefined) {
+                        delete row.phase;
+                    } else {
+                        row.phase = old.phase;
+                    }
+                }
+
+                this.saveCall(ctx, row);
+                ctx.stats.replayed += 1;
+
+                return old.result as JsonValue;
+            }
+
+            // The first call that is new, changed or did not finish turns replay off for every call invoked after it.
+            ctx.resume.replaying = false;
+        }
+
+        refusal ??= labelRefusal(options);
 
         if (refusal !== undefined) {
             this.saveCall(ctx, {
@@ -90,42 +152,6 @@ export class CallRunner {
             });
 
             throw new Error(refusal);
-        }
-
-        if (stored?.state === 'succeeded') {
-            // A record of this identity: its answer is the call's, wherever in the order of invocation it falls (spec section 6.3).
-            ctx.stats.replayed += 1;
-
-            if (ctx.resume && stored.replayedFrom === undefined) {
-                ctx.resume.replaying = false;
-            }
-
-            return stored.result as JsonValue;
-        }
-
-        if (ctx.resume?.replaying) {
-            const old = stored === undefined ? ctx.resume.book.claim(key).stored : undefined;
-
-            if (old?.state === 'succeeded') {
-                const at = this.now();
-
-                this.saveCall(ctx, {
-                    ...this.rowOf(call, key, index, selection, undefined),
-                    state: 'succeeded',
-                    attempts: 0,
-                    chats: [],
-                    result: old.result,
-                    replayedFrom: { runId: ctx.resume.runId, index: old.index },
-                    startedAt: at,
-                    finishedAt: at,
-                });
-                ctx.stats.replayed += 1;
-
-                return old.result as JsonValue;
-            }
-
-            // The first call that is new, changed or did not finish turns replay off for every call invoked after it.
-            ctx.resume.replaying = false;
         }
 
         const afterRestart = stored?.state === 'interrupted' || stored?.state === 'running';
@@ -227,7 +253,7 @@ export class CallRunner {
                 throw new WorkflowCancelledError();
             }
 
-            if (outcome.kind === 'succeeded') {
+            if (outcome.kind === 'succeeded' && !timedOut) {
                 const problem = this.sizeProblem(outcome.value);
 
                 if (problem === undefined) {
@@ -241,13 +267,13 @@ export class CallRunner {
                 throw new Error(problem);
             }
 
-            const error =
-                outcome.kind === 'failed'
-                    ? outcome.error
-                    : timedOut
-                      ? `The worker did not finish within ${run.limits.callTimeoutMs} ms`
-                      : 'The worker was cancelled';
-            const transient = outcome.kind === 'failed' && outcome.transient && attempt < MAX_ATTEMPTS;
+            // A result that arrives after the attempt's time is up is the late outcome of a timed-out attempt: it does not count, and it is not retried.
+            const error = timedOut
+                ? `The worker did not finish within ${run.limits.callTimeoutMs} ms`
+                : outcome.kind === 'failed'
+                  ? outcome.error
+                  : 'The worker was cancelled';
+            const transient = !timedOut && outcome.kind === 'failed' && outcome.transient && attempt < MAX_ATTEMPTS;
 
             if (!transient) {
                 this.patchCall(ctx, row.index, this.failed(row, error, outcome.chatId));
@@ -396,4 +422,9 @@ export class CallRunner {
 
         throw new WorkflowCancelledError();
     }
+}
+
+/** A succeeded call whose result is stored, `null` and `''` included. One without a result is not an answer (spec section 6.4). */
+function answered(call: WorkflowCall | undefined): call is WorkflowCall & { state: 'succeeded' } {
+    return call !== undefined && call.state === 'succeeded' && 'result' in call;
 }

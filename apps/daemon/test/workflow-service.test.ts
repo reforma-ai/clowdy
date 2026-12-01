@@ -14,6 +14,7 @@ import {
 import { Store } from '../src/store';
 import { sandboxStats } from '../src/workflows/sandbox';
 import { MAX_LOG_LINES, WorkflowService } from '../src/workflows/service';
+import { NOTICE_RESULT_CHARS } from '../src/workflows/views';
 import { cleanTempDirs, latch, tempDir, testConfig, waitFor } from './helpers';
 
 import type { Database } from 'bun:sqlite';
@@ -287,6 +288,27 @@ const rowsOf = (w: World, runId: string) => listWorkflowCalls(w.db, runId);
 const resultOf = (status: WorkflowStatus): unknown => JSON.parse(status.result?.text ?? 'null');
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 20));
 
+/** A cut that lands inside a surrogate pair leaves a lone code unit, which is not text. */
+function hasLoneSurrogate(text: string): boolean {
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+
+        if (code >= 0xd800 && code <= 0xdbff) {
+            const next = text.charCodeAt(i + 1);
+
+            if (next < 0xdc00 || next > 0xdfff) {
+                return true;
+            }
+
+            i += 1;
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /** The script a restart test runs: three calls one after the other through a single place, so the third has not started when the second is held. */
 const THREE = script(`
     const results = await parallel([() => agent('A'), () => agent('B'), () => agent('C')]);
@@ -436,6 +458,34 @@ describe('bounded concurrency (check 2)', () => {
         expect((await ended(w, c.runId)).state).toBe('succeeded');
         expect(resultOf(await ended(w, c.runId))).toBe('answer:third');
     });
+
+    test('a child workflow shares its parent cap, so a parent worker holds the only slot until it finishes', async () => {
+        const w = world({ workflowMaxConcurrentAgents: 1 });
+        const held = new Gate();
+
+        w.host.on('parent', held.behavior);
+
+        const child = script(
+            `return await agent('child')`,
+            "export const meta = { name: 'kid', description: 'A child' };\n"
+        );
+        const runId = await begin(
+            w,
+            script(`
+                const pending = agent('parent');
+                const inner = await workflow({ script: ${JSON.stringify(child)} }, null);
+                return [await pending, inner];
+            `)
+        );
+
+        await waitFor(() => held.starts === 1, 'the parent worker to start');
+        await tick();
+        expect(w.host.executed.map(request => request.prompt)).toEqual(['parent']);
+        expect(w.host.peak).toBe(1);
+        held.release('p');
+        expect(resultOf(await ended(w, runId))).toEqual(['p', 'answer:child']);
+        expect(w.host.peak).toBe(1);
+    });
 });
 
 describe('failure and retry (check 4)', () => {
@@ -568,6 +618,29 @@ describe('failure and retry (check 4)', () => {
         expect(rowsOf(w, runId)[0]).toMatchObject({ state: 'failed', attempts: 1 });
         expect(rowsOf(w, runId)[0].error).toMatch(/did not finish within 40 ms/);
         expect(w.host.aborted).toEqual(['slow']);
+    });
+
+    test('a success that arrives after callTimeoutMs is ignored and the call is not retried', async () => {
+        const w = world({ workflowCallTimeoutMs: 30 });
+
+        w.host.stubborn = true;
+        w.host.on(
+            'slow',
+            (_request, chatId) =>
+                new Promise(resolve => {
+                    setTimeout(() => resolve({ kind: 'succeeded', value: 'late', chatId }), 80);
+                })
+        );
+
+        const runId = await begin(w, script(`return await agent('slow')`));
+        const status = await ended(w, runId);
+
+        expect(status.state).toBe('failed');
+        expect(status.error).toMatch(/did not finish within 30 ms/);
+        expect(rowsOf(w, runId)[0]).toMatchObject({ state: 'failed', attempts: 1 });
+        expect(rowsOf(w, runId)[0]).not.toHaveProperty('result');
+        expect(w.host.executed).toHaveLength(1);
+        expect(w.host.delays).toHaveLength(0);
     });
 
     test('a run that outlives runTimeoutMs fails and its workers are stopped', async () => {
@@ -903,6 +976,47 @@ describe('restart (check 6)', () => {
         expect(second.host.executed.map(r => r.prompt)).toEqual(['held', 'b', 'c']);
         expect(getWorkflowRun(second.db, a.runId)).toMatchObject({ recoveries: 1 });
         expect(getWorkflowRun(second.db, c.runId)).toMatchObject({ recoveries: 0 });
+    });
+
+    test('recover while a run is already live does not start it again or count another restart', async () => {
+        const w = world({ workflowMaxActiveRuns: 1 });
+        const held = new Gate();
+
+        w.host.on('held', held.behavior);
+
+        const running = await w.service.start({
+            originChatId: 'cht_1',
+            script: script(`return await agent('held')`),
+        });
+        const queued = await w.service.start({ originChatId: 'cht_1', script: script(`return await agent('b')`) });
+
+        await waitFor(() => held.starts === 1, 'the first worker to start');
+        expect(w.service.recover()).toEqual({ continued: 0, queued: 0, interrupted: 0, notices: 0 });
+        held.release('a');
+        expect(resultOf(await ended(w, running.runId))).toBe('a');
+        expect(resultOf(await ended(w, queued.runId))).toBe('answer:b');
+        expect(w.host.executed.map(request => request.prompt)).toEqual(['held', 'b']);
+        expect(getWorkflowRun(w.db, running.runId)).toMatchObject({ recoveries: 0 });
+        expect(getWorkflowRun(w.db, queued.runId)).toMatchObject({ recoveries: 0 });
+    });
+
+    test('maxRecoveries of 0 ends a running run on the first restart and does not start its workers', async () => {
+        const first = world({ workflowMaxRecoveries: 0 });
+        const held = new Gate();
+
+        first.host.on('held', held.behavior);
+
+        const runId = await begin(first, script(`return await agent('held')`));
+
+        await waitFor(() => held.starts === 1, 'the worker to start');
+
+        const second = restart(first);
+
+        expect(second.service.recover()).toMatchObject({ continued: 0, interrupted: 1 });
+        expect(getWorkflowRun(second.db, runId)).toMatchObject({ state: 'interrupted', recoveries: 0 });
+        expect(rowsOf(second, runId).map(call => call.state)).toEqual(['interrupted']);
+        expect(second.host.executed).toHaveLength(0);
+        expect(second.host.notices).toHaveLength(1);
     });
 
     test('shutdown stops the evaluations without recording a cancellation, so the run is found as a crash would leave it', async () => {
@@ -1282,6 +1396,125 @@ describe('resume (check 7)', () => {
             ['step3', undefined],
         ]);
         expect(rowsOf(second, resumed.runId)[0].replayedFrom).toEqual({ runId, index: 0 });
+    });
+
+    test('a restart that copied only the first of two identical calls replays the second record, not the first again', async () => {
+        const source = script(`return [await agent('same'), await agent('same')]`);
+        const w = world();
+
+        w.host.on('same', (request, chatId) => ({
+            kind: 'succeeded',
+            value: request.index === 0 ? 'one' : 'two',
+            chatId,
+        }));
+
+        const runId = await begin(w, source);
+
+        await ended(w, runId);
+
+        let snapshot: Uint8Array | undefined;
+
+        w.store.subscribe(events => {
+            if (snapshot !== undefined) {
+                return;
+            }
+
+            if (events.some(event => event.data.type === 'workflow.call.upserted' && event.data.runId !== runId)) {
+                snapshot = Buffer.from(w.db.serialize());
+            }
+        });
+
+        const resumed = await w.service.start({ originChatId: 'cht_1', script: source, resume: runId });
+
+        await ended(w, resumed.runId);
+
+        const path = join(tempDir(), 'resume-at-one.db');
+
+        writeFileSync(path, snapshot as Uint8Array);
+
+        const db = openDatabase(path);
+
+        expect(listWorkflowCalls(db, resumed.runId)).toHaveLength(1);
+
+        const host = new ScriptedHost('same');
+
+        for (const [chat, folder] of w.host.folders) {
+            host.folders.set(chat, folder);
+        }
+
+        const restored = assemble(db, host, w.config, w.folder);
+
+        restored.service.recover();
+
+        const status = await ended(restored, resumed.runId);
+
+        expect(resultOf(status)).toEqual(['one', 'two']);
+        expect(host.executed).toHaveLength(0);
+        expect(rowsOf(restored, resumed.runId).map(call => call.replayedFrom)).toEqual([
+            { runId, index: 0 },
+            { runId, index: 1 },
+        ]);
+    });
+
+    test('a call that is not a replay, even one refused before a worker, stops replay for every call after it', async () => {
+        const w = world();
+        const runId = await begin(w, script(`return [await agent('ok'), await agent('next')]`));
+
+        await ended(w, runId);
+        w.host.executed.length = 0;
+
+        const resumed = await w.service.start({
+            originChatId: 'cht_1',
+            script: script(`
+                let refused = null;
+                try { await agent('brand new', { label: '${'x'.repeat(201)}' }) } catch (error) { refused = error.message }
+                return [refused, await agent('next')];
+            `),
+            resume: runId,
+        });
+        const status = await ended(w, resumed.runId);
+
+        expect(resultOf(status)).toEqual([expect.stringMatching(/201 characters/), 'answer:next']);
+        expect(w.host.executed.map(request => request.prompt)).toEqual(['next']);
+    });
+
+    test('a longer label does not stop a resume from replaying the same request', async () => {
+        const w = world();
+        const runId = await begin(w, script(`return [await agent('ok'), await agent('next')]`));
+
+        await ended(w, runId);
+        w.host.executed.length = 0;
+
+        const resumed = await w.service.start({
+            originChatId: 'cht_1',
+            script: script(`
+                const first = await agent('ok', { label: '${'y'.repeat(201)}' });
+                return [first, await agent('next')];
+            `),
+            resume: runId,
+        });
+
+        expect(resultOf(await ended(w, resumed.runId))).toEqual(['answer:ok', 'answer:next']);
+        expect(w.host.executed).toHaveLength(0);
+        expect(rowsOf(w, resumed.runId)[0].label).toBeUndefined();
+    });
+
+    test('a recorded null and an empty string are replayed as those values', async () => {
+        const w = world();
+
+        w.host.on('empty', done(''));
+        w.host.on('nil', done(null));
+
+        const source = script(`return [await agent('empty'), await agent('nil')]`);
+        const runId = await begin(w, source);
+
+        expect(resultOf(await ended(w, runId))).toEqual(['', null]);
+        w.host.executed.length = 0;
+
+        const resumed = await w.service.start({ originChatId: 'cht_1', script: source, resume: runId });
+
+        expect(resultOf(await ended(w, resumed.runId))).toEqual(['', null]);
+        expect(w.host.executed).toHaveLength(0);
     });
 });
 
@@ -1681,4 +1914,123 @@ describe('what the surfaces read', () => {
         expect(w.service.list({ projectId: 'prj_1', limit: 2, cursor: page.nextCursor }).runs).toHaveLength(1);
         expect(() => w.service.list({})).toThrow(/whose runs/);
     });
+
+    test('a cut never splits a character, and a notice stays inside its cap', async () => {
+        const emoji = '🙂';
+        const preview = `${'a'.repeat(298)}${emoji}b`;
+        const returned = `${'a'.repeat(3998)}${emoji}`;
+        const detail = `${'a'.repeat(19_999)}${emoji}`;
+        const w = world();
+
+        w.host.on('wide', done(preview));
+        w.host.on('huge', done(detail));
+
+        const runId = await begin(
+            w,
+            script(`
+                await agent('wide');
+                await agent('huge');
+                return ${JSON.stringify(returned)};
+            `)
+        );
+        const status = await ended(w, runId);
+        const page = w.service.history(runId, { limit: 2 });
+        const full = w.service.call(runId, 1);
+
+        expect(status.result?.text.length).toBeLessThanOrEqual(4000);
+        expect(status.result?.truncated).toBe(true);
+        expect(hasLoneSurrogate(status.result?.text ?? '')).toBe(false);
+        expect(page.calls[0].preview?.length).toBeLessThanOrEqual(300);
+        expect(hasLoneSurrogate(page.calls[0].preview ?? '')).toBe(false);
+        expect(full.result?.text.length).toBeLessThanOrEqual(20_000);
+        expect(hasLoneSurrogate(full.result?.text ?? '')).toBe(false);
+
+        const big = world();
+        const told = await begin(big, script(`return ${JSON.stringify('n'.repeat(20_000))}`));
+
+        await ended(big, told);
+        expect(big.host.notices[0].result?.length).toBeLessThanOrEqual(NOTICE_RESULT_CHARS);
+        expect(big.host.notices[0].result).toContain('characters in all');
+        expect(hasLoneSurrogate(big.host.notices[0].result ?? '')).toBe(false);
+    });
+});
+
+describe('a crash after every persisted change', () => {
+    test('each snapshot finishes like the uninterrupted run, and a succeeded call is not run again', async () => {
+        const source = script(`return [await agent('same'), await agent('same')]`);
+        const answer: Behavior = (request, chatId) => ({
+            kind: 'succeeded',
+            value: request.index === 0 ? 'one' : 'two',
+            chatId,
+        });
+        const baseline = world();
+
+        baseline.host.on('same', answer);
+
+        const baseId = await begin(baseline, source);
+
+        expect(resultOf(await ended(baseline, baseId))).toEqual(['one', 'two']);
+
+        const crashing = world();
+        const snapshots: Uint8Array[] = [];
+
+        crashing.host.on('same', answer);
+        crashing.store.subscribe(events => {
+            if (events.some(event => event.data.type.startsWith('workflow.'))) {
+                snapshots.push(Buffer.from(crashing.db.serialize()));
+            }
+        });
+
+        const runId = await begin(crashing, source);
+
+        await ended(crashing, runId);
+        expect(snapshots.length).toBeGreaterThan(5);
+
+        const dir = tempDir();
+        let sawOpen = false;
+        let sawFinal = false;
+
+        for (let n = 0; n < snapshots.length; n++) {
+            const path = join(dir, `${n}.db`);
+
+            writeFileSync(path, snapshots[n]);
+
+            const db = openDatabase(path);
+            const run = getWorkflowRun(db, runId);
+            const atCrash = listWorkflowCalls(db, runId).map(call => ({ index: call.index, state: call.state }));
+            const host = new ScriptedHost(`snap-${n}`);
+
+            for (const [chat, folder] of crashing.host.folders) {
+                host.folders.set(chat, folder);
+            }
+
+            host.on('same', answer);
+
+            const restored = assemble(db, host, crashing.config, crashing.folder);
+
+            if (run?.state === 'queued' || run?.state === 'running') {
+                sawOpen = true;
+                restored.service.recover();
+            } else if (run?.state === 'succeeded') {
+                sawFinal = true;
+            }
+
+            expect(resultOf(await ended(restored, runId))).toEqual(['one', 'two']);
+
+            const ran = host.executed.map(request => request.index);
+
+            expect(new Set(ran).size).toBe(ran.length);
+
+            for (const call of atCrash) {
+                const times = ran.filter(index => index === call.index).length;
+
+                // A call that had already succeeded stays recorded. One that was still going runs once more, and only once.
+                expect(times).toBe(call.state === 'succeeded' ? 0 : 1);
+            }
+        }
+
+        // The copies were taken as the run went, not one image of the end repeated.
+        expect(sawOpen).toBe(true);
+        expect(sawFinal).toBe(true);
+    }, 60_000);
 });
