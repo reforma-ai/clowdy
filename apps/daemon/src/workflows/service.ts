@@ -216,6 +216,9 @@ export class WorkflowService {
         }
 
         const { meta } = inspected;
+        // A shutdown that came while the script was read must not leave a run behind that nothing will end.
+        this.assertOpen();
+
         const at = this.now();
         // Read after the awaits above, in the same turn as the insert, so two starts never take one place.
         const place = this.hasPlace();

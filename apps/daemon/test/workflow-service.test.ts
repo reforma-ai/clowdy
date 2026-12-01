@@ -1046,6 +1046,16 @@ describe('restart (check 6)', () => {
         expect(resultOf(await ended(second, runId))).toBe('answer:held');
     });
 
+    test('a start that is reading its script when the shutdown comes refuses and leaves no run behind', async () => {
+        const w = world();
+        const starting = w.service.start({ originChatId: 'cht_1', script: script('return 1') }).catch(error => error);
+
+        await w.service.shutdown();
+        expect(String(await starting)).toMatch(/shutting down/);
+        expect(listWorkflowRuns(w.db, {})).toHaveLength(0);
+        expect(w.host.executed).toHaveLength(0);
+    });
+
     test('a notice that cannot be delivered is tried again every 30 s, five times, and then given up', async () => {
         const w = world();
 

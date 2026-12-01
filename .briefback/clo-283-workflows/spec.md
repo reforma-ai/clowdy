@@ -215,7 +215,7 @@ All surfaces are views of the same service in the daemon.
 | --- | --- |
 | `workflow_validate` | Parses and checks a source (shape, `meta`, schemas, literal agent selections, size), without starting anything. Answers `{ ok, name, description, phases, errors: [{ line, message }] }`. |
 | `workflow_run` | Validates and starts a run (`script` or `scriptPath` or `name`, `args`, `resume`). Answers `{ runId, state }` at once. |
-| `workflow_status` | One run: state, phase, calls by state (live, replayed, failed, queued), restarts, completion delivery, the result cut at 4,000 characters (with its size), the error. Bounded. |
+| `workflow_status` | One run: state, phase, calls by state (live, replayed, failed, queued: a call between two attempts; a call that waits for a free worker place is not recorded until it starts, and the script sees it in `budget().queuedAgents`), restarts, completion delivery, the result cut at 4,000 characters (with its size), the error. Bounded. |
 | `workflow_history` | The calls of a run, a page at a time (`cursor`, `limit` up to 100): number, label, phase, state, replayed, attempts, worker chat ids, error, a 300-character preview of the result. With `call` one call in full, its prompt and result cut at 20,000 characters. |
 | `workflow_list` | The runs of this chat, newest first; `all` for the project. Compact. |
 | `workflow_stop` | Cancels a run. |
