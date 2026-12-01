@@ -105,7 +105,7 @@ describe('ToolCard', () => {
         expect(header().querySelector('code')?.textContent).toBe('pwd');
 
         await draw({ name: 'exec_command', input: { cmd: 'pwd' }, state: 'error', output: undefined, error: 'failed' });
-        expect(header().innerHTML).toContain('line-through');
+        expect(header().innerHTML).not.toContain('line-through');
         await act(async () => header().click());
         expect(container.textContent).toContain('failed');
     });
@@ -122,10 +122,10 @@ describe('ToolCard', () => {
         expect(container.textContent).toContain('export {}');
     });
 
-    it('strikes the title through when the call failed, and shows the error once opened', async () => {
+    it('shows the error once a failed call is opened', async () => {
         await draw({ name: 'Bash', input: { command: 'cat file' }, state: 'error', error: 'No such file' });
 
-        expect(header().innerHTML).toContain('line-through');
+        expect(header().innerHTML).not.toContain('line-through');
 
         await act(async () => header().click());
 
@@ -173,13 +173,13 @@ describe('ToolCard', () => {
             expect(container.textContent).not.toContain('Output');
         });
 
-        it('shows the reason it failed, struck through on the title and in full once opened', async () => {
+        it('shows the reason it failed in full once opened', async () => {
             await draw(
                 step({ state: 'error', error: "'clowdy/ab12cd34' is already used by worktree at '/work/other'" })
             );
 
             expect(header().textContent).toContain('Prepare workspace');
-            expect(header().innerHTML).toContain('line-through');
+            expect(header().innerHTML).not.toContain('line-through');
 
             await act(async () => header().click());
 

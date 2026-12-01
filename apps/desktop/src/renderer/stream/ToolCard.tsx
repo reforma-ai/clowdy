@@ -81,7 +81,7 @@ function Section({ label, text, danger }: { label: string; text: string; danger?
     );
 }
 
-/** What the call is called: shimmering while it runs, struck through with the reason on hover when it failed. */
+/** What the call is called: shimmering while it runs, with the reason on hover when it failed. */
 function Title({
     verb,
     state,
@@ -105,12 +105,7 @@ function Title({
     if (state === 'error') {
         return (
             <Tooltip content={reason?.trim() || 'This action failed'} wrapTrigger>
-                <Text
-                    decoration="line-through"
-                    color="secondary"
-                    className={styles.label}
-                    tabIndex={focusable ? 0 : undefined}
-                >
+                <Text className={styles.label} tabIndex={focusable ? 0 : undefined}>
                     {verb}
                 </Text>
             </Tooltip>
@@ -132,7 +127,7 @@ function Header({ call }: { call: ToolBody }) {
 
     const content = (
         <>
-            <span className={cn(styles.icon, call.state === 'error' && styles.failedIcon)} aria-hidden>
+            <span className={styles.icon} aria-hidden>
                 <Icon />
             </span>
             {(verb || target) && (
