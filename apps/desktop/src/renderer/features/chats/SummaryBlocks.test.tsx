@@ -562,7 +562,7 @@ describe('the pull requests block', () => {
 
         expect(rows()).toHaveLength(1);
         expect(rows()[0]!.textContent).toContain('Charge a weekend surcharge');
-        expect(rows()[0]!.textContent).toContain('PR #128');
+        expect(rows()[0]!.textContent).toMatch(/^#128Charge a weekend surcharge/);
         expect(rows()[0]!.getAttribute('aria-label')).toContain('Open pull request 128 on GitHub: Open');
         expect(rows()[0]!.querySelector('svg[data-state="open"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="failed"]')).not.toBeNull();
@@ -1276,7 +1276,7 @@ describe('the rows of the changes group', () => {
         expect(summary.stage).toBe('pullRequest');
         expect(railLines()).toEqual([summary.stageLine, '3 uncommitted files']);
         expect(commitLines()).toEqual(['3 uncommitted files']);
-        expect(text('Workspace')).toContain('PR #54');
+        expect(text('Workspace')).toContain('#54');
 
         // A clean checkout has no uncommitted row.
         await start({ chat: CHECKOUT_CHAT_ID, undrawn: true });
