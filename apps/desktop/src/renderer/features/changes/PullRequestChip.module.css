@@ -36,6 +36,20 @@
     min-width: 0;
 }
 
+.metadata,
+.merged {
+    display: inline-flex;
+    align-items: center;
+}
+
+.metadata {
+    gap: var(--spacing-6);
+}
+
+.merged {
+    gap: var(--spacing-2);
+}
+
 .indicators,
 .checkCounts,
 .checkCount {
