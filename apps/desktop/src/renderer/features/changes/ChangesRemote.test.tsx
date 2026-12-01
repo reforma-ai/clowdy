@@ -1359,6 +1359,13 @@ describe('merging branches from the sync menu', () => {
 describe('Create PR in the sidebar', () => {
     it('shows progress, prevents repeated requests and refreshes the PR on success', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+            })
+        );
         const original = transport.createGitPullRequest.bind(transport);
         let release!: () => void;
         const gate = new Promise<void>(resolve => {
@@ -1371,6 +1378,7 @@ describe('Create PR in the sidebar', () => {
         await press(createPRButton()!);
         expect(createPRButton()?.textContent).toContain('Creating PR');
         expect(model.facts.creatingPullRequest).toBe(true);
+        expect(buttonOf('Create pull request on GitHub')?.disabled).toBe(true);
         expect(create).toHaveBeenCalledWith(
             FIXTURE_PROJECT_ID,
             { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
@@ -1805,6 +1813,73 @@ describe('Create PR in the sidebar', () => {
         ]);
         expect(create).not.toHaveBeenCalled();
         expect(syncButton()).toBeDefined();
+    });
+
+    it.each(['no_gh', 'not_signed_in', 'ready'] as const)(
+        'opens GitHub creation without an agent when access is %s',
+        async access => {
+            await start({
+                tweak: data => {
+                    data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+                },
+                gitWrites: { remote: 'behind' },
+            });
+            const create = vi.spyOn(transport, 'createGitPullRequest');
+            act(() =>
+                runInAction(() => {
+                    model.facts.pullRequest.value = {
+                        isRepository: true,
+                        access,
+                        repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                        gitHubCreate: true,
+                    };
+                })
+            );
+            await press(buttonOf('Create pull request on GitHub')!);
+            expect(opened).toEqual(['https://github.com/acme/app/compare/clowdy%2Fab12cd34?quick_pull=1']);
+            expect(create).not.toHaveBeenCalled();
+            if (access === 'ready') expect(createPRButton()).toBeDefined();
+        }
+    );
+
+    it('hides browser creation when an open pull request is known', async () => {
+        await start({ gitWrites: { remote: 'behind' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+            })
+        );
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+    });
+
+    it('disables browser creation while facts are stale', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { remote: 'behind' } });
+        act(() =>
+            runInAction(() => {
+                model.facts.pullRequest.value = {
+                    isRepository: true,
+                    access: 'ready',
+                    repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                    gitHubCreate: true,
+                };
+                model.facts.status.stale = true;
+            })
+        );
+        expect(buttonOf('Create pull request on GitHub')?.disabled).toBe(true);
+        expect(opened).toEqual([]);
+    });
+
+    it('does not offer GitHub creation without a verified push destination', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+            },
+            gitWrites: { remote: 'behind' },
+        });
+        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
     });
 
     it('does not offer creation for an unidentified host', async () => {

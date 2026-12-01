@@ -460,6 +460,8 @@ export type GitPullRequestInfo =
           pullRequest?: GitPullRequest;
           /** All effective origin push URLs name the same GitLab.com project as its fetch URL. */
           gitLabCreate?: true;
+          /** All effective origin push URLs name the same GitHub.com repository as its fetch URL. */
+          gitHubCreate?: true;
       };
 
 /**
