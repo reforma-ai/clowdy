@@ -12,6 +12,17 @@ describe('waiting tools', () => {
     });
 });
 
+describe('Claude tool activity', () => {
+    it('identifies tool discovery, skills and stopping a task', () => {
+        expect(describeTool('ToolSearch', { query: 'select:TaskStop,WebSearch' })).toMatchObject({
+            icon: 'search',
+            target: 'TaskStop,WebSearch',
+        });
+        expect(describeTool('Skill', { skill: 'review' })).toMatchObject({ icon: 'skill', target: 'review' });
+        expect(describeTool('TaskStop', { task_id: 'task-1' })).toMatchObject({ icon: 'stop', target: 'task-1' });
+    });
+});
+
 describe('file paths in tool activity', () => {
     it('shortens only paths within the working directory, including Windows paths', () => {
         expect(relativeToolPath('/work/project/src/a.ts', '/work/project')).toBe('src/a.ts');
@@ -145,7 +156,7 @@ describe('describeTool', () => {
             target: 'https://example.com',
         });
         expect(describeTool('Delete', { path: 'old.ts' })).toMatchObject({ icon: 'file', target: 'old.ts' });
-        expect(describeTool('Skill', { skill: 'review' })).toMatchObject({ icon: 'tool', target: 'review' });
+        expect(describeTool('Skill', { skill: 'review' })).toMatchObject({ icon: 'skill', target: 'review' });
         expect(describeTool('mcp__docs__read', {})).toMatchObject({ icon: 'mcp' });
     });
 

@@ -11,6 +11,8 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/8';
 import {
     AttentionTriangle,
+    Block,
+    Book,
     Edit,
     Folder,
     Globe,
@@ -55,6 +57,8 @@ export const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>
     tool: Tool,
     workspace: Version,
     clock: Oclock,
+    skill: Book,
+    stop: Block,
 };
 
 /** Beyond this a payload is cut: a stream should stay light, and nobody reads past it in a card. */
@@ -378,11 +382,12 @@ export function ToolCard({ call, item }: ToolCardProps) {
     if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
-    const { log, icon, fileOperation } = describeTool(call.name, call.input, call.output, call);
+    const { log, icon, fileOperation, compactInput } = describeTool(call.name, call.input, call.output, call);
     const input = isRecord(call.input) ? call.input : undefined;
     const command = icon === 'terminal' ? commandOf(call.input) : undefined;
     const oldText = icon === 'edit' && input && input.old_string;
     const newText = icon === 'edit' && input && (input.new_string ?? input.content);
+    const args = icon === 'skill' ? firstString(input, ['args', 'arguments']) : undefined;
 
     return (
         <Collapsible className={styles.root} data-state={call.state}>
@@ -394,7 +399,8 @@ export function ToolCard({ call, item }: ToolCardProps) {
                         {typeof command === 'string' && <Section label="Command" text={payloadText(command)} />}
                         {typeof oldText === 'string' && <Section label="Original text" text={payloadText(oldText)} />}
                         {typeof newText === 'string' && <Section label="Requested text" text={payloadText(newText)} />}
-                        {!log && <Section label="Input" text={payloadText(call.input)} />}
+                        {args && <Section label="Arguments" text={payloadText(args)} />}
+                        {!log && !compactInput && <Section label="Input" text={payloadText(call.input)} />}
                         {hasOutput && <Section label={log ? 'Log' : 'Output'} text={payloadText(call.output)} />}
                         {call.error && <Section label="Error" text={call.error} danger />}
                     </div>

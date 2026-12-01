@@ -8,7 +8,9 @@ export type ToolIcon =
     | 'web'
     | 'folder'
     | 'mcp'
-    | 'clock';
+    | 'clock'
+    | 'skill'
+    | 'stop';
 
 export interface ToolView {
     icon: ToolIcon;
@@ -20,6 +22,8 @@ export interface ToolView {
     /** What the call shows when opened is a log, which the card labels as one, and the input says nothing that the verb and the chip do not. */
     log?: true;
     fileOperation?: true;
+    /** The header already describes the input; show any meaningful arguments separately. */
+    compactInput?: true;
 }
 
 /** The name of the step the daemon runs, as a tool call of the chat's stream, to make the worktree a chat works in (`Prepare workspace`). Its output is git's own log. */
@@ -218,7 +222,26 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
     if (['webfetch', 'fetch'].includes(key))
         return { icon: 'web', verb: 'Fetching page', target: firstString(input, ['url']) };
 
-    if (key === 'skill') return { icon: 'tool', verb: 'Using skill', target: firstString(input, ['skill', 'name']) };
+    if (key === 'toolsearch') {
+        const query = firstString(input, ['query']);
+        return { icon: 'search', verb: 'Searching tools', target: query?.replace(/^select:/i, ''), compactInput: true };
+    }
+
+    if (key === 'skill')
+        return {
+            icon: 'skill',
+            verb: 'Using skill',
+            target: firstString(input, ['skill', 'name']),
+            compactInput: true,
+        };
+
+    if (key === 'taskstop')
+        return {
+            icon: 'stop',
+            verb: 'Stopping task',
+            target: firstString(input, ['task_id', 'taskId']),
+            compactInput: true,
+        };
 
     if (DELETE_TOOLS.includes(key))
         return { icon: 'file', verb: 'Removing file', target: firstString(input, PATH_KEYS) };

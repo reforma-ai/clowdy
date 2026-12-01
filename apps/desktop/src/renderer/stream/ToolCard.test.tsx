@@ -48,6 +48,33 @@ const draw = (fields?: Partial<Call>) => act(async () => root.render(<ToolCard c
 const header = () => container.querySelector<HTMLElement>('button')!;
 
 describe('ToolCard', () => {
+    it('shows a tool search without duplicating its input and keeps its results', async () => {
+        await draw({
+            name: 'ToolSearch',
+            input: { query: 'select:TaskStop,WebSearch', max_results: 5 },
+            output: 'Tool: TaskStop\nTool: WebSearch',
+        });
+        expect(header().textContent).toContain('TaskStop,WebSearch');
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Tool: WebSearch');
+        expect(container.textContent).not.toContain('max_results');
+    });
+
+    it('keeps skill arguments and output without repeating the input object', async () => {
+        await draw({ name: 'Skill', input: { skill: 'review', args: 'check the diff' }, output: 'Skill launched' });
+        await act(async () => header().click());
+        expect(container.textContent).toContain('check the diff');
+        expect(container.textContent).toContain('Skill launched');
+        expect(container.textContent).not.toContain('"skill"');
+    });
+
+    it('shows the stopped task id and retains its result', async () => {
+        await draw({ name: 'TaskStop', input: { task_id: 'task-1' }, output: 'Task stopped' });
+        expect(header().textContent).toContain('task-1');
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Task stopped');
+        expect(container.textContent).not.toContain('"task_id"');
+    });
     it('shows what the call does and the file it works on', async () => {
         await draw();
 
