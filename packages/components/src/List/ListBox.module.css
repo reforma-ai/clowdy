@@ -315,6 +315,12 @@
         }
     }
 
+    /* Reserve the full count width even while its squares are showing. */
+    .itemEnd:has(> [data-file-diff-stat]) {
+        flex-shrink: 0;
+        max-width: none;
+    }
+
     .itemLabel {
         flex: 1 1 auto;
         min-width: 0;

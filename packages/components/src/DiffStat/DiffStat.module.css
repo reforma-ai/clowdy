@@ -18,9 +18,14 @@
         color: var(--color-danger-text);
     }
     .indicator {
-        position: relative;
-        display: inline-flex;
+        display: inline-grid;
         flex-shrink: 0;
+        align-items: center;
+        justify-items: end;
+    }
+
+    .indicator > * {
+        grid-area: 1 / 1;
     }
 
     .squares {
@@ -46,13 +51,6 @@
 
     .reveal {
         @ruleset typography-text-code-sm;
-        position: absolute;
-        right: 0;
-        top: 50%;
-        z-index: var(--z-raised);
-        transform: translateY(-50%);
-        padding: var(--spacing-2) var(--spacing-4);
-        background: var(--color-surface);
         white-space: nowrap;
         visibility: hidden;
         pointer-events: none;
