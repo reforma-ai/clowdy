@@ -319,7 +319,12 @@ describe('chat.edit', () => {
     test('tells the new session again that the chat is bound to its task when the first message is rewritten', async () => {
         const { h, engine, project } = await setup();
         const task = h.ok('task.create', { projectId: project.id, title: 'Fix it' }).task as { id: string };
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'fake', taskId: task.id }) as {
+        const { chat } = h.ok('chat.create', {
+            projectId: project.id,
+            engine: 'fake',
+            taskId: task.id,
+            mode: 'default',
+        }) as {
             chat: Chat;
         };
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Complete task REP-1' }) as { runId: string };

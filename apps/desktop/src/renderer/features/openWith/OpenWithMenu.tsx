@@ -58,6 +58,8 @@ export const actionIcon = (action: OpenAction): ReactNode => {
             return <Folder aria-hidden="true" />;
         case 'terminal':
             return <Terminal aria-hidden="true" />;
+        case 'repository':
+            return <Follow aria-hidden="true" />;
         case 'github':
             return <Github size={14} />;
         default:

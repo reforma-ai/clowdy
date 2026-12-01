@@ -29,7 +29,7 @@ export function bootPage(): string {
     h1 { margin: 0; font-size: 15px; font-weight: 600; }
     #bar { width: 220px; height: 4px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, CanvasText 15%, transparent); }
     #fill { width: 0; height: 100%; background: AccentColor; }
-    #percent { margin: 0; opacity: 0.6; font-variant-numeric: tabular-nums; }
+    #percent { margin: 0; opacity: 0.6; }
 </style>
 </head>
 <body>

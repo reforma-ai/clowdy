@@ -209,6 +209,25 @@ describe('the corner at the top of the rail', () => {
         expect(icon()).toBe('none');
     });
 
+    it('keeps Info beside the chat when selected from a wide tab and offers no wide size', async () => {
+        await draw(<Frame />);
+        await press(tab('Files')!);
+        await press(expandButton()!);
+        await press(size('Wide'));
+        expect(panel()?.hasAttribute('data-expanded')).toBe(true);
+
+        await press(tab('Info')!);
+        await settle();
+        expect(panel()?.hasAttribute('data-expanded')).toBe(false);
+        expect(tab('Info')?.getAttribute('aria-current')).toBe('page');
+        await press(expandButton()!);
+        expect(sizeButtons().map(button => button.textContent)).toEqual(['Half', 'Hide']);
+        await press(size('Hide'));
+        expect(panel()).toBeNull();
+        await press(tab('Info')!);
+        expect(panel()?.hasAttribute('data-expanded')).toBe(false);
+    });
+
     const reachButton = () =>
         act(async () => {
             expandButton()!.blur();
@@ -504,6 +523,20 @@ describe('the side panel of the window', () => {
         expect(panel()).toBeNull();
     });
 
+    it('removes the panel immediately on close', async () => {
+        act(() => ui().toggleSidePanel());
+        await draw(
+            <Layout>
+                <p>The page</p>
+            </Layout>
+        );
+        expect(panel()).not.toBeNull();
+
+        act(() => ui().toggleSidePanel());
+        expect(panel()).toBeNull();
+        expect(container.textContent).toContain('The page');
+    });
+
     it('is open for the project it was opened in, and not for another', async () => {
         await draw(
             <Layout>
@@ -571,7 +604,7 @@ describe('the side panel of the window', () => {
             button => button.textContent
         );
 
-        expect(names).toEqual(['Files', 'Changes', 'Docs', 'Terminal', 'Tasks']);
+        expect(names).toEqual(['Info', 'Files', 'Changes', 'Docs', 'Terminal', 'Tasks']);
 
         await press(tab('Terminal')!);
         await settle();
@@ -643,6 +676,7 @@ describe('the rail of the side panel', () => {
 
         expect(panel()).toBeNull();
         expect([...rail()!.querySelectorAll('button')].map(button => button.textContent)).toEqual([
+            'Info',
             'Files',
             'Changes',
             'Docs',
@@ -714,6 +748,7 @@ describe('the rail of the side panel', () => {
 
         expect(items[0]).toBe(expandButton());
         expect(items.slice(1).map(button => button.textContent)).toEqual([
+            'Info',
             'Files',
             'Changes',
             'Docs',

@@ -2,12 +2,12 @@ import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import { useCallback, useMemo, useRef } from 'react';
 
-import { useAgents, useChatStream, useProjectState, useProjectUi } from '../../stores';
+import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openQuestion, type StreamEditing, type StreamMessageActions, type StreamViewHandle } from '../../stream';
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
+import { CancelledAnswerDraft } from './CancelledAnswerDraft';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
-import { ChatSummaryColumn } from './ChatSummaryColumn';
 import styles from './ChatView.module.css';
 import { Composer, type ComposerHandle } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
@@ -15,43 +15,38 @@ import { ConversationView } from './ConversationView';
 import { canCompactChat, chatProvider, chatWritability } from './chatProvider';
 import { isRunActive, overflowed } from './chatRun';
 import { chatScrollMemory } from './chatScrollMemory';
+import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
 import { LastRunBanner } from './LastRunBanner';
 import { chatProgress } from './progress';
 import { ReadOnlyNotice } from './ReadOnlyNotice';
 import { RunningAgents } from './RunningAgents';
-import { summaryColumnPreferences } from './summaryColumnPreferences';
 import { swipeToReply } from './swipeReplyPreference';
 import { TasksBanner } from './TasksBanner';
 import { useCompact } from './useCompact';
 import { useEditMessage } from './useEditMessage';
 import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
-import { useOwnAnswer } from './useOwnAnswer';
+import { questionAnswerKey, useOwnAnswer } from './useOwnAnswer';
 import { useStreamLinks } from './useStreamLinks';
-import { useSummaryColumn } from './useSummaryColumn';
 
 import type { Chat, StreamItem } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
 /**
- * One chat: the conversation page (`ConversationView`) with the composer banners above the message box (the ones the person did not switch off in Settings; the header's summary, `ChatSummary`, holds them all) and the composer in the box's place. When the chat's provider cannot run
+ * One chat: the conversation page (`ConversationView`) with the composer banners above the message box (the ones the person did not switch off in Settings; the Info panel holds them all) and the composer in the box's place. When the chat's provider cannot run
  * (switched off, not installed, signed out) the stream stays as it is and a notice stands in place of the composer. A thread is a chat like
  * any other, with the same header over its stream (`ConversationHeader`) that names the path down to it. `controls` are what the line under the message box holds at its
  * start (where the chat works, read only), the line the new-chat page drew with controls that change; the composer adds the mode at the end of that line, so a chat
  * that can be written to always has the line, and a read only one has it only when the caller has `controls`.
  *
- * With the side panel shut and room beside the chat, the summary stands as a column to the right of the conversation (`useSummaryColumn`, `ChatSummaryColumn`) and the header button toggles it. The
- * conversation stays where it is in the tree whether the column is there or not, so showing it rebuilds nothing: the draft in the box and the stream's place are kept.
- *
- * The page reads the stream's items only while the run rests (its question, the failure to compact, the edited message by id), so a streamed chunk draws the
- * stream again and not the composer or the banners; what it hands the stream is kept stable for the same reason.
  */
 export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode }) {
+    const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
     const scrollMemory = useMemo(() => chatScrollMemory(ui, chat.id), [ui, chat.id]);
-    const links = useStreamLinks();
+    const links = useStreamLinks(chat);
     // A fork says where it came from. The source opens from there while it is listed: one in the archive is named only, since opening it would bring it back.
     const source = chat.forkedFrom && project.chats.get(chat.forkedFrom.chatId);
     const origin = chat.forkedFrom && {
@@ -62,9 +57,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const { fork, forking } = useFork(chat);
     const composer = useRef<ComposerHandle>(null);
     const streamView = useRef<StreamViewHandle>(null);
-    const page = useRef<HTMLDivElement>(null);
-    const summaryRoom = useSummaryColumn(page);
-    const summaryColumn = summaryRoom && summaryColumnPreferences.enabled;
+    const summaryColumn = ui.sidePanelOpen && ui.sidePanelTab === 'info';
     const stream = useChatStream(chat);
     const run = chat.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const handOff = useHandoff(chat, run);
@@ -135,9 +128,15 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const followLatest = useCallback(() => streamView.current?.followLatest(), []);
     // The question the orchestrator waits on is answered in the stream, where its card draws the field of this box; the message box is out of the way meanwhile.
     const ownAnswer = useOwnAnswer(chat, run, asked?.questionId);
+    const cancelQuestion = async () => {
+        if (!run || !asked) return;
+        const answerKey = questionAnswerKey(chat.id, asked.questionId);
+        const result = await perform(root, { type: 'run.cancelQuestion', runId: run.id, questionId: asked.questionId });
+        if (result.ok) composer.current?.acceptQuestionDraft(answerKey);
+    };
 
     return (
-        <div ref={page} className={styles.page}>
+        <div className={styles.page}>
             <ChatDropZone
                 disabled={!writable}
                 onFiles={files => composer.current?.addFiles(files)}
@@ -148,30 +147,38 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                     run={run}
                     stream={stream}
                     links={links}
-                    top={
-                        <ConversationHeader
-                            chat={chat}
-                            run={run}
-                            stream={stream}
-                            summaryInColumn={summaryColumn}
-                            summaryRoom={summaryRoom}
-                        />
-                    }
+                    top={<ConversationHeader chat={chat} />}
                     scrollMemory={scrollMemory}
                     messageActions={messageActions}
                     editing={editing}
                     forkedFrom={origin}
                     emptyState={EMPTY_CHAT}
                     errorAction={errorAction}
-                    ownAnswer={asked && { questionId: asked.questionId, own: ownAnswer }}
+                    ownAnswer={
+                        asked && {
+                            questionId: asked.questionId,
+                            own: ownAnswer,
+                            cancel: cancelQuestion,
+                            cancelBlocked: ownAnswer.uploading,
+                        }
+                    }
+                    cancelledAnswer={questionId => (
+                        <CancelledAnswerDraft
+                            chatId={chat.id}
+                            questionId={questionId}
+                            restore={key => void composer.current?.acceptQuestionDraft(key)}
+                        />
+                    )}
                     banners={
                         <>
-                            {composerBannerPreferences.isShownAbove('agents') && <RunningAgents chat={chat} />}
+                            {composerBannerPreferences.isShownAbove('agents', summaryColumn) && (
+                                <RunningAgents chat={chat} />
+                            )}
                             {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
-                            {composerBannerPreferences.isShownAbove('changes') && (
+                            {composerBannerPreferences.isShownAbove('changes', summaryColumn) && (
                                 <LastRunBanner chat={chat} run={run} stream={stream} />
                             )}
-                            {composerBannerPreferences.isShownAbove('tasks') && progress && (
+                            {composerBannerPreferences.isShownAbove('tasks', summaryColumn) && progress && (
                                 <TasksBanner key={chat.id} progress={progress} />
                             )}
                         </>
@@ -199,8 +206,6 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                     }
                 />
             </ChatDropZone>
-
-            {summaryColumn && <ChatSummaryColumn chat={chat} run={run} stream={stream} />}
         </div>
     );
 }

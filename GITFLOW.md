@@ -146,8 +146,10 @@ The user does not need to hear about a worktree that was opened, merged and remo
 Before you push, run the checks for what you changed (no CI runs them for you):
 
 ```
-bunx turbo run build lint typecheck test --affected
+bunx turbo run build lint typecheck test --affected --concurrency=1
 ```
+
+The concurrency limit keeps other package tasks from competing with the daemon test workers.
 
 `lint` is Biome: it reports lint findings, formatting and import order, and only reports. `bun run lint:fix` in a package applies the fixes.
 

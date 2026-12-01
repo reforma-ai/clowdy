@@ -1,0 +1,545 @@
+import { plainTextToDoc } from '@clowdy/components/RichInput';
+import { autorun } from 'mobx';
+import { describe, expect, it, vi } from 'vitest';
+
+import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
+import { FixtureTransport } from '../daemon/fixtureTransport';
+import { overrideTransport } from '../daemon/testing';
+import { dropDraft, saveDraft } from '../features/chats/composerDrafts';
+import { setFiles } from '../features/chats/composerFiles';
+import { RootStore } from './RootStore';
+
+import type { Chat, ClowdyEvent, Run } from '@clowdy/protocol';
+import type { KeyValueStorage } from './storage';
+
+const projectId = FIXTURE_EMPTY_PROJECT_ID;
+const memoryStorage = (): KeyValueStorage => {
+    const data = new Map<string, string>([
+        [`clowdy:ui:${projectId}:chat-completions`, JSON.stringify({ since: 1, seen: {} })],
+    ]);
+    return {
+        getItem: key => data.get(key) ?? null,
+        setItem: (key, value) => void data.set(key, value),
+        removeItem: key => void data.delete(key),
+    };
+};
+function chat(id: string, runId: string, parentChatId?: string): Chat {
+    return {
+        id,
+        projectId,
+        title: id,
+        mode: 'default',
+        orchestratorRunId: runId,
+        parentChatId,
+        createdAt: 1,
+        updatedAt: 1,
+    };
+}
+function run(id: string, status: Run['status'], options: Partial<Run> = {}): Run {
+    return {
+        id,
+        projectId,
+        rootRunId: id,
+        chatId: `chat-${id}`,
+        role: 'orchestrator',
+        engine: 'codex',
+        name: id,
+        summary: id,
+        status,
+        createdAt: 1,
+        ...options,
+    };
+}
+let eventCursor = 1_000_000;
+function event(data: ClowdyEvent['data']): ClowdyEvent {
+    return { cursor: eventCursor++, at: 5, projectId, data };
+}
+function rootWith(chats: Chat[], runs: Run[]): RootStore {
+    const data = createFixtureData();
+    data.chats = chats;
+    data.runs = runs;
+    return new RootStore(new FixtureTransport({ data }), { storage: memoryStorage() });
+}
+const activityOf = (root: RootStore) => root.activity.spaces.find(space => space.projectId === projectId)!;
+
+describe('Activity across spaces', () => {
+    it('keeps the chat provider or its run provider for active chats in an unopened space', async () => {
+        const first = { ...chat('chat-provider-first', 'provider-first'), engine: 'claude' };
+        const second = chat('chat-provider-second', 'provider-second');
+        const root = rootWith([first, second], [run('provider-first', 'running'), run('provider-second', 'running')]);
+
+        await root.load();
+        expect(root.projectState(projectId)).toBeUndefined();
+        expect(activityOf(root).entries.map(entry => [entry.chatId, entry.engine])).toEqual([
+            ['chat-provider-first', 'claude'],
+            ['chat-provider-second', 'codex'],
+        ]);
+        root.dispose();
+    });
+
+    it('accepts older snapshots without providers and updates the provider on later events', async () => {
+        const active = run('provider-event', 'running');
+        const target = chat('chat-provider-event', active.id);
+        const data = createFixtureData();
+        data.chats = [target];
+        data.runs = [active];
+        const base = new FixtureTransport({ data });
+        const root = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    for (const chat of snapshot.activity!.chats) delete chat.engine;
+                    for (const run of snapshot.activity!.runs) delete run.engine;
+                    return snapshot;
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+
+        await root.load();
+        expect(activityOf(root).entries[0].engine).toBeUndefined();
+        root.handleEvent(event({ type: 'run.upserted', run: active }));
+        expect(activityOf(root).entries[0].engine).toBe('codex');
+        root.handleEvent(event({ type: 'chat.upserted', chat: { ...target, engine: 'custom-agent' } }));
+        expect(activityOf(root).entries[0].engine).toBe('custom-agent');
+        root.dispose();
+    });
+
+    it('uses a loaded space provider with older snapshots without opening the space for activity', async () => {
+        const active = run('loaded-provider', 'running');
+        const target = chat('chat-loaded-provider', active.id);
+        const data = createFixtureData();
+        data.chats = [target];
+        data.runs = [active];
+        const base = new FixtureTransport({ data });
+        const root = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    for (const chat of snapshot.activity!.chats) delete chat.engine;
+                    for (const run of snapshot.activity!.runs) delete run.engine;
+                    return snapshot;
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+
+        await root.load();
+        const engines: (string | undefined)[] = [];
+        const stop = autorun(() => engines.push(activityOf(root).entries[0].engine));
+        expect(root.projectState(projectId)).toBeUndefined();
+        root.prepareProject(projectId);
+        await vi.waitFor(() => expect(activityOf(root).entries[0].engine).toBe('codex'));
+        expect(engines).toContain('codex');
+        root.handleEvent(event({ type: 'chat.upserted', chat: { ...target, engine: 'claude' } }));
+        expect(activityOf(root).entries[0].engine).toBe('claude');
+        stop();
+        root.dispose();
+    });
+
+    it('counts a waiting parent and two working children while another chat has an unread completion', async () => {
+        const parent = run('parent', 'waiting_background');
+        const first = run('first', 'running', {
+            parentRunId: parent.id,
+            rootRunId: parent.id,
+            chatId: undefined,
+            role: 'executor',
+            origin: 'native',
+        });
+        const second = run('second', 'running', {
+            parentRunId: parent.id,
+            rootRunId: parent.id,
+            chatId: undefined,
+            role: 'executor',
+            origin: 'native',
+        });
+        const finished = run('finished', 'succeeded', { finishedAt: 10 });
+        const root = rootWith(
+            [chat('chat-parent', parent.id), chat('chat-finished', finished.id)],
+            [parent, first, second, finished]
+        );
+        await root.load();
+        expect(root.projectState(projectId)).toBeUndefined();
+        expect(activityOf(root)).toMatchObject({ working: true, unread: true });
+        expect(activityOf(root).entries.map(entry => [entry.id, entry.kind])).toEqual([
+            ['parent', 'chat'],
+            ['first', 'subagent'],
+            ['second', 'subagent'],
+            ['finished', 'chat'],
+        ]);
+        expect(root.activity.total).toBe(3);
+        expect(root.activity.unreadTotal).toBe(1);
+        root.activity.markSeen(projectId, finished.id, 10);
+        expect([activityOf(root).unread, root.activity.total, root.activity.unreadTotal]).toEqual([false, 3, 0]);
+        root.handleEvent(event({ type: 'run.upserted', run: { ...finished, finishedAt: 20 } }));
+        root.activity.markSeen(projectId, finished.id, 10);
+        expect([activityOf(root).unread, root.activity.unreadTotal]).toEqual([true, 1]);
+        root.dispose();
+    });
+    it('places active descendants under inactive ancestors and keeps completed threads unread without listing them', async () => {
+        const parent = run('hier-parent', 'failed');
+        const child = run('hier-child', 'running');
+        const done = run('hier-done', 'succeeded', { finishedAt: 10 });
+        const middle = run('hier-middle', 'blocked', {
+            rootRunId: child.id,
+            parentRunId: child.id,
+            chatId: undefined,
+            role: 'executor',
+        });
+        const worker = run('hier-worker', 'running', {
+            rootRunId: child.id,
+            parentRunId: middle.id,
+            chatId: undefined,
+            role: 'executor',
+        });
+        const root = rootWith(
+            [
+                chat('chat-hier-parent', parent.id),
+                chat('chat-hier-child', child.id, 'chat-hier-parent'),
+                chat('chat-hier-done', done.id, 'chat-hier-parent'),
+            ],
+            [parent, child, done, middle, worker]
+        );
+        await root.load();
+        expect(activityOf(root).entries.map(entry => [entry.id, entry.depth, !!entry.context, !!entry.unread])).toEqual(
+            [
+                ['hier-parent', 0, true, false],
+                ['hier-child', 1, false, false],
+                ['hier-middle', 2, true, false],
+                ['hier-worker', 3, false, false],
+            ]
+        );
+        expect([root.activity.total, root.activity.unreadTotal, root.projectState(projectId)]).toEqual([
+            2,
+            0,
+            undefined,
+        ]);
+        expect(activityOf(root).unread).toBe(true);
+        root.handleEvent(event({ type: 'run.upserted', run: { ...middle, status: 'succeeded', finishedAt: 11 } }));
+        expect(activityOf(root).entries.find(entry => entry.id === worker.id)?.depth).toBe(2);
+        root.activity.markSeen(projectId, done.id, 10);
+        expect(activityOf(root).unread).toBe(false);
+        root.dispose();
+    });
+
+    it('keeps a cyclic chat hierarchy finite and retains its active entries', async () => {
+        const first = run('cycle-first', 'running');
+        const second = run('cycle-second', 'running');
+        const root = rootWith(
+            [
+                chat('chat-cycle-first', first.id, 'chat-cycle-second'),
+                chat('chat-cycle-second', second.id, 'chat-cycle-first'),
+            ],
+            [first, second]
+        );
+        await root.load();
+        expect(activityOf(root).entries.map(entry => entry.id)).toEqual(['cycle-first', 'cycle-second']);
+        expect(root.activity.total).toBe(2);
+        root.dispose();
+    });
+
+    it('updates an unopened space when a draft or attachment hides and restores its chat completion', async () => {
+        const finished = run('draft-finished', 'succeeded', { finishedAt: 10 });
+        const target = chat('chat-draft-finished', finished.id);
+        const root = rootWith([target], [finished]);
+        await root.load();
+        const seen: boolean[] = [];
+        const stop = autorun(() => seen.push(activityOf(root).unread));
+        saveDraft(target.id, plainTextToDoc('Unsent'));
+        dropDraft(target.id);
+        setFiles(target.id, [
+            { key: 'attachment', name: 'note.txt', mediaType: 'text/plain', size: 1, status: 'ready' },
+        ]);
+        setFiles(target.id, []);
+        expect(seen).toEqual([true, false, true, false, true]);
+        stop();
+        root.dispose();
+    });
+    it('does not show a completion under a still active thread', async () => {
+        const finished = run('thread-parent', 'succeeded', { finishedAt: 10 });
+        const child = run('thread-child', 'running');
+        const root = rootWith(
+            [chat('chat-thread-parent', finished.id), chat('chat-thread-child', child.id, 'chat-thread-parent')],
+            [finished, child]
+        );
+        await root.load();
+        expect(activityOf(root)).toMatchObject({ unread: false, working: true });
+        root.dispose();
+    });
+    it('follows an archived intermediate thread to a restored working descendant', async () => {
+        const finished = run('ancestor', 'succeeded', { finishedAt: 10 });
+        const child = run('restored', 'running');
+        const archived = { ...chat('archived-middle', 'archived-run', 'chat-ancestor'), archivedAt: 5 };
+        const root = rootWith(
+            [chat('chat-ancestor', finished.id), archived, chat('chat-restored', child.id, archived.id)],
+            [finished, child]
+        );
+        await root.load();
+        expect(activityOf(root)).toMatchObject({ unread: false, working: true });
+        root.dispose();
+    });
+    it('tracks updates and deletion from spaces that have never been selected', async () => {
+        const parent = run('event-parent', 'running');
+        const target = chat('chat-event-parent', parent.id);
+        const root = rootWith([], []);
+        await root.load();
+        root.handleEvent(event({ type: 'chat.upserted', chat: target }));
+        root.handleEvent(event({ type: 'run.upserted', run: parent }));
+        expect(activityOf(root).working).toBe(true);
+        root.handleEvent(event({ type: 'chat.deleted', chatId: target.id, runIds: [parent.id] }));
+        expect(activityOf(root)).toMatchObject({ working: false, unread: false, entries: [] });
+        expect(root.projectState(projectId)).toBeUndefined();
+        root.dispose();
+    });
+    it('reports unavailable during disconnection and when an older daemon lacks the activity snapshot', async () => {
+        const root = rootWith([], []);
+        await root.load();
+        expect(root.activity.status).toBe('ready');
+        root.handleFeedStatus('reconnecting');
+        expect(root.activity.status).toBe('unavailable');
+        root.handleFeedStatus('connected');
+        await vi.waitFor(() => expect(root.activity.status).toBe('ready'));
+        root.dispose();
+        const base = new FixtureTransport();
+        const old = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const { activity: _activity, ...snapshot } = await base.getRootSnapshot();
+                    return snapshot;
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+        await old.load();
+        expect(old.activity.status).toBe('unavailable');
+        old.dispose();
+    });
+    it('reconciles reconnect events around the snapshot cursor before showing activity', async () => {
+        const parent = run('reconnect-parent', 'running');
+        const target = chat('chat-reconnect-parent', parent.id);
+        const data = createFixtureData();
+        data.chats = [target];
+        data.runs = [parent];
+        const base = new FixtureTransport({ data });
+        let resolveSnapshot: ((value: Awaited<ReturnType<typeof base.getRootSnapshot>>) => void) | undefined;
+        let reads = 0;
+        const root = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    if (++reads === 1) return snapshot;
+                    return new Promise(resolve => {
+                        resolveSnapshot = resolve;
+                    });
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+        await root.load();
+        const snapshot = await base.getRootSnapshot();
+        snapshot.cursor = 10;
+        root.handleFeedStatus('reconnecting');
+        root.handleFeedStatus('connected');
+        expect(root.activity.status).toBe('unavailable');
+        root.handleEvent({
+            cursor: 20,
+            at: 20,
+            projectId,
+            data: { type: 'run.upserted', run: { ...parent, status: 'succeeded', finishedAt: 20 } },
+        });
+        await vi.waitFor(() => expect(resolveSnapshot).toBeDefined());
+        resolveSnapshot!(snapshot);
+        await vi.waitFor(() => expect(root.activity.status).toBe('ready'));
+        expect(activityOf(root)).toMatchObject({ working: false, unread: true });
+        root.handleEvent({ cursor: 9, at: 9, projectId, data: { type: 'run.upserted', run: parent } });
+        expect(activityOf(root).working).toBe(false);
+        root.dispose();
+    });
+    it('retries activity after a second disconnect interrupts the first refresh', async () => {
+        const parent = run('retry-parent', 'running');
+        const data = createFixtureData();
+        data.chats = [chat('chat-retry-parent', parent.id)];
+        data.runs = [parent];
+        const base = new FixtureTransport({ data });
+        let firstRefresh: ((value: Awaited<ReturnType<typeof base.getRootSnapshot>>) => void) | undefined;
+        let reads = 0;
+        const root = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    if (++reads === 2)
+                        return new Promise(resolve => {
+                            firstRefresh = resolve;
+                        });
+                    if (reads === 3) {
+                        snapshot.cursor = 10;
+                        snapshot.activity!.runs = [{ ...parent, status: 'succeeded', finishedAt: 10 }];
+                    }
+                    return snapshot;
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+        await root.load();
+        const stale = await base.getRootSnapshot();
+        root.handleFeedStatus('reconnecting');
+        root.handleFeedStatus('connected');
+        await vi.waitFor(() => expect(firstRefresh).toBeDefined());
+        root.handleFeedStatus('reconnecting');
+        root.handleFeedStatus('connected');
+        root.handleEvent({ cursor: 10, at: 10, projectId, data: { type: 'notice', level: 'info', text: 'Caught up' } });
+        await vi.waitFor(() => expect(root.activity.status).toBe('ready'));
+        expect(root.activity.total).toBe(0);
+        firstRefresh!(stale);
+        await Promise.resolve();
+        expect(root.activity.total).toBe(0);
+        root.dispose();
+    });
+    it('waits for a new Space to reach the root feed before showing its activity', async () => {
+        const data = createFixtureData();
+        data.chats = [];
+        data.runs = [];
+        const base = new FixtureTransport({ data });
+        let reads = 0;
+        const project = { ...data.projects[0], id: 'new-space', name: 'New Space', personal: false };
+        const active = { ...run('new-run', 'running'), projectId: project.id, chatId: 'new-chat' };
+        const target = { ...chat('new-chat', active.id), projectId: project.id };
+        const root = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    if (++reads > 1) {
+                        snapshot.cursor = 999_000_010;
+                        snapshot.projects.push(project);
+                        snapshot.activity = { chats: [target], runs: [active] };
+                    }
+                    return snapshot;
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+        await root.load();
+        root.handleFeedStatus('reconnecting');
+        root.handleFeedStatus('connected');
+        await vi.waitFor(() => expect(reads).toBe(2));
+        await Promise.resolve();
+        expect(root.activity.status).toBe('unavailable');
+        root.handleEvent({
+            cursor: 999_000_009,
+            at: 9,
+            projectId: project.id,
+            data: { type: 'project.upserted', project, statuses: [] },
+        });
+        expect(root.activity.status).toBe('unavailable');
+        root.handleEvent({
+            cursor: 999_000_010,
+            at: 10,
+            projectId: project.id,
+            data: { type: 'run.upserted', run: active },
+        });
+        expect([
+            root.activity.status,
+            root.activity.total,
+            root.projects.find(item => item.id === project.id)?.name,
+        ]).toEqual(['ready', 1, 'New Space']);
+        root.dispose();
+    });
+    it('waits for a removed Space to reach the root feed before showing activity', async () => {
+        const active = run('removed-run', 'running');
+        const data = createFixtureData();
+        data.chats = [chat('chat-removed-run', active.id)];
+        data.runs = [active];
+        const base = new FixtureTransport({ data });
+        let reads = 0;
+        const root = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    if (++reads > 1) {
+                        snapshot.cursor = 999_000_010;
+                        snapshot.projects = snapshot.projects.filter(project => project.id !== projectId);
+                        snapshot.activity = { chats: [], runs: [] };
+                    }
+                    return snapshot;
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+        await root.load();
+        expect(root.activity.total).toBe(1);
+        root.handleFeedStatus('reconnecting');
+        root.handleFeedStatus('connected');
+        await vi.waitFor(() => expect(reads).toBe(2));
+        await Promise.resolve();
+        expect(root.activity.status).toBe('unavailable');
+        root.handleEvent({ cursor: 999_000_010, at: 10, projectId, data: { type: 'project.deleted' } });
+        expect([
+            root.activity.status,
+            root.activity.total,
+            root.projects.some(project => project.id === projectId),
+        ]).toEqual(['ready', 0, false]);
+        root.dispose();
+    });
+    it('restarts the replay barrier after a second disconnect while waiting', async () => {
+        const base = new FixtureTransport();
+        let reads = 0;
+        const root = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    if (++reads > 1) snapshot.cursor = reads === 2 ? 999_000_010 : 999_000_020;
+                    return snapshot;
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+        await root.load();
+        root.handleFeedStatus('reconnecting');
+        root.handleFeedStatus('connected');
+        await vi.waitFor(() => expect(reads).toBe(2));
+        await Promise.resolve();
+        expect(root.activity.status).toBe('unavailable');
+        root.handleFeedStatus('reconnecting');
+        root.handleFeedStatus('connected');
+        await vi.waitFor(() => expect(reads).toBe(3));
+        await Promise.resolve();
+        root.handleEvent({
+            cursor: 999_000_010,
+            at: 10,
+            projectId,
+            data: { type: 'notice', level: 'info', text: 'First replay' },
+        });
+        expect(root.activity.status).toBe('unavailable');
+        root.handleEvent({
+            cursor: 999_000_020,
+            at: 20,
+            projectId,
+            data: { type: 'notice', level: 'info', text: 'Second replay' },
+        });
+        expect(root.activity.status).toBe('ready');
+        root.dispose();
+    });
+    it('opens an agent in its space and leaves settings', async () => {
+        const parent = run('open-parent', 'running');
+        const child = run('open-child', 'running', {
+            parentRunId: parent.id,
+            rootRunId: parent.id,
+            chatId: undefined,
+            role: 'executor',
+            origin: 'native',
+        });
+        const target = chat('chat-open-parent', parent.id);
+        const root = rootWith([target], [parent, child]);
+        await root.load();
+        expect(root.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
+        root.ui.openSettings();
+        root.activity.open(projectId, target.id, child.id);
+        expect([
+            root.selectedProjectId,
+            root.ui.settingsOpen,
+            root.ui.forProject(projectId).chatId,
+            root.ui.forProject(projectId).runId,
+        ]).toEqual([projectId, false, target.id, child.id]);
+        root.dispose();
+    });
+});

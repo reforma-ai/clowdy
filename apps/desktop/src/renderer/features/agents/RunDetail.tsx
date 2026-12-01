@@ -18,9 +18,9 @@ import type { Run } from '@clowdy/protocol';
  */
 export function RunDetail({ run }: { run: Run }) {
     const project = useProjectState();
-    const links = useStreamLinks();
     const stream = useRunStream(run.id);
     const chat = chatOfRun(project.chats.values(), run);
+    const links = useStreamLinks(chat);
     const items = stream?.items ?? [];
     // A sub-agent stored before its first message was written has none: the page makes the card from the call that started it, in its parent's stream, which is fetched with
     // its own so the card does not come in after the page has begun to be read.

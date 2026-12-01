@@ -4,3 +4,7 @@
 .text {
     color: var(--color-secondary-muted-text);
 }
+.staticHeader {
+    cursor: default;
+    user-select: text;
+}

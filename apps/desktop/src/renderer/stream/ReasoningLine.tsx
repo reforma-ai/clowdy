@@ -12,19 +12,20 @@ import { cn } from '@clowdy/lib';
 
 import { Markdown } from './Markdown';
 import styles from './ReasoningLine.module.css';
-import { thoughtLabel } from './reasoning';
+import { splitThought, thoughtLabel } from './reasoning';
 import tool from './ToolCard.module.css';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
 type ReasoningBody = Extract<StreamItemBody, { kind: 'reasoning' }>;
 
-function Header({ body }: { body: ReasoningBody }) {
+function Header({ body, title, expandable }: { body: ReasoningBody; title?: string; expandable: boolean }) {
     const { state } = useCollapsible();
-    const label = thoughtLabel(body.done, body.durationMs);
+    const fallback = thoughtLabel(body.done, body.durationMs);
+    const label = title ? (body.done ? fallback.replace(/^Thought/, title) : title) : fallback;
 
-    return (
-        <CollapsibleTrigger as="button" className={tool.header}>
+    const content = (
+        <>
             <span className={tool.icon} aria-hidden>
                 <Brain />
             </span>
@@ -37,8 +38,22 @@ function Header({ body }: { body: ReasoningBody }) {
                     {label}
                 </Shimmer>
             )}
-            <ChevronDown className={cn('chevron', 'next', tool.chevron)} aria-expanded={state.isExpanded} aria-hidden />
+            {expandable && (
+                <ChevronDown
+                    className={cn('chevron', 'next', tool.chevron)}
+                    aria-expanded={state.isExpanded}
+                    aria-hidden
+                />
+            )}
+        </>
+    );
+
+    return expandable ? (
+        <CollapsibleTrigger as="button" className={tool.header}>
+            {content}
         </CollapsibleTrigger>
+    ) : (
+        <div className={cn(tool.header, styles.staticHeader)}>{content}</div>
     );
 }
 
@@ -51,14 +66,19 @@ export interface ReasoningLineProps {
  * Markdown as the agent wrote it. It is the work behind the answer, so it is closed until the person asks.
  */
 export function ReasoningLine({ body }: ReasoningLineProps) {
+    const thought = splitThought(body.text);
+    const expandable = Boolean(thought.body.trim());
+
     return (
         <Collapsible className={tool.root} data-state={body.done ? 'done' : 'running'}>
-            <Header body={body} />
-            <CollapsibleMotionContent className={tool.collapse}>
-                <div className={cn(tool.content, styles.text)}>
-                    <Markdown text={body.text} streaming={!body.done} />
-                </div>
-            </CollapsibleMotionContent>
+            <Header body={body} title={thought.title} expandable={expandable} />
+            {expandable && (
+                <CollapsibleMotionContent className={tool.collapse}>
+                    <div className={cn(tool.content, styles.text)}>
+                        <Markdown text={thought.body} streaming={!body.done} />
+                    </div>
+                </CollapsibleMotionContent>
+            )}
         </Collapsible>
     );
 }

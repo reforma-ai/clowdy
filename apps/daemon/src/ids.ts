@@ -10,6 +10,7 @@ export type IdPrefix =
     | 'itm'
     | 'sts'
     | 'lbl'
+    | 'loc'
     | 'qst'
     | 'art'
     | 'att'
@@ -18,7 +19,8 @@ export type IdPrefix =
     | 'cmt'
     | 'trm'
     | 'apv'
-    | 'wks';
+    | 'wks'
+    | 'wfr';
 
 let lastTime = 0;
 let lastRandom = 0n;

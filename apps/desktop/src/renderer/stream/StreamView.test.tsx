@@ -44,6 +44,52 @@ const draw = (props: { active?: boolean; working?: boolean }) =>
 const worked = () =>
     [...container.querySelectorAll('button')].find(button => button.textContent?.startsWith('Worked for'));
 
+it('identifies an automatic continuation in the conversation', async () => {
+    await act(async () =>
+        root.render(
+            <StreamView
+                items={[
+                    item(1, { kind: 'user', text: 'Continue the work', from: { kind: 'autopilot' } }),
+                    item(2, { kind: 'user', text: 'My message' }),
+                ]}
+            />
+        )
+    );
+    expect(container.textContent).toContain('Autopilot: Continue the work');
+    expect(container.textContent).toContain('My message');
+    expect(container.textContent).not.toContain('Autopilot: My message');
+});
+
+describe('user message entrance', () => {
+    it('animates marked messages once and leaves history and a message returning from edit still', async () => {
+        const first = item(1, { kind: 'user', text: 'Earlier' });
+        const next = item(2, { kind: 'user', text: 'Just sent' });
+        const shown = vi.fn();
+        const render = (messages: StreamItem[], entranceIds: string[] = [], editing?: StreamViewProps['editing']) =>
+            act(async () =>
+                root.render(
+                    <StreamView items={messages} entranceIds={entranceIds} onEntrancesShown={shown} editing={editing} />
+                )
+            );
+
+        await render([first]);
+        expect(container.querySelector('[data-turn="i-1"]')?.hasAttribute('data-entering')).toBe(false);
+        await render([first, next], [next.id]);
+        expect(container.querySelector('[data-turn="i-2"]')?.hasAttribute('data-entering')).toBe(true);
+        expect(shown).toHaveBeenCalledWith([next.id]);
+        await render([first, next], [], { itemId: next.id, editor: <div>Editing</div>, onCancel: () => {} });
+        await render([first, next]);
+        expect(container.querySelector('[data-turn="i-2"]')?.hasAttribute('data-entering')).toBe(false);
+    });
+
+    it('can animate the first message when its marker arrives after the bubble', async () => {
+        const first = item(1, { kind: 'user', text: 'First message' });
+        await act(async () => root.render(<StreamView items={[first]} />));
+        await act(async () => root.render(<StreamView items={[first]} entranceIds={[first.id]} />));
+        expect(container.querySelector('[data-turn="i-1"]')?.hasAttribute('data-entering')).toBe(true);
+    });
+});
+
 describe('composer overlay', () => {
     it('applies the measured inset and restores standalone behavior for zero or invalid heights', async () => {
         const render = (composerInset?: number, composerSurfaceInset?: number) =>
@@ -263,6 +309,26 @@ describe("the agent's reasoning", () => {
     const asked = item(0, { kind: 'user', text: 'Check the box' });
     const line = (label: string) =>
         [...container.querySelectorAll('button')].find(button => button.textContent === label);
+
+    it('shows an opening heading in the line and only opens the remaining text', async () => {
+        await act(async () =>
+            root.render(
+                <StreamView items={[asked, thought(1, '**Checking tests**\n\nDetails', true, 2000)]} active working />
+            )
+        );
+        expect(line('Checking tests 2s')).toBeDefined();
+        expect(container.textContent).not.toContain('Details');
+        await act(async () => line('Checking tests 2s')!.click());
+        expect(container.textContent).toContain('Details');
+    });
+
+    it('does not offer an empty disclosure for a heading alone', async () => {
+        await act(async () =>
+            root.render(<StreamView items={[asked, thought(1, '**Checking tests**')]} active working />)
+        );
+        expect(container.textContent).toContain('Checking tests');
+        expect(line('Checking tests')).toBeUndefined();
+    });
 
     it('is a line that says how long it took, closed, and a press opens the words', async () => {
         await act(async () =>
@@ -1834,6 +1900,27 @@ describe('StreamView', () => {
             ]);
             expect(divider()?.hasAttribute('data-turn')).toBe(false);
             expect(divider()?.querySelector('time')).toBeNull();
+        });
+    });
+
+    describe('a workflow that ended', () => {
+        const ended = item(0, {
+            kind: 'user',
+            text: 'Workflow wfr_1 (review-change) failed after 3 min.\n\nError: a call failed',
+            from: { kind: 'workflow', runId: 'wfr_1', name: 'review-change', state: 'failed' },
+        });
+
+        it("is one plain line of the run's name and end, not the person's bubble and not the long message", async () => {
+            await act(async () =>
+                root.render(
+                    <StreamView items={[ended, item(1, { kind: 'assistant', text: 'It failed.', done: true })]} />
+                )
+            );
+
+            expect(container.textContent).toContain('Workflow review-change failed');
+            expect(container.textContent).not.toContain('a call failed');
+            expect(container.textContent).not.toContain('wfr_1');
+            expect(container.querySelector('[data-turn-card]')).toBeNull();
         });
     });
 });

@@ -16,6 +16,7 @@ import { DependencyList } from './DependencyList';
 import panelStyles from './DetailPanel.module.css';
 import { None, Section } from './DetailSections';
 import { LabelsSection } from './LabelsSection';
+import { LocationsSection } from './LocationsSection';
 import { ReferencesSection } from './ReferencesSection';
 import { StatusIcon, StatusPill } from './status';
 import { ChecklistChip } from './TaskChips';
@@ -140,6 +141,8 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
                         />
                     )}
                 </Section>
+
+                <LocationsSection task={task} />
 
                 <ReferencesSection
                     references={task.references ?? []}

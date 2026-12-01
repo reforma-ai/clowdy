@@ -133,7 +133,9 @@
         --clowdy-listbox-item-radius: var(--radius-sm);
         --clowdy-listbox-item-height: var(--spacing-30);
         --clowdy-listbox-item-padding-inline: var(--spacing-lg);
-        --clowdy-listbox-item-padding: var(--spacing-sm) var(--clowdy-listbox-item-padding-inline);
+        /* A 24px row control fits with the same 3px inset on every side. */
+        --clowdy-listbox-item-padding: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2)
+            var(--clowdy-listbox-item-padding-inline);
     }
 
     .list[data-size='sm'] .itemLabel {
@@ -215,6 +217,10 @@
         outline: none;
     }
 
+    .item[data-plateless='always'][data-focus-visible] {
+        @ruleset focus-ring;
+    }
+
     /* RAC keeps the drag source in-flow and inserts DropIndicator — two flex
        items, two gaps. Pull the source out; collapse the indicator's extra gap. */
     .item[data-dragging] {
@@ -255,6 +261,16 @@
         /* Primary side: take remaining space, may shrink; truncate on label/description */
         flex: 1 1 0;
         min-width: 0;
+    }
+
+    /* Some commands must remain readable when a long suffix has to give way. */
+    .item[data-preserve-label] .itemStart {
+        flex: 0 0 auto;
+    }
+
+    .item[data-preserve-label] .itemEnd {
+        flex: 1 1 0;
+        max-width: none;
     }
 
     .itemStacked {
@@ -299,6 +315,12 @@
         }
     }
 
+    /* Reserve the full count width even while its squares are showing. */
+    .itemEnd:has(> [data-file-diff-stat]) {
+        flex-shrink: 0;
+        max-width: none;
+    }
+
     .itemLabel {
         flex: 1 1 auto;
         min-width: 0;
@@ -325,7 +347,7 @@
 
     /* Flex items default min-width:auto — long values (clamp…) won’t shrink without this.
        Skip buttons and control clusters (icon-only size is min-width). */
-    .itemEnd > *:not(button):not(:has(button)) {
+    .itemEnd > *:not(button):not(:has(button)):not([data-file-diff-stat]) {
         min-width: 0;
         max-width: 100%;
         overflow: hidden;

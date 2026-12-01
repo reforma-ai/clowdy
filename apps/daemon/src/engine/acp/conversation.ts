@@ -218,7 +218,7 @@ export const STEER_METHOD = '_session/steering';
 
 export interface SteerRequest {
     sessionId: string;
-    prompt: { type: 'text'; text: string }[];
+    prompt: ({ type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string })[];
     _meta: { steering: { idleBehavior: 'promptRequired' } };
 }
 
@@ -228,9 +228,9 @@ export type SteerResponse =
     | { outcome: 'promptRequired'; reason?: string };
 
 /** The steer request for `text`. */
-export const steerRequest = (sessionId: string, text: string): SteerRequest => ({
+export const steerRequest = (sessionId: string, text: string, prompt?: SteerRequest['prompt']): SteerRequest => ({
     sessionId,
-    prompt: [{ type: 'text', text }],
+    prompt: prompt ?? [{ type: 'text', text }],
     _meta: { steering: { idleBehavior: 'promptRequired' } },
 });
 

@@ -17,6 +17,7 @@ import {
     scriptEngines,
     startHarness,
     tempDir,
+    toolDeps,
     untilAborted,
     waitFor,
 } from './helpers';
@@ -192,6 +193,7 @@ describe('task.start', () => {
             yield { type: 'done', result: `turn ${number}` };
         });
         const { runId, chatId } = h.ok('task.start', { taskId: task('x'.repeat(100)).id });
+        h.ok('chat.setMode', { chatId, mode: 'default' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn');
         expect((h.store.db.query('SELECT title FROM chats WHERE id = ?').get(chatId) as { title: string }).title).toBe(
@@ -392,6 +394,7 @@ describe('the record of a conversation for an agent that lost its session', () =
             yield { type: 'done' };
         });
         const { runId, chatId } = h.ok('task.start', { taskId: task('Fix the footer').id });
+        h.ok('chat.setMode', { chatId, mode: 'default' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn');
         h.ok('chat.send', { chatId, text: 'And the header?' });
@@ -592,7 +595,7 @@ describe('the prompts of a run', () => {
         await waitFor(() => engine.turns.length === 1, 'the parent to start');
 
         const parent = runs.require(getChat(store.db, chat.id)?.orchestratorRunId as string);
-        const spawn = toolsFor({ store, runs, threads }, parent, 'autopilot').find(
+        const spawn = toolsFor(toolDeps(h.daemon.services), parent, 'autopilot').find(
             candidate => candidate.name === 'thread_spawn'
         );
 

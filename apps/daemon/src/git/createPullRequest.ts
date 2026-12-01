@@ -5,7 +5,7 @@ import { gitAnswer, gitRead } from '../domain/git';
 import { conflict, invalid, unavailable } from '../errors';
 import { runProgram } from '../process/run';
 import { PullRequestDescriptionError } from '../providers/prDescription';
-import { parseRemote } from './githubRemote';
+import { parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString } from './pullRequestRollup';
 import { workingTreeRoot } from './state';
 import { commitAt, mergeBaseOf } from './status';
@@ -53,7 +53,7 @@ export class CreatePullRequests {
         if (!(await workingTreeRoot(place.path))) throw invalid('Choose a repository');
         const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
         const repo = address && parseRemote(address);
-        if (!repo) throw invalid('Add a GitHub origin remote');
+        if (!repo || remoteAccess(repo)) throw invalid('Add a supported GitHub origin remote');
         const key = `${repo.host.toLowerCase()}\0${repo.owner.toLowerCase()}\0${repo.name.toLowerCase()}\0${target.branch}`;
         if (this.#running.has(key)) throw conflict('A pull request is already being created for this branch');
         this.#running.add(key);
@@ -103,6 +103,7 @@ export class CreatePullRequests {
             const initial = await current();
             const configuredBase = initial.place.folder.settings?.baseBranch;
             const workspaceBase = initial.place.workspace?.base;
+            const comparisonBase = initial.place.workspace?.comparisonBase;
             const hint = initial.options.base;
             const inspect = async () => {
                 const fresh = await current();
@@ -110,6 +111,7 @@ export class CreatePullRequests {
                     fresh.place.path !== place.path ||
                     fresh.place.folder.settings?.baseBranch !== configuredBase ||
                     fresh.place.workspace?.base !== workspaceBase ||
+                    fresh.place.workspace?.comparisonBase !== comparisonBase ||
                     fresh.options.base !== hint
                 )
                     throw conflict('The comparison base changed; refresh and try again');
@@ -196,6 +198,7 @@ export class CreatePullRequests {
                 latest.place.path !== place.path ||
                 latest.place.folder.settings?.baseBranch !== configuredBase ||
                 latest.place.workspace?.base !== workspaceBase ||
+                latest.place.workspace?.comparisonBase !== comparisonBase ||
                 latest.options.base !== hint
             )
                 throw conflict('The comparison base changed; refresh and try again');

@@ -25,6 +25,11 @@
         border-end-end-radius: 0;
     }
 
+    .split[data-single] .main[data-size] {
+        border-start-end-radius: calc(var(--clowdy-button-radius) * var(--squircle-radius-factor));
+        border-end-end-radius: calc(var(--clowdy-button-radius) * var(--squircle-radius-factor));
+    }
+
     .split .more[data-size] {
         --clowdy-button-transform-pressed: none;
 

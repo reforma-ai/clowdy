@@ -47,7 +47,7 @@ export type GridListItemProps<T extends object = object> = AriaGridListItemProps
         /**
          * A row that is a label, such as a group's heading: the pointer draws no hover plate under it. The keyboard focus still does, so the focus is seen.
          */
-        plateless?: boolean;
+        plateless?: boolean | 'always';
     };
 
 export function GridList<T extends object>({
@@ -117,7 +117,7 @@ export function GridListItem<T extends object>({
             ref={mergeRefs(scrollRef, ref)}
             className={cn(styles.item, isDanger && styles.itemDanger, className)}
             data-align={align}
-            data-plateless={plateless || undefined}
+            data-plateless={plateless === 'always' ? 'always' : plateless || undefined}
             textValue={textValue}
             {...props}
         >

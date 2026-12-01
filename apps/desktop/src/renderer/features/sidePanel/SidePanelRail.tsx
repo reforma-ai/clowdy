@@ -1,5 +1,5 @@
 import { Checkbox, Commit, Merge, Terminal } from '@clowdy/icons/14';
-import { File, Folder, Settings } from '@clowdy/icons/16';
+import { File, Folder, Info, Settings } from '@clowdy/icons/16';
 import { useRef } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
@@ -18,6 +18,7 @@ import type { SidePanelTab } from '../../stores';
 
 /** The tab icons of the rail. Each icon is drawn at its own size: the 16 pack where it has the glyph, else the 14 pack, never scaled. */
 const TABS = {
+    info: { icon: Info, size: 16 },
     files: { icon: Folder, size: 16 },
     changes: { icon: Commit, size: 14 },
     docs: { icon: File, size: 16 },

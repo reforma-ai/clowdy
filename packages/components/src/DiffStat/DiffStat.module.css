@@ -17,4 +17,52 @@
     .removed {
         color: var(--color-danger-text);
     }
+    .indicator {
+        display: inline-grid;
+        flex-shrink: 0;
+        align-items: center;
+        justify-items: end;
+    }
+
+    .indicator > * {
+        grid-area: 1 / 1;
+    }
+
+    .squares {
+        display: inline-flex;
+        gap: 2px;
+    }
+
+    .squares > span {
+        width: 6px;
+        height: 6px;
+        border-radius: 1px;
+    }
+
+    .squareAdded {
+        background: var(--color-success-text);
+    }
+    .squareRemoved {
+        background: var(--color-danger-text);
+    }
+    .squareEmpty {
+        background: var(--color-surface-border);
+    }
+
+    .reveal {
+        @ruleset typography-text-code-sm;
+        white-space: nowrap;
+        visibility: hidden;
+        pointer-events: none;
+    }
+
+    :global([data-diff-row]:hover) .squares,
+    :global([data-diff-row]:focus-within) .squares {
+        visibility: hidden;
+    }
+
+    :global([data-diff-row]:hover) .reveal,
+    :global([data-diff-row]:focus-within) .reveal {
+        visibility: visible;
+    }
 }

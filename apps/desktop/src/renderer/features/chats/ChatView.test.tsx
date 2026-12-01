@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { emptyComposerDoc } from '@clowdy/components/RichInput';
+import { docMentions, emptyComposerDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -316,8 +316,9 @@ describe('git over the message box', () => {
         await render('c-1');
 
         expect(container.querySelector('[aria-label="Pull request and changes"]')).toBeNull();
-        expect(container.textContent).not.toContain('Files changed');
-        expect(container.textContent).not.toContain('PR #128');
+        const overlay = container.querySelector(`.${styles.overlay}`)!;
+        expect(overlay.textContent).not.toContain('Files changed');
+        expect(overlay.textContent).not.toContain('PR #128');
     });
 });
 
@@ -359,7 +360,7 @@ describe('a chat on a provider that cannot run', () => {
         expect(store.ui.settingsPage).toBe('providers');
     });
 
-    it('opens the new-chat page with the conversation attached from Hand off to a new chat', async () => {
+    it('opens the new-chat page with a bounded reference from Hand off to a new chat', async () => {
         await start(claudeOff);
         await draw('c-1');
 
@@ -367,8 +368,14 @@ describe('a chat on a provider that cannot run', () => {
 
         await act(async () => button('Hand off to a new chat')!.click());
 
-        expect(ui().draft).toBe(true);
-        expect(ui().pendingFiles.map(file => file.name)).toEqual(['simplify-booking-conversation.md']);
+        await vi.waitFor(() => expect(ui().draft).toBe(true));
+        expect(ui().pendingFiles).toEqual([]);
+        const text = messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc);
+        expect(text).toContain('`chat:c-1`');
+        expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
+            through: expect.any(String),
+            checkpoint: expect.any(String),
+        });
     });
 
     it('takes no files: no veil while files are dragged over, and a drop or a paste adds nothing', async () => {
@@ -595,6 +602,7 @@ describe('a chat whose conversation outgrew the context window', () => {
 describe('a chat whose orchestrator waits for background work', () => {
     it('counts what is open above the message box, shows no live line at the end of the stream, and leaves the message box to use', async () => {
         await start();
+        ui().openSidePanelTab('changes');
         await draw('c-5');
 
         // The commands are folded under one line that counts them. Opened, each has a row, and only the first can be stopped alone: the other is counted.
@@ -607,9 +615,11 @@ describe('a chat whose orchestrator waits for background work', () => {
         await act(async () => commands.click());
 
         expect(
-            [...container.querySelectorAll('[aria-label="Work in progress"] [class*="agentRows"] > div')].map(
-                row => row.textContent
-            )
+            [
+                ...container.querySelectorAll(
+                    '[aria-label="Work in progress"] [aria-label="Background work"] [role="row"]'
+                ),
+            ].map(row => row.textContent)
         ).toEqual(['Command: bun run testStop', 'Command: bun run typecheck']);
         expect(container.textContent).not.toContain('Waiting for background work…');
         expect(notice()).toBeNull();
@@ -699,6 +709,7 @@ describe('a thread', () => {
 
     it('has no parent in its path on a top-level chat and folds its active threads by default', async () => {
         await start();
+        ui().openSidePanelTab('changes');
         await draw('c-6');
 
         expect(path()?.textContent).toBe('Ship the checkout');
@@ -1209,9 +1220,9 @@ describe('Fork in a chat', () => {
             await press(forkButtons()[index]);
             await press(menuItem('Hand off to'));
         };
-        const files = () => ui().pendingFiles;
+        const handoffText = () => messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc);
 
-        it('opens the new-chat page on the agent, with the conversation up to that answer attached, and sends nothing to the daemon', async () => {
+        it('opens the new-chat page with a reference bounded at the chosen answer and sends nothing', async () => {
             await start(undefined, withFork);
             // The fork chat holds two answers that can be forked at: the one it inherited, and its own.
             await draw(FIXTURE_FORK_CHAT_ID);
@@ -1224,25 +1235,34 @@ describe('Fork in a chat', () => {
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
             expect(ui().draftEngine).toBe('claude');
-            expect(files().map(file => file.name)).toEqual(['1-first-version-conversation.md']);
-
-            const transcript = await files()[0].text();
-
-            expect(transcript).toContain('Build the first version: fleet list, booking page, price calculation.');
-            expect(transcript).toContain(ANSWER);
-            // What came after the answer it was handed off at is left out.
-            expect(transcript).not.toContain('Add the weekend surcharge to the price.');
+            expect(ui().pendingFiles).toEqual([]);
+            const selected = data.items[chatOf(FIXTURE_FORK_CHAT_ID).orchestratorRunId!].find(
+                item => item.body.kind === 'assistant' && item.body.text === ANSWER
+            )!;
+            expect(handoffText()).toContain(`\`chat:${FIXTURE_FORK_CHAT_ID}\``);
+            expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
+                through: selected.id,
+                checkpoint: expect.any(String),
+            });
+            expect(handoffText()).not.toContain('Add the weekend surcharge to the price.');
             expect(command).not.toHaveBeenCalled();
         });
 
-        it("takes the later answer's whole conversation when it is handed off there", async () => {
+        it('uses the later answer as the boundary when it is selected', async () => {
             await start(undefined, withFork);
             await draw(FIXTURE_FORK_CHAT_ID);
             await openAgents(1);
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
             expect(ui().draftEngine).toBe('claude');
-            expect(await files()[0].text()).toContain('The weekend surcharge is in `src/booking/price.ts`.');
+            const selected = data.items[chatOf(FIXTURE_FORK_CHAT_ID).orchestratorRunId!].find(
+                item =>
+                    item.body.kind === 'assistant' &&
+                    item.body.text === 'The weekend surcharge is in `src/booking/price.ts`.'
+            )!;
+            expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
+                through: selected.id,
+            });
         });
 
         it('does not fork the chat: Fork stays the one that does', async () => {
@@ -1266,7 +1286,7 @@ describe('Fork in a chat', () => {
             fixtures.items['r-orch-2'][5] = answer;
         };
 
-        it("draws the same Fork on the answer, which opens a new-chat page on the chat's own agent with the conversation up to the answer attached", async () => {
+        it("opens a bounded reference on the chat's own agent from Fork", async () => {
             await start(undefined, unflagged);
             await draw('c-2');
 
@@ -1282,8 +1302,12 @@ describe('Fork in a chat', () => {
             await vi.waitFor(() => expect(ui().draft).toBe(true));
 
             expect(ui().draftEngine).toBe('claude');
-            expect(ui().pendingFiles.map(file => file.name)).toEqual(['first-version-conversation.md']);
-            expect(await ui().pendingFiles[0].text()).toContain(ANSWER);
+            expect(ui().pendingFiles).toEqual([]);
+            const text = messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc);
+            expect(text).toContain('`chat:c-2`');
+            expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
+                through: data.items['r-orch-2'][5].id,
+            });
             // The daemon is asked for nothing: no chat exists until the first message of the page.
             expect(command).not.toHaveBeenCalled();
         });
@@ -2191,8 +2215,8 @@ describe('a chat whose orchestrator waits for an answer', () => {
     // c-3 is a chat with Autopilot off whose orchestrator waits at the question "Where should bookings be stored?".
     const form = () => container.querySelector('form');
     const send = () => form()?.querySelector<HTMLButtonElement>('button[aria-label="Next"]');
-    const skip = () =>
-        [...(form()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(b => b.textContent === 'Skip');
+    const cancel = () =>
+        [...(form()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(b => b.textContent === 'Cancel');
     // The message box stands in the overlay under the stream; while a question waits it is out of the way, not taken apart.
     const messageBox = () =>
         container
@@ -2211,10 +2235,13 @@ describe('a chat whose orchestrator waits for an answer', () => {
     });
 
     it('answers the run with the option that was picked, and gives the message box back', async () => {
-        await start();
+        await start(undefined, data => data.chatTaskLinks.push({ chatId: 'c-3', taskId: 't-20' }));
+        ui().openSidePanelTab('changes');
         await draw('c-3');
 
         const command = vi.spyOn(store, 'command');
+        const banner = container.querySelector('[aria-label="Chat tasks"]')!;
+        expect(banner.closest('[hidden]')).not.toBeNull();
 
         await act(async () => send()!.click());
 
@@ -2229,18 +2256,23 @@ describe('a chat whose orchestrator waits for an answer', () => {
 
         expect(form()).toBeNull();
         expect(messageBox()).toBeNull();
+        expect(container.querySelector('[aria-label="Chat tasks"]')).toBe(banner);
+        expect(banner.closest('[hidden]')).toBeNull();
         expect(container.textContent).toContain('SQLite');
     });
 
-    it('answers Skipped from Skip', async () => {
+    it('cancels the question without answering it', async () => {
         await start();
         await draw('c-3');
 
         const command = vi.spyOn(store, 'command');
 
-        await act(async () => skip()!.click());
+        await act(async () => cancel()!.click());
 
-        expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'run.answer', answer: 'Skipped' }));
+        expect(command).toHaveBeenCalledWith({ type: 'run.cancelQuestion', runId: 'r-orch-3', questionId: 'q-store' });
+        await draw('c-3');
+        expect(container.textContent).toContain('SQLite');
+        expect(messageBox()).toBeNull();
     });
 
     it('shows the attach button only while the own answer is selected', async () => {

@@ -16,3 +16,9 @@
 .trigger > span {
     min-width: 0;
 }
+
+.affix {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}

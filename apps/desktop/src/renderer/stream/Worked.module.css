@@ -15,6 +15,15 @@
     font-weight: 500;
 }
 
+.activity {
+    composes: row from './Activity.module.css';
+}
+
+.activity .trigger {
+    @ruleset typography-text-md;
+    line-height: var(--spacing-20);
+}
+
 .collapse {
     width: calc(100% + 2 * var(--spacing-sm));
     min-width: 0;

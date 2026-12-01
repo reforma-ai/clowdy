@@ -1,6 +1,6 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
-import { hasLaunchSwitches } from './security';
+import { hasLaunchSwitches, lockNavigation } from './security';
 
 describe('hasLaunchSwitches', () => {
     test('refuses any switch', () => {
@@ -18,4 +18,21 @@ describe('hasLaunchSwitches', () => {
         expect(hasLaunchSwitches(['--updated'], 'win32')).toBe(false);
         expect(hasLaunchSwitches(['--updated', '--inspect'], 'win32')).toBe(true);
     });
+});
+
+test('external opening accepts only credential-free HTTPS links', () => {
+    let handler: ((details: { url: string }) => unknown) | undefined;
+    const open = vi.fn();
+    const contents = {
+        on: vi.fn(),
+        setWindowOpenHandler: (value: typeof handler) => {
+            handler = value;
+        },
+    };
+    lockNavigation(contents as never, 'app://clowdy', open);
+    handler?.({ url: 'javascript:alert(1)' });
+    handler?.({ url: 'https://user:password@example.com/' });
+    expect(open).not.toHaveBeenCalled();
+    handler?.({ url: 'https://example.com/pull/1' });
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://example.com/pull/1');
 });

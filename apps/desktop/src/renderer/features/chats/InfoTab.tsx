@@ -1,0 +1,51 @@
+import { PanelEmptyState } from '@clowdy/components/Panel';
+import { Scrollable } from '@clowdy/components/Scrollable';
+import { useLayoutEffect, useRef } from 'react';
+
+import { useChatStream, useProjectState, useProjectUi } from '../../stores';
+import styles from './InfoTab.module.css';
+import { SummaryContext } from './SummaryBlocks';
+import { SummaryContent } from './SummaryContent';
+import { ComposerBannerVariantContext } from './summaryContext';
+
+/** The current chat's summary in the side panel. */
+export function InfoTab() {
+    const project = useProjectState();
+    const ui = useProjectUi();
+    const chat = !ui.draft && ui.chatId ? project.chats.get(ui.chatId) : undefined;
+    const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
+    const stream = useChatStream(chat);
+    const panel = useRef<HTMLDivElement>(null);
+
+    useLayoutEffect(
+        () => () => {
+            if (!panel.current?.contains(document.activeElement)) return;
+            // A row can replace Info with another tab. Keep keyboard focus in the rail
+            // unless another action has already placed it somewhere else.
+            requestAnimationFrame(() => {
+                if (document.activeElement !== document.body) return;
+                document.querySelector<HTMLElement>(`[data-drag-hover-key="${ui.sidePanelTab}"]`)?.focus();
+            });
+        },
+        [ui]
+    );
+
+    return (
+        <div ref={panel} className={styles.column}>
+            {chat ? (
+                <ComposerBannerVariantContext value="popover">
+                    <Scrollable className={styles.scroll} contentClass={styles.content}>
+                        <SummaryContent key={chat.id} chat={chat} run={run} stream={stream} />
+                    </Scrollable>
+                    {run?.context && run.context.size > 0 && (
+                        <div className={styles.footer}>
+                            <SummaryContext chat={chat} run={run} />
+                        </div>
+                    )}
+                </ComposerBannerVariantContext>
+            ) : (
+                <PanelEmptyState label="Select a chat to see its info" fill />
+            )}
+        </div>
+    );
+}

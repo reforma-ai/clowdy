@@ -386,8 +386,8 @@ export interface GitViewedSet {
     revision: string;
 }
 
-/** Whether GitHub can be asked about a place: `gh` is found and signed in for the host of the place's `origin` (`ready`), is not installed (`no_gh`), has no login for the host (`not_signed_in`), or the place has no `origin` that names a repository as `host/owner/repo` (`no_remote`). */
-export type GitHubAccess = 'ready' | 'no_gh' | 'not_signed_in' | 'no_remote';
+/** Pull request availability: ready, missing gh or sign-in, no repository remote, known unsupported provider, or an unidentified host. */
+export type GitHubAccess = 'ready' | 'no_gh' | 'not_signed_in' | 'no_remote' | 'unsupported' | 'unknown_host';
 
 /** The repository a place's `origin` names, as `host/owner/name`: nothing else of the remote's address (a credential in it, a port of ssh) is kept. */
 export interface GitHubRepo {
@@ -458,6 +458,10 @@ export type GitPullRequestInfo =
           access: GitHubAccess;
           repo?: GitHubRepo;
           pullRequest?: GitPullRequest;
+          /** All effective origin push URLs name the same GitLab.com project as its fetch URL. */
+          gitLabCreate?: true;
+          /** All effective origin push URLs name the same GitHub.com repository as its fetch URL. */
+          gitHubCreate?: true;
       };
 
 /**

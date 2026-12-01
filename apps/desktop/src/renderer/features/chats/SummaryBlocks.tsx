@@ -1,24 +1,20 @@
 import { Button } from '@clowdy/components/Button';
-import { copyWithFeedback } from '@clowdy/components/CopyButton';
-import { Menu, MenuItem } from '@clowdy/components/List';
-import { PopoverScroll } from '@clowdy/components/Popover';
+import { GridList } from '@clowdy/components/List';
 import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
-import { toast } from '@clowdy/components/Toast';
-import { Collapse, Copy, Merge } from '@clowdy/icons/14';
-import { Github } from '@clowdy/icons/logo';
+import { Collapse, Merge } from '@clowdy/icons/14';
 
 import { useAgents } from '../../stores';
-import { accessHint, accessHintTitle, PULL_REQUEST_STATE_LABEL } from '../changes/gitSummary';
-import { hasChecks, PullRequestChecks, PullRequestMark, pullRequestLabel } from '../changes/PullRequestChip';
-import { openEffects } from '../openWith';
-import { ChangesItem, ChangesNote } from './ChangesItem';
+import { BranchPullRequestList } from '../changes/BranchPullRequestList';
+import { accessHint, accessHintTitle } from '../changes/gitSummary';
+import { ChangesNote } from './ChangesItem';
 import { compactState } from './compactState';
 import { contextFill } from './contextUsage';
 import styles from './SummaryBlocks.module.css';
 import { SummaryGroup, SummaryRow } from './SummaryRow';
+import { useCloseSummary } from './summaryContext';
 import { useCompact } from './useCompact';
-import { type SummaryGit, type SummaryPullRequest, summaryGitState } from './useSummaryGit';
+import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
 import type { Chat, Run } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -77,56 +73,6 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
     );
 }
 
-/** The menu of a pull request: the copy of its link, which the menus of the Changes tab's rows do not have yet. */
-function PullRequestMenu({ pr, done }: { pr: SummaryPullRequest; done: () => void }) {
-    return (
-        <PopoverScroll>
-            <Menu
-                aria-label={`Actions for pull request ${pr.number}`}
-                size="sm"
-                onAction={key => {
-                    done();
-                    if (key === 'open') openEffects.openUrl(pr.url);
-                    else copyWithFeedback(pr.url, () => toast.success({ message: 'Link copied' }));
-                }}
-            >
-                <MenuItem id="open" icon={<Github size={14} aria-hidden="true" />} textValue="Open on GitHub">
-                    Open on GitHub
-                </MenuItem>
-                <MenuItem id="copyLink" icon={<Copy aria-hidden="true" />} textValue="Copy link">
-                    Copy link
-                </MenuItem>
-            </Menu>
-        </PopoverScroll>
-    );
-}
-
-/** One pull request, the Changes tab's data in a row of the summary: the state mark, the title, its number and its checks. A press opens it on GitHub; the menu has the copy of its link. */
-function PullRequestRow({ pr }: { pr: SummaryPullRequest }) {
-    const state = PULL_REQUEST_STATE_LABEL[pr.state];
-
-    return (
-        <ChangesItem
-            icon={<PullRequestMark pr={pr} />}
-            detail={
-                <span className={styles.counts}>
-                    {`PR #${pr.number}`}
-                    {hasChecks(pr) && <PullRequestChecks pr={pr} />}
-                </span>
-            }
-            pressLabel={pullRequestLabel(pr)}
-            menu={{
-                label: `More for pull request ${pr.number}, ${state}`,
-                render: ({ done }) => <PullRequestMenu pr={pr} done={done} />,
-            }}
-        >
-            <span title={pr.title} className={pr.stale ? styles.stale : undefined}>
-                {pr.title || `PR #${pr.number}`}
-            </span>
-        </ChangesItem>
-    );
-}
-
 /**
  * Whether the branch has commits of its own: work that is not in the branch it is meant for (`GitBase.ahead`), and it is not that branch itself (the default branch of a folder's own
  * checkout, which has no base but its own remote copy). These are the rail's facts, the ones its `ahead` stage and its dot read. A branch with no commits of its own has no pull request to
@@ -142,14 +88,15 @@ export function hasOwnCommits(git: SummaryGit): boolean {
     return base.state === 'ready' && base.ahead > 0 && base.name !== git.branch && base.name !== `origin/${git.branch}`;
 }
 
-/** Pull request rows and meaningful lookup states inside the Changes group. */
+/** Pull request rows and meaningful lookup states for the branch. */
 export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     const { facts, pullRequests } = git;
+    const closeSummary = useCloseSummary();
     const words = { reading: 'Reading pull requests', unreadable: "Couldn't read pull requests" };
     let content: ReactNode;
 
     if (pullRequests.length > 0) {
-        content = pullRequests.map(pr => <PullRequestRow key={pr.url} pr={pr} />);
+        content = <BranchPullRequestList rows={pullRequests} onOpen={closeSummary} />;
     } else if (!hasOwnCommits(git) || !facts) {
         return null;
     } else {
@@ -167,5 +114,17 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
         ) : null;
     }
 
-    return content;
+    if (!content) return null;
+
+    return (
+        <SummaryGroup title="Pull requests">
+            {pullRequests.length > 0 ? (
+                <div className={styles.pullRequests}>{content}</div>
+            ) : (
+                <GridList size="sm" aria-label="Pull request status">
+                    {content}
+                </GridList>
+            )}
+        </SummaryGroup>
+    );
 }

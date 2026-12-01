@@ -9,11 +9,6 @@
     color: var(--color-secondary-muted-text);
 }
 
-/* A pull request whose answer is a kept one while the next read is on its way. */
-.stale {
-    opacity: var(--opacity-inactive);
-}
-
 .counts {
     display: inline-flex;
     align-items: center;
@@ -41,4 +36,10 @@
 .path {
     color: var(--color-secondary-muted-text);
     text-align: right;
+}
+
+/* The cards and the list highlight share the same inset from the group heading. */
+.pullRequests {
+    margin-inline: var(--spacing-lg);
+    min-width: 0;
 }

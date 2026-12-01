@@ -42,7 +42,6 @@
 .count {
     flex: none;
     min-width: 4.5rem;
-    font-variant-numeric: tabular-nums;
     text-align: end;
     white-space: nowrap;
 }

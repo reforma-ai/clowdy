@@ -1,4 +1,6 @@
-import { useProjectState } from '../../stores';
+import { useEffect, useRef, useState } from 'react';
+
+import { useProjectState, useRootStore } from '../../stores';
 import styles from './ChatSummary.module.css';
 import { SUMMARY_BLOCKS, type SummaryBlock } from './composerBannerPreferences';
 import { restingItems } from './LastRunBanner';
@@ -6,11 +8,13 @@ import { useLastRunPlate } from './LastRunPlate';
 import { chatProgress } from './progress';
 import { RunningAgents } from './RunningAgents';
 import { summaryWork } from './runningAgentRows';
+import { SummaryPullRequests } from './SummaryBlocks';
+import { SummaryBranchLists } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
 import { TasksBanner } from './TasksBanner';
-import { useSummaryGit } from './useSummaryGit';
+import { summaryGitState, useSummaryGit } from './useSummaryGit';
 
-import type { Chat, Run } from '@clowdy/protocol';
+import type { Chat, GitChanges, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';
 
 /**
@@ -48,12 +52,52 @@ export function SummaryContent({
 }) {
     const { blocks, progress, lastRun } = useBlocksToShow(chat, run, stream);
     const git = useSummaryGit(chat);
+    const root = useRootStore();
+    const project = useProjectState();
+    const state = summaryGitState(git);
+    const base = state.kind === 'repository' && state.status.base.state === 'ready' ? state.status.base : undefined;
+    const generation = git.facts?.generation;
+    const { folder, workspace } = git.place;
+    const key = `${project.id}/${folder.id}/${workspace?.id ?? ''}/${base?.mergeBase ?? ''}/${generation ?? ''}`;
+    const [read, setRead] = useState<{ key: string; changes: GitChanges | null }>();
+    useEffect(() => {
+        if (!base) return;
+        let active = true;
+        const place = { folderId: folder.id, ...(workspace && { workspaceId: workspace.id }) };
+        root.transport
+            .getGitChanges(project.id, place, 'branch')
+            .then(changes => {
+                if (active) setRead({ key, changes });
+            })
+            .catch(() => {
+                if (active) setRead({ key, changes: null });
+            });
+        return () => {
+            active = false;
+        };
+    }, [root, project.id, folder.id, workspace?.id, key]);
+    const answer = read?.key === key ? read.changes : undefined;
+    const changes =
+        answer && answer.isRepository && answer.baseState === 'ready' && answer.from === base?.mergeBase
+            ? answer
+            : answer === undefined
+              ? undefined
+              : null;
+    const commits = useRef<HTMLDivElement>(null);
 
     return (
-        <div className={styles.blocks}>
-            <SummaryChanges chat={chat} git={git} lastRun={lastRun} />
+        <div className={styles.blocks} data-summary-content tabIndex={-1}>
+            <SummaryChanges
+                chat={chat}
+                git={git}
+                lastRun={lastRun}
+                branchChanges={changes}
+                onCommits={() => commits.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
+            />
+            <SummaryPullRequests key={`${chat.id}/${folder.id}/${workspace?.id ?? ''}/${git.branch ?? ''}`} git={git} />
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
-            {blocks.includes('agents') && <RunningAgents chat={chat} />}
+            <RunningAgents chat={chat} />
+            <SummaryBranchLists git={git} changes={changes} commitsRef={commits} />
         </div>
     );
 }

@@ -12,6 +12,8 @@ export interface AssistantMessageProps {
     text: string;
     /** The text is still arriving. */
     streaming?: boolean;
+    /** Render the first paragraph as a question heading. */
+    question?: boolean;
     /** When it was written, for the time of its row of actions. */
     at: number;
     /** Draws the row of actions under the message (the time it was written, and what it offers); without it the message has none. */
@@ -22,7 +24,7 @@ export interface AssistantMessageProps {
  * What an agent wrote: its text, which is Markdown, across the width, with a row of actions under it when it is given one. The root is marked
  * `data-message`: a selection is quoted by `SelectionReply` only when it lies inside one such element.
  */
-export function AssistantMessage({ itemId, text, streaming, at, actions }: AssistantMessageProps) {
+export function AssistantMessage({ itemId, text, streaming, question, at, actions }: AssistantMessageProps) {
     // A swipe is the Reply button's other way in: it needs the same handler and words.
     const swipes = Boolean(actions?.onReply && actions.swipeToReply && text.trim() !== '');
     const message = useSwipeReply<HTMLDivElement>({ enabled: swipes, onReply: () => actions?.onReply?.(text) });
@@ -33,7 +35,7 @@ export function AssistantMessage({ itemId, text, streaming, at, actions }: Assis
             <Show when={swipes}>
                 <SwipeHint />
             </Show>
-            <Markdown text={text} streaming={streaming} />
+            <Markdown text={text} streaming={streaming} question={question} />
             <Show when={actions}>
                 {config => <MessageActions text={text} at={at} align="start" actions={config} />}
             </Show>

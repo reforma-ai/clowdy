@@ -80,6 +80,9 @@ vi.mock('./ChangesSidebar', async importOriginal => ({
     ...(await importOriginal<typeof import('./ChangesSidebar')>()),
     ChangesSidebar: observer((await importOriginal<typeof import('./ChangesSidebar')>()).ChangesSidebar),
 }));
+vi.mock('./RemoteMenu', async importOriginal => ({
+    RemoteMenu: observer((await importOriginal<typeof import('./RemoteMenu')>()).RemoteMenu),
+}));
 vi.mock('./CommitBox', async importOriginal => ({
     CommitBox: observer((await importOriginal<typeof import('./CommitBox')>()).CommitBox),
 }));
@@ -530,7 +533,7 @@ describe('the Changes tab of a chat in a worktree', () => {
         expect(card('src/renamed.ts').textContent).toContain('Renamed from src/old-name.ts');
         expect(card('src/booking/price.ts').textContent).not.toContain('Renamed from');
         expect(card('src/gone.ts').textContent).toContain('−9');
-        expect(card('src/gone.ts').textContent).toContain('+0');
+        expect(card('src/gone.ts').textContent).not.toContain('+0');
     });
 
     it('sets a path right to left so it is cut at its start, in a run of its own that reads left to right, so dots and brackets stay and a name in an RTL script is not turned round', async () => {
@@ -568,7 +571,7 @@ describe('the Changes tab of a chat in a worktree', () => {
             vi.mocked(kindOnDisk).mockResolvedValue('file');
         });
 
-        it('opens from the More button of a card with what the other menus of a path have, and copies the path from it', async () => {
+        it('opens the card path menu and copies the path from it', async () => {
             const write = vi.fn().mockResolvedValue(undefined);
 
             vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
@@ -577,7 +580,7 @@ describe('the Changes tab of a chat in a worktree', () => {
 
             expect(container.querySelector('button[aria-label^="Copy the path of"]')).toBeNull();
 
-            await press(button('More for src/booking/price.ts'));
+            await rightClick(header('src/booking/price.ts'));
             await settle();
 
             expect(items()).toEqual(['Open in Files', 'Copy path', 'Copy relative path', 'Open in…']);
@@ -594,7 +597,7 @@ describe('the Changes tab of a chat in a worktree', () => {
             vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
             await start();
             await draw();
-            await press(button('More for src/booking/price.ts'));
+            await rightClick(header('src/booking/price.ts'));
             await settle();
             await press(item('Copy relative path'));
 
@@ -663,12 +666,16 @@ describe('the Changes tab of a chat in a worktree', () => {
             expect(items()).toEqual(['Open in Files', 'Copy path', 'Copy relative path', 'Open in…']);
         });
 
-        it('marks the header while its menu is open, so the button stays on show', async () => {
+        it.each(['ContextMenu', 'F10'])('opens the path menu with %s on a focused header', async key => {
             await start();
             await draw();
-            await press(button('More for src/booking/price.ts'));
-
-            expect(header('src/booking/price.ts').hasAttribute('data-menu-open')).toBe(true);
+            const fold = header('src/booking/price.ts').querySelector('button')!;
+            await act(async () => {
+                fold.focus();
+                fold.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: key === 'F10', bubbles: true }));
+            });
+            await settle();
+            expect(items()).toEqual(['Open in Files', 'Copy path', 'Copy relative path', 'Open in…']);
         });
     });
 
@@ -711,6 +718,37 @@ const commitRows = [
     expect.stringMatching(/^Charge a weekend surcharge(?:\d{1,2} Nov(?: 2026)?, )?\d{2}:\d{2} \(b744444\)$/),
     expect.stringMatching(/^Price a booking by the day(?:\d{1,2} Nov(?: 2026)?, )?\d{2}:\d{2} \(a155555\)$/),
 ];
+
+describe('comparison base', () => {
+    it('changes the worktree base from the source control menu and refreshes its displayed value', async () => {
+        await start();
+        await draw();
+        expect(button('Comparison base')).toBeNull();
+        const menuButton = button('More source control actions');
+        await press(menuButton);
+        await press(document.querySelector('[role="menuitem"][data-key="change-base"]')!);
+        await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="origin/dev"]')).toBeTruthy());
+        await press(document.querySelector('[role="option"][data-key="origin/dev"]')!);
+        await vi.waitFor(() =>
+            expect(store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace?.comparisonBase).toBe(
+                'origin/dev'
+            )
+        );
+        await vi.waitFor(() =>
+            expect(
+                gitFactsOf(transport).of({
+                    projectId: FIXTURE_PROJECT_ID,
+                    folderId: 'fld_car_rental',
+                    workspaceId: 'wks_ab12cd34',
+                }).base
+            ).toMatchObject({ name: 'origin/dev' })
+        );
+        await press(menuButton);
+        expect(document.querySelector('[role="menuitem"][data-key="change-base"]')?.textContent).toContain(
+            'origin/dev'
+        );
+    });
+});
 
 describe('the scope', () => {
     it('has the entries of the scope menu: all changes, the branch, what is not committed and each commit of the branch, newest first', async () => {

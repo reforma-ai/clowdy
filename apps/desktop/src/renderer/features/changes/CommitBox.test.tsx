@@ -162,6 +162,10 @@ describe('the commit box', () => {
         expect(checkboxes().filter(tick => tick.checked)).toHaveLength(4);
         expect(tickOf('notes.md').checked).toBe(true);
         expect(tickOf('src/booking/price.ts').checked).toBe(true);
+        const tick = tickOf('src/booking/price.ts');
+        const description = document.getElementById(tick.getAttribute('aria-describedby')!);
+        expect(description?.textContent).toMatch(/6.*2/);
+        expect(tick.closest('[role="row"]')?.getAttribute('aria-label')).toMatch(/6.*2/);
         expect(tickOf('src/limits.ts').checked).toBe(true);
         expect(box()?.textContent).toContain('3 of 3');
         expect(message().placeholder).toBe('Message');
@@ -598,6 +602,8 @@ describe('the commit box', () => {
 
             expect(list('Files to commit')?.textContent).not.toMatch(/limits\.ts|notes\.md/);
             expect(conflictRow.textContent).toContain('limits.ts');
+            expect(stagedRow.getAttribute('aria-label')).toMatch(/6.*2/);
+            expect(conflictRow.getAttribute('aria-label')).not.toMatch(/\d+ (added|removed)/);
             expect(headings()).toEqual(['Conflicts1', 'Files to commit1']);
             expect(box()?.querySelector('details')).toBeNull();
             expect(buttonOf('Abort merge')).toBeDefined();

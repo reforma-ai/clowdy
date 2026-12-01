@@ -2,6 +2,7 @@
 
 /* A tool call is a line of the turn, not a card: the icon, what it does, and, once it is open, a thin rule down the input and output. */
 .root {
+    composes: row from './Activity.module.css';
     @ruleset typography-text-md;
 
     position: relative;
@@ -11,11 +12,6 @@
     width: 100%;
     max-width: 100%;
     padding-inline: var(--spacing-sm);
-}
-
-/* Calls in a row sit close together; the stream's own gap is for messages. */
-.root + .root {
-    margin-top: calc(var(--spacing-xs) - var(--spacing-lg));
 }
 
 .header {
@@ -44,6 +40,11 @@
     color: var(--color-secondary-content);
 }
 
+.staticHeader {
+    cursor: default;
+    user-select: text;
+}
+
 .icon {
     display: inline-flex;
     flex-shrink: 0;
@@ -53,8 +54,8 @@
     color: var(--color-secondary-muted-text);
 }
 
-.failedIcon {
-    opacity: 0.4;
+.root[data-state='error'] > .header {
+    opacity: 0.5;
 }
 
 /* The title gets the available width first. Keep both pieces inside the space left by the icon and the trailing controls. */

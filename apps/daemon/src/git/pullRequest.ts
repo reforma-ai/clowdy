@@ -15,7 +15,7 @@ import { gitAnswer, gitLine, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { TtlCache } from '../lib/cache';
 import { runProgram } from '../process/run';
-import { parseRemote } from './githubRemote';
+import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import { workingTreeRoot } from './state';
 import { commitAt } from './status';
@@ -375,8 +375,19 @@ export class PullRequests {
         const repo = await this.#historyRepository(place, branch);
 
         if (!repo) return { branch, access: 'no_remote', pullRequests: [] };
-
+        const remoteState = remoteAccess(repo);
         const repository = repositoryKey(repo);
+        if (remoteState) {
+            const saved = readPullRequestHistory(store.db, repository, branch);
+            const pullRequests = withPullRequestArchives(store.db, repository, saved ?? []);
+            return {
+                branch,
+                repo,
+                access: remoteState,
+                stale: true,
+                pullRequests: await this.#withMovedPast(place.path, branch, pullRequests),
+            };
+        }
         const history = await this.#historyAnswers.get(historyKey(repo, branch), () =>
             this.#withHistorySlot(async () => {
                 const stale = (access: GitHubAccess) => {
@@ -474,7 +485,7 @@ export class PullRequests {
             return {
                 branch,
                 repo,
-                access: cached?.access ?? 'ready',
+                access: remoteAccess(repo) ?? cached?.access ?? 'ready',
                 pullRequests: withPullRequestArchives(store.db, repository, pullRequests),
                 ...((cached === undefined || cached.stale) && { stale: true as const }),
             };
@@ -500,7 +511,9 @@ export class PullRequests {
     }
 
     /** The branch, the commit and the repository `origin` names, of the place at `cwd`: what an answer is kept by. */
-    async #target(cwd: string): Promise<{ branch: string | undefined; commit: string | undefined; repo?: GitHubRepo }> {
+    async #target(
+        cwd: string
+    ): Promise<{ branch: string | undefined; commit: string | undefined; repo?: GitHubRepo; githubCom: boolean }> {
         const [branch, commit, address] = await Promise.all([
             gitAnswer(cwd, ['branch', '--show-current']),
             gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
@@ -508,7 +521,12 @@ export class PullRequests {
         ]);
         const repo = address === undefined ? undefined : parseRemote(address);
 
-        return { branch, commit, ...(repo && { repo }) };
+        return {
+            branch,
+            commit,
+            ...(repo && { repo }),
+            githubCom: address !== undefined && isGitHubComRemote(address),
+        };
     }
 
     /** What GitHub says of the place's branch (`GET .../git/pull-request`): see `GitPullRequestInfo`. */
@@ -517,17 +535,41 @@ export class PullRequests {
 
         if (!(await workingTreeRoot(cwd))) return this.#answer(cwd, { isRepository: false });
 
-        const { branch, commit, repo } = await this.#target(cwd);
+        const { branch, commit, repo, githubCom } = await this.#target(cwd);
 
         if (!repo) return this.#answer(cwd, { isRepository: true, access: 'no_remote' });
+        const remoteState = remoteAccess(repo);
+        // The app pushes to origin explicitly. Verify every effective origin push URL,
+        // including Git's URL rewrites, before offering a browser creation link.
+        const push =
+            repo.host === 'github.com' || remoteState === 'unsupported'
+                ? await gitRead(cwd, ['remote', 'get-url', '--push', '--all', 'origin'])
+                : undefined;
+        const addresses = push?.ok && push.stdout.endsWith('\n') ? push.stdout.slice(0, -1).split('\n') : [];
+        const same =
+            addresses.length > 0 &&
+            addresses.every(address => {
+                const target = parseRemote(address);
+                return target?.host === repo.host && target.owner === repo.owner && target.name === repo.name;
+            });
+        const browser = same && githubCom && addresses.every(isGitHubComRemote) ? { gitHubCreate: true as const } : {};
+        if (remoteState) {
+            return this.#answer(cwd, {
+                isRepository: true,
+                repo,
+                access: remoteState,
+                ...(same && { gitLabCreate: true as const }),
+            });
+        }
 
         // A detached HEAD and a branch with no commit have no branch to look up: `gh` is not asked.
         if (branch === undefined || commit === undefined)
-            return this.#answer(cwd, { isRepository: true, access: 'ready', repo });
+            return this.#answer(cwd, { isRepository: true, access: 'ready', repo, ...browser });
 
         const access = await this.#accessTo(repo.host);
 
-        if (access.kind !== 'ready') return this.#answer(cwd, { isRepository: true, access: access.kind, repo });
+        if (access.kind !== 'ready')
+            return this.#answer(cwd, { isRepository: true, access: access.kind, repo, ...browser });
 
         const info = await this.#answers.get(answerKey(repo, branch, commit), async () => {
             const found = await this.#find(access.gh, repo, branch);
@@ -547,7 +589,7 @@ export class PullRequests {
             };
         });
 
-        return this.#answer(cwd, info, branch);
+        return this.#answer(cwd, { ...info, ...browser }, branch);
     }
 
     /** Remembers the base of the pull request in the answer for the place and its branch (and forgets it when there is none), and gives the answer back. */

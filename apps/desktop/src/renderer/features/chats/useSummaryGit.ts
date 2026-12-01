@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import { useProjectState } from '../../stores';
 import { chatFolder } from '../agents/agentTree';
 import { pullRequestRows } from '../changes/BranchPullRequestList';
-import { partitionPullRequests, useBranchPullRequests } from '../changes/branchPullRequests';
+import { useBranchPullRequests } from '../changes/branchPullRequests';
 import { useGitFacts } from '../changes/useGitFacts';
 import { chatPlace, isPlaceReady, type Place } from '../sidePanel/currentPlace';
 
@@ -23,7 +23,7 @@ export interface SummaryGit {
     facts: PlaceFacts | undefined;
     /** The branch the place has checked out, when it is on one. */
     branch: string | undefined;
-    /** The branch's pull requests as Source Control lists them: the open and draft ones, else the newest merged one. */
+    /** The branch's full pull request history, including archived rows. */
     pullRequests: SummaryPullRequest[];
     /** The branch's pull request history has not answered yet and has no kept answer. */
     pullRequestsReading: boolean;
@@ -75,7 +75,7 @@ export function useSummaryGit(chat: Chat): SummaryGit {
         folderName: found?.name ?? place.folder.path,
         facts,
         branch,
-        pullRequests: partitionPullRequests(rows).visible,
+        pullRequests: rows,
         pullRequestsReading: history !== undefined && history.value === undefined && history.error === undefined,
         pullRequestsError: history !== undefined && history.value === undefined && history.error !== undefined,
     };

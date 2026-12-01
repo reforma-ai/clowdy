@@ -1,7 +1,7 @@
 import { turnScope } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { isLastRunCurrent, lastRunScope, plateFilesOf, plateTotals, rowCounts, rowLabel } from './lastRunRows';
+import { isLastRunCurrent, lastRunScope, plateFilesOf, plateTotals, rowLabel } from './lastRunRows';
 
 import type { GitChangedFile, GitChanges } from '@clowdy/protocol';
 import type { PlateFacts } from './lastRunRows';
@@ -121,26 +121,22 @@ describe('plateFilesOf', () => {
 });
 
 describe('the rows', () => {
-    it("write a file's lines with the signs the Changes tab uses, and none for a binary file", () => {
-        expect(rowCounts({ additions: 101, deletions: 15 })).toEqual({ additions: '+101', deletions: '−15' });
-        expect(rowCounts({ additions: 0, deletions: 8 })).toEqual({ additions: '+0', deletions: '−8' });
-        expect(rowCounts({})).toBeUndefined();
-    });
-
     it('are named for a screen reader by what happened, the path and the lines', () => {
         expect(rowLabel(file('apps/daemon/src/domain/workspaces.ts', { additions: 101, deletions: 15 }))).toBe(
             'Modified, apps/daemon/src/domain/workspaces.ts, 101 added, 15 removed'
         );
         expect(rowLabel(file('src/new.ts', { kind: 'added', additions: 3, deletions: 0 }))).toBe(
-            'Added, src/new.ts, 3 added, 0 removed'
+            'Added, src/new.ts, 3 added'
         );
         expect(rowLabel(file('src/gone.ts', { kind: 'deleted', additions: 0, deletions: 8 }))).toBe(
-            'Deleted, src/gone.ts, 0 added, 8 removed'
+            'Deleted, src/gone.ts, 8 removed'
         );
         expect(rowLabel({ path: 'logo.png', kind: 'added', binary: true, revision: 'r' })).toBe(
             'Added, logo.png, binary'
         );
-        expect(rowLabel({ path: 'big.json', kind: 'modified', revision: 'r' })).toBe('Modified, big.json');
+        expect(rowLabel({ path: 'big.json', kind: 'modified', revision: 'r' })).toBe(
+            'Modified, big.json, line counts unavailable'
+        );
     });
 });
 

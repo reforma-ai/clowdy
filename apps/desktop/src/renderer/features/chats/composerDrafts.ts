@@ -29,10 +29,10 @@ export function editDraftKey(chatId: ChatId, itemId: string): string {
 
 /** What was typed and not sent, so that moving to another chat and back does not lose it. Keyed by a chat's id, `newChatDraftKey` or `editDraftKey`. */
 const drafts = new Map<string, ComposerDoc>();
-// New chats have their own persistent journal; edit and question sessions are temporary.
-const persistent = (key: string) => !key.startsWith('@') && !key.includes(':');
+// New chats have their own persistent journal; edit sessions are temporary.
+const persistent = (key: string) => key.startsWith('question:') || (!key.startsWith('@') && !key.includes(':'));
 
-function isDoc(value: unknown): value is ComposerDoc {
+export function isDoc(value: unknown): value is ComposerDoc {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
     const root = value as Record<string, unknown>;
     if (root.type !== 'doc') return false;
@@ -72,13 +72,13 @@ function changed() {
     listeners.forEach(listener => listener());
 }
 
-function subscribe(listener: () => void) {
+export function subscribeDrafts(listener: () => void) {
     listeners.add(listener);
     return () => void listeners.delete(listener);
 }
 
 export function useDraftRevision() {
-    return useSyncExternalStore(subscribe, () => revision);
+    return useSyncExternalStore(subscribeDrafts, () => revision);
 }
 
 export function draftOf(key: string): ComposerDoc {

@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
-import { DiffStat } from '@clowdy/components/DiffStat';
+import { DiffStat, fileDiffStatLabel } from '@clowdy/components/DiffStat';
 import { For } from '@clowdy/components/For';
 import { GridList, GridListItem, Menu, MenuItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
@@ -12,7 +12,7 @@ import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { AiStar, Refresh, Undo } from '@clowdy/icons/14';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
-import { type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useState } from 'react';
+import { type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useState } from 'react';
 
 import { useAgents, useProjectUi, useRootStore } from '../../stores';
 import { appendTextIntoComposer } from '../chats/composerBridge';
@@ -106,10 +106,17 @@ function CommitFileRow({
     draft: CommitDraft;
     mergeGroup?: 'conflicts' | 'staged';
 }) {
+    const countsId = useId();
+    const { additions, deletions } = file;
+    const counts = additions !== undefined && deletions !== undefined ? { additions, deletions } : undefined;
+    const countLabel = counts && fileDiffStatLabel(counts.additions, counts.deletions);
     return (
         <GridListItem
             id={file.path}
+            className={styles.fileRow}
+            data-diff-row
             textValue={file.path}
+            aria-label={countLabel ? `${file.path}, ${countLabel}` : undefined}
             isDisabled={draft.writing}
             icon={
                 mergeGroup === undefined ? (
@@ -118,19 +125,25 @@ function CommitFileRow({
                         isSelected={draft.isTicked(file.path)}
                         isDisabled={draft.writing}
                         aria-label={file.path}
+                        aria-describedby={counts ? countsId : undefined}
                         onChange={on => draft.setTicked(file.path, on)}
                     />
                 ) : undefined
             }
             endAffix={
-                file.additions !== undefined && file.deletions !== undefined ? (
-                    <DiffStat added={file.additions} removed={file.deletions} className={styles.counts} />
+                counts && (counts.additions > 0 || counts.deletions > 0) ? (
+                    <DiffStat added={counts.additions} removed={counts.deletions} />
                 ) : undefined
             }
         >
             <Text slot="label" className={styles.fileName}>
                 <ChangeKindGlyph kind={file.kind} />
                 <PathText path={file.path} />
+                {countLabel && (
+                    <span id={countsId} className={styles.countDescription}>
+                        {countLabel}
+                    </span>
+                )}
             </Text>
         </GridListItem>
     );

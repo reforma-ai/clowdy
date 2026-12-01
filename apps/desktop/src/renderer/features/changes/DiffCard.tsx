@@ -1,7 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
-import { DiffStat } from '@clowdy/components/DiffStat';
-import { MenuTrigger } from '@clowdy/components/List';
+import { FileDiffStat } from '@clowdy/components/DiffStat';
 import { PathText } from '@clowdy/components/PathText';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
@@ -9,9 +8,9 @@ import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { DiffView } from '@clowdy/file-manager/react';
-import { ChevronDown, ChevronRight, More } from '@clowdy/icons/14';
+import { ChevronDown, ChevronRight } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useId, useRef, useState } from 'react';
 
 import { useAddToChat } from '../chats/useAddToChat';
 import { PathMenu, placeTarget } from '../openWith';
@@ -75,8 +74,8 @@ function Body({ body, file, onRetry }: { body: CardBody; file: GitChangedFile; o
 
 /**
  * One changed file of the list: a header with a chevron, the file's path (the folder dimmed, the name strong, cut at the start when it does not fit), what happened to it
- * (added, modified, deleted, renamed, with the old path of a rename under it), a More button, its added and removed lines, and a divider and `Viewed` checkbox; and, when it is
- * open, the diff of its two texts. The More button and a right-click on the header open the menu of the file's path (`PathMenu`: Open in Files, the copies of the path, `Open in…`; a file the disk has not got, a deleted one,
+ * (added, modified, deleted, renamed, with the old path of a rename under it), its added and removed lines, and a divider and `Viewed` checkbox; and, when it is
+ * open, the diff of its two texts. Right-click or the context-menu key on the header opens the menu of the file's path (`PathMenu`: Open in Files, the copies of the path, `Open in…`; a file the disk has not got, a deleted one,
  * has the copies alone). Ticking `Viewed` shuts the card and unticking opens it (the model decides, and the tick shows before the daemon has answered). Its texts are asked of the cache while the card is near the scroller's edge and open, and not before, and a read that has not begun is
  * let go of when it stops being near, so a list of hundreds costs what is on screen; the header sticks to the top of the list while its diff scrolls. A card far from the edge is
  * an empty box of the height it had when it went far, or of the height it will likely take when it was never built, so the list scrolls as if it were all there. `eager` builds it
@@ -94,13 +93,13 @@ export function DiffCard({
     file: GitChangedFile;
     eager?: boolean;
 }) {
+    const countsId = useId();
     const open = !model.isFolded(file);
     const viewed = model.isViewed(file);
     const [element, setElement] = useState<HTMLElement | null>(null);
     const { near, known, height } = useNearViewport(element);
     // Whether the focus is in the card: a card is not emptied under a focused control, which would drop the focus to the page.
     const [focused, setFocused] = useState(false);
-    const [moreOpen, setMoreOpen] = useState(false);
     const contextMenu = useContextMenu();
     // An eager card is built before the scroller has said where it is; its texts still wait for that.
     const built = near || focused || (eager && !known);
@@ -154,7 +153,15 @@ export function DiffCard({
                 <>
                     <div
                         className={styles.header}
-                        data-menu-open={moreOpen || contextMenu.isOpen || undefined}
+                        data-diff-row
+                        data-menu-open={contextMenu.isOpen || undefined}
+                        onKeyDown={event => {
+                            if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            contextMenu.openAt(rect.left, rect.bottom);
+                        }}
                         {...contextMenu.areaProps}
                     >
                         <Button
@@ -164,6 +171,7 @@ export function DiffCard({
                             contentClassName={styles.toggleContent}
                             aria-expanded={open}
                             aria-label={`${open ? 'Fold' : 'Unfold'} ${file.path}`}
+                            aria-describedby={countsId}
                             onPress={() => model.toggleFolded(file)}
                         >
                             <Chevron className={styles.chevron} aria-hidden="true" />
@@ -181,24 +189,18 @@ export function DiffCard({
                                 )}
                             </span>
                         </Button>
-                        <MenuTrigger isOpen={moreOpen} onOpenChange={setMoreOpen}>
-                            <Button
-                                className={styles.more}
-                                variant="filling"
-                                color="secondary"
-                                size="xs"
-                                iconOnly
-                                aria-label={`More for ${file.path}`}
-                                tooltip="More"
-                            >
-                                <More aria-hidden="true" />
-                            </Button>
-                            <Popover placement="bottom start" spacing="xs">
-                                <PathMenu target={target} expectGone={gone} />
-                            </Popover>
-                        </MenuTrigger>
                         {file.additions !== undefined && file.deletions !== undefined && (
-                            <DiffStat added={file.additions} removed={file.deletions} className={styles.counts} />
+                            <FileDiffStat
+                                id={countsId}
+                                added={file.additions}
+                                removed={file.deletions}
+                                className={styles.counts}
+                            />
+                        )}
+                        {(file.additions === undefined || file.deletions === undefined) && (
+                            <span id={countsId} hidden>
+                                {file.binary ? 'Binary' : 'Line counts unavailable'}
+                            </span>
                         )}
                         <Separator orientation="vertical" spacing={0} className={styles.divider} aria-hidden="true" />
                         <Checkbox

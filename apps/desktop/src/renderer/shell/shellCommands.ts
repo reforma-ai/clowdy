@@ -115,7 +115,8 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             when: () =>
                 root.showsProjectScreen &&
                 root.selectedProjectUi?.sidePanelOpen === true &&
-                !root.selectedProjectUi.sidePanelTabIsFull,
+                !root.selectedProjectUi.sidePanelTabIsFull &&
+                root.selectedProjectUi.sidePanelTab !== 'info',
             handler: () => root.selectedProjectUi?.toggleSidePanelExpanded(),
         },
         {

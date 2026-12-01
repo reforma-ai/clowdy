@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { docMentions, mentionNodes } from '@clowdy/components/RichInput';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
@@ -8,6 +9,7 @@ import { busyEnter } from './busyEnter';
 import { Composer, type EditMode } from './Composer';
 import { docOfMessage, draftOf, dropDraft, editDraftKey, messageOf, saveDraft } from './composerDrafts';
 import { type DraftFile, filesOf, setFiles } from './composerFiles';
+import { beginEditSession } from './editSession';
 import { modelStore } from './modelTestKit';
 
 import type { Attachment, Chat, CommandResult, QueuedMessage, Run } from '@clowdy/protocol';
@@ -263,6 +265,8 @@ describe('the message box in edit mode', () => {
             expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
                 text: 'Make the title bigger now',
                 attachmentIds: ['a-1', 'a-2'],
+                handoffs: [],
+                handoffDoc: docOfMessage('Make the title bigger now'),
             });
             expect(sent).toEqual([]);
         });
@@ -271,7 +275,12 @@ describe('the message box in edit mode', () => {
             await mount();
             await press('Enter', { metaKey: true });
 
-            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: 'Make the title bigger', attachmentIds: [] });
+            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
+                text: 'Make the title bigger',
+                attachmentIds: [],
+                handoffs: [],
+                handoffDoc: docOfMessage('Make the title bigger'),
+            });
             expect(sent).toEqual([]);
         });
 
@@ -314,7 +323,47 @@ describe('the message box in edit mode', () => {
 
             await press('Enter');
 
-            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: 'Make the title bigger now', attachmentIds: [] });
+            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
+                text: 'Make the title bigger now',
+                attachmentIds: [],
+                handoffs: [],
+                handoffDoc: docOfMessage('Make the title bigger now'),
+            });
+        });
+
+        it('preserves a bounded handoff when submitting an edited message', async () => {
+            const handoffDoc = {
+                type: 'doc',
+                content: [
+                    {
+                        type: 'paragraph',
+                        content: mentionNodes({
+                            id: 'chat:source',
+                            label: 'Source',
+                            kind: 'chat',
+                            trigger: '@',
+                            data: { chatId: 'source', through: 'item-6', checkpoint: 'a'.repeat(64) },
+                        }),
+                    },
+                ],
+            } as const;
+            beginEditSession(key, { text: '`chat:source`', handoffDoc });
+            await mount();
+            type('continue');
+            await press('Enter');
+            expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({
+                    text: '`chat:source` continue',
+                    attachmentIds: [],
+                    handoffs: [{ chatId: 'source', through: 'item-6', checkpoint: 'a'.repeat(64) }],
+                })
+            );
+            const doc = onSubmit.mock.calls[0][0].handoffDoc;
+            expect(docMentions(doc as ReturnType<typeof docOfMessage>)[0].data).toMatchObject({
+                chatId: 'source',
+                through: 'item-6',
+                checkpoint: 'a'.repeat(64),
+            });
         });
 
         it('starts a new line on Shift+Enter, as a message does', async () => {
@@ -328,7 +377,12 @@ describe('the message box in edit mode', () => {
             await mount();
             await act(async () => button('Submit edit')!.click());
 
-            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: 'Make the title bigger', attachmentIds: [] });
+            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
+                text: 'Make the title bigger',
+                attachmentIds: [],
+                handoffs: [],
+                handoffDoc: docOfMessage('Make the title bigger'),
+            });
         });
 
         it('leaves the words and the files where they are, so an edit that is refused finds them in the box', async () => {
@@ -348,7 +402,12 @@ describe('the message box in edit mode', () => {
             await mount();
             await press('Enter');
 
-            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: '', attachmentIds: ['a-1'] });
+            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
+                text: '',
+                attachmentIds: ['a-1'],
+                handoffs: [],
+                handoffDoc: docOfMessage(''),
+            });
         });
     });
 
@@ -388,6 +447,8 @@ describe('the message box in edit mode', () => {
             expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
                 text: 'Make the title bigger',
                 attachmentIds: ['a-new'],
+                handoffs: [],
+                handoffDoc: docOfMessage('Make the title bigger'),
             });
         });
 
@@ -448,7 +509,12 @@ describe('the message box in edit mode', () => {
 
             await press('Enter');
 
-            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: 'Make the title bigger', attachmentIds: ['a-2'] });
+            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
+                text: 'Make the title bigger',
+                attachmentIds: ['a-2'],
+                handoffs: [],
+                handoffDoc: docOfMessage('Make the title bigger'),
+            });
         });
 
         it('are told from the ones the editor uploaded, which are deleted when taken off: nobody will send them', async () => {

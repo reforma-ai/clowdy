@@ -678,6 +678,16 @@ export interface WorktreeRemoval {
     tidy?: boolean;
 }
 
+/** What a caller adds to a removal by path without the domain knowing about it. */
+export interface WorktreeRemovalHooks {
+    /**
+     * Called with the root chats that a removal with a `chatDisposition` is about to archive or delete, once the worktree is known to be removable and before their
+     * subtrees are checked for work still running, so the caller can stop what it owns (the workers of a workflow) and let the check pass. It may refuse with a `conflict`,
+     * which refuses the removal. Not called without a disposition. Later checks can still refuse the removal after it ran.
+     */
+    beforeChatDisposition?: (roots: readonly Chat[]) => void;
+}
+
 /** What a removal by path did. */
 export interface RemovedWorktree {
     path: string;
@@ -705,7 +715,8 @@ export async function removeWorktree(
     config: Pick<Config, 'workspacesDir'>,
     project: Project,
     request: WorktreeRemoval,
-    attachments: AttachmentsService
+    attachments: AttachmentsService,
+    hooks: WorktreeRemovalHooks = {}
 ): Promise<RemovedWorktree> {
     const folder = project.folders.find(candidate => candidate.id === request.folderId);
 
@@ -795,6 +806,7 @@ export async function removeWorktree(
                 throw conflict('The chats linked to this worktree changed. Try again');
             }
             if (request.chatDisposition) {
+                hooks.beforeChatDisposition?.(affected.roots);
                 for (const root of affected.roots) stoppedSubtree(store, root);
             } else if (
                 current.record &&

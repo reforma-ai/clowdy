@@ -12,7 +12,7 @@ A thread is a chat below yours with an agent of its own. You start it with a bri
 | **Engine sub-agent** (Claude's `Agent` tool; Codex's own sub-agent facility if it has one) | Research, review and file-disjoint edits when the result is only needed by you. | In-process; ends with your session. Choose the number by the work and available capacity. |
 | **Thread** (`clowdy thread spawn`) | A coarse piece worth an agent of its own: a task of 30 minutes or more, long-running work that should not hold your turn, an independent check of what you built, or a piece for another agent or model. | A full agent session and a turn of yours for each of its reports. It keeps its chat after a restart and the user can follow it. 2-6 at once is normal. |
 
-Choose direct work, sub-agents or threads when the gain in speed, quality or context justifies coordination. Review every completed stage; choose a separate reviewer when the risk or likely blind spots justify the cost, or when the applicable workflow requires one. The stage owner can arrange one, including a nested thread within the depth limit. If reviewing yourself, say so. A fresh thread may independently check a user flow or risky change. Do not hand off work whose result you cannot check.
+Choose direct work, sub-agents or threads when the gain in speed, quality or context justifies coordination. Review every completed stage; choose a separate reviewer when the risk or likely blind spots justify the cost, or when the applicable workflow requires one. The stage owner can arrange one, including a nested thread within the depth limit. If reviewing yourself, say so. A fresh thread may independently check a user flow or risky change. Do not hand off work whose result you cannot check.<!-- skill:workflows --> When the pieces are many (three or more), independent and listed before the work starts, or the work is a fixed gate whose steps each have a checkable output, one workflow can replace a crowd of threads: [workflows](workflows.md).<!-- /skill -->
 
 ## 2. The brief
 
@@ -25,7 +25,7 @@ Read first: the project guide (AGENTS.md or similar), <relevant project document
 Decisions already made: <paths of the settled records, with the reason in a few words>.
 Owns: <paths>. Do not edit anything else; put changes needed elsewhere in your report.
 Contract with other agents: <endpoint, types, format>.
-Done when: <checkable result>. Run: <build, test commands>.
+Done when: <checkable result>. Run: <focused checks and any required stage gate>; the parent runs the final integrated gate unless delegated.
 Where: work in <cwd>. Documents: <relevant paths>; coordinate shared files. Commit: <no | yes, your own paths>.
 Report: <the form this work calls for>, then what you ran and what it showed, then what is left.
 ```
@@ -60,7 +60,7 @@ Name the role for the work and leave the agent and model unset unless the user a
 
 ## 5. Check what a thread built
 
-A thread's "done" is a claim. Run the relevant gates on the integrated result. Review the stage, choosing a separate reviewer as described above; the owner may arrange its review and report the evidence. For a user flow or risky change, a fresh checking thread may additionally run [verification](verification.md): give it the claim, acceptance criteria, location and commands, never the author's reasoning. Ask it to fix nothing and write a check report. Return a failure with its repro to the owner, then check again.
+A thread's "done" is a claim. Check its focused evidence and review the stage; run checks required for a dependent before that work starts. After the parallel pieces are integrated, run the relevant integrated gates once, or delegate them to one checking thread. Repeat affected checks when later changes make their evidence stale. For a user flow or risky change, a fresh checking thread may additionally run [verification](verification.md): give it the claim, acceptance criteria, location and commands, never the author's reasoning. Ask it to fix nothing and write a check report. Return a failure with its repro to the owner, then check again.
 
 ## 6. File ownership
 

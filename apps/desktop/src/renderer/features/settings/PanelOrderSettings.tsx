@@ -18,10 +18,19 @@ export function PanelOrderSettings() {
                 onChange={items => panelOrder.setOrder(items)}
                 getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
             >
-                {(tab, { index }) => (
+                {tab => (
                     <SettingsLayout.Card>
                         <SettingsLayout.Row title={SIDE_PANEL_TAB_LABELS[tab]}>
-                            <PressesHotkey presses={[['mod', String(index + 1)]]} />
+                            <PressesHotkey
+                                presses={[
+                                    [
+                                        'mod',
+                                        tab === 'info'
+                                            ? '0'
+                                            : String(panelOrder.order.filter(item => item !== 'info').indexOf(tab) + 1),
+                                    ],
+                                ]}
+                            />
                         </SettingsLayout.Row>
                     </SettingsLayout.Card>
                 )}

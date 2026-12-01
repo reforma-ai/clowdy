@@ -8,6 +8,7 @@
     /* A consistent height for the two-line rows. */
     --clowdy-listbox-item-height: var(--spacing-40);
     min-width: 0;
+    border: 1px solid var(--color-surface-border);
     padding-block: var(--spacing-xs);
 }
 
@@ -35,11 +36,30 @@
     min-width: 0;
 }
 
+.metadata,
+.status {
+    display: inline-flex;
+    align-items: center;
+}
+
+.metadata {
+    gap: var(--spacing-6);
+}
+
+.status {
+    gap: var(--spacing-2);
+}
+
+.indicators,
 .checkCounts,
 .checkCount {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
+}
+
+.indicators {
+    gap: var(--spacing-xs);
 }
 
 .checkCounts {
@@ -50,7 +70,6 @@
 .checkCount {
     gap: var(--spacing-2);
     font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
 }
 
 .failed {

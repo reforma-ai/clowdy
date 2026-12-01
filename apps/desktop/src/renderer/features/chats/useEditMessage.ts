@@ -5,7 +5,7 @@ import { useRootStore } from '../../stores';
 import { editDraftKey } from './composerDrafts';
 import { beginEditSession, endEditSession } from './editSession';
 
-import type { Attachment, Chat, ProjectId } from '@clowdy/protocol';
+import type { Attachment, Chat, Command, ProjectId } from '@clowdy/protocol';
 import type { RootStore, RunStream } from '../../stores';
 
 /** What lets go of a file uploaded for an edit that did not go through: nobody will send it, so the daemon need not keep it. */
@@ -77,11 +77,11 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
 
             const key = editDraftKey(chat.id, id);
 
-            beginEditSession(key, item.body, attachmentBlob);
+            beginEditSession(key, item.body, attachmentBlob, chat.engine ?? undefined);
             open.current = key;
             setItemId(id);
         },
-        [stream, chat.id, attachmentBlob]
+        [stream, chat.id, chat.engine, attachmentBlob]
     );
 
     const cancel = useCallback(() => {
@@ -89,7 +89,17 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
     }, [close]);
 
     const submit = useCallback(
-        async ({ text, attachmentIds }: { text: string; attachmentIds: string[] }) => {
+        async ({
+            text,
+            attachmentIds,
+            handoffs,
+            handoffDoc,
+        }: {
+            text: string;
+            attachmentIds: string[];
+            handoffs?: Extract<Command, { type: 'chat.edit' }>['handoffs'];
+            handoffDoc?: unknown;
+        }) => {
             if (itemId === undefined || busy.current) return;
 
             busy.current = true;
@@ -101,6 +111,7 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
                     chatId: chat.id,
                     itemId,
                     text,
+                    ...(handoffs?.length && { handoffs, handoffDoc }),
                     ...(attachmentIds.length > 0 && { attachmentIds }),
                 });
 

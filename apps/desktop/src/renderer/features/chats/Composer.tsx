@@ -1,6 +1,12 @@
 import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
 import { Button } from '@clowdy/components/Button';
-import { type ComposerDoc, emptyComposerDoc, RichInput, type RichInputHandle } from '@clowdy/components/RichInput';
+import {
+    type ComposerDoc,
+    docMentions,
+    emptyComposerDoc,
+    RichInput,
+    type RichInputHandle,
+} from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { Clip } from '@clowdy/icons/14';
 import { type MouseEvent, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
@@ -24,6 +30,8 @@ import { perform } from './commands';
 import { useRegisterComposer } from './composerBridge';
 import {
     draftOf,
+    dropDraft,
+    isDoc,
     messageOf,
     newChatDraftKey,
     quotedMessage,
@@ -107,6 +115,7 @@ interface DraftJournal {
 
 /** What a page around the composer may ask of it. */
 export interface ComposerHandle {
+    acceptQuestionDraft: (questionKey: string) => boolean;
     /** Adds files to the message, as if they were picked with the attach button. */
     addFiles: (files: readonly File[]) => void;
     /** Takes files pasted on the page: the ones that are in the project's folders become chips, and the rest are added as `addFiles` does. */
@@ -124,11 +133,38 @@ export interface ComposerHandle {
  * `onSubmit`, whatever Settings > Chat says of a busy agent, and Escape stops editing. The words and the files stay in the box until the session
  * that opened it ends, so a refused edit is still all there.
  */
+function handoffsOf(doc: ComposerDoc): NonNullable<FirstMessage['handoffs']> {
+    return docMentions(doc).flatMap(mention => {
+        if (mention.kind !== 'chat' || !mention.data || typeof mention.data !== 'object') return [];
+        const { chatId, through, checkpoint } = mention.data as Record<string, unknown>;
+        return typeof chatId === 'string' && typeof through === 'string' && typeof checkpoint === 'string'
+            ? [{ chatId, through, checkpoint }]
+            : [];
+    });
+}
+
+function withReplyDoc(doc: ComposerDoc, quote?: string): ComposerDoc {
+    if (!quote) return doc;
+    const blocks = withQuoteLast(emptyComposerDoc(), quote).content ?? [];
+    return {
+        ...doc,
+        content: [
+            ...blocks.filter(block => block.type !== 'paragraph' || block.content?.length),
+            ...(doc.content ?? []),
+        ],
+    };
+}
+
 export interface EditMode {
     /** The key of the session's words and files (`editDraftKey`): `composerDrafts` and `composerFiles` keep both under it, apart from the chat's own. */
     draftKey: string;
     /** The edited message: its words and the ids of its files. Not called for an empty message, while a file is uploading or has failed, or while the agent works. */
-    onSubmit: (message: { text: string; attachmentIds: string[] }) => void;
+    onSubmit: (message: {
+        text: string;
+        attachmentIds: string[];
+        handoffs?: FirstMessage['handoffs'];
+        handoffDoc?: unknown;
+    }) => void;
     /** Escape: stop editing, with nothing sent. */
     onCancel: () => void;
     /** The edit is on its way: Send spins and takes no press. */
@@ -216,6 +252,13 @@ export function Composer({
     const box = useRef<HTMLDivElement>(null);
     // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
     const key = editMode?.draftKey ?? chat?.id ?? start?.draftKey ?? newChatDraftKey(start?.projectId);
+    const activeKey = useRef<string | undefined>(key);
+    useEffect(() => {
+        activeKey.current = key;
+        return () => {
+            if (activeKey.current === key) activeKey.current = undefined;
+        };
+    }, [key]);
     // The new-chat page of another project is this same composer drawn again, with words of its own: the state holds the draft last
     // edited, with its key, and any other key is read from the store (which every edit writes first).
     const [shown, setShown] = useState({ key, doc: start?.draftDoc ?? draftOf(key) });
@@ -387,6 +430,16 @@ export function Composer({
     useImperativeHandle(
         ref,
         () => ({
+            acceptQuestionDraft: questionKey => {
+                if (messageOf(draftOf(key)) || filesOf(key).length || replyQuoteOf(key)) return false;
+                const doc = draftOf(questionKey);
+                if (!setFiles(key, filesOf(questionKey))) return false;
+                saveDraft(key, doc);
+                takeFiles(questionKey);
+                dropDraft(questionKey);
+                setShown({ key, doc });
+                return true;
+            },
             // While a question waits, the box under the chat is its answer's: the files go there, not into the message that is hidden.
             addFiles: files => {
                 const answering = answerBoxOf(chat?.id);
@@ -426,7 +479,7 @@ export function Composer({
               }
     );
 
-    const recoverExisting = async (chatKey: string) => {
+    const recoverExisting = async (chatKey: string, animateFirst = false) => {
         const pending = existingState(chatKey).pending;
         if (!pending || isDraftSending(chatKey)) return;
         setDraftSending(chatKey, true);
@@ -461,7 +514,13 @@ export function Composer({
             syncDraft(chatKey, restored);
             syncFiles(chatKey, files);
             syncReplyQuote();
-            if (result.ok) releaseFiles(pending.files);
+            if (result.ok) {
+                if (animateFirst && activeKey.current === chatKey) {
+                    const { runId } = result.data as { runId?: string };
+                    if (runId) root.streams.of(runId).markFirstEntrance();
+                }
+                releaseFiles(pending.files);
+            }
             setShown(previous => (previous.key === chatKey ? { key: chatKey, doc: restored } : previous));
         } catch {
             toast.error({ message: 'Could not recover the pending message' });
@@ -477,6 +536,7 @@ export function Composer({
     /** Sends the message; `mod` (Cmd/Ctrl+Enter) sends it the other way than Enter while the orchestrator works. */
     const send = async (from: ComposerDoc, mod = false) => {
         const message = messageOf(from, model.choice?.engine);
+        const handoffs = handoffsOf(from);
         const held = filesOf(key);
         if (chat && !editMode && existingState(key).pending) {
             await recoverExisting(key);
@@ -519,6 +579,7 @@ export function Composer({
                 }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
+                ...(handoffs.length && { handoffs, handoffDoc: withReplyDoc(from, reply?.text) }),
             };
             if (
                 !transitionExisting(key, {
@@ -533,7 +594,7 @@ export function Composer({
             syncReplyQuote();
             setShown({ key, doc: emptyComposerDoc() });
             onSendMessage?.();
-            await recoverExisting(key);
+            await recoverExisting(key, !chat.orchestratorRunId);
             return;
         }
 
@@ -591,6 +652,7 @@ export function Composer({
                 }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
+                ...(handoffs.length && { handoffs, handoffDoc: withReplyDoc(from, replied?.text) }),
             };
             const attachments = previous?.firstMessage
                 ? (previous.attachments ?? [])
@@ -686,7 +748,25 @@ export function Composer({
                 return;
             }
 
-            if (!chat && start?.onStarted(chatId, journal?.key) === false) return;
+            if (!chat) {
+                // Keep the send indicator until the new conversation is ready to show its first message.
+                const { runId } = result.data as { runId?: string };
+                if (runId) {
+                    const stream = root.streams.of(runId);
+                    const release = root.streams.hold(stream);
+                    try {
+                        await stream.load();
+                    } finally {
+                        release();
+                    }
+                }
+                const entrance = runId && !pending && activeKey.current === key ? root.streams.of(runId) : undefined;
+                entrance?.markFirstEntrance();
+                if (start?.onStarted(chatId, journal?.key) === false) {
+                    entrance?.clearEntrances();
+                    return;
+                }
+            }
             // The daemon keeps the files now; the message shows them.
             releaseFiles(files);
             if (journal) syncFiles(sendKey, []);
@@ -719,12 +799,25 @@ export function Composer({
         editMode.onSubmit({
             text: message,
             attachmentIds: held.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
+            handoffs: handoffsOf(from),
+            handoffDoc: from,
         });
     };
 
     /** Edit on a queued message: it has left the queue, and its words go in front of the draft and its files back into the box, uploaded already. */
     const editQueued = (item: QueuedMessage) => {
-        edit(withTextFirst(draftOf(key), item.text));
+        const current = draftOf(key);
+        const restored =
+            isDoc(item.handoffDoc) && messageOf(item.handoffDoc, model.choice?.engine) === item.text
+                ? {
+                      ...item.handoffDoc,
+                      content: [
+                          ...(item.handoffDoc.content ?? []),
+                          ...(messageOf(current) ? (current.content ?? []) : []),
+                      ],
+                  }
+                : withTextFirst(current, item.text);
+        edit(restored);
 
         const files = (item.attachments ?? []).map(
             (attachment): DraftFile => ({

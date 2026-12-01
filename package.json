@@ -9,7 +9,7 @@
         "build": "bun scripts/cli.ts build",
         "lint": "turbo run lint && bun run lint:root",
         "lint:root": "biome check scripts .github biome.json package.json postcss.config.mjs tsconfig.json turbo.json",
-        "test": "turbo run test",
+        "test": "turbo run test --concurrency=1",
         "typecheck": "turbo run typecheck && tsc --noEmit -p scripts",
         "clean": "turbo run clean && rm -rf .turbo node_modules/.cache/turbo"
     },

@@ -42,7 +42,7 @@ export function isAppShortcut(
     if (event.code === 'Backquote') return !event.shiftKey;
 
     // The panel's tabs (`sidePanelTabKeys`) are Ctrl+1 to 5 where Ctrl is the app's modifier.
-    if (platform !== 'darwin' && !event.shiftKey && /^(?:Digit|Numpad)[1-5]$/.test(event.code)) return true;
+    if (platform !== 'darwin' && !event.shiftKey && /^(?:Digit|Numpad)[0-5]$/.test(event.code)) return true;
 
     return platform !== 'darwin' && event.shiftKey && (event.code === 'KeyB' || event.code === 'Enter');
 }

@@ -7,6 +7,7 @@ import { classify, optionFor } from './permission';
 import { noFork, V1Layer } from './v1';
 import { V2Layer } from './v2';
 
+import type { AgentFile } from '../../attachments/message';
 import type { Shim } from '../../cli/shim';
 import type { AgentProcess } from '../process';
 import type { EngineEvent, EngineFork, EngineSession, EngineStartOptions } from '../types';
@@ -121,7 +122,7 @@ export class AcpSession implements EngineSession {
      * taken by a turn that runs; an agent that did not say it can steer, a prompt that is over, or an answer that is not `injected` leaves the message to
      * the runtime, which keeps it for the next turn.
      */
-    async steer(text: string): Promise<boolean> {
+    async steer(text: string, files?: AgentFile[]): Promise<boolean> {
         if (this.prompt === 'before') {
             await new Promise<void>(resolve => this.promptWaiters.push(resolve));
         }
@@ -132,7 +133,7 @@ export class AcpSession implements EngineSession {
             return false;
         }
 
-        return layer.steer(text);
+        return layer.steer(text, files);
     }
 
     /**
@@ -141,14 +142,14 @@ export class AcpSession implements EngineSession {
      * over (closed, cancelled, ended, or its process gone), or a layer that cannot, answers `false`, and the runtime resumes the conversation in a
      * session of its own instead. One `done` follows an accepted prompt.
      */
-    async send(text: string): Promise<boolean> {
+    async send(text: string, files?: AgentFile[]): Promise<boolean> {
         const { layer } = this;
 
         if (this.finished || this.signal.aborted || !layer?.send) {
             return false;
         }
 
-        return layer.send(text);
+        return layer.send(text, files);
     }
 
     /**
@@ -545,6 +546,7 @@ export class AcpSession implements EngineSession {
             signal,
             deps,
             openBridge: () => this.access,
+            setImageCapability: supported => this.access?.setImageCapability(supported),
             offerTitle: title => this.offerTitle(title),
             pickPermission: (request, withdrawn) => this.pickPermission(agent, request, withdrawn),
             pickQuestion: async (request, withdrawn) => {
@@ -563,7 +565,7 @@ export class AcpSession implements EngineSession {
                     const result = await ask.execute(JSON.parse(description), AbortSignal.any([signal, withdrawn]));
                     const answer = (result as { answer?: unknown } | undefined)?.answer;
                     if (typeof answer !== 'string') throw new Error('the question returned no answer');
-                    return answer;
+                    return this.access?.deferResult(result) ?? answer;
                 } catch (error) {
                     if (signal.aborted || withdrawn.aborted) return undefined;
                     throw new Error(`Could not show the question: ${errorMessage(error)}`);

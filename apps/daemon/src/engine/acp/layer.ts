@@ -1,3 +1,4 @@
+import type { AgentFile } from '../../attachments/message';
 import type { AgentProcess } from '../process';
 import type { EngineEvent, EngineFork, EngineStartOptions, LatePromptSuggestion } from '../types';
 import type { BridgeAccess } from './bridge';
@@ -58,6 +59,8 @@ export interface LayerHost {
      * the MCP server to name in the session when the run has tools that are not shell commands. `undefined` when the run has no tools.
      */
     openBridge(): BridgeAccess | undefined;
+    /** Forward the agent's negotiated prompt image capability to its tool bridge. */
+    setImageCapability(supported: boolean): void;
     /** Passes a title the agent gave to the runtime, which says whether it took it. */
     offerTitle(title: string): void;
     /**
@@ -98,13 +101,13 @@ export interface ProtocolLayer {
     /** The conversation, from the handshake to the last event of the turn. It does not throw: a failure is an `error` event. */
     run(): AsyncGenerator<EngineEvent>;
     /** Hands `text` to the turn in flight. Answers whether the agent took it. Called while the prompt is with the agent. */
-    steer(text: string): Promise<boolean>;
+    steer(text: string, files?: AgentFile[]): Promise<boolean>;
     /**
      * Hands `text` to the live session as a prompt of its own, once its turn ended. A layer that keeps the session open for the agent's background work
      * takes it, and leaves it out when it cannot. Resolves `true` when the agent took the prompt in; its events follow on the stream of `run`, with one
      * `done` for the whole activity, and `false` when the session is over or the agent refused it. It never waits for the events to be read.
      */
-    send?(text: string): Promise<boolean>;
+    send?(text: string, files?: AgentFile[]): Promise<boolean>;
     /**
      * Asks the agent to end one thing it has open and nothing else: a sub-agent (`id` is the id its `subagent` event had) or a background command (`id` is the
      * id of its `background` item). The session and everything else it has open go on. Resolves `true` when the agent took the request (a sub-agent's is a

@@ -4,10 +4,11 @@ import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../stores';
 import {
+    CancelledAnswerContext,
     OwnAnswerContext,
     type QuestionOwnAnswer,
     StreamView,
@@ -50,6 +51,7 @@ export interface ConversationViewProps
     holding?: boolean;
     /** The field of the person's own words for the question the page waits on, which the card of that question in the stream draws. */
     ownAnswer?: QuestionOwnAnswer;
+    cancelledAnswer?: (questionId: string) => ReactNode;
     /** Over the stream: the header that says where the conversation is, `ConversationHeader`. */
     top?: ReactNode;
     /** Over the stream's bottom, above the box: the plates that tell what the chat is doing (its agents, its last run, its tasks). */
@@ -76,6 +78,7 @@ export function ConversationView({
     leading,
     holding = false,
     ownAnswer,
+    cancelledAnswer,
     top,
     banners,
     bottom,
@@ -84,6 +87,7 @@ export function ConversationView({
     ...streamProps
 }: ConversationViewProps) {
     const root = useRootStore();
+    useEffect(() => stream?.watchEntrances(), [stream]);
     const overlay = useRef<HTMLDivElement>(null);
     const overlayContent = useRef<HTMLDivElement>(null);
     const bannerStack = useRef<HTMLDivElement>(null);
@@ -98,7 +102,7 @@ export function ConversationView({
         const bounds = element.getBoundingClientRect();
 
         setComposerInset(bounds.height);
-        setComposerSurfaceInset(bounds.bottom - stack.getBoundingClientRect().bottom);
+        setComposerSurfaceInset(stack.hidden ? 0 : bounds.bottom - stack.getBoundingClientRect().bottom);
     }, []);
     useLayoutEffect(() => {
         const element = overlay.current;
@@ -195,24 +199,28 @@ export function ConversationView({
             {composerInset !== undefined &&
                 !holding &&
                 (!stream || stream.status === 'ready' || (stream.status === 'loading' && hasItems)) && (
-                    <OwnAnswerContext value={ownAnswer}>
-                        <StreamView
-                            {...streamProps}
-                            idleNoticeAfter={cacheTtl}
-                            ref={ref}
-                            questionOpen={ownAnswer !== undefined}
-                            composerInset={composerInset}
-                            composerSurfaceInset={composerSurfaceInset}
-                            items={items}
-                            active={isRunActive(run)}
-                            working={working}
-                            waitingNotice={usageLimit}
-                            waitingUntil={usageLimit ? run?.usageLimitUntil : undefined}
-                            links={links}
-                            onAnswer={onAnswer}
-                            onDecide={onDecide}
-                        />
-                    </OwnAnswerContext>
+                    <CancelledAnswerContext value={cancelledAnswer}>
+                        <OwnAnswerContext value={ownAnswer}>
+                            <StreamView
+                                {...streamProps}
+                                idleNoticeAfter={cacheTtl}
+                                ref={ref}
+                                questionOpen={ownAnswer !== undefined}
+                                composerInset={composerInset}
+                                composerSurfaceInset={composerSurfaceInset}
+                                items={items}
+                                entranceIds={stream?.entranceIds}
+                                onEntrancesShown={stream ? ids => stream.consumeEntrances(ids) : undefined}
+                                active={isRunActive(run)}
+                                working={working}
+                                waitingNotice={usageLimit}
+                                waitingUntil={usageLimit ? run?.usageLimitUntil : undefined}
+                                links={links}
+                                onAnswer={onAnswer}
+                                onDecide={onDecide}
+                            />
+                        </OwnAnswerContext>
+                    </CancelledAnswerContext>
                 )}
 
             <ContentColumn
@@ -225,7 +233,9 @@ export function ConversationView({
                 }}
             >
                 <div ref={overlayContent}>
-                    <div ref={bannerStack}>{banners}</div>
+                    <div ref={bannerStack} hidden={ownAnswer !== undefined}>
+                        {banners}
+                    </div>
                     {bottom}
                 </div>
             </ContentColumn>

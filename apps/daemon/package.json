@@ -8,25 +8,29 @@
     "scripts": {
         "dev": "bun --watch src/main.ts",
         "start": "bun src/main.ts",
-        "test": "bun test --timeout 20000",
+        "test": "bun scripts/test-reruns.ts record",
         "lint": "biome check",
         "lint:fix": "biome check --write",
         "typecheck": "tsc --noEmit",
         "clean": "rm -rf node_modules/{*,.*} .turbo 2>/dev/null || true",
         "stop": "bun src/stop.ts",
         "probe": "bun src/probe.ts",
-        "bundle": "bun scripts/bundle.ts"
+        "bundle": "bun scripts/bundle.ts",
+        "test:failed": "bun scripts/test-reruns.ts failed"
     },
     "dependencies": {
         "@agentclientprotocol/sdk": "2.7.0",
         "@clowdy/lib": "workspace:*",
         "@clowdy/protocol": "workspace:*",
+        "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
         "@xterm/addon-serialize": "0.14.0",
         "@xterm/headless": "6.0.0",
+        "quickjs-emscripten-core": "0.32.0",
         "zod": "^4.6.7"
     },
     "devDependencies": {
         "@clowdy/config-typescript": "workspace:*",
-        "@modelcontextprotocol/sdk": "1.32.2"
+        "@modelcontextprotocol/sdk": "1.32.2",
+        "@xmldom/xmldom": "0.8.15"
     }
 }

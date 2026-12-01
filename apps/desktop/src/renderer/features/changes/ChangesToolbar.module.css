@@ -9,14 +9,15 @@
 .scope {
     flex: 0 1 auto;
     width: auto;
-    min-width: 0;
+    min-width: min(100%, 7rem);
     max-width: 100%;
 }
 
 /* The button is as wide as the choice it shows, and the chevron stays beside it. */
-.scopeTrigger {
+.scopeTrigger[data-size] {
     width: auto;
     max-width: 100%;
+    font-weight: 500;
 }
 
 /* The list leaves room for descriptions and commit subjects. */

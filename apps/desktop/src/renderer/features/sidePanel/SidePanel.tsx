@@ -2,6 +2,7 @@ import { PanelLoadingState } from '@clowdy/components/Panel';
 import { lazy, Suspense } from 'react';
 
 import { useProjectUi } from '../../stores';
+import { InfoTab } from '../chats/InfoTab';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
 import styles from './SidePanel.module.css';
 
@@ -21,18 +22,20 @@ const ChangesTab = lazy(() => import('../changes/ChangesTab'));
  * right one and as tall as the column (CSS anchors): the layout does not change, so the chat keeps its width, its scroll and its draft under it, and the column keeps its
  * width for the panel to come back to.
  */
-export function SidePanel() {
-    const { sidePanelTab: chosen, sidePanelCoversChat } = useProjectUi();
+export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; animateOnMount: boolean }) {
+    const { sidePanelTab: chosen } = useProjectUi();
 
     return (
         <aside
             className={styles.panel}
             aria-label="Panel"
             data-side-panel=""
-            data-expanded={sidePanelCoversChat || undefined}
+            data-expanded={expanded || undefined}
+            data-opening={animateOnMount || undefined}
         >
             <section className={styles.plate} data-tab={chosen} aria-label={SIDE_PANEL_TAB_LABELS[chosen]}>
                 <div className={styles.content}>
+                    {chosen === 'info' && <InfoTab />}
                     {(chosen === 'files' || chosen === 'docs') && (
                         <Suspense fallback={<PanelLoadingState />}>
                             <FilesTab variant={chosen} />

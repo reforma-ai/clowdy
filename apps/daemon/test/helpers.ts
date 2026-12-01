@@ -20,6 +20,7 @@ import type {
     EngineStartOptions,
 } from '../src/engine/types';
 import type { Provider } from '../src/providers/types';
+import type { ToolDeps } from '../src/runs/tool-kit';
 
 const roots: string[] = [];
 
@@ -97,6 +98,12 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
         maxThreadDepth: 3,
         maxActiveThreads: 30,
         maxThreads: 300,
+        workflowMaxActiveRuns: 4,
+        workflowMaxConcurrentAgents: 8,
+        workflowMaxAgentCalls: 100,
+        workflowRunTimeoutMs: 24 * 60 * 60_000,
+        workflowCallTimeoutMs: 60 * 60_000,
+        workflowMaxRecoveries: 3,
         timings: SHORT_TIMINGS,
         fakeSpeed: 0,
         ...overrides,
@@ -107,6 +114,11 @@ let counter = 0;
 
 export function command(type: Command['type'], fields: Record<string, unknown> = {}): Command {
     return { requestId: `req-${Date.now()}-${++counter}`, type, ...fields } as unknown as Command;
+}
+
+/** What `toolsFor` and the tool definitions take, from the services of a test daemon: the tools of a chat's orchestrator, as the driver builds them. */
+export function toolDeps({ store, runs, threads, workflows, config }: Daemon['services']): ToolDeps {
+    return { store, runs, threads, workflows, config };
 }
 
 export class Harness {
@@ -343,10 +355,12 @@ export class ScriptEngine implements AgentEngine {
     readonly turns: EngineStartOptions[] = [];
     /** Messages the runtime steered into live sessions, in order, whatever the answer. */
     readonly steered: string[] = [];
+    readonly steeredFiles: EngineStartOptions['files'][] = [];
     /** Answers a steer; without it every steer is refused, and the session says it cannot steer at all (`EngineSession.canSteer`). */
     steerAnswer?: (text: string, turn: Turn) => boolean | Promise<boolean>;
     /** Prompts the runtime handed to `send` of a live session, in order, whatever the answer. */
     readonly sent: string[] = [];
+    readonly sentFiles: EngineStartOptions['files'][] = [];
     /**
      * Answers a `send`: `true` takes the text (the script reads it with `turn.received()`), `false` refuses it. Without it the sessions have no `send`
      * at all, as those of an engine that cannot take a prompt after its turn, which is what every session was before it existed. A session that is
@@ -470,14 +484,16 @@ export class ScriptEngine implements AgentEngine {
                 return engine.steerAnswer !== undefined;
             },
             ...(engine.wakes && { wakesOnBackgroundEnd: true as const }),
-            steer: async text => {
+            steer: async (text, files) => {
                 engine.steered.push(text);
+                engine.steeredFiles.push(files);
 
                 return (await engine.steerAnswer?.(text, turn)) ?? false;
             },
             ...(engine.sendAnswer && {
-                send: async (text: string) => {
+                send: async (text: string, files?: EngineStartOptions['files']) => {
                     engine.sent.push(text);
+                    engine.sentFiles.push(files);
 
                     if (over || turn.signal.aborted || !(await engine.sendAnswer?.(text, turn))) {
                         return false;

@@ -1,9 +1,11 @@
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
 import { cn } from '@clowdy/lib';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { browserStorage } from '../../stores/storage';
 import {
+    INFO_PANEL_DEFAULT_WIDTH,
+    INFO_PANEL_MAX_WIDTH,
     readSidePanelWidth,
     SIDE_PANEL_MIN_WIDTH,
     TREE_PANEL_MIN_WIDTH,
@@ -14,7 +16,8 @@ import { SidePanel } from './SidePanel';
 import styles from './SidePanelLayout.module.css';
 import { useSidePanel } from './useSidePanel';
 
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import type { PanelWidthKind } from './panelWidth';
 
 /**
  * The part of the window between its two rails split in two: the page on the left, and the side panel on the right while it is open. The edge between them
@@ -22,28 +25,79 @@ import type { ReactNode } from 'react';
  * the panel is open or not, so opening it moves nothing: no page is built again, and no draft or scroll position is lost.
  */
 export function SidePanelLayout({ children }: { children: ReactNode }) {
-    const { open } = useSidePanel();
+    const { open, tab } = useSidePanel();
+    const kind = tab === 'info' ? 'info' : 'shared';
+    const group = useRef<HTMLDivElement>(null);
     const panel = usePanelRef();
+    const interaction = useRef<{ generation: number; pointer: boolean } | null>(null);
+    const current = useRef<{ kind: PanelWidthKind; open: boolean; generation: number }>({ kind, open, generation: 0 });
+    const kindChanged = current.current.kind !== kind;
+    if (kindChanged || current.current.open !== open) {
+        current.current = { kind, open, generation: current.current.generation + 1 };
+    }
+    useEffect(() => {
+        const endPointer = () => {
+            if (interaction.current?.pointer) interaction.current = null;
+        };
+        document.addEventListener('pointerup', endPointer);
+        document.addEventListener('pointercancel', endPointer);
+        window.addEventListener('blur', endPointer);
+        return () => {
+            document.removeEventListener('pointerup', endPointer);
+            document.removeEventListener('pointercancel', endPointer);
+            window.removeEventListener('blur', endPointer);
+        };
+    }, []);
+    const initiallyOpen = useRef(open);
+    useEffect(() => {
+        initiallyOpen.current = false;
+    }, []);
 
     return (
         <ResizablePanelGroup
             orientation="horizontal"
+            elementRef={group}
             className={styles.layout}
-            // A window that is resized, or a width the range had to correct, changes the layout too: only the person's own drag is kept.
-            onLayoutChanged={(_layout, meta) => {
-                if (!meta.isUserInteraction) return;
-
-                // The size the panel has once the layout has landed: a key press announces its change a step before the panel's size shows it.
-                requestAnimationFrame(() => {
-                    if (panel.current) writeSidePanelWidth(browserStorage(), panel.current.getSize().inPixels);
-                });
+            onPointerDownCapture={() => {
+                interaction.current = { generation: current.current.generation, pointer: true };
+            }}
+            onKeyDownCapture={() => {
+                if (!interaction.current?.pointer) {
+                    interaction.current = { generation: current.current.generation, pointer: false };
+                }
+            }}
+            onLayoutChanged={(layout, meta) => {
+                if (
+                    !meta.isUserInteraction ||
+                    !group.current ||
+                    interaction.current?.generation !== current.current.generation
+                )
+                    return;
+                const side = Object.entries(layout).find(([id]) => id !== 'window');
+                if (side)
+                    writeSidePanelWidth(
+                        browserStorage(),
+                        (side[1] * group.current.getBoundingClientRect().width) / 100,
+                        kind
+                    );
             }}
         >
             <ResizablePanel id="window" className={styles.window} minSize={WINDOW_MIN_WIDTH}>
                 {children}
             </ResizablePanel>
 
-            {open && <SideColumn panel={panel} />}
+            {open && (
+                <SideColumn
+                    key={kind}
+                    panel={panel}
+                    group={group}
+                    kind={kind}
+                    interaction={interaction}
+                    current={current}
+                    generation={current.current.generation}
+                    animateOnMount={!initiallyOpen.current && !kindChanged}
+                />
+            )}
         </ResizablePanelGroup>
     );
 }
@@ -53,10 +107,48 @@ export function SidePanelLayout({ children }: { children: ReactNode }) {
  * Each opening has an id of its own, because the panel library keeps the last layout of every set of ids, in percentages, and would bring it back in place
  * of the stored width, which is a different size when the window was resized while the panel was shut.
  */
-function SideColumn({ panel }: { panel: ReturnType<typeof usePanelRef> }) {
-    const [width] = useState(() => readSidePanelWidth(browserStorage()));
+function SideColumn({
+    panel,
+    group,
+    kind,
+    interaction,
+    current,
+    generation,
+    animateOnMount,
+}: {
+    panel: ReturnType<typeof usePanelRef>;
+    group: RefObject<HTMLDivElement | null>;
+    kind: PanelWidthKind;
+    interaction: RefObject<{ generation: number; pointer: boolean } | null>;
+    current: RefObject<{ kind: PanelWidthKind; open: boolean; generation: number }>;
+    generation: number;
+    animateOnMount: boolean;
+}) {
+    const [width] = useState(() => readSidePanelWidth(browserStorage(), kind));
     const id = useId();
     const { expanded, tabHasTree } = useSidePanel();
+    useEffect(() => {
+        const element = group.current;
+        if (!element) return;
+        let lastWidth = element.getBoundingClientRect().width;
+        let frame = 0;
+        const observer = new ResizeObserver(() => {
+            const nextWidth = element.getBoundingClientRect().width;
+            if (nextWidth === lastWidth) return;
+            lastWidth = nextWidth;
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => {
+                if (current.current.generation !== generation || interaction.current?.pointer) return;
+                panel.current?.resize(`${readSidePanelWidth(browserStorage(), kind)}px`);
+            });
+        });
+        observer.observe(element);
+        return () => {
+            observer.disconnect();
+            cancelAnimationFrame(frame);
+        };
+    }, [current, generation, group, interaction, kind, panel]);
+
     // A tree beside a view needs its own least while it is beside the chat. Where it is in the chat's place the column is only kept, under it, and any window has room for the least of the others.
     const minSize = tabHasTree && !expanded ? TREE_PANEL_MIN_WIDTH : SIDE_PANEL_MIN_WIDTH;
 
@@ -65,6 +157,15 @@ function SideColumn({ panel }: { panel: ReturnType<typeof usePanelRef> }) {
             <ResizableHandle
                 aria-label="Resize the side panel"
                 className={cn(styles.edge, expanded && styles.edgeCovered)}
+                disableDoubleClick={kind === 'info'}
+                onDoubleClick={
+                    kind === 'info'
+                        ? () => {
+                              writeSidePanelWidth(browserStorage(), INFO_PANEL_DEFAULT_WIDTH, 'info');
+                              panel.current?.resize(`${INFO_PANEL_DEFAULT_WIDTH}px`);
+                          }
+                        : undefined
+                }
             />
 
             <ResizablePanel
@@ -73,9 +174,10 @@ function SideColumn({ panel }: { panel: ReturnType<typeof usePanelRef> }) {
                 className={styles.side}
                 defaultSize={width}
                 minSize={minSize}
+                maxSize={kind === 'info' ? INFO_PANEL_MAX_WIDTH : undefined}
                 groupResizeBehavior="preserve-pixel-size"
             >
-                <SidePanel />
+                <SidePanel expanded={expanded} animateOnMount={animateOnMount} />
             </ResizablePanel>
         </>
     );

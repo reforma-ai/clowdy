@@ -7,7 +7,6 @@ import { createFixtureData, FIXTURE_PROJECT_ID, type FixtureData } from '../../d
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { ConversationHeader } from './ConversationHeader';
-import { composerBannerPreferences, SUMMARY_BLOCKS } from './composerBannerPreferences';
 
 import type { Chat, Run } from '@clowdy/protocol';
 import type { KeyValueStorage } from '../../stores/storage';
@@ -88,13 +87,11 @@ describe('ConversationHeader, a chat', () => {
     });
 
     it('has no summary line, no Stop, no model and no mode', async () => {
-        // Every chat has the summary button at the end of the line, and nothing else to press.
+        // Info is on the rail, leaving the header free of its former button.
         for (const id of ['c-3', 'c-1']) {
             await draw(chatOf(id));
 
-            expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
-                'Chat summary',
-            ]);
+            expect(container.querySelector('button[aria-label="Chat summary"]')).toBeNull();
             expect(container.textContent).toBe(chatOf(id).title);
         }
     });
@@ -446,55 +443,13 @@ describe('ConversationHeader, renaming the chat', () => {
     });
 });
 
-describe('ConversationHeader, the summary button', () => {
-    const button = () => container.querySelector<HTMLButtonElement>('button[aria-label="Chat summary"]');
-
-    afterEach(() => {
-        for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setShownAbove(block, true);
-    });
-
-    it('is drawn at the end of the line, named for a screen reader', async () => {
+describe('ConversationHeader, Info access', () => {
+    it('does not show the former summary button on a chat, thread, or sub-agent', async () => {
         await draw(chatOf('c-1'));
-
-        expect(button()).not.toBeNull();
-        expect(button()!.getAttribute('aria-expanded')).toBe('false');
-        expect(container.querySelector('header [class*="line"]')!.lastElementChild).toBe(button());
-    });
-
-    it('is drawn for every chat, whether or not a block has something to show', async () => {
-        // c-1 has agents, changes and tasks, c-6 a thread at work and no task, c-2 tasks and no agent, c-3 nothing.
-        for (const id of ['c-1', 'c-6', 'c-2', 'c-3']) {
-            await draw(chatOf(id));
-
-            expect(button(), id).not.toBeNull();
-        }
-    });
-
-    it('is drawn with every block switched off above the message box', async () => {
-        for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setShownAbove(block, false);
-
-        for (const id of ['c-1', 'c-3']) {
-            await draw(chatOf(id));
-
-            expect(button(), id).not.toBeNull();
-        }
-    });
-
-    it('is drawn on the page of a thread, as on a chat, with a task or without', async () => {
+        expect(container.querySelector('button[aria-label="Chat summary"]')).toBeNull();
         await draw(chatOf('c-6a'));
-        expect(button()).not.toBeNull();
-
-        await open(data => {
-            data.chatTaskLinks.push({ chatId: 'c-6a', taskId: 't-28' });
-        });
-        await draw(chatOf('c-6a'));
-
-        expect(button()).not.toBeNull();
-    });
-
-    it('is not drawn on the page of a sub-agent, even with blocks to show', async () => {
+        expect(container.querySelector('button[aria-label="Chat summary"]')).toBeNull();
         await draw(chatOf('c-1'), runOf('r-na-02'));
-
-        expect(button()).toBeNull();
+        expect(container.querySelector('button[aria-label="Chat summary"]')).toBeNull();
     });
 });

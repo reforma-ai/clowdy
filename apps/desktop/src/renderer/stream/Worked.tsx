@@ -12,12 +12,13 @@ import styles from './Worked.module.css';
 
 import type { ReactNode } from 'react';
 
-function WorkedTrigger({ label }: { label: string }) {
+function WorkedTrigger({ label, icon }: { label: string; icon?: ReactNode }) {
     const { state } = useCollapsible();
 
     return (
         <CollapsibleTrigger asChild>
             <Button type="button" variant="inline" color="secondary" className={styles.trigger}>
+                {icon}
                 {label}
                 <ChevronDown className={cn('chevron', 'next')} aria-expanded={state.isExpanded} aria-hidden />
             </Button>
@@ -37,6 +38,7 @@ function WorkedPanel({ children, ruled }: { children: ReactNode; ruled?: boolean
 export interface WorkedProps {
     /** "Worked for 2m 5s". */
     label: string;
+    icon?: ReactNode;
     /** What was done, drawn the way the stream draws it when it is open. */
     children: ReactNode;
     /** Open or closed, when controlled by the caller. Defaults to closed. */
@@ -47,10 +49,15 @@ export interface WorkedProps {
 }
 
 /** The work of a finished turn behind one line; the answer it led to stays outside. A run of tool calls is folded the same way (`ToolGroup`). */
-export function Worked({ label, children, open, onOpenChange, ruled }: WorkedProps) {
+export function Worked({ label, icon, children, open, onOpenChange, ruled }: WorkedProps) {
     return (
-        <Collapsible className={styles.worked} defaultOpen={false} open={open} onOpenChange={onOpenChange}>
-            <WorkedTrigger label={label} />
+        <Collapsible
+            className={cn(styles.worked, ruled && styles.activity)}
+            defaultOpen={false}
+            open={open}
+            onOpenChange={onOpenChange}
+        >
+            <WorkedTrigger label={label} icon={icon} />
             <WorkedPanel ruled={ruled}>{children}</WorkedPanel>
         </Collapsible>
     );

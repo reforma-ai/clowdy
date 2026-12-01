@@ -50,6 +50,50 @@ describe('config', () => {
         expect(() => loadConfig({ CLOWDY_MAX_THREADS: 'many' })).toThrow(/CLOWDY_MAX_THREADS/);
     });
 
+    test('workflows: 4 runs, 8 workers and 100 calls each, 24 h and 1 h, 3 restarts, unless the environment says otherwise', () => {
+        expect(loadConfig({}, 'linux')).toMatchObject({
+            workflowMaxActiveRuns: 4,
+            workflowMaxConcurrentAgents: 8,
+            workflowMaxAgentCalls: 100,
+            workflowRunTimeoutMs: 86_400_000,
+            workflowCallTimeoutMs: 3_600_000,
+            workflowMaxRecoveries: 3,
+        });
+        expect(
+            loadConfig(
+                {
+                    CLOWDY_WORKFLOW_MAX_ACTIVE_RUNS: '32',
+                    CLOWDY_WORKFLOW_MAX_CONCURRENT_AGENTS: '1',
+                    CLOWDY_WORKFLOW_MAX_AGENT_CALLS: '1000',
+                    CLOWDY_WORKFLOW_RUN_TIMEOUT_MS: '60000',
+                    CLOWDY_WORKFLOW_CALL_TIMEOUT_MS: '86400000',
+                    CLOWDY_WORKFLOW_MAX_RECOVERIES: '0',
+                },
+                'linux'
+            )
+        ).toMatchObject({
+            workflowMaxActiveRuns: 32,
+            workflowMaxConcurrentAgents: 1,
+            workflowMaxAgentCalls: 1000,
+            workflowRunTimeoutMs: 60_000,
+            workflowCallTimeoutMs: 86_400_000,
+            workflowMaxRecoveries: 0,
+        });
+
+        for (const [name, bad] of [
+            ['CLOWDY_WORKFLOW_MAX_ACTIVE_RUNS', ['0', '33', '1.5', 'many']],
+            ['CLOWDY_WORKFLOW_MAX_CONCURRENT_AGENTS', ['0', '65']],
+            ['CLOWDY_WORKFLOW_MAX_AGENT_CALLS', ['0', '1001']],
+            ['CLOWDY_WORKFLOW_RUN_TIMEOUT_MS', ['59999', String(7 * 86_400_000 + 1)]],
+            ['CLOWDY_WORKFLOW_CALL_TIMEOUT_MS', ['59999', String(86_400_000 + 1)]],
+            ['CLOWDY_WORKFLOW_MAX_RECOVERIES', ['-1', '11']],
+        ] as const) {
+            for (const value of bad) {
+                expect(() => loadConfig({ [name]: value })).toThrow(name);
+            }
+        }
+    });
+
     test('a parent hears of its threads that stopped 2 s after the first one, unless the environment says otherwise; the other timings keep their defaults', () => {
         expect(loadConfig({}, 'linux').timings).toEqual({
             killGraceMs: 5000,

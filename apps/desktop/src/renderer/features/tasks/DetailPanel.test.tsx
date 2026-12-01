@@ -77,6 +77,42 @@ const updates = () => sent.filter(input => input.type === 'task.update');
 
 const task = (taskId: string) => project().tasks.get(taskId)!;
 
+describe('work locations', () => {
+    it('shows multiple places and opens only safe pull request links', async () => {
+        const data = createFixtureData();
+        const task = data.tasks.find(item => item.id === 't-34')!;
+        const chat = data.chats.find(item => item.projectId === task.projectId)!;
+        task.locations = [
+            { id: 'one', taskId: task.id, chatId: chat.id, path: '/checkout', prUrl: 'https://example.com/pr/1' },
+            { id: 'two', taskId: task.id, chatId: 'missing-chat', path: '/missing', prUrl: 'javascript:alert(1)' },
+        ];
+        await mountScreen({
+            data,
+            prepare: window => window.openTask(task.id),
+            transport: base =>
+                overrideTransport(base, {
+                    getTaskDetail: async id => ({
+                        ...(await base.getTaskDetail(id)),
+                        locationStates: [
+                            { id: 'one', path: '/checkout', branch: 'feature' },
+                            { id: 'two', path: '/missing' },
+                        ],
+                    }),
+                }),
+        });
+        await wait(20);
+        const section = sectionOf('CAR-34', 'Work locations');
+        expect(section.textContent).toContain('feature');
+        expect(section.textContent).toContain('Checkout unavailable');
+        expect(section.textContent).toContain('Chat unavailable');
+        expect(section.querySelectorAll('a')).toHaveLength(1);
+        expect(section.querySelector('a')?.getAttribute('href')).toBe('https://example.com/pr/1');
+        expect(section.querySelectorAll('details')).toHaveLength(2);
+        await click(buttonNamed(chat.title, section));
+        expect(ui().chatId).toBe(chat.id);
+    });
+});
+
 describe('the Parent row', () => {
     it('names the parent by its key and title, and opens it', async () => {
         await mountScreen({ prepare: window => window.openTask('t-34'), transport: daemon });

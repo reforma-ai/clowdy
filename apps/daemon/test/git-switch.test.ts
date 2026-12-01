@@ -919,7 +919,8 @@ describe('POST /v1/projects/:id/git/switch: runs working in the place', () => {
     test('counts a run a task started, which works in the main folder, and a run that waits for background work: its session is open and may write', async () => {
         const { h, gate, path, project, failure, result } = await working();
         const { task } = h.ok('task.create', { projectId: project.id, title: 'Hold the line' });
-        const { runId } = h.ok('task.start', { taskId: task.id });
+        const { runId, chatId } = h.ok('task.start', { taskId: task.id });
+        h.ok('chat.setMode', { chatId, mode: 'default' });
 
         await waitFor(() => gate.isStarted(task.key), 'the task run');
         expect(await failure(409, 'other')).toMatchObject({ message: '1 chat is working here' });

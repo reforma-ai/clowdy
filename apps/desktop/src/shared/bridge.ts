@@ -10,6 +10,7 @@ export const IPC_CHANNELS = {
     nativeScroll: 'desktop:native-scroll',
     nativeScrollSnapshot: 'desktop:native-scroll-snapshot',
     chooseDirectories: 'desktop:choose-directories',
+    saveMarkdown: 'desktop:save-markdown',
     /** Synchronous (`sendSync`): the preload needs the answer before the page's scripts run. */
     getDaemon: 'desktop:get-daemon',
     /** Main to renderer: the daemon was replaced and listens elsewhere now. */
@@ -181,6 +182,7 @@ export interface DesktopBridge {
     remote?: RemoteBridge;
     /** Asks the person for one or more folders with the system dialog. Resolves an empty list when they cancel. */
     chooseDirectories: () => Promise<string[]>;
+    saveMarkdown?: (filename: string, content: string) => Promise<boolean>;
     /** Says the page has rendered. An update on its first launch that never says so within 30 seconds is rolled back. */
     ready: () => Promise<void>;
     /** What the app knows about its updates now. */

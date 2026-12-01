@@ -1,3 +1,5 @@
+import { writeFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { THEMES, type Theme } from '@clowdy/constants';
 import { BrowserWindow, dialog } from 'electron';
 
@@ -141,6 +143,23 @@ export function registerIpc(
         const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
 
         return result.canceled ? [] : result.filePaths;
+    });
+
+    ipcMain.handle(IPC_CHANNELS.saveMarkdown, async (event, filename: unknown, content: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (
+            typeof filename !== 'string' ||
+            basename(filename) !== filename ||
+            !filename.endsWith('.md') ||
+            typeof content !== 'string'
+        )
+            throw new Error('Invalid Markdown file');
+        const window = BrowserWindow.fromWebContents(event.sender);
+        const options = { defaultPath: filename, filters: [{ name: 'Markdown', extensions: ['md'] }] };
+        const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
+        if (result.canceled || !result.filePath) return false;
+        await writeFile(result.filePath, content, 'utf8');
+        return true;
     });
 
     ipcMain.handle(IPC_CHANNELS.openApps, event => {

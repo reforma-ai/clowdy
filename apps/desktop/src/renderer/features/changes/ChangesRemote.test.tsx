@@ -85,7 +85,8 @@ const buttonOf = (label: string) =>
         candidate => candidate.getAttribute('aria-label') === label || candidate.textContent?.trim() === label
     );
 /** The sync button: the one that names the next action. */
-const createPRButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Create PR"]') ?? undefined;
+const createPRButton = () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Generate PR"]') ?? undefined;
 const syncButton = () => container.querySelector<HTMLButtonElement>('[data-sync] button')!;
 /** What the sync button offers (`push`, `blocked`, …), which its group carries. */
 const syncKind = () => syncButton().closest('[data-sync]')?.getAttribute('data-sync');
@@ -198,6 +199,69 @@ describe('the sync button in the sidebar', () => {
     const branch = 'clowdy/ab12cd34';
     const read = () => transport.getGitStatus(FIXTURE_PROJECT_ID, place);
 
+    it('changes the comparison to a branch held elsewhere without switching the worktree', async () => {
+        await start({ branches: ['held', 'remote'] });
+        const switchBranch = vi.spyOn(transport, 'switchGitBranch');
+        await openMenu();
+        await press(item('Change base'));
+        await settle();
+        const held = document.querySelector<HTMLElement>('[role="option"][data-key="feature/payments"]')!;
+        expect(held.getAttribute('aria-disabled')).not.toBe('true');
+        await press(held);
+        await settle();
+        await settle();
+        expect(await read()).toMatchObject({
+            head: { kind: 'branch', name: branch },
+            base: { name: 'feature/payments' },
+        });
+        expect(switchBranch).not.toHaveBeenCalled();
+    });
+
+    it('offers a searchable remote ref even when a local branch has the same name', async () => {
+        await start({ branches: ['remote'] });
+        await openMenu();
+        await press(item('Change base'));
+        await settle();
+        const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'origin/main');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        const remote = document.querySelector<HTMLElement>('[role="option"][data-key="origin/main"]')!;
+        expect(remote).not.toBeNull();
+        await press(remote);
+        await settle();
+        expect(await read()).toMatchObject({ head: { kind: 'branch', name: branch }, base: { name: 'origin/main' } });
+    });
+
+    it('keeps the picker open after a failed base update and can retry', async () => {
+        await start({ branches: ['held'] });
+        const command = vi.spyOn(store, 'command');
+        command.mockResolvedValueOnce({
+            ok: false,
+            requestId: 'failure',
+            error: { code: 'unavailable', message: 'Could not save' },
+        });
+        await openMenu();
+        await press(item('Change base'));
+        await settle();
+        const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
+        expect(document.activeElement).toBe(input);
+        await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
+        await settle();
+        expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not save');
+        expect(await read()).toMatchObject({ base: { name: 'origin/main' } });
+        await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
+        await settle();
+        expect(await read()).toMatchObject({ base: { name: 'feature/payments' } });
+    });
+
+    it('does not offer changing the worktree base in the main checkout', async () => {
+        await start({ key: CHECKOUT });
+        await openMenu();
+        expect(items().some(candidate => candidate.textContent?.startsWith('Change base'))).toBe(false);
+    });
+
     it('uses Sync to publish an unpublished branch and keeps Update from the base available', async () => {
         await start();
         const sync = vi.spyOn(transport, 'syncGit');
@@ -210,6 +274,7 @@ describe('the sync button in the sidebar', () => {
             'Fetch origin',
             'Pull origin',
             'Push origin',
+            'Change baseorigin/main',
             updateLabel,
             ...mergeLabels,
         ]);
@@ -504,6 +569,7 @@ describe('the sync button in the sidebar', () => {
             'Fetch origin',
             'Pull origin',
             'Push origin',
+            'Change baseorigin/main',
             updateLabel,
             ...mergeLabels,
         ]);
@@ -511,6 +577,7 @@ describe('the sync button in the sidebar', () => {
             true,
             true,
             true,
+            false,
             true,
             false,
             false,
@@ -1359,6 +1426,13 @@ describe('merging branches from the sync menu', () => {
 describe('Create PR in the sidebar', () => {
     it('shows progress, prevents repeated requests and refreshes the PR on success', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+            })
+        );
         const original = transport.createGitPullRequest.bind(transport);
         let release!: () => void;
         const gate = new Promise<void>(resolve => {
@@ -1371,6 +1445,7 @@ describe('Create PR in the sidebar', () => {
         await press(createPRButton()!);
         expect(createPRButton()?.textContent).toContain('Creating PR');
         expect(model.facts.creatingPullRequest).toBe(true);
+        expect(buttonOf('More pull request actions')?.disabled).toBe(true);
         expect(create).toHaveBeenCalledWith(
             FIXTURE_PROJECT_ID,
             { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
@@ -1382,6 +1457,98 @@ describe('Create PR in the sidebar', () => {
         await settle();
         expect(model.facts.creatingPullRequest).toBe(false);
         expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+    });
+
+    it('keeps the generation action focused as browser creation becomes available or unavailable', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                const withoutBrowser = { ...current };
+                delete withoutBrowser.gitHubCreate;
+                model.facts.pullRequest.value = withoutBrowser;
+            })
+        );
+        const main = createPRButton()!;
+        main.focus();
+        expect(document.activeElement).toBe(main);
+        expect(buttonOf('More pull request actions')).toBeUndefined();
+
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+            })
+        );
+        expect(buttonOf('More pull request actions')).toBeDefined();
+        expect(document.activeElement).toBe(main);
+
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                const withoutBrowser = { ...current };
+                delete withoutBrowser.gitHubCreate;
+                model.facts.pullRequest.value = withoutBrowser;
+            })
+        );
+        expect(buttonOf('More pull request actions')).toBeUndefined();
+        expect(document.activeElement).toBe(main);
+    });
+
+    it('restores focus when the browser menu disappears while open', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+            })
+        );
+        await press(buttonOf('More pull request actions')!);
+        await settle();
+        const menuItem = item('Create PR on GitHub');
+        act(() => menuItem.focus());
+        expect(document.activeElement).toBe(menuItem);
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                const withoutBrowser = { ...current };
+                delete withoutBrowser.gitHubCreate;
+                model.facts.pullRequest.value = withoutBrowser;
+            })
+        );
+        await vi.waitFor(() => expect(document.activeElement).toBe(createPRButton()));
+    });
+
+    it('restores focus from the browser menu button and leaves outside focus alone', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const setBrowser = (available: boolean) =>
+            act(() =>
+                runInAction(() => {
+                    const current = model.facts.pullRequest.value;
+                    if (!current?.isRepository) throw new Error('Expected a repository');
+                    const updated = { ...current };
+                    if (available) updated.gitHubCreate = true;
+                    else delete updated.gitHubCreate;
+                    model.facts.pullRequest.value = updated;
+                })
+            );
+        setBrowser(true);
+        act(() => buttonOf('More pull request actions')!.focus());
+        setBrowser(false);
+        await vi.waitFor(() => expect(document.activeElement).toBe(createPRButton()));
+
+        setBrowser(true);
+        act(() => buttonOf('More pull request actions')!.focus());
+        const outside = syncButton();
+        act(() => outside.focus());
+        setBrowser(false);
+        await settle();
+        expect(document.activeElement).toBe(outside);
     });
 
     it('does not create from a stale comparison', async () => {
@@ -1446,8 +1613,8 @@ describe('Create PR in the sidebar', () => {
         expect(row(125)?.textContent).toContain('Release booking form');
         expect(row(125)?.querySelector('svg[data-state="merged"]')).not.toBeNull();
         expect(row(124)?.querySelector('svg[data-state="closed"]')).not.toBeNull();
-        expect(row(124)?.querySelector('svg path')?.getAttribute('d')).not.toBe(
-            row(125)?.querySelector('svg path')?.getAttribute('d')
+        expect(row(124)?.querySelector('svg[data-state] path')?.getAttribute('d')).not.toBe(
+            row(125)?.querySelector('svg[data-state] path')?.getAttribute('d')
         );
         expect(row(124)?.textContent).toBe('Try a new booking flowPR #124');
         expect(row(124)?.getAttribute('aria-label')).toContain('Closed');
@@ -1672,7 +1839,17 @@ describe('Create PR in the sidebar', () => {
         await settle();
 
         // The branch is on origin now, and nothing was opened: the page is the second step.
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+            })
+        );
         expect(createPRButton()?.querySelector('[data-commit-count="up"]')?.textContent).toBe('2');
+        expect(document.getElementById(createPRButton()?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+            '2 commits to include in the pull request'
+        );
         expect(opened).toEqual([]);
         expect(buttonOf('Publish first')).toBeUndefined();
         expect(createPRButton()?.disabled).toBe(false);
@@ -1767,19 +1944,154 @@ describe('Create PR in the sidebar', () => {
         stop();
         store.dispose();
         root = createRoot(container);
-        // `gh` is signed in only to the GitHub hosts: for another site it says it is not.
         await start({
             tweak: data => {
                 data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'not_signed_in' };
-                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@gitlab.com:acme/app.git' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@git.example.com:acme/app.git' };
             },
             gitWrites: { remote: 'behind' },
         });
 
-        expect(createPRButton()).toBeDefined();
-        await press(createPRButton()!);
-        expect(alert()?.textContent).toContain('Sign in');
+        expect(createPRButton()).toBeUndefined();
         expect(buttonOf('Publish first')).toBeUndefined();
+        expect(container.querySelector('[title^="If git.example.com is a GitHub Enterprise host"]')).not.toBeNull();
+    });
+
+    it('opens GitLab creation for the published branch without starting GitHub creation', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'unsupported' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@gitlab.com:acme/app.git' };
+            },
+            gitWrites: { remote: 'behind' },
+        });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        act(() =>
+            runInAction(() => {
+                model.facts.pullRequest.value = {
+                    isRepository: true,
+                    access: 'unsupported',
+                    repo: { host: 'gitlab.com', owner: 'acme', name: 'app' },
+                    gitLabCreate: true,
+                };
+            })
+        );
+        await press(buttonOf('Create merge request')!);
+        expect(opened).toEqual([
+            'https://gitlab.com/acme/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34',
+        ]);
+        expect(create).not.toHaveBeenCalled();
+        expect(syncButton()).toBeDefined();
+    });
+
+    it.each(['no_gh', 'not_signed_in', 'ready'] as const)(
+        'opens GitHub creation without an agent when access is %s',
+        async access => {
+            await start({
+                tweak: data => {
+                    data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+                },
+                gitWrites: { remote: 'behind' },
+            });
+            const create = vi.spyOn(transport, 'createGitPullRequest');
+            act(() =>
+                runInAction(() => {
+                    model.facts.pullRequest.value = {
+                        isRepository: true,
+                        access,
+                        repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                        gitHubCreate: true,
+                    };
+                })
+            );
+            if (access === 'ready') {
+                expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+                await press(buttonOf('More pull request actions')!);
+                await settle();
+                await press(item('Create PR on GitHub'));
+            } else {
+                await press(buttonOf('Create pull request on GitHub')!);
+            }
+            expect(opened).toEqual(['https://github.com/acme/app/compare/clowdy%2Fab12cd34?quick_pull=1']);
+            expect(create).not.toHaveBeenCalled();
+            if (access === 'ready') expect(createPRButton()).toBeDefined();
+        }
+    );
+
+    it('hides browser creation when an open pull request is known', async () => {
+        await start({ gitWrites: { remote: 'behind' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+            })
+        );
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+    });
+
+    it('disables browser creation while facts are stale', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { remote: 'behind' } });
+        act(() =>
+            runInAction(() => {
+                model.facts.pullRequest.value = {
+                    isRepository: true,
+                    access: 'ready',
+                    repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                    gitHubCreate: true,
+                };
+                model.facts.status.stale = true;
+            })
+        );
+        expect(buttonOf('More pull request actions')?.disabled).toBe(true);
+        expect(opened).toEqual([]);
+    });
+
+    it('does not offer GitHub creation without a verified push destination', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+            },
+            gitWrites: { remote: 'behind' },
+        });
+        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+    });
+
+    it('does not offer creation for an unidentified host', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'unknown_host' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@git.example.com:acme/app.git' };
+            },
+            gitWrites: { remote: 'behind' },
+        });
+        expect(createPRButton()).toBeUndefined();
+        expect(buttonOf('Create merge request')).toBeUndefined();
+        expect(syncButton()).toBeDefined();
+    });
+
+    it('does not offer GitLab creation when the push destination was not verified', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'unsupported' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@gitlab.com:acme/app.git' };
+            },
+            gitWrites: { remote: 'behind' },
+        });
+        expect(buttonOf('Create merge request')).toBeUndefined();
+        expect(syncButton()).toBeDefined();
+    });
+
+    it('does not offer creation when gh is missing', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+            },
+            gitWrites: { clean: true, remote: 'level' },
+        });
+
+        expect(createPRButton()).toBeUndefined();
     });
 
     it('is not drawn for a folder with no remote', async () => {

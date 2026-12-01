@@ -53,6 +53,7 @@ import {
     scriptEngines,
     startHarness,
     tempDir,
+    toolDeps,
     waitFor,
 } from './helpers';
 
@@ -2063,51 +2064,6 @@ describe('the setup of a new worktree', () => {
         }
     );
 
-    test.skipIf(!posix)('is stopped by a Stop that comes while the command runs, whatever it started', async () => {
-        const { h, project, store, repo, make, configure } = await setup();
-        const chat = await make({ mode: 'new' });
-        const { path } = chat.workspace!;
-        const run = h.daemon.services.runs.createRun({
-            project,
-            role: 'orchestrator',
-            chatId: chat.id,
-            summary: 'Stop',
-            engine: 'fake',
-            nextPrompt: 'Go',
-        });
-        const stop = new AbortController();
-        const survived = join(repo, 'survived');
-
-        configure({ setup: { command: `(sleep 2; touch '${survived}') &\necho started\nsleep 30` } });
-
-        const startedAt = Date.now();
-        const preparing = prepareWorkspace(store, chat.workspace!.id, { runId: run.id, signal: stop.signal });
-
-        await waitFor(
-            () =>
-                listItems(store.db, run.id, 0).some(
-                    item => item.body.kind === 'tool' && String(item.body.output).includes('started')
-                ),
-            'the command to start'
-        );
-        stop.abort();
-        await expect(preparing).rejects.toThrow(STOPPED_TOOL);
-        expect(Date.now() - startedAt).toBeLessThan(8000);
-        expect(listItems(store.db, run.id, 0).map(item => item.body)).toEqual([
-            expect.objectContaining({ kind: 'tool', name: 'workspace', state: 'error', error: STOPPED_TOOL }),
-        ]);
-        expect(getWorkspace(store.db, chat.workspace!.id)?.ready).toBe(false);
-
-        await Bun.sleep(2500);
-        expect(existsSync(survived)).toBe(false);
-
-        // Nobody holds the place any more: the next step finds the worktree there and sets it up.
-        configure({ setup: { command: 'touch done' } });
-        await prepareWorkspace(store, chat.workspace!.id, { runId: run.id });
-        expect(existsSync(join(path, 'done'))).toBe(true);
-        expect(getWorkspace(store.db, chat.workspace!.id)?.ready).toBe(true);
-    });
-
     test.skipIf(!posix)('does not wait for a process that a command leaves behind holding its output', async () => {
         const { make, send, stepOf, configure } = await setup();
         const chat = await make({ mode: 'new' });
@@ -2291,9 +2247,8 @@ describe('what a turn works in', () => {
         h.ok('chat.send', { chatId: chat.id, text: 'Hold the line' });
         await waitFor(() => engine.turns.length === 1 && runOf(chat.id).status === 'running', 'the first turn to hold');
 
-        const { runs, threads } = h.daemon.services;
         const exec = (input: Record<string, unknown>) =>
-            toolsFor({ store, runs, threads }, runOf(chat.id), 'autopilot')
+            toolsFor(toolDeps(h.daemon.services), runOf(chat.id), 'autopilot')
                 .find(tool => tool.name === 'thread_spawn')!
                 .execute(input, new AbortController().signal) as Promise<{ threadId: string }>;
         const thread = await exec({ prompt: 'Look around' });

@@ -24,6 +24,7 @@ import {
     scriptEngines,
     startHarness,
     tempDir,
+    toolDeps,
     untilAborted,
     waitFor,
 } from './helpers';
@@ -111,7 +112,7 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
         input: Record<string, unknown> = {},
         signal = new AbortController().signal
     ): Promise<any> => {
-        const tool = toolsFor({ store, runs, threads }, run, runs.modeOf(run)).find(
+        const tool = toolsFor(toolDeps(h.daemon.services), run, runs.modeOf(run)).find(
             candidate => candidate.name === name
         );
 
@@ -588,7 +589,7 @@ describe('thread_spawn', () => {
             store.db.query('SELECT chat_id FROM chat_task_links WHERE task_id = ? ORDER BY rowid').all(a.id)
         ).toContainEqual({ chat_id: first.threadId });
         await waitFor(() => first.run().status === 'running', 'the thread on A to run');
-        expect((await exec(parent.run, 'task_get', { taskId: a.key })).task.category).toBe('active');
+        expect((await exec(parent.run, 'task_get', { taskId: a.key })).task.category).toBe('todo');
 
         // A second thread on the same task would do the work twice.
         const twice = exec(parent.run, 'thread_spawn', { prompt: 'Do A again', tasks: [a.key] });
@@ -1090,6 +1091,54 @@ describe('thread_list', () => {
 });
 
 describe('thread limits', () => {
+    test('snapshot keeps each configured limit and role independently after restart', async () => {
+        const { h, engine } = await setup({ maxActiveThreads: 12, maxThreads: 120 });
+        h.ok('settings.setThreadLimit', { key: 'maxThreads', value: 50 });
+        h.ok('settings.setDelegation', { settings: { default: { kind: 'inherit' } } });
+        h.ok('settings.setThreadLimit', { key: 'maxThreadDepth', value: 2 });
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        const response = await restarted.fetch('/v1/snapshot');
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+            threadLimits: { maxActiveThreads: 12, maxThreads: 50, maxThreadDepth: 2 },
+            delegation: { default: { kind: 'inherit' } },
+        });
+    });
+
+    test('a saved active limit applies to new threads without a restart', async () => {
+        const { h, exec, root, spawn } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('settings.setThreadLimit', { key: 'maxActiveThreads', value: 1 });
+        await spawn(parent.run, 'First job', held(latch()));
+        await expect(exec(parent.run, 'thread_spawn', { prompt: 'Second job' })).rejects.toMatchObject({
+            code: 'conflict',
+        });
+        h.ok('settings.setThreadLimit', { key: 'maxActiveThreads', value: 2 });
+        expect((await spawn(parent.run, 'Second job', held(latch()))).state).toBe('working');
+    });
+
+    test('a saved total limit counts finished threads', async () => {
+        const { h, exec, root, spawn } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('settings.setThreadLimit', { key: 'maxThreads', value: 1 });
+        const first = await spawn(parent.run, 'First job', says('One'));
+        await waitFor(() => first.run().status === 'succeeded', 'the first thread to finish');
+        await expect(exec(parent.run, 'thread_spawn', { prompt: 'Second job' })).rejects.toMatchObject({
+            code: 'conflict',
+        });
+    });
+
+    test('a saved depth limit applies to existing chats', async () => {
+        const { h, exec, root } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('settings.setThreadLimit', { key: 'maxThreadDepth', value: 1 });
+        await expect(exec(parent.run, 'thread_spawn', { prompt: 'Child job' })).rejects.toMatchObject({
+            code: 'conflict',
+        });
+    });
+
     test('a tree is three levels deep: a thread of a thread starts none', async () => {
         const { exec, root, spawn } = await setup();
         const parent = await root('Plan the release', latch());

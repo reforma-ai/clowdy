@@ -53,6 +53,8 @@ export type MenuItemProps<T extends object = object> = Omit<AriaMenuItemProps<T>
         className?: string;
         text?: string;
         isDanger?: boolean;
+        /** Keep the action text visible while its end affix truncates. */
+        preserveLabel?: boolean;
     };
 
 /** Command / action list (RAC **Menu**). For picker content in a popover, wrap **`ListBox`** in **`PopoverScroll`**. */
@@ -96,6 +98,7 @@ export function MenuItem<T extends object>({
     children,
     className,
     isDanger,
+    preserveLabel,
     ref,
     ...props
 }: MenuItemProps<T> & { ref?: Ref<HTMLDivElement> }) {
@@ -138,6 +141,7 @@ export function MenuItem<T extends object>({
             ref={mergeRefs(scrollRef, ref)}
             className={cn(styles.item, stacked && styles.itemStacked, isDanger && styles.itemDanger, className)}
             textValue={textValue}
+            data-preserve-label={preserveLabel || undefined}
             {...props}
         >
             {renderListRowItemContent(children, {

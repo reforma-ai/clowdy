@@ -1,0 +1,36 @@
+@reference '@clowdy/styles/rulesets';
+
+.standalone {
+    composes: row from './Activity.module.css';
+    @ruleset typography-text-md;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding-inline: var(--spacing-sm);
+    color: var(--color-secondary-muted-text);
+    line-height: var(--spacing-20);
+}
+
+.row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    --thumb: 160px;
+}
+
+.thumbnail {
+    width: var(--thumb);
+    height: 100px;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--color-secondary-border);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    background: var(--color-surface);
+    cursor: pointer;
+}
+
+.thumbnail img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}

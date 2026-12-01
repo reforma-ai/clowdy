@@ -1,15 +1,17 @@
 import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { AttentionCircle, Commit, FilePlus, Oclock, Upload } from '@clowdy/icons/14';
+import { AttentionCircle, Commit, Diff, FilePlus, Oclock, Upload } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { changesSummary } from '../changes/changesStage';
-import { additionsWords, deletionsWords, filesWords, hasBranchFiles } from '../changes/gitSummary';
-import { baseStateWords, LIST_TEXT } from '../changes/listState';
+import { summarize } from '../changes/gitFacts';
+import { additionsWords, deletionsWords, filesWords } from '../changes/gitSummary';
+import { baseStateWords } from '../changes/listState';
 import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChanges';
+import { openChat } from './archiveChat';
 import { ChangesNote as SummaryNote, ChangesItem as SummaryRow, WorkspaceMenuOwner } from './ChangesItem';
+import { ComparisonBaseRow } from './ComparisonBaseRow';
 import { plateTotals } from './lastRunRows';
-import { SummaryPullRequests } from './SummaryBlocks';
 import styles from './SummaryBlocks.module.css';
 import { BranchRow, FolderRow } from './SummaryEnvironment';
 import { SummaryGroup } from './SummaryRow';
@@ -17,7 +19,7 @@ import { useCloseSummary } from './summaryContext';
 import { type SummaryWords, stateNote } from './summaryNotes';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
-import type { Chat, GitScope } from '@clowdy/protocol';
+import type { Chat, GitChanges, GitScope } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { LastRunPlateData } from './LastRunPlate';
 
@@ -31,12 +33,16 @@ const WORDS: SummaryWords = {
 function Counts({ additions, deletions }: { additions: string; deletions: string }) {
     return (
         <span className={styles.counts}>
-            <Text variant="xs" color="success">
-                {additions}
-            </Text>
-            <Text variant="xs" color="danger">
-                {deletions}
-            </Text>
+            {additions && (
+                <Text variant="xs" color="success">
+                    {additions}
+                </Text>
+            )}
+            {deletions && (
+                <Text variant="xs" color="danger">
+                    {deletions}
+                </Text>
+            )}
         </span>
     );
 }
@@ -87,7 +93,9 @@ function LastRunRow({ chat, lastRun }: { chat: Chat; lastRun: LastRunPlateData }
                     {filesWords(changes.fileCount)} <Counts {...totals} />
                 </>
             }
-            pressLabel={`Last run, ${filesWords(changes.fileCount)}, ${totals.additions} ${totals.deletions}`}
+            pressLabel={[`Last run, ${filesWords(changes.fileCount)}`, totals.additions, totals.deletions]
+                .filter(Boolean)
+                .join(' ')}
             onPress={() => {
                 if (openRunInChanges(root, project.id, place, chat.id, scope)) closeSummary();
             }}
@@ -102,42 +110,63 @@ export function SummaryChanges({
     chat,
     git,
     lastRun,
+    onCommits,
+    branchChanges,
 }: {
     chat: Chat;
     git: SummaryGit;
     lastRun: LastRunPlateData | undefined;
+    onCommits: () => void;
+    branchChanges: Extract<GitChanges, { isRepository: true }> | null | undefined;
 }) {
     const state = summaryGitState(git);
     const openChanges = useOpenChanges(git);
     const { facts } = git;
+    const root = useRootStore();
+    const project = useProjectState();
+    const ui = root.ui.forProject(project.id);
+    const closeSummary = useCloseSummary();
+    const parent = chat.parentChatId ? project.chats.get(chat.parentChatId) : undefined;
     const rows: ReactNode[] = [];
 
     if (state.kind === 'repository' && facts) {
         const summary = changesSummary(state.status, facts.pr);
         const line = summary?.uncommittedLine;
-        const { branch } = facts;
+        const branch = branchChanges ? summarize(branchChanges) : undefined;
+        const { base } = state.status;
+        rows.push(
+            <ComparisonBaseRow
+                key={`comparison-base-${chat.id}/${facts.key.folderId}/${facts.key.workspaceId ?? ''}`}
+                base={base}
+                facts={facts}
+            />
+        );
+        if (base.state === 'ready')
+            rows.push(
+                <SummaryRow
+                    key="divergence"
+                    icon={<Diff aria-hidden="true" />}
+                    detail={`${base.ahead} ahead, ${base.behind} behind`}
+                >
+                    Compared with {base.name}
+                </SummaryRow>
+            );
 
         if (branch?.baseState === 'ready') {
             const ahead = state.status.base.state === 'ready' ? state.status.base.ahead : undefined;
-            const committed =
-                hasBranchFiles(branch) || (ahead !== undefined && ahead > 0)
-                    ? `${ahead !== undefined ? `${ahead} ${ahead === 1 ? 'commit' : 'commits'}, ` : ''}${filesWords(branch.files)}`
-                    : null;
-
             rows.push(
                 <SummaryRow
-                    key="branch"
+                    key="commits"
                     icon={<Commit />}
-                    detail={
-                        committed && <Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />
-                    }
-                    pressLabel={`Open Changes, ${committed ?? LIST_TEXT.nothingOnBranch}${committed ? `, ${additionsWords(branch)} ${deletionsWords(branch)}` : ''}`}
-                    onPress={() => openChanges('branch')}
+                    detail={<Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />}
+                    pressLabel="Show branch commits"
+                    onPress={onCommits}
                 >
-                    {committed ?? LIST_TEXT.nothingOnBranch}
+                    {ahead === undefined ? 'Commits unavailable' : `${ahead} ${ahead === 1 ? 'commit' : 'commits'}`} (
+                    {filesWords(branch.files)})
                 </SummaryRow>
             );
-        } else if (!branch && facts.changes.error && facts.changes.value === undefined) {
+        } else if (branchChanges === null) {
             rows.push(<SummaryNote key="branch-error">{WORDS.unreadable}</SummaryNote>);
         } else if (branch) {
             rows.push(
@@ -148,6 +177,8 @@ export function SummaryChanges({
                 </SummaryRow>
             );
         }
+
+        if (lastRun) rows.push(<LastRunRow key={`last-run-${lastRun.scope}`} chat={chat} lastRun={lastRun} />);
 
         if (line)
             rows.push(
@@ -188,7 +219,7 @@ export function SummaryChanges({
     }
 
     return (
-        <SummaryGroup title="Workspace">
+        <SummaryGroup title="Workspace" summary={git.place.workspace ? 'Worktree' : 'Main folder'}>
             <div
                 onKeyDown={event => {
                     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
@@ -209,11 +240,29 @@ export function SummaryChanges({
             >
                 <WorkspaceMenuOwner>
                     <GridList aria-label="Changes in this chat" size="sm">
+                        {parent && (
+                            <SummaryRow
+                                pressLabel={`Open parent chat ${parent.title}`}
+                                onPress={() => {
+                                    void openChat(root, project, ui, parent.id);
+                                    closeSummary();
+                                }}
+                            >
+                                Parent: {parent.title}
+                            </SummaryRow>
+                        )}
                         <FolderRow git={git} pending={state.kind === 'pending'} />
-                        {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
-                        {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
+                        {state.kind === 'repository' && (
+                            <BranchRow
+                                key={`${chat.id}/${git.place.folder.id}/${git.place.workspace?.id ?? ''}`}
+                                git={git}
+                                status={state.status}
+                            />
+                        )}
+                        {lastRun && !(state.kind === 'repository' && facts) && (
+                            <LastRunRow key={`last-run-${lastRun.scope}`} chat={chat} lastRun={lastRun} />
+                        )}
                         {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
-                        <SummaryPullRequests git={git} />
                     </GridList>
                 </WorkspaceMenuOwner>
             </div>

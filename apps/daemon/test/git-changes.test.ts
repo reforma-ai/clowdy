@@ -10,13 +10,14 @@ import {
     turnScope,
 } from '@clowdy/protocol';
 
+import { getChat } from '../src/db/chats';
 import { gitRead, gitRecords } from '../src/domain/git';
 import { CommandError } from '../src/errors';
 import { parseDiff, placeChanges, placeFile } from '../src/git/changes';
 import { snapshotTree } from '../src/git/snapshot';
 import { folderGit } from '../src/git/state';
 import { mergeBaseOf, parseStatus, placeStatus, readBase, resolveRef } from '../src/git/status';
-import { cleanTempDirs, GIT_IDENTITY, git, makeRepo, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, GIT_IDENTITY, git, makeRepo, restartHarness, startHarness, tempDir } from './helpers';
 
 import type { GitChanges, GitFileSides, GitScope, GitStatus } from '@clowdy/protocol';
 import type { Place } from '../src/domain/places';
@@ -202,6 +203,34 @@ describe('gitRead options', () => {
         });
         expect(await gitRead(repo, ['rev-parse', 'HEAD'], { timeoutMs: 20_000 })).toMatchObject({ ok: true });
         expect(await gitRead(repo, ['hash-object', '--stdin'], { input: big })).toMatchObject({ ok: true });
+    });
+
+    test('classifies failed reads without including command output', async () => {
+        const repo = makeRepo(tempDir('git-changes'));
+
+        expect(await gitRead(repo, ['show', 'HEAD:README.md'], { maxBytes: 3, diagnose: true })).toEqual({
+            ok: false,
+            reason: 'unavailable',
+            detail: 'output_limit',
+        });
+        expect(await gitRead(repo, ['show', 'HEAD:missing'], { diagnose: true })).toEqual({
+            ok: false,
+            reason: 'failed',
+            detail: 'failed',
+        });
+    });
+
+    onPosix('classifies a timed out read without including command output', async () => {
+        const repo = makeRepo(tempDir('git-changes'));
+        const bin = tempDir('git-changes-bin');
+        writeFileSync(join(bin, 'git'), '#!/bin/sh\nexec /bin/sleep 10\n');
+        chmodSync(join(bin, 'git'), 0o755);
+
+        expect(await gitRead(repo, ['status'], { env: { PATH: bin }, timeoutMs: 100, diagnose: true })).toEqual({
+            ok: false,
+            reason: 'unavailable',
+            detail: 'timeout',
+        });
     });
 
     test("tells git to print what it prints to anyone, whatever the repository's configuration says, when the output is parsed", async () => {
@@ -704,6 +733,20 @@ describe('the base', () => {
         expect(await nameOf(placeAt(path, 'gone-branch'), { base: 'also-gone' })).toBe('origin/main +2 -0');
     });
 
+    test('an explicit worktree choice wins over the PR hint and stays unavailable when deleted', async () => {
+        const { work: path } = clone();
+        put(path, { 'on-main.txt': lines('x') });
+        commit(path, 'On main');
+        git(path, 'switch', '-q', '-c', 'feature');
+        put(path, { 'feature.txt': lines('y') });
+        commit(path, 'Feature');
+        const place = placeAt(path, 'origin/main');
+        place.workspace!.comparisonBase = 'origin/dev';
+        expect(await readBase(place, { base: 'main' })).toMatchObject({ state: 'ready', name: 'origin/dev', ahead: 2 });
+        git(path, 'update-ref', '-d', 'refs/remotes/origin/dev');
+        expect(await readBase(place, { base: 'main' })).toEqual({ state: 'no_base', name: 'origin/dev' });
+    });
+
     test('says there is no merge base for a branch with no history in common', async () => {
         const { work: path } = clone();
 
@@ -739,6 +782,29 @@ describe('the base', () => {
 });
 
 describe('placeChanges', () => {
+    onPosix('reports a failed Git diff without exposing its output', async () => {
+        const repo = makeRepo(tempDir('git-changes'));
+        const bin = tempDir('git-changes-bin');
+        const real = Bun.which('git');
+        if (!real) throw new Error('git is not on the PATH');
+        writeFileSync(
+            join(bin, 'git'),
+            `#!/bin/sh\nfor arg in "$@"; do\n  if [ "$arg" = diff ]; then echo 'secret-output' >&2; exit 1; fi\ndone\nexec '${real}' "$@"\n`
+        );
+        chmodSync(join(bin, 'git'), 0o755);
+        const path = process.env.PATH;
+        process.env.PATH = `${bin}:${path}`;
+        try {
+            const error = await failure(placeChanges(placeAt(repo), 'uncommitted'));
+            expect(error.code).toBe('unavailable');
+            expect(error.message).toMatch(/Git.*changes/i);
+            expect(error.message).not.toContain('secret-output');
+            expect((await placeStatus(placeAt(repo)).catch(() => undefined))?.isRepository).toBe(true);
+        } finally {
+            process.env.PATH = path;
+        }
+    });
+
     test('lists what the branch committed against its merge base, with the numbers of each file, and nothing that is not committed', async () => {
         const { path, base } = work();
         const answer = await changes(placeAt(path), 'branch');
@@ -1701,6 +1767,63 @@ describe('over HTTP', () => {
             isRepository: false,
         });
         expect((await h.fetch(`/v1/projects/${project.id}/git/file${query}&path=a.txt`)).status).toBe(400);
+    });
+
+    test('persists independent worktree comparisons and shares the choice between chats', async () => {
+        const { work: repo } = clone();
+        const tree = join(tempDir('git-changes'), 'one');
+        const secondTree = join(tempDir('git-changes'), 'two');
+        git(repo, 'worktree', 'add', '-q', '-b', 'one', tree, 'origin/main');
+        git(repo, 'worktree', 'add', '-q', '-b', 'two', secondTree, 'origin/main');
+        const { project } = h.ok('project.add', { folders: [repo] });
+        const first = (
+            await h.okAsync('chat.create', { projectId: project.id, workspace: { mode: 'existing', path: tree } })
+        ).chat;
+        const shared = (
+            await h.okAsync('chat.create', { projectId: project.id, workspace: { mode: 'existing', path: tree } })
+        ).chat;
+        const second = (
+            await h.okAsync('chat.create', { projectId: project.id, workspace: { mode: 'existing', path: secondTree } })
+        ).chat;
+        expect(first.workspace.id).toBe(shared.workspace.id);
+        h.ok('workspace.setComparisonBase', {
+            projectId: project.id,
+            workspaceId: first.workspace.id,
+            baseBranch: 'origin/dev',
+        });
+        h.ok('workspace.setComparisonBase', {
+            projectId: project.id,
+            workspaceId: second.workspace.id,
+            baseBranch: 'origin/main',
+        });
+        expect(getChat(h.store.db, first.id)?.workspace?.comparisonBase).toBe('origin/dev');
+        expect(getChat(h.store.db, shared.id)?.workspace?.comparisonBase).toBe('origin/dev');
+        const folderId = project.folders[0].id;
+        const get = async (id?: string) =>
+            json<Extract<GitStatus, { isRepository: true }>>(
+                await h.fetch(
+                    `/v1/projects/${project.id}/git/status?folderId=${folderId}${id ? `&workspaceId=${id}` : ''}`
+                )
+            );
+        expect((await get(first.workspace.id)).base).toMatchObject({ state: 'ready', name: 'origin/dev' });
+        expect((await get(second.workspace.id)).base).toMatchObject({ state: 'ready', name: 'origin/main' });
+        expect((await get()).base).toMatchObject({ state: 'ready', name: 'origin/main' });
+        expect(h.store.db.query('SELECT comparison_base FROM workspaces WHERE id = ?').get(first.workspace.id)).toEqual(
+            { comparison_base: 'origin/dev' }
+        );
+        git(repo, 'update-ref', '-d', 'refs/remotes/origin/dev');
+        expect((await get(first.workspace.id)).base).toEqual({ state: 'no_base', name: 'origin/dev' });
+        git(repo, 'fetch', '-q', 'origin');
+        expect((await get(first.workspace.id)).base).toMatchObject({ state: 'ready', name: 'origin/dev' });
+
+        await h.stop();
+        h = await restartHarness(h);
+        expect(getChat(h.store.db, first.id)?.workspace?.comparisonBase).toBe('origin/dev');
+        expect(getChat(h.store.db, shared.id)?.workspace?.comparisonBase).toBe('origin/dev');
+        expect(getChat(h.store.db, second.id)?.workspace?.comparisonBase).toBe('origin/main');
+        expect((await get(first.workspace.id)).base).toMatchObject({ state: 'ready', name: 'origin/dev' });
+        expect((await get(second.workspace.id)).base).toMatchObject({ state: 'ready', name: 'origin/main' });
+        expect((await get()).base).toMatchObject({ state: 'ready', name: 'origin/main' });
     });
 
     test("answers a chat's worktree on its own, as the file routes do, and refuses a workspace that is not the folder's or not made", async () => {

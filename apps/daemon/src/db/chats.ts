@@ -1,3 +1,5 @@
+import { ACTIVE_RUN_STATUSES } from '@clowdy/protocol';
+
 import { clean, parseJson, toJson } from './json';
 import { deleteRuns } from './runs';
 import { EMBEDDED_WORKSPACE, embeddedWorkspace } from './workspaces';
@@ -16,6 +18,8 @@ interface ChatRow extends EmbeddedWorkspaceRow {
     effort: string | null;
     orchestrator_run_id: string | null;
     parent_chat_id: string | null;
+    workflow_run_id: string | null;
+    workflow_call: number | null;
     folder_id: string | null;
     workspace_id: string | null;
     source_chat_id: string | null;
@@ -39,6 +43,8 @@ const toChat = (row: ChatRow): Chat =>
         effort: row.effort,
         orchestratorRunId: row.orchestrator_run_id,
         parentChatId: row.parent_chat_id,
+        workflowRunId: row.workflow_run_id,
+        workflowCall: row.workflow_call,
         folderId: row.folder_id,
         workspace: embeddedWorkspace(row),
         forkedFrom:
@@ -70,15 +76,46 @@ export function listChats(db: Database, projectId: string): Chat[] {
     ).map(toChat);
 }
 
+/** A stable, bounded page of matching chats in one space. */
+export function searchChats(
+    db: Database,
+    projectId: string,
+    query: string,
+    taskId: string | undefined,
+    after: string,
+    limit: number
+): { chats: Chat[]; nextAfter?: string } {
+    // SQLite's lower() only folds ASCII. Check a bounded window in JavaScript so other scripts work too.
+    const rows = db
+        .query(`${SELECT_CHAT}
+        WHERE chats.project_id = ?1 AND chats.archived_at IS NULL AND chats.id > ?2
+          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM chat_task_links l WHERE l.chat_id = chats.id AND l.task_id = ?3)
+               OR EXISTS (SELECT 1 FROM run_task_links l JOIN runs r ON r.id = l.run_id
+                          JOIN runs root ON root.id = r.root_run_id
+                          WHERE root.chat_id = chats.id AND l.task_id = ?3 AND l.relation != 'created'
+                            AND r.status IN (SELECT value FROM json_each(?4))))
+        ORDER BY chats.id LIMIT 201`)
+        .all(projectId, after, taskId ?? null, JSON.stringify(ACTIVE_RUN_STATUSES)) as ChatRow[];
+    const chats: Chat[] = [];
+    const needle = query.toLowerCase();
+    let examined = 0;
+    while (examined < Math.min(rows.length, 200) && chats.length < limit) {
+        const row = rows[examined++];
+        if (row.title.toLowerCase().includes(needle)) chats.push(toChat(row));
+    }
+    return { chats, ...(examined < rows.length && { nextAfter: rows[examined - 1].id }) };
+}
+
 /**
  * A chat's folder, worktree and fork are set when made; its parent changes only through `detachChat`, so an update leaves them alone: a stale copy
- * of a chat cannot bring back a folder `clearChatFolders` took away (`setForkPoint` moves where a fork's history ends).
+ * of a chat cannot bring back a folder `clearChatFolders` took away (`setForkPoint` moves where a fork's history ends). The run a worker belongs to
+ * and its call are set when made and nothing changes them.
  */
 export function upsertChat(db: Database, chat: Chat): void {
     db.query(`
-        INSERT INTO chats (id, project_id, title, mode, engine, model, effort, orchestrator_run_id, parent_chat_id, folder_id, workspace_id, source_chat_id, forked_at_seq, archived_at, queue,
-            queue_paused, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chats (id, project_id, title, mode, engine, model, effort, orchestrator_run_id, parent_chat_id, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
+            archived_at, queue, queue_paused, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, engine = excluded.engine, model = excluded.model, effort = excluded.effort,
             orchestrator_run_id = excluded.orchestrator_run_id, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
             updated_at = excluded.updated_at
@@ -92,6 +129,8 @@ export function upsertChat(db: Database, chat: Chat): void {
         chat.effort ?? null,
         chat.orchestratorRunId ?? null,
         chat.parentChatId ?? null,
+        chat.workflowRunId ?? null,
+        chat.workflowCall ?? null,
         chat.folderId ?? null,
         chat.workspace?.id ?? null,
         chat.forkedFrom?.chatId ?? null,

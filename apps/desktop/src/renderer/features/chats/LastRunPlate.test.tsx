@@ -173,7 +173,7 @@ describe('the Last run plate', () => {
         });
         await draw();
 
-        expect(header()?.textContent).toBe('Last run changes1 file+38−0');
+        expect(header()?.textContent).toBe('Last run changes1 file+38');
         expect(rows()).toHaveLength(0);
         await act(async () => header()!.click());
         expect(rows()).toHaveLength(1);
@@ -193,11 +193,7 @@ describe('the Last run plate', () => {
             'docs/pricing/a/deeply/nested/folder/for/the/weekend-surcharge-rules/',
             'weekend-surcharge-calculation-notes.md',
         ]);
-        // Only the letter and the lines are hidden from a screen reader: the row's own name says them.
-        expect([...long.querySelectorAll('[aria-hidden="true"]')].map(part => part.textContent)).toEqual([
-            'A',
-            '+38−0',
-        ]);
+        expect(long.getAttribute('aria-label')).toBe(rowLabel(FIXTURE_RUN_FILES[0]!));
     });
 
     it('is not drawn for a chat whose latest run changed nothing', async () => {

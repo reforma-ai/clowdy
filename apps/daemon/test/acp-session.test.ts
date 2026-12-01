@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { STOPPED_TOOL } from '@clowdy/protocol';
@@ -81,6 +82,52 @@ test('verified close waits for a process whose spawn is still in flight', async 
 });
 
 eachProtocol('a turn on an ACP agent', protocol => {
+    test.each([true, false])('forwards negotiated image capability to its tool bridge: %s', async capable => {
+        const runtime = use({ agentEnv: { FAKE_ACP_IMAGES: capable ? '1' : '0' } });
+        const capabilities: boolean[] = [];
+        const register = runtime.bridge.register.bind(runtime.bridge);
+        spyOn(runtime.bridge, 'register').mockImplementation((...args) => {
+            const access = register(...args);
+            const update = access.setImageCapability.bind(access);
+            access.setImageCapability = value => {
+                capabilities.push(value);
+                update(value);
+            };
+            return access;
+        });
+        const { session } = runtime.start('say ok', { tools: [tool('sample', async () => 'ok')] });
+        const events = await collect(session);
+        await session.close();
+        expect(textOf(events)).toBe('ok');
+        expect(capabilities).toEqual([capable]);
+    });
+    test.each([true, false])('sends image blocks only when the agent advertises image support: %s', async capable => {
+        const folder = mkdtempSync(join(tmpdir(), 'clowdy-prompt-image-'));
+        const path = join(folder, 'image.png');
+        const log = join(folder, 'blocks');
+        const bytes = Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=',
+            'base64'
+        );
+        writeFileSync(path, bytes);
+        try {
+            const { session } = use({
+                agentEnv: { FAKE_ACP_IMAGES: capable ? '1' : '0', FAKE_ACP_IMAGE_LOG: log },
+            }).start('say ok', {
+                files: [{ path, mediaType: 'image/png', size: bytes.length }],
+            });
+            const events = await collect(session);
+            await session.close();
+            expect(textOf(events)).toContain('ok');
+            expect(JSON.parse(readFileSync(log, 'utf8').trim())).toEqual(
+                capable
+                    ? ['text', 'text', `image:image/png:${createHash('sha256').update(bytes).digest('hex')}`]
+                    : ['text']
+            );
+        } finally {
+            rmSync(folder, { recursive: true, force: true });
+        }
+    });
     test('reports a question creation failure to the agent as an error', async () => {
         const { session } = use().start('question', {
             tools: [

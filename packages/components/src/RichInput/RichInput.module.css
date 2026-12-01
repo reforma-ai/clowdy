@@ -153,5 +153,4 @@
     position: absolute;
     inset-inline-start: -1.5em;
     content: counter(rich-input-ol) '.';
-    font-variant-numeric: tabular-nums;
 }

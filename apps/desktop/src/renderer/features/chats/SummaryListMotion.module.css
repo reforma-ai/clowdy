@@ -1,0 +1,39 @@
+@media (prefers-reduced-motion: no-preference) {
+    .enter {
+        animation: enter var(--transition-duration-fast) var(--ease-in-out) both;
+    }
+
+    .exit {
+        animation: exit var(--transition-duration-fast) var(--ease-in-out) both;
+        overflow: hidden;
+        pointer-events: none;
+    }
+
+    @keyframes enter {
+        from {
+            min-height: 0;
+            height: 0;
+            padding-block: 0;
+            opacity: 0;
+        }
+        to {
+            min-height: var(--clowdy-listbox-item-height);
+            height: var(--clowdy-listbox-item-height);
+            opacity: 1;
+        }
+    }
+
+    @keyframes exit {
+        from {
+            min-height: var(--clowdy-listbox-item-height);
+            height: var(--clowdy-listbox-item-height);
+            opacity: 1;
+        }
+        to {
+            min-height: 0;
+            height: 0;
+            padding-block: 0;
+            opacity: 0;
+        }
+    }
+}

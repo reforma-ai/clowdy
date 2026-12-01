@@ -120,7 +120,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
         };
 
         const show = (row: HTMLElement | null) => {
-            if (!row || blocked(row)) {
+            if (!row || row.getAttribute('data-plateless') === 'always' || blocked(row)) {
                 hide();
 
                 return;

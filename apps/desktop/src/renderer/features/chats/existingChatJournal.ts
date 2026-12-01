@@ -22,7 +22,8 @@ interface State {
 }
 const states = new Map<string, State>();
 const storageKey = (key: string) => `clowdy:existing-composer:${key}`;
-export const existingChatKey = (key: string) => !key.startsWith('@') && !key.includes(':');
+export const existingChatKey = (key: string) =>
+    key.startsWith('question:') || (!key.startsWith('@') && !key.includes(':'));
 
 function serialFiles(files: readonly DraftFile[]) {
     return files.map(({ key, name, mediaType, size, attachment, status, error, sent }) => ({

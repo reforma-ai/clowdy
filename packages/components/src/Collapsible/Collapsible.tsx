@@ -164,12 +164,12 @@ function MotionPanel({
     children,
     className,
     id,
-    panelRef,
+    labelledBy,
 }: {
     children: ReactNode;
     className?: string;
     id?: string;
-    panelRef: React.RefObject<HTMLDivElement | null>;
+    labelledBy?: string;
 }) {
     const isPresent = useIsPresent();
     const reduceMotion = useReducedMotion();
@@ -177,8 +177,9 @@ function MotionPanel({
     return (
         <motion.div
             id={id}
-            ref={panelRef}
             className={className}
+            role="group"
+            aria-labelledby={labelledBy}
             inert={!isPresent}
             aria-hidden={!isPresent || undefined}
             initial={{ opacity: 0, height: 0 }}
@@ -192,14 +193,19 @@ function MotionPanel({
     );
 }
 
-/** Height panel; skips Aria `hidden` so exit is not `display: none`. */
+/** Motion owns the panel lifetime; the Aria ref would hide it before the exit animation starts. */
 export function CollapsibleMotionContent({ children, className }: { children: ReactNode; className?: string }) {
-    const { panelProps, panelRef, state } = useCollapsible();
+    const { panelProps, state } = useCollapsible();
 
     return (
         <AnimatePresence initial={false}>
             {state.isExpanded && (
-                <MotionPanel key="collapsible-panel" id={panelProps.id} panelRef={panelRef} className={className}>
+                <MotionPanel
+                    key="collapsible-panel"
+                    id={panelProps.id}
+                    labelledBy={panelProps['aria-labelledby']}
+                    className={className}
+                >
                     {children}
                 </MotionPanel>
             )}

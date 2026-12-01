@@ -69,6 +69,12 @@ describe('a subscription rejection', () => {
                 return;
             }
 
+            if (options.resumeSessionId) {
+                yield { type: 'done', result: 'resumed' };
+
+                return;
+            }
+
             yield { type: 'limit', status: 'rejected', resetsAt: resets };
             await untilAborted(signal);
         });

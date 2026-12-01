@@ -79,6 +79,7 @@ export function Screen() {
         <SidebarLayout
             screen="agents"
             defaultWidth={270}
+            maxWidth={320}
             sidebar={
                 <ProjectSidebar info={info} covered={expanded}>
                     <AgentList

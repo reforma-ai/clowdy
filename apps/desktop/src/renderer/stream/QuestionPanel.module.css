@@ -34,6 +34,13 @@
     min-height: 0;
 }
 
+.cancelledOption {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--spacing-md);
+    padding: var(--spacing-sm);
+}
+
 .number {
     display: flex;
     align-items: center;
@@ -123,10 +130,11 @@
     line-height: var(--ask-option-line);
 }
 
-/* Skip at the start of the line and send at its end, in line with the numbers and the words above them. */
+/* Cancel at the start of the line and send at its end, in line with the numbers and the words above them. */
 .footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-inline: var(--spacing-sm);
+    margin-inline: var(--spacing-sm);
+    margin-bottom: var(--spacing-sm);
 }

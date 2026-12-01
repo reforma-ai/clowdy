@@ -3,19 +3,21 @@ import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
-import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Merge, MergeInto, Refresh } from '@clowdy/icons/14';
-import { useId, useState } from 'react';
+import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Merge, MergeInto, Refresh, Version } from '@clowdy/icons/14';
+import { useId, useRef, useState } from 'react';
 
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
 import { MERGE_LABELS, openBranchMergeDialog } from './BranchMergeDialog';
 import { CommitCountBadge } from './CommitCountBadge';
+import { ComparisonBasePicker } from './ComparisonBasePicker';
 import { commitsWords, isFetchFirst, remoteActions, type SyncView, syncButton, updateFromBase } from './changesActions';
 import styles from './RemoteMenu.module.css';
 import { useRemoteActions } from './useRemoteActions';
 
 import type { ReactNode } from 'react';
 import type { PlaceFacts } from './gitFacts';
+import type { PlaceChanges } from './PlaceChanges';
 
 const ICONS: Record<'fetch' | 'pull' | 'push', ReactNode> = {
     fetch: <Refresh />,
@@ -97,10 +99,20 @@ function SyncWords({ label, line, tone }: SyncCopy) {
 /**
  * One split button recommends the next action. Its menu keeps explicit Fetch, Pull, Update and branch merges available.
  */
-export function RemoteMenu({ facts, checkoutBranch }: { facts: PlaceFacts; checkoutBranch?: string }) {
+export function RemoteMenu({
+    facts,
+    checkoutBranch,
+    model,
+}: {
+    facts: PlaceFacts;
+    checkoutBranch?: string;
+    model: PlaceChanges;
+}) {
     const { transport } = useRootStore();
     const remote = useRemoteActions(facts);
     const now = useNow();
+    const anchor = useRef<HTMLDivElement>(null);
+    const [baseOpen, setBaseOpen] = useState(false);
     const detailId = useId();
     const status = facts.status.value;
     const view = syncButton(status, remote.running, now, remote.syncPhase);
@@ -118,12 +130,24 @@ export function RemoteMenu({ facts, checkoutBranch }: { facts: PlaceFacts; check
     const updateBlocked = !hasOrigin || facts.switching || remote.isPending('update');
     const tip = off || running !== undefined ? undefined : view.title;
     const detail = off ? undefined : (tip ?? view.line);
+    const base = model.base;
+    const selectedBase = base && 'name' in base ? base.name : undefined;
+    const baseLabel =
+        !base && facts.status.loading
+            ? 'Loading…'
+            : base?.state === 'no_base' && selectedBase
+              ? `${selectedBase} (unavailable)`
+              : base?.state === 'no_merge_base'
+                ? `${base.name} (no common history)`
+                : (selectedBase ?? 'Unavailable');
     const sync = () => {
         if (current !== undefined) void remote.sync({ branch: current });
     };
 
     const run = (key: string) => {
-        if (key === 'merge-from' || key === 'merge-into' || key === 'merge-into-checkout') {
+        if (key === 'change-base') {
+            setBaseOpen(true);
+        } else if (key === 'merge-from' || key === 'merge-into' || key === 'merge-into-checkout') {
             if (key === 'merge-into-checkout' && !destination) return;
             if (current !== undefined && !facts.switching) {
                 openBranchMergeDialog({
@@ -145,7 +169,7 @@ export function RemoteMenu({ facts, checkoutBranch }: { facts: PlaceFacts; check
     };
 
     return (
-        <div className={styles.root} data-sync={view.kind}>
+        <div ref={anchor} className={styles.root} data-sync={view.kind}>
             <SplitButton
                 variant="filled"
                 color="secondary"
@@ -193,6 +217,19 @@ export function RemoteMenu({ facts, checkoutBranch }: { facts: PlaceFacts; check
                                 }
                             />
                         ))}
+                        {facts.key.workspaceId && (
+                            <MenuItem
+                                id="change-base"
+                                icon={<Version aria-hidden="true" />}
+                                preserveLabel
+                                text="Change base"
+                                endAffix={
+                                    <Text variant="xs" color="secondary" truncate title={baseLabel}>
+                                        {baseLabel}
+                                    </Text>
+                                }
+                            />
+                        )}
                         <MenuSeparator />
                         {update && (
                             <MenuItem id="update" icon={<Merge />} text={update.label} isDisabled={updateBlocked} />
@@ -228,6 +265,14 @@ export function RemoteMenu({ facts, checkoutBranch }: { facts: PlaceFacts; check
                 )}
                 {running !== undefined && <Spinner size="xxs" className={styles.spinner} aria-hidden />}
             </SplitButton>
+            {baseOpen && (
+                <ComparisonBasePicker
+                    facts={facts}
+                    selected={selectedBase}
+                    anchor={anchor.current}
+                    onClose={() => setBaseOpen(false)}
+                />
+            )}
             {detail && (
                 <span id={detailId} hidden>
                     {detail}
