@@ -396,7 +396,7 @@ export class ProjectUi {
         );
     }
 
-    hasUnreadCompletion(run: Run | undefined): boolean {
+    hasUnreadCompletion(run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined): boolean {
         return (
             run?.status === 'succeeded' &&
             run.finishedAt !== undefined &&
@@ -404,7 +404,7 @@ export class ProjectUi {
         );
     }
 
-    markCompletionSeen(run: Run): void {
+    markCompletionSeen(run: Pick<Run, 'id' | 'status' | 'finishedAt'>): void {
         if (run.finishedAt !== undefined && this.hasUnreadCompletion(run)) {
             this.#seenChatCompletions.set(run.id, run.finishedAt);
         }

@@ -1,0 +1,61 @@
+.commit {
+    position: relative;
+}
+
+.commit::before {
+    content: '';
+    position: absolute;
+    inset-inline-start: calc(var(--clowdy-listbox-item-padding-inline) + 6px);
+    inset-block: calc(-1 * var(--clowdy-listbox-gap)) 0;
+    border-inline-start: 1px solid var(--color-secondary-muted-border);
+    border-radius: 0;
+    corner-shape: square;
+    pointer-events: none;
+}
+
+.commit[data-first]::before {
+    inset-block-start: 50%;
+}
+.commit[data-last]::before {
+    inset-block-end: 50%;
+}
+
+.dot {
+    position: relative;
+    display: block;
+    flex: 0 0 13px;
+    width: 13px;
+    height: 13px;
+}
+
+.dot::after {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: var(--spacing-8);
+    height: var(--spacing-8);
+    box-sizing: border-box;
+    border: 1px solid var(--color-secondary-border);
+    border-radius: var(--radius-full);
+    background: var(--color-surface-float);
+    transform: translate(-50%, -50%);
+}
+
+.path {
+    min-width: 0;
+    overflow: hidden;
+}
+.chevron {
+    color: var(--color-secondary-muted-text);
+}
+.chevron[data-expanded] {
+    transform: rotate(180deg);
+}
+
+.reveal:is([data-hovered], [data-focus-visible]) {
+    color: var(--color-text);
+}
+.reveal:is([data-hovered], [data-focus-visible]) .chevron,
+.reveal:is([data-hovered], [data-focus-visible]) .revealLabel {
+    color: var(--color-text);
+}

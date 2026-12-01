@@ -275,6 +275,11 @@ export class FixtureTransport implements Transport {
     readonly #data: FixtureData;
     #systemSkillsEnabled = true;
     #delegation: NonNullable<RootSnapshot['delegation']> = {};
+    #threadLimits: NonNullable<RootSnapshot['threadLimits']> = {
+        maxThreadDepth: 3,
+        maxActiveThreads: 30,
+        maxThreads: 300,
+    };
     readonly #timeline: boolean;
     readonly #startedAt = Date.now();
     readonly #log: ClowdyEvent[] = [];
@@ -330,7 +335,7 @@ export class FixtureTransport implements Transport {
                 if (isTerminalRunStatus(run.status)) continue;
 
                 run.status = 'succeeded';
-                delete run.activeSince;
+                run.finishedAt = Date.now();
             }
         }
 
@@ -350,11 +355,70 @@ export class FixtureTransport implements Transport {
     }
 
     async getRootSnapshot(): Promise<RootSnapshot> {
+        const byId = new Map(this.#data.chats.map(chat => [chat.id, chat]));
+        const visible = new Set(this.#data.chats.filter(chat => chat.archivedAt === undefined).map(chat => chat.id));
+        for (const id of visible) {
+            const parent = byId.get(id)?.parentChatId;
+            if (parent && byId.has(parent)) visible.add(parent);
+        }
         return structuredClone({
             cursor: this.#cursor,
             projects: this.#listed(),
+            activity: {
+                chats: this.#data.chats
+                    .filter(chat => visible.has(chat.id))
+                    .map(({ id, projectId, title, engine, orchestratorRunId, parentChatId, archivedAt }) => ({
+                        id,
+                        projectId,
+                        title,
+                        engine,
+                        orchestratorRunId,
+                        parentChatId,
+                        archivedAt,
+                    })),
+                runs: this.#data.runs
+                    .filter(
+                        run =>
+                            run.archivedAt === undefined &&
+                            (this.#data.chats.some(
+                                chat => chat.archivedAt === undefined && chat.orchestratorRunId === run.id
+                            ) ||
+                                (run.parentRunId !== undefined &&
+                                    ['running', 'waiting_background', 'waiting_user', 'queued', 'blocked'].includes(
+                                        run.status
+                                    )))
+                    )
+                    .map(
+                        ({
+                            id,
+                            projectId,
+                            rootRunId,
+                            parentRunId,
+                            chatId,
+                            name,
+                            summary,
+                            engine,
+                            status,
+                            awaitingUser,
+                            finishedAt,
+                        }) => ({
+                            id,
+                            projectId,
+                            rootRunId,
+                            parentRunId,
+                            chatId,
+                            name,
+                            summary,
+                            engine,
+                            status,
+                            awaitingUser,
+                            finishedAt,
+                        })
+                    ),
+            },
             home: '/Users/dev',
             delegation: this.#delegation,
+            threadLimits: this.#threadLimits,
         });
     }
 
@@ -423,7 +487,7 @@ export class FixtureTransport implements Transport {
     }
 
     async getGitStatus(projectId: ProjectId, place: PlaceRef): Promise<GitStatus> {
-        const { head, workspace } = this.#gitPlace(projectId, place);
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
 
         const remotePlace = this.#remotePlace(head, workspace, place);
         const upstream = this.#gitRemote.upstreamOf(remotePlace);
@@ -436,6 +500,8 @@ export class FixtureTransport implements Transport {
             ...(script && { head: script }),
         });
 
+        const chosen = workspace ? workspace.comparisonBase : folder.settings?.baseBranch;
+        if (chosen && status.isRepository && status.base.state === 'ready') status.base.name = chosen;
         if (status.isRepository && status.head.kind === 'branch') {
             const updated = this.#gitRemote.updatedHeadOf(remotePlace);
             if (updated) {
@@ -1824,14 +1890,9 @@ export class FixtureTransport implements Transport {
     }
 
     #saveRun(run: Run): void {
-        if (isTerminalRunStatus(run.status)) delete run.activeSince;
-        else if (run.status === 'running') run.activeSince ??= Date.now();
+        if (run.status === 'running') run.activeSince ??= Date.now();
 
         this.#emit(run.projectId, { type: 'run.upserted', run });
-    }
-
-    #saveTask(task: Task): void {
-        this.#emit(task.projectId, { type: 'task.upserted', task });
     }
 
     /** Adds or replaces a stream item (by id) and announces it. */
@@ -2179,6 +2240,23 @@ export class FixtureTransport implements Transport {
 
                 // Like the daemon: `{ project }`.
                 return ok({ project: structuredClone(project) });
+            }
+            case 'workspace.setComparisonBase': {
+                const project = data.projects.find(candidate => candidate.id === command.projectId);
+                if (!project) return fail('not_found', 'No such space');
+                const opened = this.#opened.get(command.workspaceId);
+                const matching = data.chats.filter(
+                    chat => chat.projectId === project.id && chat.workspace?.id === command.workspaceId
+                );
+                if (!matching.length && opened?.projectId !== project.id) return fail('not_found', 'No such worktree');
+                const name = command.baseBranch.trim();
+                if (!name) return fail('invalid', 'The base branch is empty');
+                if (opened?.projectId === project.id) opened.workspace.comparisonBase = name;
+                for (const chat of matching) {
+                    chat.workspace!.comparisonBase = name;
+                    this.#emit(project.id, { type: 'chat.upserted', chat: structuredClone(chat) });
+                }
+                return ok({ baseBranch: name });
             }
             case 'project.updateFolder': {
                 const project = data.projects.find(candidate => candidate.id === command.projectId);
@@ -2590,6 +2668,60 @@ export class FixtureTransport implements Transport {
             case 'chat.edit':
                 return this.#editMessage(command.chatId, command.itemId, command.text, command.attachmentIds ?? []);
 
+            case 'task.location.add':
+            case 'task.location.update':
+            case 'task.location.remove': {
+                const task = data.tasks.find(item => item.id === command.taskId);
+                if (!task) return fail('not_found', `Task ${command.taskId} does not exist`);
+                const locations = task.locations ?? [];
+                const previous =
+                    command.type === 'task.location.add'
+                        ? undefined
+                        : locations.find(item => item.id === command.locationId);
+                if (command.type !== 'task.location.add' && !previous)
+                    return fail('not_found', `Task location ${command.locationId} does not exist`);
+                if (command.type === 'task.location.remove') {
+                    const remaining = locations.filter(item => item.id !== command.locationId);
+                    if (remaining.length) task.locations = remaining;
+                    else delete task.locations;
+                    this.#emit(task.projectId, { type: 'task.upserted', task });
+                    return ok({ task });
+                }
+                const chatId = command.chatId ?? previous!.chatId;
+                const path = command.path ?? previous!.path;
+                if (command.chatId !== undefined) {
+                    const chat = data.chats.find(item => item.id === chatId);
+                    if (!chat) return fail('not_found', `Chat ${chatId} does not exist`);
+                    if (chat.projectId !== task.projectId) return fail('invalid', 'The chat belongs to another space');
+                }
+                if (
+                    command.path !== undefined &&
+                    (!/^(?:\/|[a-zA-Z]:[\\/])/.test(path) || path.includes('\0') || path.length > 4096)
+                )
+                    return fail('invalid', 'The checkout path must be an absolute path');
+                const prUrl = command.prUrl === null ? undefined : (command.prUrl ?? previous?.prUrl);
+                if (command.prUrl != null) {
+                    try {
+                        const url = new URL(command.prUrl);
+                        if (url.protocol !== 'https:' || !url.hostname || url.username || url.password)
+                            return fail('invalid', 'The pull request URL must be HTTPS without credentials');
+                    } catch {
+                        return fail('invalid', 'The pull request URL is invalid');
+                    }
+                }
+                const location = {
+                    id: previous?.id ?? this.#id('loc'),
+                    taskId: task.id,
+                    chatId,
+                    path,
+                    ...(prUrl !== undefined && { prUrl }),
+                };
+                task.locations = previous
+                    ? locations.map(item => (item.id === location.id ? location : item))
+                    : [...locations, location];
+                this.#emit(task.projectId, { type: 'task.upserted', task });
+                return ok({ task, location });
+            }
             case 'task.create':
                 return this.#tasks.create(command);
             case 'task.update':
@@ -2662,6 +2794,9 @@ export class FixtureTransport implements Transport {
                 return fail('unavailable', 'The demo data cannot add or remove agents');
             case 'agent.update':
                 return this.#updateAgent(command);
+            case 'settings.setThreadLimit':
+                this.#threadLimits = { ...this.#threadLimits, [command.key]: command.value };
+                return ok({ value: command.value });
             case 'settings.setDelegation':
                 this.#delegation = structuredClone(command.settings);
                 return ok({ settings: command.settings });
@@ -3153,6 +3288,7 @@ export class FixtureTransport implements Transport {
         this.#turns.set(run.id, turn);
 
         if (run.status !== 'running') {
+            if (isTerminalRunStatus(run.status)) delete run.activeSince;
             run.status = 'running';
             run.statusReason = undefined;
             delete run.finishedAt;
@@ -3226,6 +3362,7 @@ export class FixtureTransport implements Transport {
         const input = { title: 'Compact conversation' };
 
         this.#turns.set(run.id, turn);
+        if (isTerminalRunStatus(run.status)) delete run.activeSince;
         run.status = 'running';
         run.statusReason = undefined;
         delete run.finishedAt;
@@ -3433,19 +3570,6 @@ export class FixtureTransport implements Transport {
         };
         const link = { runId: id, taskId, relation: 'assigned' as const };
         const chatLink = { chatId: chat.id, taskId };
-        const statuses = data.statuses[task.projectId] ?? DEFAULT_STATUSES;
-        const categoryOf = (candidate: Task) =>
-            statuses.find(status => status.id === candidate.statusId)?.category ?? 'todo';
-        const moveTo = (category: 'active' | 'review') => {
-            const status = statuses.find(candidate => candidate.category === category);
-
-            if (!status) return;
-
-            task.statusId = status.id;
-            task.updatedAt = Date.now();
-            this.#saveTask(task);
-        };
-
         data.chats.push(chat);
         data.runs.push(run);
         data.runTaskLinks.push(link);
@@ -3455,10 +3579,6 @@ export class FixtureTransport implements Transport {
         this.#emit(task.projectId, { type: 'link.chatTask', link: chatLink, present: true });
         this.#emit(task.projectId, { type: 'link.runTask', link, present: true });
 
-        // Like the daemon (`syncTasks`): a run that starts moves a task that waits, To do or Backlog, to the first active status, and no other task; a task that is closed,
-        // or is in progress or in review already, stays where it is.
-        if (categoryOf(task) === 'todo' || categoryOf(task) === 'backlog') moveTo('active');
-
         this.#appendItem(run, { kind: 'user', text: `Work on ${task.key}: ${task.title}.` });
         this.#later(500, () => this.#streamReply(run, `I will start on ${task.key} by reading the code around it.`));
         this.#later(2500, () => {
@@ -3466,9 +3586,6 @@ export class FixtureTransport implements Transport {
             run.result = `Finished ${task.key}.`;
             run.finishedAt = Date.now();
             this.#saveRun(run);
-
-            // And a run that finishes moves a task that is in progress to review, as long as someone has not moved it elsewhere meanwhile.
-            if (data.tasks.includes(task) && categoryOf(task) === 'active') moveTo('review');
         });
 
         // Like the daemon: `{ runId, chatId }`.

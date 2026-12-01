@@ -1,7 +1,8 @@
-import { makeAutoObservable, observableRef, runInAction } from 'mobx';
+import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
 
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { homeFolder } from '../shared/homeFolder';
+import { ActivityStore } from './ActivityStore';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
 import { ProjectIconsStore } from './ProjectIconsStore';
@@ -69,6 +70,7 @@ export class RootStore {
     agentsStatus: 'loading' | 'ready' | 'failed' = 'loading';
     agentsError = '';
     readonly ui: UiStore;
+    readonly activity: ActivityStore;
     readonly streams: StreamStore;
     /** The models each agent offers, read when a model picker first asks. */
     readonly models: ModelsStore;
@@ -76,7 +78,7 @@ export class RootStore {
     readonly projectIcons: ProjectIconsStore;
     /** Back and forward through what the window showed. */
     readonly history: NavHistory;
-    readonly #states = new Map<ProjectId, ProjectState>();
+    readonly #states = observable.map<ProjectId, ProjectState>({}, { deep: false });
     readonly #storage: KeyValueStorage | undefined;
     readonly #notify: ((notice: Notice) => void) | undefined;
     #unsubscribe: (() => void) | undefined;
@@ -85,6 +87,12 @@ export class RootStore {
     #agentsScheduled = false;
     #bannerTimer: ReturnType<typeof setTimeout> | undefined;
     #resyncTimer: ReturnType<typeof setTimeout> | undefined;
+    #activityRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    #activityRefreshId = 0;
+    #activityRefreshing = false;
+    #activityQueue: ClowdyEvent[] | undefined;
+    #activityTargetCursor: number | undefined;
+    #feedCursor = 0;
     #spaceSwitch: ((apply: () => void) => void) | undefined;
 
     constructor(
@@ -94,12 +102,29 @@ export class RootStore {
         this.#storage = storage;
         this.#notify = notify;
         this.ui = new UiStore(storage, initialUi, projectId => this.projectState(projectId)?.tasks);
+        this.activity = new ActivityStore({
+            projects: () => this.projects,
+            projectUi: projectId => this.ui.forProject(projectId),
+            projectState: projectId => this.projectState(projectId),
+            connected: () => this.syncStatus === 'connected',
+            open: (projectId, chatId, runId) => {
+                this.selectProject(projectId, {
+                    after: () => {
+                        this.ui.closeSettings();
+                        const ui = this.ui.forProject(projectId);
+                        ui.openChat(chatId);
+                        if (runId) ui.openRun(runId);
+                    },
+                });
+            },
+        });
         this.streams = new StreamStore(transport);
         this.models = new ModelsStore(transport);
         this.projectIcons = new ProjectIconsStore(transport);
         makeAutoObservable<RootStore, 'transport'>(this, {
             transport: false,
             ui: false,
+            activity: false,
             streams: false,
             models: false,
             projectIcons: false,
@@ -147,6 +172,7 @@ export class RootStore {
             homeFolder.set(snapshot.home);
             runInAction(() => {
                 this.projects = sortProjects(snapshot.projects);
+                this.activity.applySnapshot(snapshot.activity, this.projects, snapshot.cursor);
                 this.phase = 'ready';
                 this.loadError = '';
             });
@@ -324,6 +350,9 @@ export class RootStore {
 
     /** Ends the feed and the timers: for a replaced store (hot reload) and for tests. */
     dispose(): void {
+        this.#activityRefreshId++;
+        clearTimeout(this.#activityRetryTimer);
+        this.activity.dispose();
         this.history.dispose();
         this.#unsubscribe?.();
         clearTimeout(this.#bannerTimer);
@@ -333,6 +362,7 @@ export class RootStore {
     /** What the feed reports. Public for tests and for the dev console. */
     handleFeedStatus(status: FeedStatus): void {
         if (status === 'connected') {
+            if (this.syncStatus === 'reconnecting' && !this.activity.resyncing) void this.#refreshActivity();
             void branchPrefix.flush();
             clearTimeout(this.#bannerTimer);
             this.syncStatus = 'connected';
@@ -342,6 +372,15 @@ export class RootStore {
             if (this.agentsStatus === 'failed') void this.refreshAgents();
 
             return;
+        }
+
+        this.#activityRefreshId++;
+        this.#activityQueue = undefined;
+        this.#activityTargetCursor = undefined;
+        clearTimeout(this.#activityRetryTimer);
+        if (this.#activityRefreshing) {
+            this.#activityRefreshing = false;
+            this.activity.resyncing = false;
         }
 
         if (this.syncStatus === 'connected') {
@@ -360,6 +399,9 @@ export class RootStore {
 
     handleEvent(event: ClowdyEvent): void {
         const { data } = event;
+
+        this.#activityQueue?.push(event);
+        this.activity.applyEvent(event);
 
         if (data.type === 'project.upserted') {
             const known = this.projects.some(project => project.id === data.project.id);
@@ -392,6 +434,12 @@ export class RootStore {
         }
 
         this.#states.get(event.projectId)?.applyEvent(event);
+        this.#feedCursor = Math.max(this.#feedCursor, event.cursor);
+        if (this.#activityTargetCursor !== undefined && this.#feedCursor >= this.#activityTargetCursor) {
+            this.#activityTargetCursor = undefined;
+            this.#activityRefreshing = false;
+            this.activity.resyncing = false;
+        }
     }
 
     #scheduleAgents(): void {
@@ -425,6 +473,7 @@ export class RootStore {
 
     #follow(cursor: number): void {
         this.#unsubscribe?.();
+        this.#feedCursor = cursor;
         this.#unsubscribe = this.transport.subscribe(
             cursor,
             event => this.handleEvent(event),
@@ -432,9 +481,39 @@ export class RootStore {
         );
     }
 
+    /** Reconcile the compact activity snapshot while the feed replays its backlog after a disconnect. */
+    async #refreshActivity(): Promise<void> {
+        const id = ++this.#activityRefreshId;
+        this.#activityRefreshing = true;
+        this.activity.resyncing = true;
+        const events: ClowdyEvent[] = [];
+        this.#activityQueue = events;
+        try {
+            const snapshot = await this.transport.getRootSnapshot();
+            if (id !== this.#activityRefreshId) return;
+            runInAction(() => {
+                this.#activityQueue = undefined;
+                this.activity.applySnapshot(snapshot.activity, snapshot.projects, snapshot.cursor);
+                for (const event of events) this.activity.applyEvent(event);
+                if (this.#feedCursor < snapshot.cursor) {
+                    // The snapshot may include Spaces whose upsert/delete has not reached the root store yet.
+                    this.#activityTargetCursor = snapshot.cursor;
+                } else {
+                    this.#activityRefreshing = false;
+                    this.activity.resyncing = false;
+                }
+            });
+        } catch {
+            if (id !== this.#activityRefreshId) return;
+            this.#activityQueue = undefined;
+            this.#activityRetryTimer = setTimeout(() => void this.#refreshActivity(), RESYNC_RETRY_MS);
+        }
+    }
+
     /** The daemon no longer holds the events after our cursor: take every snapshot again, then follow from there. */
     async #resync(): Promise<void> {
         this.#unsubscribe?.();
+        this.activity.resyncing = true;
 
         try {
             const prefixRevision = branchPrefix.revision;
@@ -456,6 +535,8 @@ export class RootStore {
             await this.streams.reloadAll();
             runInAction(() => {
                 this.projects = sortProjects(snapshot.projects);
+                this.activity.applySnapshot(snapshot.activity, this.projects, snapshot.cursor);
+                this.activity.resyncing = false;
             });
             this.#follow(snapshot.cursor);
             void this.refreshAgents();

@@ -66,6 +66,25 @@ afterEach(() => {
 });
 
 describe('creating a described PR', () => {
+    it.each(['https://gitlab.com/group/subgroup/repo.git', 'git@git.example.com:team/subgroup/repo.git'])(
+        'rejects creation for an unsupported or unknown host %s',
+        async address => {
+            git('remote', 'set-url', 'origin', address);
+            await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
+                code: 'invalid',
+            });
+            expect(existsSync(join(dir, 'created'))).toBe(false);
+        }
+    );
+
+    it('creates a pull request on an authenticated enterprise host', async () => {
+        git('remote', 'set-url', 'origin', 'git@ghe.example.com:example/repo.git');
+        expect(await service().create(place(), target(), new AbortController().signal)).toEqual({
+            url: 'https://github.com/example/repo/pull/1',
+        });
+        expect(existsSync(join(dir, 'created'))).toBe(true);
+    });
+
     it('rejects a stale displayed comparison before calling the agent', async () => {
         let generated = false;
         const action = service(
@@ -113,6 +132,59 @@ describe('creating a described PR', () => {
         );
         expect(comparison).toMatchObject({ base, head });
         expect(readFileSync(join(dir, 'post-args'), 'utf8')).toContain('base=next\n');
+    });
+
+    it('targets the explicit worktree base even when a PR hint names another branch', async () => {
+        git('update-ref', 'refs/remotes/origin/next', base);
+        const configured = place();
+        configured.workspace = {
+            id: 'w',
+            projectId: 'p',
+            folderId: 'f',
+            path: dir,
+            managed: false,
+            ready: true,
+            createdAt: 1,
+            comparisonBase: 'origin/next',
+        };
+        await service().create(
+            configured,
+            { ...target(), base: { name: 'origin/next', commit: base } },
+            new AbortController().signal,
+            async () => ({ place: configured, options: { base: 'main' } })
+        );
+        expect(readFileSync(join(dir, 'post-args'), 'utf8')).toContain('base=next\n');
+    });
+
+    it('refuses creation when a worktree comparison changes during generation', async () => {
+        git('update-ref', 'refs/remotes/origin/next', base);
+        const configured = place();
+        configured.workspace = {
+            id: 'w',
+            projectId: 'p',
+            folderId: 'f',
+            path: dir,
+            managed: false,
+            ready: true,
+            createdAt: 1,
+            comparisonBase: 'origin/next',
+        };
+        let latest = configured;
+        const action = service(
+            writer(async () => {
+                latest = { ...configured, workspace: { ...configured.workspace!, comparisonBase: 'main' } };
+                return { title: 'Change', body: 'Checks unknown' };
+            })
+        );
+        await expect(
+            action.create(
+                configured,
+                { ...target(), base: { name: 'origin/next', commit: base } },
+                new AbortController().signal,
+                async () => ({ place: latest, options: {} })
+            )
+        ).rejects.toMatchObject({ code: 'conflict' });
+        expect(existsSync(join(dir, 'created'))).toBe(false);
     });
 
     it('refuses a comparison setting changed during generation', async () => {

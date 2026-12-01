@@ -9,8 +9,12 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    /* A message pulled sideways (swipe to reply) may leave the column's edge in a narrow window: that is no reason for the list to scroll sideways. */
     overflow-x: hidden;
+    scrollbar-width: none;
+}
+
+.scroll::-webkit-scrollbar {
+    display: none;
 }
 
 .content {
@@ -18,33 +22,22 @@
     flex-direction: column;
     gap: var(--spacing-lg);
     padding: var(--spacing-xxl);
-    /* The scrollbar takes its width out of this column. Give it back from the right padding, so the text lands on the same 20px edge as the header and the composer. */
-    padding-inline-end: calc(var(--spacing-xxl) - var(--scrollbar-size));
     /* Air under the last message, so it can be scrolled up away from the message box: what the agent is writing is read at eye level, not at the bottom edge. */
     padding-block-end: var(--spacing-192);
 }
 
 /*
  * Fade at the top, under the header of the page, over the height of the air above the first message (so a stream at rest is not dimmed), and across the banner stack
- * at the bottom, to the message box's top edge, with at least 48px of fade. Keep the scrollbar unmasked.
+ * at the bottom, to the message box's top edge, with at least 48px of fade.
  */
 .root[data-composer-overlay] .scroll {
-    mask-image:
-        linear-gradient(
-            to bottom,
-            transparent 0,
-            #000 var(--spacing-xxl),
-            #000 max(0px, calc(100% - max(var(--composer-inset), var(--composer-surface-inset) + 48px))),
-            transparent max(0px, calc(100% - var(--composer-surface-inset)))
-        ),
-        linear-gradient(#000, #000);
-    mask-size:
-        100% 100%,
-        16px 100%;
-    mask-position:
-        left top,
-        right top;
-    mask-repeat: no-repeat;
+    mask-image: linear-gradient(
+        to bottom,
+        transparent 0,
+        #000 var(--spacing-xxl),
+        #000 max(0px, calc(100% - max(var(--composer-inset), var(--composer-surface-inset) + 48px))),
+        transparent max(0px, calc(100% - var(--composer-surface-inset)))
+    );
 }
 
 .root[data-composer-overlay] .content {
@@ -59,7 +52,7 @@
 
 /* Keep the question visible at the bottom; its clearance still keeps it above the banners. */
 .root[data-question-open][data-composer-overlay] .scroll {
-    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--spacing-xxl)), linear-gradient(#000, #000);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--spacing-xxl));
 }
 
 /* An unanswered question is the input at the end of the conversation. */

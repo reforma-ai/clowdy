@@ -450,7 +450,7 @@ describe('ConversationHeader, the summary button', () => {
     const button = () => container.querySelector<HTMLButtonElement>('button[aria-label="Chat summary"]');
 
     afterEach(() => {
-        for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setShownAbove(block, true);
+        for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
     });
 
     it('is drawn at the end of the line, named for a screen reader', async () => {
@@ -471,7 +471,7 @@ describe('ConversationHeader, the summary button', () => {
     });
 
     it('is drawn with every block switched off above the message box', async () => {
-        for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setShownAbove(block, false);
+        for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'hidden');
 
         for (const id of ['c-1', 'c-3']) {
             await draw(chatOf(id));

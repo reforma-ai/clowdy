@@ -6,6 +6,7 @@ import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_BYTES_PER_MESSAGE, MAX_ATTACHMENT
 import { formatSize, messageWithFiles } from '../src/attachments/message';
 import { contentDisposition, mediaTypeOf, safeFileName, servedMediaType } from '../src/attachments/names';
 import { STALE_AFTER_MS } from '../src/attachments/service';
+import { getChat } from '../src/db/chats';
 import { projectSnapshot } from '../src/domain/snapshots';
 import {
     cleanTempDirs,
@@ -316,6 +317,16 @@ describe('GET and DELETE of a file', () => {
 });
 
 describe('chat.send with files', () => {
+    test('an accepted steer carries its attachments with the text', async () => {
+        const { h, engine, project, chat } = await setup(holding);
+        engine.steerAnswer = () => true;
+        h.ok('chat.send', { chatId: chat.id, text: 'Start here' });
+        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
+        const file = await attach(h, project.id, 'screenshot.png', bytes(128), 'image/png');
+        h.ok('chat.send', { chatId: chat.id, text: 'Look at this', attachmentIds: [file.id], mode: 'steer' });
+        await waitFor(() => engine.steered.length === 1, 'the steer to be sent');
+        expect(engine.steeredFiles[0]).toEqual([{ path: pathOf(h, file), mediaType: 'image/png', size: 128 }]);
+    });
     test("the stream shows the person's text and the files; the agent gets the text and a list of where they are", async () => {
         const { h, engine, project, chat } = await setup();
         const shot = await attach(h, project.id, 'my shot.png', bytes(214 * 1024), 'image/png');
@@ -341,6 +352,10 @@ describe('chat.send with files', () => {
             ].join('\n')
         );
         expect(readFileSync(pathOf(h, shot)).length).toBe(214 * 1024);
+        expect(engine.turns[0].files).toEqual([
+            { path: pathOf(h, shot), mediaType: 'image/png', size: shot.size },
+            { path: pathOf(h, log), mediaType: 'text/plain', size: log.size },
+        ]);
 
         // The files now belong to the chat and its run.
         expect(rowOf(h, shot.id)).toMatchObject({ chat_id: chat.id, run_id: runId });
@@ -376,11 +391,36 @@ describe('chat.send with files', () => {
         expect(engine.turns[1].prompt).toBe(
             `Why does it fail?\n\nAttached files:\n- @${pathOf(h, file)} (text/plain, 2 KB)`
         );
+        expect(engine.turns[1].files).toEqual([{ path: pathOf(h, file), mediaType: file.mediaType, size: file.size }]);
         expect(
             userItems(h, runId)
                 .filter(body => body.kind === 'user')
                 .at(-1)
         ).toEqual({ kind: 'user', text: 'Why does it fail?', attachments: [file] });
+    });
+
+    test('a queued attachment stays associated with its message after the daemon restarts', async () => {
+        const gate = latch();
+        const { h, project, chat } = await setup(async function* ({ signal }) {
+            yield { type: 'session', sessionId: 's1' };
+            await gate.wait(signal);
+            yield { type: 'done', result: 'done' };
+        });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Start' });
+        await waitFor(() => h.run(runId).status === 'running', 'the first turn');
+        const file = await attach(h, project.id, 'queued.png', bytes(10), 'image/png');
+        h.ok('chat.send', { chatId: chat.id, text: 'Look', attachmentIds: [file.id], mode: 'queue' });
+        await h.stop();
+        const engine = new ScriptEngine(finishing);
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        const queued = getChat(restarted.store.db, chat.id)?.queue?.[0];
+        expect(queued).toBeDefined();
+        restarted.ok('chat.sendQueued', { chatId: chat.id, itemId: queued!.id });
+        await waitFor(() => engine.turns.length === 1, 'the queued message after restart');
+        expect(engine.turns[0].files).toEqual([
+            { path: pathOf(restarted, file), mediaType: 'image/png', size: file.size },
+        ]);
     });
 
     test('a message to a finished chat starts the next turn with the same text and list, and no prefix', async () => {
@@ -398,6 +438,7 @@ describe('chat.send with files', () => {
             resumeSessionId: 's1',
             prompt: `Use this spec\n\nAttached files:\n- @${pathOf(h, file)} (application/pdf, 1.5 KB)`,
         });
+        expect(engine.turns[1].files).toEqual([{ path: pathOf(h, file), mediaType: file.mediaType, size: file.size }]);
     });
 
     test('files alone make a message: the stream item has empty text and the agent gets only the list', async () => {

@@ -321,6 +321,8 @@ export interface RunWork {
     cwd?: string;
     /** The user message or assignment of the turn that has not started yet. */
     nextPrompt?: string;
+    /** Attachment IDs for the pending prompt, kept across restarts. */
+    nextAttachments?: string[];
     process?: RunProcess;
     /** What the run had open in the background when a restart ended its session: the next turn's message names it, then the record is cleared. */
     lostBackground?: BackgroundItem[];
@@ -330,6 +332,7 @@ interface WorkRow {
     strict_model: number | null;
     cwd: string | null;
     next_prompt: string | null;
+    next_attachments: string | null;
     pid: number | null;
     pgid: number | null;
     process_started_at: number | null;
@@ -339,7 +342,7 @@ interface WorkRow {
 export function getRunWork(db: Database, runId: string): RunWork {
     const row = db
         .query(
-            'SELECT cwd, next_prompt, pid, pgid, process_started_at, lost_background, strict_model FROM runs WHERE id = ?'
+            'SELECT cwd, next_prompt, next_attachments, pid, pgid, process_started_at, lost_background, strict_model FROM runs WHERE id = ?'
         )
         .get(runId) as WorkRow | null;
 
@@ -351,6 +354,7 @@ export function getRunWork(db: Database, runId: string): RunWork {
         cwd: row.cwd,
         strictModel: row.strict_model === 1 || undefined,
         nextPrompt: row.next_prompt,
+        nextAttachments: parseJson<string[]>(row.next_attachments),
         process:
             row.pid === null ? undefined : clean({ pid: row.pid, pgid: row.pgid, startedAt: row.process_started_at }),
         lostBackground: parseJson<BackgroundItem[]>(row.lost_background),
@@ -386,6 +390,10 @@ export function setRunWork(db: Database, runId: string, work: WorkPatch): void {
 
     if (work.lostBackground !== undefined) {
         columns.push(['lost_background', work.lostBackground === null ? null : toJson(work.lostBackground)]);
+    }
+
+    if (work.nextAttachments !== undefined) {
+        columns.push(['next_attachments', work.nextAttachments === null ? null : toJson(work.nextAttachments)]);
     }
 
     if (columns.length > 0) {

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { commitScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -6,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     createFixtureData,
+    FIXTURE_GIT_COMMITS,
     FIXTURE_LAST_RUN_CHAT_ID,
     FIXTURE_PROJECT_ID,
     FIXTURE_RUN_SCOPE,
@@ -14,6 +16,7 @@ import {
     type FixtureData,
     withFixtureLastRun,
     withFixtureWorkspace,
+    withFixtureWorktrees,
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
@@ -36,12 +39,6 @@ import type { KeyValueStorage } from '../../stores/storage';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The babel plugin that makes the app's components observers does not run under Vitest: the popover's content and its blocks are, to follow the facts they read.
-const removal = vi.hoisted(() => ({ openRemoveWorktree: vi.fn() }));
-
-vi.mock('../worktrees/RemoveWorktreeDialog', async importOriginal => ({
-    ...(await importOriginal<typeof import('../worktrees/RemoveWorktreeDialog')>()),
-    openRemoveWorktree: removal.openRemoveWorktree,
-}));
 vi.mock('./SummaryContent', async importOriginal => ({
     SummaryContent: observer((await importOriginal<typeof import('./SummaryContent')>()).SummaryContent),
 }));
@@ -54,6 +51,16 @@ vi.mock('./SummaryBlocks', async importOriginal => {
         SummaryPullRequests: observer(actual.SummaryPullRequests),
     };
 });
+
+vi.mock('../changes/BranchPicker', async importOriginal => ({
+    BranchPicker: observer((await importOriginal<typeof import('../changes/BranchPicker')>()).BranchPicker),
+}));
+vi.mock('../changes/BranchList', async importOriginal => ({
+    BranchList: observer((await importOriginal<typeof import('../changes/BranchList')>()).BranchList),
+}));
+vi.mock('../changes/SwitchReasons', async importOriginal => ({
+    SwitchReasons: observer((await importOriginal<typeof import('../changes/SwitchReasons')>()).SwitchReasons),
+}));
 
 vi.mock('./SummaryChanges', async importOriginal => {
     const actual = await importOriginal<typeof import('./SummaryChanges')>();
@@ -101,6 +108,7 @@ interface Start {
     wrap?: (base: Transport) => Transport;
     /** The header is not drawn yet: the caller draws it, after it has put something between the page and the stores. */
     undrawn?: boolean;
+    switchableWorktree?: boolean;
 }
 
 const settle = async () => {
@@ -117,12 +125,15 @@ const draw = (chatId: string) =>
             </RootStoreProvider>
         );
     });
-const start = async ({ chat = FIXTURE_WORKSPACE_CHAT_ID, tweak, wrap, undrawn }: Start = {}) => {
+const start = async ({ chat = FIXTURE_WORKSPACE_CHAT_ID, tweak, wrap, undrawn, switchableWorktree }: Start = {}) => {
     const data = withFixtureWorkspace(createFixtureData());
 
     tweak?.(data);
 
-    const base = new FixtureTransport({ data });
+    const base = new FixtureTransport({
+        data,
+        ...(switchableWorktree && { branches: ['merged', 'idle'], gitWrites: { clean: true } }),
+    });
 
     // A page of its own for each start, so a popover left open by the one before is gone.
     act(() => reactRoot.unmount());
@@ -198,7 +209,9 @@ const rightClick = (target: Element) =>
 /** The pressable row of a group whose name starts with the words. */
 const rowIn = (group: string, name: string) =>
     block(group)?.querySelector<HTMLElement>(
-        group === 'Workspace' ? `[role="row"][aria-label^="${name}"]` : `button[aria-label^="${name}"]`
+        ['Workspace', 'Commits', 'Changed files'].includes(group)
+            ? `[role="row"][aria-label^="${name}"]`
+            : `button[aria-label^="${name}"]`
     ) as HTMLElement;
 /** Everything the three git blocks say, for a state that all of them name. */
 const gitText = () => ['Workspace'].map(text);
@@ -252,8 +265,12 @@ describe('the environment block', () => {
         expect(text('Workspace')).toContain(tildePath(FIXTURE_WORKTREE_PATH, HOME));
         expect(text('Workspace')).not.toContain(HOME);
         expect(text('Workspace')).toContain('clowdy/ab12cd34');
-        expect(text('Workspace')).not.toContain('Worktree');
-        // The space's name and how far the branch is from its base are not here: the base is said by the changes, in the rail's words.
+        expect(text('Workspace')).toContain('Worktree');
+        expect(environment?.firstElementChild?.textContent).toBe('WorkspaceWorktree');
+        expect(text('Workspace')).not.toContain('Workspace type');
+        expect(text('Workspace')).toContain('Comparison base');
+        expect(text('Workspace')).toContain('2 ahead, 1 behind');
+        // The space name is not a workspace fact.
         expect(text('Workspace')).not.toContain('Car Rental');
     });
 
@@ -264,6 +281,63 @@ describe('the environment block', () => {
         expect(text('Workspace')).toContain('~/car-rental');
         expect(text('Workspace')).toContain('main');
         expect(text('Workspace')).not.toContain('Worktree');
+        expect(text('Workspace')).toContain('Main folder');
+        expect(block('Workspace')?.firstElementChild?.textContent).toBe('WorkspaceMain folder');
+        expect(text('Workspace')).not.toContain('Parent:');
+    });
+
+    it('opens a parent only for a subthread', async () => {
+        await start({
+            tweak: data => {
+                data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.parentChatId = CHECKOUT_CHAT_ID;
+            },
+        });
+        await open();
+        const parent = store.selectedProject!.chats.get(CHECKOUT_CHAT_ID)!;
+        const row = rowIn('Workspace', `Open parent chat ${parent.title}`);
+        expect(row).toBeTruthy();
+        await press(row!);
+        expect(store.ui.forProject(FIXTURE_PROJECT_ID).chatId).toBe(CHECKOUT_CHAT_ID);
+    });
+
+    it('shows an unavailable comparison without an upstream row', async () => {
+        await start({
+            wrap: transport =>
+                overrideTransport(transport, {
+                    getGitStatus: async (...args) => {
+                        const status = await transport.getGitStatus(...args);
+                        return status.isRepository
+                            ? {
+                                  ...status,
+                                  base: { state: 'no_base', name: 'deleted' },
+                                  upstream: { name: 'origin/feature', ahead: 0, behind: 0, gone: true },
+                              }
+                            : status;
+                    },
+                }),
+        });
+        await open();
+        expect(text('Workspace')).toContain('deleted unavailable');
+        expect(text('Workspace')).not.toContain('Upstream');
+        expect(text('Workspace')).not.toContain('0 to push');
+        expect(text('Workspace')).not.toContain('0 ahead');
+    });
+
+    it('keeps the comparison when upstream is available', async () => {
+        await start({
+            wrap: transport =>
+                overrideTransport(transport, {
+                    getGitStatus: async (...args) => {
+                        const status = await transport.getGitStatus(...args);
+                        return status.isRepository
+                            ? { ...status, upstream: { name: 'origin/feature', ahead: 4, behind: 3 } }
+                            : status;
+                    },
+                }),
+        });
+        await open();
+        expect(text('Workspace')).toContain('2 ahead, 1 behind');
+        expect(text('Workspace')).not.toContain('Upstream');
     });
 
     it('says a place that is no repository is none, and a worktree that is not made yet is not', async () => {
@@ -389,7 +463,8 @@ describe('the changes block', () => {
         await open();
 
         expect(text('Workspace')).toContain('3 uncommitted files');
-        expect(text('Workspace')).toMatch(/\d+ commits?, \d+ files?/);
+        expect(text('Workspace')).toContain('2 commits');
+        expect(text('Workspace')).toContain('4 files');
         expect(text('Workspace')).toMatch(/\+\d+/);
         expect(text('Workspace')).toMatch(/−\d+/);
 
@@ -441,7 +516,8 @@ describe('the changes block', () => {
                 }),
         });
         await open();
-        expect(text('Workspace')).toContain('2 commits, 0 files');
+        expect(text('Workspace')).toContain('2 commits');
+        expect(text('Workspace')).toContain('0 files');
     });
 
     it('says a tree too big to list has more files than it counts, as the rail does', async () => {
@@ -465,7 +541,8 @@ describe('the changes block', () => {
         await open();
 
         expect(text('Workspace')).not.toContain('Everything is committed');
-        expect(text('Workspace')).toContain('Nothing is committed on the branch yet');
+        expect(text('Workspace')).toContain('0 commits');
+        expect(text('Workspace')).toContain('0 files');
     });
 
     it('says why there is nothing to count for a place that is no repository and a worktree that is not made', async () => {
@@ -497,16 +574,13 @@ describe('the pull requests block', () => {
 
         expect(rows()).toHaveLength(1);
         expect(rows()[0]!.textContent).toContain('Charge a weekend surcharge');
-        expect(rows()[0]!.textContent).toContain('PR #128');
+        expect(rows()[0]!.textContent).toMatch(/^Charge a weekend surchargePR #128/);
         expect(rows()[0]!.getAttribute('aria-label')).toContain('Open pull request 128 on GitHub: Open');
         expect(rows()[0]!.querySelector('svg[data-state="open"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="failed"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="passed"]')).not.toBeNull();
 
         await press(rows()[0]!);
-        expect(opened).toEqual([]);
-        await press(item('Open on GitHub'));
-
         expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
         expect(popover()).toBeNull();
     });
@@ -671,33 +745,20 @@ describe('the pull requests block', () => {
 
         expect(facts.of(key).pullRequest.stale).toBe(true);
         expect(rows()).toHaveLength(1);
+        expect(rows()[0]!.hasAttribute('data-stale')).toBe(true);
         expect(rows()[0]!.textContent).toContain('Charge a weekend surcharge');
     });
 
-    it('has a menu on a pull request, from its "…" button and from a right click, that copies its link', async () => {
-        const writeText = vi.fn(async () => undefined);
-
-        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    it('opens the pull request with the keyboard without a menu', async () => {
         await start();
         await open();
-
         const row = rows()[0]!;
-        expect(row.getAttribute('aria-expanded')).toBe('false');
-        await press(row);
+        expect(row.hasAttribute('aria-haspopup')).toBe(false);
+        await act(async () => row.focus());
+        await key(row, 'Enter');
         await settle();
-        expect(opened).toEqual([]);
-        expect(row.getAttribute('aria-expanded')).toBe('true');
-        expect(menuLabels()).toEqual(['Open on GitHub', 'Copy link']);
-
-        await pointerPress(item('Copy link'));
-
-        expect(writeText).toHaveBeenCalledWith('https://github.com/acme/car-rental/pull/128');
-        expect(popover()).toBeNull();
-
-        await open();
-        await rightClick(rows()[0]!);
-        await settle();
-        expect(menuLabels()).toEqual(['Open on GitHub', 'Copy link']);
+        expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
+        expect(menuLabels()).toEqual([]);
     });
 });
 
@@ -808,7 +869,7 @@ describe('the rows of the environment', () => {
         expect(text('Workspace')).toContain('~/car-rental');
     });
 
-    it('opens the menu of a worktree on a press on the branch: a new chat in it, the branch to copy or to open on GitHub, and Remove worktree…', async () => {
+    it('opens the menu of a worktree on a press on the branch: a new chat in it, the branch to copy or to open on GitHub, and Switch branch…', async () => {
         const writeText = vi.fn(async () => undefined);
 
         Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -819,9 +880,9 @@ describe('the rows of the environment', () => {
 
         expect(menuLabels()).toEqual([
             'New chat in this worktree',
+            'Switch branch…',
             'Copy branch name',
             'Open branch on GitHub',
-            'Remove worktree…',
         ]);
 
         await press(item('Copy branch name'));
@@ -844,16 +905,155 @@ describe('the rows of the environment', () => {
         expect(ui.draft).toBe(true);
         expect(ui.draftWorkspace).toEqual({ mode: 'existing', path: FIXTURE_WORKTREE_PATH });
         expect(popover()).toBeNull();
+    });
 
+    it('changes the comparison base of the chat worktree without switching its branch', async () => {
+        await start();
+        const switchBranch = vi.spyOn(store.transport, 'switchGitBranch');
+        await open();
+        await press(rowIn('Workspace', 'Comparison base origin/main'));
+        await settle();
+        const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
+        expect(document.activeElement).toBe(input);
+        await press(document.querySelector('[role="option"][data-key="dev"]')!);
+        await settle();
+        const result = await store.transport.getGitStatus(FIXTURE_PROJECT_ID, {
+            folderId: 'fld_car_rental',
+            workspaceId: 'wks_ab12cd34',
+        });
+        expect(result).toMatchObject({ head: { name: 'clowdy/ab12cd34' }, base: { name: 'dev' } });
+        expect(switchBranch).not.toHaveBeenCalled();
+        expect(popover()).not.toBeNull();
+    });
+
+    it('returns focus to comparison base after closing its picker', async () => {
+        await start();
+        await open();
+        const row = rowIn('Workspace', 'Comparison base origin/main');
+        await act(async () => row.focus());
+        await key(row, 'Enter');
+        await settle();
+        const search = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
+        expect(document.activeElement).toBe(search);
+        await key(search, 'Escape');
+        await settle();
+        expect(document.activeElement).toBe(row);
+        expect(dialog()).not.toBeNull();
+    });
+
+    it('keeps comparison selection open and the base unchanged after a refusal', async () => {
+        await start();
+        const command = store.transport.command.bind(store.transport);
+        vi.spyOn(store.transport, 'command').mockImplementation(input =>
+            input.type === 'workspace.setComparisonBase'
+                ? Promise.resolve({ ok: false, requestId: 'refused', error: { code: 'conflict', message: 'Refused' } })
+                : command(input)
+        );
+        await open();
+        await press(rowIn('Workspace', 'Comparison base origin/main'));
+        await settle();
+        await press(document.querySelector('[role="option"][data-key="dev"]')!);
+        await settle();
+
+        expect(document.querySelector('[role="alert"]')?.textContent).toContain('Refused');
+        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
+        const result = await store.transport.getGitStatus(FIXTURE_PROJECT_ID, {
+            folderId: 'fld_car_rental',
+            workspaceId: 'wks_ab12cd34',
+        });
+        expect(result).toMatchObject({ base: { name: 'origin/main' } });
+    });
+
+    it('closes the comparison picker when the selected chat changes within a shared worktree', async () => {
+        await start({
+            tweak: data => {
+                withFixtureWorktrees(data);
+                delete placeOf(data, 'c-10').archivedAt;
+            },
+        });
+        await open();
+        await press(rowIn('Workspace', 'Comparison base origin/main'));
+        await settle();
+        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
+        await draw('c-10');
+        await settle();
+        expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
+    });
+
+    it('does not offer comparison base selection for the main folder', async () => {
+        await start({ chat: CHECKOUT_CHAT_ID });
+        await open();
+        await press(rowIn('Workspace', 'Comparison base'));
+        expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
+    });
+
+    it('switches the chat worktree and leaves the main checkout alone', async () => {
+        await start({
+            switchableWorktree: true,
+            tweak: data => {
+                withFixtureWorktrees(data);
+            },
+        });
+        const switchBranch = vi.spyOn(store.transport, 'switchGitBranch');
         await open();
         await press(rowIn('Workspace', 'Branch'));
+        await press(item('Switch branch…'));
         await settle();
-        await press(item('Remove worktree…'));
-        expect(removal.openRemoveWorktree).toHaveBeenCalledTimes(1);
-        expect(removal.openRemoveWorktree).toHaveBeenCalledWith(
-            expect.objectContaining({ path: FIXTURE_WORKTREE_PATH, projectId: FIXTURE_PROJECT_ID })
+        await press(document.querySelector('[role="option"][data-key="dev"]')!);
+        await settle();
+
+        expect(switchBranch).toHaveBeenCalledWith(
+            FIXTURE_PROJECT_ID,
+            {
+                folderId: 'fld_car_rental',
+                workspaceId: 'wks_ab12cd34',
+            },
+            'dev',
+            undefined
         );
-        expect(popover()).toBeNull();
+        const worktree = await store.transport.getGitStatus(FIXTURE_PROJECT_ID, {
+            folderId: 'fld_car_rental',
+            workspaceId: 'wks_ab12cd34',
+        });
+        const main = await store.transport.getGitStatus(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' });
+        expect(worktree.isRepository && worktree.head).toMatchObject({ kind: 'branch', name: 'dev' });
+        expect(main.isRepository && main.head).toMatchObject({ kind: 'branch', name: 'main' });
+        expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
+    });
+
+    it('keeps the picker open when the worktree switch is refused', async () => {
+        await start();
+        const switchBranch = vi.spyOn(store.transport, 'switchGitBranch');
+        await open();
+        await press(rowIn('Workspace', 'Branch'));
+        await press(item('Switch branch…'));
+        await settle();
+        await press(document.querySelector('[role="option"][data-key="dev"]')!);
+        await settle();
+
+        expect(switchBranch).toHaveBeenCalledWith(
+            FIXTURE_PROJECT_ID,
+            {
+                folderId: 'fld_car_rental',
+                workspaceId: 'wks_ab12cd34',
+            },
+            'dev',
+            undefined
+        );
+        expect(document.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
+    });
+
+    it('closes the picker when the selected chat changes', async () => {
+        await start({ switchableWorktree: true });
+        await open();
+        await press(rowIn('Workspace', 'Branch'));
+        await press(item('Switch branch…'));
+        await settle();
+        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
+        await draw(CHECKOUT_CHAT_ID);
+        await settle();
+        expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
     });
 
     it('keeps the GitHub branch action on reopening while its new read is pending', async () => {
@@ -1046,73 +1246,93 @@ describe('the rows of the changes group', () => {
         expect(popover()).toBeNull();
     });
 
-    it('opens the branch scope from the row of the files on the branch', async () => {
-        await start();
-        await open();
-        await openChangesRow(
-            [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
-                /\d+ commits?, \d+ files?/.test(row.textContent ?? '')
-            )!
-        );
-
-        expect(model().scope).toBe('branch');
-        expect(popover()).toBeNull();
-    });
-
-    it('combines files and commits and opens the relevant Changes scope', async () => {
+    it('scrolls to the branch lists and opens a file in branch scope', async () => {
+        const scroll = vi.fn();
+        Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
         await start({ wrap: crowded, tweak: noPullRequest });
         await open();
-
-        expect(text('Workspace')).toMatch(/30 commits, \d+ files/);
-        const totals = rowIn('Workspace', 'Open Changes, 30 commits');
-        expect(totals.getAttribute('aria-label')).toContain('+102');
-        expect(totals.getAttribute('aria-label')).toContain('−5');
-        const rows = [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')];
-        expect(rows[rows.indexOf(totals) + 1].getAttribute('aria-label')).toBe('Open Changes, 3+ uncommitted files');
-        await openChangesRow(totals);
+        await press(rowIn('Workspace', 'Show branch commits'));
+        expect(scroll).toHaveBeenCalledOnce();
+        expect((scroll.mock.instances[0] as HTMLElement).contains(block('Commits'))).toBe(true);
+        expect(rowIn('Workspace', 'Show branch commits').textContent).toContain('30 commits (4 files)');
+        await press(rowIn('Changed files', 'Open src/booking/price.ts in Changes'));
         expect(model().scope).toBe('branch');
-        await open();
-        expect(lines('Workspace')).toContain('9 commits to push');
-        expect(lines('Workspace')).toContain('3+ uncommitted files');
-
-        await openChangesRow(
-            [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
-                /\d+ commits?, \d+ files?/.test(row.textContent ?? '')
-            )!
-        );
-        expect(model().scope).toBe('branch');
-        expect(popover()).toBeNull();
-
-        await act(async () => model().setScope('all'));
-        await open();
-        await openChangesRow(rowIn('Workspace', 'Open Changes, 9 commits to push'));
-        // A line with no scope of its own opens the tab as the person left it: no git command is run, the tab's Sync button has them.
-        expect(model().scope).toBe('all');
+        expect(model().revealRequest).toBe('src/booking/price.ts');
         expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('changes');
         expect(popover()).toBeNull();
     });
 
-    it('opens the changes scopes without issuing git writes', async () => {
+    it('opens the selected commit with the keyboard even when already selected', async () => {
+        await start();
+        await open();
+        const row = rowIn('Commits', 'Open commit Charge a weekend surcharge');
+        await act(async () => row.focus());
+        await key(row, 'Enter');
+        expect(model().scope).toBe(commitScope(FIXTURE_GIT_COMMITS[0]!.sha));
+        await open();
+        await press(rowIn('Commits', 'Open commit Charge a weekend surcharge'));
+        expect(model().scope).toBe(commitScope(FIXTURE_GIT_COMMITS[0]!.sha));
+    });
+
+    it('limits long branch lists and expands them on request', async () => {
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (...args) => {
+                        const result = await base.getGitChanges(...args);
+                        if (!result.isRepository || args[2] !== 'branch') return result;
+                        const files = [
+                            ...result.files,
+                            ...Array.from({ length: 8 }, (_, index) => ({
+                                ...result.files[0]!,
+                                path: `extra/${index}.txt`,
+                            })),
+                        ];
+                        return { ...result, files, fileCount: files.length };
+                    },
+                }),
+        });
+        await open();
+        expect(text('Workspace')).toContain('12 files');
+        expect(text('Changed files')).not.toContain('7.txt');
+        expect(text('Changed files')).toContain('Binary');
+        const show = [...block('Changed files').querySelectorAll<HTMLElement>('[role="row"]')].find(button =>
+            button.textContent?.includes('Show all')
+        )!;
+        await act(async () => show.focus());
+        await key(show, 'Enter');
+        expect(text('Changed files')).toContain('7.txt');
+        await key(show, 'Enter');
+        await vi.waitFor(() => expect(text('Changed files')).not.toContain('7.txt'));
+    });
+
+    it('does not present file counts from a mismatched comparison', async () => {
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (...args) => {
+                        const result = await base.getGitChanges(...args);
+                        return result.isRepository && args[2] === 'branch'
+                            ? { ...result, from: '0'.repeat(40) }
+                            : result;
+                    },
+                }),
+        });
+        await open();
+        expect(rowIn('Workspace', 'Show branch commits')).toBeNull();
+        expect(text('Changed files')).toContain("Couldn't read branch files");
+    });
+
+    it('keeps the uncommitted and upstream actions separate from branch lists', async () => {
         await start({ wrap: crowded, tweak: noPullRequest });
-        const transport = store.transport as unknown as Record<string, (...args: unknown[]) => unknown>;
-        const writes = ['pushGit', 'pullGit', 'fetchGit', 'syncGit', 'updateGit', 'commitGit'].map(name =>
-            vi.spyOn(transport, name)
-        );
-        const commands = vi.spyOn(store, 'command');
         await open();
+        expect(text('Workspace')).toContain('30 commits');
+        expect(text('Workspace')).toContain('4 files');
         await openChangesRow(rowIn('Workspace', 'Open Changes, 3+ uncommitted files'));
-        await open();
-        await openChangesRow(
-            [...block('Workspace').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
-                /\d+ commits?, \d+ files?/.test(row.textContent ?? '')
-            )!
-        );
+        expect(model().scope).toBe('uncommitted');
         await open();
         await openChangesRow(rowIn('Workspace', 'Open Changes, 9 commits to push'));
-
-        expect(popover()).toBeNull();
-        expect(writes.every(spy => spy.mock.calls.length === 0)).toBe(true);
-        expect(commands).not.toHaveBeenCalled();
+        expect(model().scope).toBe('uncommitted');
     });
 
     it('preserves rail states alongside combined branch counts', async () => {
@@ -1159,13 +1379,8 @@ describe('the rows of the changes group', () => {
         await vi.waitFor(() => expect(railLines()).toContain('9 commits to push'));
 
         expect(railLines()).toEqual(['30 commits not in origin/main', '9 commits to push', '3+ uncommitted files']);
-        expect(text('Workspace')).toMatch(/30 commits, \d+ files/);
-        const totals = rowIn('Workspace', 'Open Changes, 30 commits');
-        expect(totals.getAttribute('aria-label')).toContain('+102');
-        expect(totals.getAttribute('aria-label')).toContain('−5');
-        await openChangesRow(totals);
-        expect(model().scope).toBe('branch');
-        await open();
+        expect(text('Workspace')).toContain('30 commits');
+        expect(text('Workspace')).toContain('4 files');
         expect(commitLines().sort()).toEqual(['3+ uncommitted files', '9 commits to push']);
 
         // Checks that fail on the open pull request are what the rail's first line says, and the popover's changes say it in the same words.
@@ -1198,7 +1413,7 @@ describe('the rows of the changes group', () => {
         expect(summary.stage).toBe('pullRequest');
         expect(railLines()).toEqual([summary.stageLine, '3 uncommitted files']);
         expect(commitLines()).toEqual(['3 uncommitted files']);
-        expect(text('Workspace')).toContain('PR #54');
+        expect(text('Workspace')).toContain('#54');
 
         // A clean checkout has no uncommitted row.
         await start({ chat: CHECKOUT_CHAT_ID, undrawn: true });
@@ -1220,7 +1435,7 @@ describe('the last run in the changes group', () => {
 
     it('opens the last run in Changes and closes the popover', async () => {
         await openLastRun();
-        expect(lines('Workspace')[2]).toContain('clowdy/ab12cd34');
+        expect(lines('Workspace').some(line => line.includes('clowdy/ab12cd34'))).toBe(true);
         expect(rowIn('Workspace', 'Last run')!.hasAttribute('aria-haspopup')).toBe(false);
         await openChangesRow(rowIn('Workspace', 'Last run')!);
 

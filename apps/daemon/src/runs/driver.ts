@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
+import { getAttachment } from '../db/attachments';
 import { getChat } from '../db/chats';
 import { findQuestion, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
 import { getRun, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
@@ -92,6 +93,7 @@ interface LiveRun {
     native?: NativeAgents;
     /** What the running turn was told, so a retry before the session id is known can say it again. */
     prompt?: string;
+    promptAttachments?: string[];
     /** The run's own signal (a cancel, a daemon stop): a message delivered to the session waits for its slot under it. */
     signal?: AbortSignal;
     /** What ends the session: the run's signal, the turn's abort, the daemon's stop. */
@@ -325,7 +327,7 @@ export class RunDriver {
      * transaction that closes the turn's open message, so what the agent says from then on comes after whatever `taken` writes (the person's bubble).
      * A run that waits (for a slot, an answer, a reset) has no turn to steer.
      */
-    async steer(runId: string, text: string, taken: () => void): Promise<boolean> {
+    async steer(runId: string, text: string, taken: () => void, attachmentIds: string[] = []): Promise<boolean> {
         const live = this.live.get(runId);
         const session = live?.session;
         const writer = live?.writer;
@@ -338,7 +340,7 @@ export class RunDriver {
         let accepted = false;
 
         try {
-            accepted = await session.steer(text);
+            accepted = await session.steer(text, this.promptFiles(runId, attachmentIds));
         } catch (error) {
             console.warn(`[clowdy] steering run ${runId} failed: ${errorMessage(error)}`);
         }
@@ -798,6 +800,10 @@ export class RunDriver {
             composed.prompt,
         ].join('\n\n');
         const { lost } = composed;
+        const promptAttachments = [
+            ...(work.nextAttachments ?? []),
+            ...pendingAnswers.flatMap(question => (question.attachments ?? []).map(file => file.id)),
+        ];
 
         const turnAbort = new AbortController();
         const ended = AbortSignal.any([signal, turnAbort.signal, this.stopping.signal]);
@@ -809,6 +815,7 @@ export class RunDriver {
         live.turn = turnAbort;
         live.native = native;
         live.prompt = prompt;
+        live.promptAttachments = promptAttachments;
         live.ended = ended;
         live.background = undefined;
         live.calls = undefined;
@@ -831,6 +838,7 @@ export class RunDriver {
                 systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved from a thread to an independent root chat. Instructions in the earlier conversation to report or ask its former parent no longer apply. Continue with the user in this chat.`,
             }),
             prompt,
+            files: this.promptFiles(runId, promptAttachments),
             promptSuggestions:
                 run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
             resumeSessionId: run.sessionId?.startsWith('clowdy-promoted:') ? undefined : run.sessionId,
@@ -875,6 +883,7 @@ export class RunDriver {
         store.tx(() =>
             setRunWork(store.db, runId, {
                 nextPrompt: null,
+                nextAttachments: null,
                 ...(lost && pendingAnswers.length === 0 && { lostBackground: null }),
             })
         );
@@ -1064,6 +1073,16 @@ export class RunDriver {
         return { prompt: delivered, lost: lostItems !== undefined };
     }
 
+    private promptFiles(runId: string, ids: readonly string[]) {
+        const run = this.deps.runs.require(runId);
+        return ids.flatMap(id => {
+            const file = getAttachment(this.deps.store.db, id);
+            return file && file.projectId === run.projectId && file.runId === runId
+                ? [this.deps.attachments.agentFile(file)]
+                : [];
+        });
+    }
+
     /**
      * The session is over, and what its agent still had open in the background ended with it: the run stops showing it, and the next turn tells the agent
      * that it is lost. A session that ended on its own had nothing open, so nothing is said.
@@ -1139,7 +1158,8 @@ export class RunDriver {
             return;
         }
 
-        const { prompt, lost } = this.compose(getRunWork(store.db, runId), runs.require(runId).engine);
+        const work = getRunWork(store.db, runId);
+        const { prompt, lost } = this.compose(work, runs.require(runId).engine);
 
         // The session takes a turn: it counts toward `maxProcesses` again (it is running already, so the cap cannot refuse it).
         this.sessions++;
@@ -1158,7 +1178,7 @@ export class RunDriver {
         let accepted = false;
 
         try {
-            accepted = await session.send(prompt);
+            accepted = await session.send(prompt, this.promptFiles(runId, work.nextAttachments ?? []));
         } catch (error) {
             console.warn(`[clowdy] run ${runId}'s session refused a message: ${errorMessage(error)}`);
         }
@@ -1172,10 +1192,17 @@ export class RunDriver {
         }
 
         live.prompt = prompt;
+        live.promptAttachments = work.nextAttachments;
         live.delivering = false;
         // The answer to this message is a turn end of its own, whatever the turns before it told.
         live.told = undefined;
-        store.tx(() => setRunWork(store.db, runId, { nextPrompt: null, ...(lost && { lostBackground: null }) }));
+        store.tx(() =>
+            setRunWork(store.db, runId, {
+                nextPrompt: null,
+                nextAttachments: null,
+                ...(lost && { lostBackground: null }),
+            })
+        );
         this.onTurnStarted(runId);
     }
 
@@ -1627,7 +1654,10 @@ export class RunDriver {
 
         store.tx(() => {
             // Without a session there is nothing to continue: the turn starts again from its own message.
-            setRunWork(store.db, runId, { nextPrompt: run.sessionId && !compacting ? CONTINUE_MESSAGE : live.prompt });
+            setRunWork(store.db, runId, {
+                nextPrompt: run.sessionId && !compacting ? CONTINUE_MESSAGE : live.prompt,
+                nextAttachments: run.sessionId && !compacting ? null : (live.promptAttachments ?? null),
+            });
             runs.setStatus(runId, 'blocked', {
                 usageLimitUntil: until,
                 reason:

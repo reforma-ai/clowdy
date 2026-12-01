@@ -10,6 +10,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { ChatView } from './ChatView';
 import { composerBannerPreferences, SUMMARY_BLOCKS, type SummaryBlock } from './composerBannerPreferences';
+import { summaryColumnPreferences } from './summaryColumnPreferences';
 
 vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 vi.mock('../../stream/Markdown', () => ({ Markdown: ({ text }: { text: string }) => <div>{text}</div> }));
@@ -69,8 +70,10 @@ const draw = async (chatId: string) => {
         await new Promise(resolve => setTimeout(resolve, 0));
     });
 };
-const show = (block: SummaryBlock, shown: boolean) => act(() => composerBannerPreferences.setShownAbove(block, shown));
-const above = (block: SummaryBlock) => container.querySelector(BLOCKS[block]) !== null;
+const show = (block: SummaryBlock, shown: boolean) =>
+    act(() => composerBannerPreferences.setVisibility(block, shown ? 'always' : 'hidden'));
+const above = (block: SummaryBlock) =>
+    container.querySelector(`${BLOCKS[block]}${block === 'changes' ? '' : '[data-variant="composer"]'}`) !== null;
 const button = () => container.querySelector<HTMLButtonElement>('button[aria-label="Chat summary"]');
 const popover = () => document.body.querySelector<HTMLElement>('[data-placement]');
 const inPopover = (block: SummaryBlock) => popover()?.querySelector(IN_POPOVER[block]) != null;
@@ -113,6 +116,8 @@ beforeEach(async () => {
     store = new RootStore(new FixtureTransport({ data }));
     await store.load();
     await store.refreshAgents();
+    // With the side panel open, the summary button opens its popover at any window width.
+    store.ui.forProject(store.selectedProject!.id).openSidePanelTab('files');
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -123,10 +128,27 @@ afterEach(() => {
     container.remove();
     store.dispose();
 
-    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setShownAbove(block, true);
+    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
 });
 
 describe('the status blocks of a chat', () => {
+    it('shows each block according to its choice when the Info column opens and closes', async () => {
+        act(() => {
+            composerBannerPreferences.setVisibility('agents', 'when-info-closed');
+            composerBannerPreferences.setVisibility('changes', 'always');
+            composerBannerPreferences.setVisibility('tasks', 'hidden');
+            summaryColumnPreferences.setEnabled(true);
+        });
+        await draw('c-1');
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false]);
+
+        act(() => store.ui.forProject(store.selectedProject!.id).toggleSidePanel());
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, true, false]);
+
+        act(() => summaryColumnPreferences.setEnabled(false));
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false]);
+        act(() => summaryColumnPreferences.setEnabled(true));
+    });
     it('shows agents and tasks above the message box with the default selection', async () => {
         show('changes', false);
         await draw('c-1');
@@ -203,9 +225,9 @@ describe('the status blocks of a chat', () => {
 
         expect(work.getAttribute('data-variant')).toBeNull();
         expect(tasks.getAttribute('data-variant')).toBeNull();
-        expect([...work.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label'))).toEqual([
-            'Agents',
-        ]);
+        expect(
+            [...work.querySelectorAll('[role="group"][aria-label]')].map(group => group.getAttribute('aria-label'))
+        ).toEqual(['Agents']);
         expect(tasks.textContent).toContain('Tasks');
         expect(container.querySelector(BLOCKS.agents)!.getAttribute('data-variant')).toBe('composer');
         expect(container.querySelector(BLOCKS.tasks)!.getAttribute('data-variant')).toBe('composer');
@@ -279,7 +301,7 @@ describe('the summary popover', () => {
     it('shuts when a row in it opens a sub-agent run', async () => {
         await open();
 
-        const row = popover()!.querySelector<HTMLElement>(`${IN_POPOVER.agents} button[aria-label^="Open "]`);
+        const row = popover()!.querySelector<HTMLElement>(`${IN_POPOVER.agents} [role="row"][aria-label^="Open "]`);
 
         expect(row).not.toBeNull();
 

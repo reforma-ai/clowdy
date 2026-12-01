@@ -4,7 +4,7 @@ import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../stores';
 import {
@@ -84,6 +84,7 @@ export function ConversationView({
     ...streamProps
 }: ConversationViewProps) {
     const root = useRootStore();
+    useEffect(() => stream?.watchEntrances(), [stream]);
     const overlay = useRef<HTMLDivElement>(null);
     const overlayContent = useRef<HTMLDivElement>(null);
     const bannerStack = useRef<HTMLDivElement>(null);
@@ -98,7 +99,7 @@ export function ConversationView({
         const bounds = element.getBoundingClientRect();
 
         setComposerInset(bounds.height);
-        setComposerSurfaceInset(bounds.bottom - stack.getBoundingClientRect().bottom);
+        setComposerSurfaceInset(stack.hidden ? 0 : bounds.bottom - stack.getBoundingClientRect().bottom);
     }, []);
     useLayoutEffect(() => {
         const element = overlay.current;
@@ -204,6 +205,8 @@ export function ConversationView({
                             composerInset={composerInset}
                             composerSurfaceInset={composerSurfaceInset}
                             items={items}
+                            entranceIds={stream?.entranceIds}
+                            onEntrancesShown={stream ? ids => stream.consumeEntrances(ids) : undefined}
                             active={isRunActive(run)}
                             working={working}
                             waitingNotice={usageLimit}
@@ -225,7 +228,9 @@ export function ConversationView({
                 }}
             >
                 <div ref={overlayContent}>
-                    <div ref={bannerStack}>{banners}</div>
+                    <div ref={bannerStack} hidden={ownAnswer !== undefined}>
+                        {banners}
+                    </div>
                     {bottom}
                 </div>
             </ContentColumn>

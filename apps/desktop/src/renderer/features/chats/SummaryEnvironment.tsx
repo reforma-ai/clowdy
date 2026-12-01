@@ -5,17 +5,15 @@ import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import { Copy, Folder, NewChat, Version, WorktreeFolder } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { useProjectState, useProjectUi } from '../../stores';
 import { openNewChatIn } from '../agents/openNewChat';
 import { BranchPicker } from '../changes/BranchPicker';
 import { branchLink, openEffects, PathMenu, placeTarget, useFolderGit } from '../openWith';
-import { ExtraMenuSection } from '../openWith/OpenWithMenu';
 import { placePath } from '../sidePanel/currentPlace';
-import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import { ChangesItem as SummaryRow } from './ChangesItem';
 import styles from './SummaryBlocks.module.css';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
@@ -29,11 +27,7 @@ function headName(head: Extract<ReturnType<typeof summaryGitState>, { kind: 'rep
     return head.kind === 'detached' ? `Detached at ${head.commit.slice(0, 7)}` : `${head.name}, no commits yet`;
 }
 
-/**
- * The menu of the branch row, in the names of the worktree chip under the message box and of the worktree list: for a worktree a new chat in it, the branch's name to copy, its page on
- * GitHub and, under a separator, Remove worktree… (which asks first, as it does elsewhere); for the folder's own checkout Switch branch…, then the same two. It reads the folder's git, for the
- * GitHub link, once it is open (a popover builds its content then).
- */
+/** The branch actions for the chat’s place. */
 function BranchMenu({
     git,
     branch,
@@ -47,25 +41,12 @@ function BranchMenu({
     controls: SummaryMenuControls;
     onSwitch: () => void;
 }) {
-    const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
     const { place } = git;
     const { workspace } = place;
     const folderGit = useFolderGit(project.id, place.folder.id, workspace);
     const link = branch ? branchLink(folderGit, branch) : undefined;
-    // Remove worktree…, as the chip under the message box has it: it asks first, and only a worktree that was made can be removed.
-    const extras =
-        workspace?.ready === true
-            ? worktreeMenuExtras({
-                  root,
-                  projectId: project.id,
-                  folderId: place.folder.id,
-                  path: workspace.path,
-                  workspaceId: workspace.id,
-                  previewLabel: branch,
-              })
-            : [];
     const run = (key: string) => {
         if (key === 'switch') {
             controls.close();
@@ -80,7 +61,6 @@ function BranchMenu({
         else if (key === 'copyBranch' && branch)
             copyWithFeedback(branch, () => toast.success({ message: 'Branch name copied' }));
         else if (key === 'github' && link) openEffects.openUrl(link);
-        else extras.find(extra => extra.id === key)?.run();
     };
 
     return (
@@ -106,7 +86,6 @@ function BranchMenu({
                         Open branch on GitHub
                     </MenuItem>
                 )}
-                <ExtraMenuSection extra={extras} />
             </Menu>
         </PopoverScroll>
     );
@@ -124,12 +103,25 @@ export function BranchRow({
     const { head } = status;
     const name = headName(head);
     const branch = head.kind === 'branch' ? head.name : undefined;
-    // The folder's own checkout can be switched to another branch; a worktree has its own branch, which is its reason to exist.
-    const canSwitch = place.workspace === undefined && head.kind !== 'unborn';
+    const canSwitch = head.kind !== 'unborn' && git.facts !== undefined;
     const pressRef = useRef<HTMLDivElement | null>(null);
-    const [picking, setPicking] = useState(false);
+    const [pickerSession, setPickerSession] = useState<object>();
+    const previewGeneration = useRef(0);
+    useEffect(
+        () => () => {
+            previewGeneration.current++;
+        },
+        []
+    );
+    const beginPreview = useCallback(() => {
+        const current = ++previewGeneration.current;
+        return () => current === previewGeneration.current;
+    }, []);
     // Stable, as the picker reads its branches again whenever it is handed another function.
-    const closePicker = useCallback(() => setPicking(false), []);
+    const closePicker = useCallback(
+        () => setPickerSession(current => (current === pickerSession ? undefined : current ? {} : undefined)),
+        [pickerSession]
+    );
     // An unborn HEAD in the folder's own checkout has nothing to offer: its row only says so.
     const hasMenu = place.workspace !== undefined || canSwitch || branch !== undefined;
 
@@ -150,24 +142,35 @@ export function BranchRow({
                                   branch={branch}
                                   canSwitch={canSwitch}
                                   controls={controls}
-                                  onSwitch={() => setPicking(true)}
+                                  onSwitch={() => {
+                                      previewGeneration.current++;
+                                      setPickerSession({});
+                                  }}
                               />
                           ),
                       }
                     : undefined
             }
             after={
-                picking &&
+                pickerSession !== undefined &&
                 git.facts && (
                     <Popover
                         triggerRef={pressRef}
-                        isOpen={picking}
-                        onOpenChange={setPicking}
+                        isOpen
+                        onOpenChange={open => {
+                            if (!open) closePicker();
+                        }}
                         placement="bottom start"
                         spacing="xs"
                         width={288}
+                        shouldCloseOnInteractOutside={element => !element.closest('[data-branch-context-menu]')}
                     >
-                        <BranchPicker facts={git.facts} label={name} embeddedClose={closePicker} />
+                        <BranchPicker
+                            facts={git.facts}
+                            label={name}
+                            embeddedClose={closePicker}
+                            beginPreview={beginPreview}
+                        />
                     </Popover>
                 )
             }

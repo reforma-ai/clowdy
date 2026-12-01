@@ -9,11 +9,6 @@
     color: var(--color-secondary-muted-text);
 }
 
-/* A pull request whose answer is a kept one while the next read is on its way. */
-.stale {
-    opacity: var(--opacity-inactive);
-}
-
 .counts {
     display: inline-flex;
     align-items: center;

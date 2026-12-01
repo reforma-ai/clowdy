@@ -1,4 +1,4 @@
-import { chatReadTool } from './chat-tools';
+import { chatContactTools, chatReadTool } from './chat-tools';
 import { askUserTool } from './run-tools';
 import { orchestratorTaskTools } from './task-tools';
 import { threadTools } from './thread-tools';
@@ -35,6 +35,7 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
                   ...threadTools(deps, run),
                   ...workflowTools(deps, run),
                   chatReadTool(deps, run),
+                  ...chatContactTools(deps, run),
                   ...worktreeTools(deps, run),
                   ...workerTools(deps, run),
               ]

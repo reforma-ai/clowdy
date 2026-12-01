@@ -44,7 +44,8 @@ export type OpenActionId =
     | 'editor'
     | 'fileManager'
     | 'terminalApp'
-    | 'github';
+    | 'github'
+    | 'repository';
 
 export interface OpenAction {
     id: OpenActionId;
@@ -105,7 +106,13 @@ export function githubLink(
 ): string | undefined {
     const repository = remoteLink(git?.remoteUrl)?.href;
 
-    if (!repository || new URL(repository).host !== 'github.com') return undefined;
+    if (!repository) return undefined;
+
+    try {
+        if (new URL(repository).host !== 'github.com') return undefined;
+    } catch {
+        return undefined;
+    }
 
     if (target.relative === '') return repository;
 
@@ -218,6 +225,35 @@ export function openActions({
     const link = githubLink(git, target);
 
     if (link) add('outside', 'github', 'Open in GitHub', () => effects.openUrl(link), undefined, false);
+
+    // The shared parser handles credentials and SSH conversion; reject ambiguous SCP-style results before opening them.
+    const repository = !link && relative === '' && kind === 'directory' ? remoteLink(git?.remoteUrl)?.href : undefined;
+
+    if (repository) {
+        try {
+            const url = new URL(repository);
+
+            if (
+                url.protocol === 'https:' &&
+                !url.username &&
+                !url.password &&
+                !url.search &&
+                !url.hash &&
+                url.pathname !== '/' &&
+                url.href === repository
+            )
+                add(
+                    'outside',
+                    'repository',
+                    'Open repository in browser',
+                    () => effects.openUrl(repository),
+                    undefined,
+                    false
+                );
+        } catch {
+            // The parser may return a malformed URL for an invalid SCP-style remote.
+        }
+    }
 
     return actions;
 }

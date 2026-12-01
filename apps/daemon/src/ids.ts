@@ -10,6 +10,7 @@ export type IdPrefix =
     | 'itm'
     | 'sts'
     | 'lbl'
+    | 'loc'
     | 'qst'
     | 'art'
     | 'att'

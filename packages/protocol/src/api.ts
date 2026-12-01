@@ -377,6 +377,15 @@ export interface TaskDetail {
     chatIds: string[];
     runIds: string[];
     artifacts: import('./domain').Artifact[];
+    /** Live checkout state, resolved from the space's registered Git worktrees. */
+    locationStates?: TaskLocationState[];
+}
+
+export interface TaskLocationState {
+    id: string;
+    path: string;
+    branch?: string;
+    detached?: boolean;
 }
 
 /**

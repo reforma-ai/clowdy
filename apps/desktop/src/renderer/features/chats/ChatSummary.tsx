@@ -5,6 +5,7 @@ import { Summary } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { commandTooltip, hotkeys, useCommands, useHotkeyScope } from '../../hotkeys';
+import { isInPickerPopover } from '../../shared/PickerPopover';
 import styles from './ChatSummary.module.css';
 import { CHAT_SUMMARY_COMMAND, CHAT_SUMMARY_SCOPE, chatSummaryCommands } from './chatSummaryCommands';
 import { SummaryContext } from './SummaryBlocks';
@@ -16,10 +17,8 @@ import type { Chat, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';
 
 /**
- * The summary of a chat: a button at the end of the chat header that opens a popover with where the chat works (the environment: folder, branch, worktree), how full its context
- * window is, what it has changed, the pull requests of its branch, and every status block it has something to show (running agents and background commands, the changes of the last
- * run, the tasks). A press toggles the popover, Escape or a press outside shuts it. The button is drawn for every chat and thread, whether or not a block has something to show: the
- * blocks the popover always holds say why they have nothing, in words. `run` and `stream` are the chat's, as the page reads them.
+ * The summary button at the end of a chat or thread header toggles its column, or opens a popover while the side panel is open. Both show where the chat works, its context, changes,
+ * pull requests and status blocks. Escape or a press outside shuts the popover. `run` and `stream` are the chat's, as the page reads them.
  */
 export function ChatSummary({
     chat,
@@ -82,8 +81,8 @@ export function ChatSummary({
         )
     );
 
-    // A resize can move the summary from a popover to a column. Keep the trigger mounted,
-    // and discard the old popover state so it does not reopen on the next resize.
+    // Closing the side panel can move the summary from a popover to a column. Keep the trigger mounted,
+    // and discard the old popover state so it does not reopen when the side panel returns.
     useEffect(() => {
         if (summaryRoom) setOpen(false);
     }, [summaryRoom]);
@@ -112,6 +111,7 @@ export function ChatSummary({
                 spacing="xs"
                 width={360}
                 aria-label="Chat summary"
+                shouldCloseOnInteractOutside={element => !isInPickerPopover(element)}
             >
                 <div ref={popoverRef} className={styles.popover}>
                     <CloseSummaryContext value={() => setOpen(false)}>

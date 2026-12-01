@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { StreamLinksContext } from './StreamLinks';
 import { ToolCard } from './ToolCard';
 
 import type { StreamItemBody } from '@clowdy/protocol';
@@ -47,11 +48,62 @@ const draw = (fields?: Partial<Call>) => act(async () => root.render(<ToolCard c
 const header = () => container.querySelector<HTMLElement>('button')!;
 
 describe('ToolCard', () => {
+    it('shows a tool search without duplicating its input and keeps its results', async () => {
+        await draw({
+            name: 'ToolSearch',
+            input: { query: 'select:TaskStop,WebSearch', max_results: 5 },
+            output: 'Tool: TaskStop\nTool: WebSearch',
+        });
+        expect(header().textContent).toContain('TaskStop,WebSearch');
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Tool: WebSearch');
+        expect(container.textContent).not.toContain('max_results');
+    });
+
+    it('keeps skill arguments and output without repeating the input object', async () => {
+        await draw({ name: 'Skill', input: { skill: 'review', args: 'check the diff' }, output: 'Skill launched' });
+        await act(async () => header().click());
+        expect(container.textContent).toContain('check the diff');
+        expect(container.textContent).toContain('Skill launched');
+        expect(container.textContent).not.toContain('"skill"');
+    });
+
+    it('shows the stopped task id and retains its result', async () => {
+        await draw({ name: 'TaskStop', input: { task_id: 'task-1' }, output: 'Task stopped' });
+        expect(header().textContent).toContain('task-1');
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Task stopped');
+        expect(container.textContent).not.toContain('"task_id"');
+    });
     it('shows what the call does and the file it works on', async () => {
         await draw();
 
-        expect(header().textContent).toContain('Reading file');
-        expect(header().textContent).toContain('src/form.tsx');
+        expect(container.textContent).toContain('Reading file');
+        expect(container.textContent).toContain('src/form.tsx');
+        expect(container.querySelector('button')).toBeNull();
+        expect(container.textContent).not.toContain('export {}');
+    });
+
+    it('shows an ACP file title relative to its chat directory without a disclosure', async () => {
+        await act(async () =>
+            root.render(
+                <StreamLinksContext value={{ cwd: '/work/project' }}>
+                    <ToolCard call={call({ name: 'Bash', input: { title: "Read file '/work/project/src/a.ts'" } })} />
+                </StreamLinksContext>
+            )
+        );
+        expect(container.querySelector('code')?.textContent).toBe('src/a.ts');
+        expect(container.querySelector('button')).toBeNull();
+        expect(container.textContent).not.toContain('export {}');
+    });
+
+    it('keeps a file call without a path closed and exposes a failed call to keyboard focus', async () => {
+        await draw({ name: 'Read', input: { title: 'Read' }, state: 'running' });
+        expect(container.querySelector('button')).toBeNull();
+        await draw({ state: 'error', error: 'No such file' });
+        const trigger = container.querySelector<HTMLElement>('[tabindex="0"]');
+        expect(trigger?.textContent).toContain('Reading file');
+        expect(container.querySelector('button')).toBeNull();
     });
 
     it('shows only the description in the header and keeps the command in the details', async () => {
@@ -64,7 +116,7 @@ describe('ToolCard', () => {
         expect(header().textContent).toContain('Install package dependencies');
         expect(header().querySelector('code')).toBeNull();
         await act(async () => header().click());
-        expect(container.textContent).toContain('bun install');
+        expect(container.querySelector('pre')?.textContent).toBe('$ bun install\n\ndone');
     });
 
     it('shows the command in the header when the description is missing or blank', async () => {
@@ -80,35 +132,74 @@ describe('ToolCard', () => {
         expect(header().querySelector('code')?.textContent).toBe('pwd');
 
         await draw({ name: 'exec_command', input: { cmd: 'pwd' }, state: 'error', output: undefined, error: 'failed' });
-        expect(header().innerHTML).toContain('line-through');
+        expect(header().innerHTML).not.toContain('line-through');
         await act(async () => header().click());
         expect(container.textContent).toContain('failed');
     });
 
-    it('keeps input and output away until the line is opened', async () => {
-        await draw();
+    it('shows the command and output together without duplicating input', async () => {
+        await draw({ name: 'Bash', input: { command: 'cat file' } });
 
         expect(container.textContent).not.toContain('export {}');
 
         await act(async () => header().click());
 
-        expect(container.textContent).toContain('Input');
-        expect(container.textContent).toContain('Output');
-        expect(container.textContent).toContain('export {}');
+        expect(container.querySelector('pre')?.textContent).toBe('$ cat file\n\nexport {}');
+        expect(container.textContent).not.toContain('Input');
+        expect(container.textContent).not.toContain('Output');
     });
 
-    it('strikes the title through when the call failed, and shows the error once opened', async () => {
-        await draw({ state: 'error', error: 'No such file' });
+    it('keeps an argument vector readable without joining its arguments', async () => {
+        await draw({ name: 'exec_command', input: { command: ['printf', '%s', 'two words'] }, output: 'two words' });
+        await act(async () => header().click());
+        expect(container.querySelector('pre')?.textContent).toBe('$ ["printf","%s","two words"]\n\ntwo words');
+    });
 
-        expect(header().innerHTML).toContain('line-through');
+    it('retains unknown command input if the command was not supplied', async () => {
+        await draw({ name: 'Bash', input: { title: 'Run an unknown command' }, output: 'done' });
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Run an unknown command');
+        expect(container.textContent).toContain('done');
+    });
+
+    it('shows the error once a failed call is opened', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'cat file' },
+            state: 'error',
+            output: undefined,
+            error: 'No such file',
+        });
+
+        expect(header().innerHTML).not.toContain('line-through');
 
         await act(async () => header().click());
 
         expect(container.textContent).toContain('No such file');
     });
 
+    it('retains a distinct error alongside output without repeating the same error', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'cat file' },
+            state: 'error',
+            output: 'Partial output',
+            error: 'Permission denied',
+        });
+        await act(async () => header().click());
+        expect(container.querySelector('pre')?.textContent).toBe('$ cat file\n\nPartial output\n\nPermission denied');
+        await draw({
+            name: 'Bash',
+            input: { command: 'cat file' },
+            state: 'error',
+            output: 'Permission denied',
+            error: 'Permission denied',
+        });
+        expect(container.querySelector('pre')?.textContent).toBe('$ cat file\n\nPermission denied');
+    });
+
     it('shimmers the title while the call runs', async () => {
-        await draw({ state: 'running', output: undefined });
+        await draw({ name: 'Bash', input: { command: 'cat file' }, state: 'running', output: undefined });
 
         expect(header().innerHTML).toMatch(/shimmer/i);
     });
@@ -148,13 +239,13 @@ describe('ToolCard', () => {
             expect(container.textContent).not.toContain('Output');
         });
 
-        it('shows the reason it failed, struck through on the title and in full once opened', async () => {
+        it('shows the reason it failed in full once opened', async () => {
             await draw(
                 step({ state: 'error', error: "'clowdy/ab12cd34' is already used by worktree at '/work/other'" })
             );
 
             expect(header().textContent).toContain('Prepare workspace');
-            expect(header().innerHTML).toContain('line-through');
+            expect(header().innerHTML).not.toContain('line-through');
 
             await act(async () => header().click());
 

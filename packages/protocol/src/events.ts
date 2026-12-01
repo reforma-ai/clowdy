@@ -101,11 +101,38 @@ export interface ProjectSnapshot {
 
 export interface RootSnapshot {
     delegation?: DelegationSettings;
+    threadLimits?: { maxThreadDepth: number; maxActiveThreads: number; maxThreads: number };
     branchPrefix?: string;
     cursor: number;
     projects: Project[];
+    /** Compact chat and run data for activity across spaces, at the same cursor. */
+    activity?: ActivitySnapshot;
     /** The home folder of the person the daemon runs as: where a path is shown as `~`. Absent from a daemon that does not tell it. */
     home?: string;
+}
+
+export type ActivityChat = Pick<
+    Chat,
+    'id' | 'projectId' | 'title' | 'engine' | 'orchestratorRunId' | 'parentChatId' | 'archivedAt'
+>;
+export type ActivityRun = Pick<
+    Run,
+    | 'id'
+    | 'projectId'
+    | 'rootRunId'
+    | 'parentRunId'
+    | 'chatId'
+    | 'name'
+    | 'summary'
+    | 'status'
+    | 'awaitingUser'
+    | 'archivedAt'
+    | 'finishedAt'
+> &
+    Partial<Pick<Run, 'engine'>>;
+export interface ActivitySnapshot {
+    chats: ActivityChat[];
+    runs: ActivityRun[];
 }
 
 /**

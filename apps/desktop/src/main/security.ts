@@ -126,7 +126,11 @@ export function isTrustedUrl(url: string | undefined, trustedOrigin: string): bo
 function navigationDecision(url: string, trustedOrigin: string): 'allow' | 'external' | 'deny' {
     if (isTrustedUrl(url, trustedOrigin)) return 'allow';
 
-    return URL.parse(url)?.protocol === 'https:' ? 'external' : 'deny';
+    const external = URL.parse(url);
+
+    return external?.protocol === 'https:' && external.hostname && !external.username && !external.password
+        ? 'external'
+        : 'deny';
 }
 
 /**

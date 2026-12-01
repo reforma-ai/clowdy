@@ -2,7 +2,7 @@
 
 import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
-import { emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
+import { docMentions, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
@@ -25,7 +25,7 @@ import { hotkeys, installDispatcher } from '../../hotkeys';
 import { NEW_CHAT_COMMAND, shellCommands } from '../../shell/shellCommands';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
-import { dropDraft, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
+import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
@@ -196,6 +196,30 @@ const drag = async (from: string, to: string, before = false) => {
     await draw();
 };
 
+describe('chat download', () => {
+    it('downloads the selected running chat from its row menu without changing the chat', async () => {
+        const saveMarkdown = vi.fn().mockResolvedValue(true);
+        Object.defineProperty(window, 'desktop', { configurable: true, value: { saveMarkdown } });
+        try {
+            await draw(() => {
+                ui().openChat('c-1');
+                project().runs.set('r-orch-2', { ...project().runs.get('r-orch-2')!, status: 'running' });
+            });
+            const command = vi.spyOn(store, 'command');
+            await press(rowOf('c-2').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+            await press(menuItem('Download'));
+            await vi.waitFor(() => expect(saveMarkdown).toHaveBeenCalledOnce());
+            const [filename, content] = saveMarkdown.mock.calls[0]!;
+            expect(filename).toMatch(/-conversation\.md$/);
+            expect(content).toContain('Chat: First version');
+            expect(content).toContain('## Assistant');
+            expect(command).not.toHaveBeenCalled();
+        } finally {
+            Reflect.deleteProperty(window, 'desktop');
+        }
+    });
+});
+
 describe('chat row handoff', () => {
     it('loads an unselected chat and opens its latest answer as an unsent draft', async () => {
         await draw(() => ui().openChat('c-1'));
@@ -204,8 +228,14 @@ describe('chat row handoff', () => {
         await press(menuItem('Hand off to a new chat'));
         await vi.waitFor(() => expect(ui().draft).toBe(true));
         expect(ui().draftEngine).toBe('claude');
-        expect(ui().pendingFiles).toHaveLength(1);
-        expect(await ui().pendingFiles[0].text()).toContain('Build the first version');
+        expect(ui().pendingFiles).toEqual([]);
+        const draft = ui().newChatDrafts.get(ui().draftId!)!;
+        expect(messageOf(draft.doc)).toContain('`chat:c-2`');
+        expect(docMentions(draft.doc)[0]?.data).toMatchObject({
+            chatId: 'c-2',
+            through: store.streams.of('r-orch-2').items.findLast(item => item.body.kind === 'assistant')?.id,
+            checkpoint: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
         expect(
             command.mock.calls.filter(([input]) => input.type === 'chat.send' || input.type === 'chat.fork')
         ).toEqual([]);
@@ -226,7 +256,8 @@ describe('chat row handoff', () => {
         });
         await press(menuItem('Hand off to a new chat'));
         await vi.waitFor(() => expect(ui().draft).toBe(true));
-        expect(await ui().pendingFiles[0].text()).toContain('refund');
+        expect(ui().pendingFiles).toEqual([]);
+        expect(messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc)).toContain('`chat:c-6b`');
     });
 
     it('offers handoff while a session is active', async () => {
@@ -359,6 +390,61 @@ describe('the list', () => {
         expect(menuItem('Rename')).toBeDefined();
         expect(menuItem('Archive')).toBeDefined();
         expect(menuItem('Delete')).toBeDefined();
+    });
+
+    it('shows progress and prevents another archive while a request is pending', async () => {
+        const command = store.command.bind(store);
+        let release!: () => void;
+        const pending = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const requests = vi.spyOn(store, 'command').mockImplementation(async input => {
+            if (input.type === 'chat.setArchived') {
+                await pending;
+                return { ok: true, requestId: 'archive', data: {} };
+            }
+            return command(input);
+        });
+
+        await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Archive"]')!);
+        expect(rowOf('c-4').querySelector('[role="status"][aria-label="Archiving chat"]')).not.toBeNull();
+        await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Chat actions"]')!);
+        expect(menuItem('Archive').getAttribute('aria-disabled')).toBe('true');
+        await press(menuItem('Archive'));
+        expect(requests.mock.calls.filter(([input]) => input.type === 'chat.setArchived')).toHaveLength(1);
+
+        await act(async () => {
+            release();
+        });
+        expect(rowOf('c-4').querySelector('[role="status"][aria-label="Archiving chat"]')).not.toBeNull();
+        await act(async () => {
+            await command({ type: 'chat.setArchived', chatId: 'c-4', archived: true });
+        });
+        await vi.waitFor(() => expect(project().chats.get('c-4')?.archivedAt).toBeDefined());
+    });
+
+    it('allows retry when archiving is refused', async () => {
+        await draw(() => ui().openChat('c-4'));
+        let release!: () => void;
+        const pending = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const command = store.command.bind(store);
+        vi.spyOn(store, 'command').mockImplementation(async input => {
+            if (input.type !== 'chat.setArchived') return command(input);
+            await pending;
+            return { ok: false, requestId: 'archive', error: { code: 'unavailable', message: 'Unavailable' } };
+        });
+        const error = vi.spyOn(toast, 'error').mockImplementation(() => undefined as never);
+
+        await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Archive"]')!);
+        await act(async () => release());
+
+        expect(error).toHaveBeenCalledOnce();
+        expect(rowOf('c-4').querySelector('[role="status"][aria-label="Archiving chat"]')).toBeNull();
+        expect(rowOf('c-4').querySelector('button[aria-label="Archive"]')).not.toBeNull();
+        expect(ui().chatId).toBe('c-4');
+        error.mockRestore();
     });
 
     it('keeps the row of an open `⋯` menu as if hovered, since the pointer is in the menu and not on the row', async () => {
@@ -1651,13 +1737,14 @@ describe('the archive', () => {
         expect(archiveRow('New chat').hasAttribute('data-open')).toBe(true);
     });
 
-    it('has a menu in each row, with Unarchive and Delete', async () => {
+    it('has a menu in each row, with Unarchive, Download and Delete', async () => {
         await archive('c-4', true);
         await openGlobalArchive();
         await press(archiveRow('New chat').querySelector<HTMLElement>('button[aria-label^="Actions of"]')!);
 
         expect([...document.body.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)).toEqual([
             'Unarchive',
+            'Download',
             'Delete',
         ]);
     });
@@ -1714,7 +1801,7 @@ describe('the archive', () => {
         expect(rowOf('c-5').querySelector('[aria-label="Working"] [data-tone="success"]')).not.toBeNull();
 
         await draw(() => project().runs.set(run.id, { ...run, awaitingUser: true }));
-        expect(rowOf('c-5').querySelector('[aria-label="Waiting"] [data-tone="accent"]')).not.toBeNull();
+        expect(rowOf('c-5').querySelector('[aria-label="Waiting for you"] [data-tone="accent"]')).not.toBeNull();
 
         await draw(() => project().runs.set(run.id, { ...run, background: [] }));
         expect(rowOf('c-5').querySelector('[aria-label="Waiting for background work"] svg')).not.toBeNull();
@@ -1991,7 +2078,7 @@ describe('threads', () => {
         expect(['c-6', 'c-6e'].map(depthOf)).toEqual(['0', '1']);
         expect(foldOf('c-6')?.getAttribute('aria-expanded')).toBe('false');
         expect(dotOf('c-6')).toBe('A thread is waiting for you');
-        expect(dotOf('c-6e')).toBe('Waiting');
+        expect(dotOf('c-6e')).toBe('Waiting for you');
 
         // Opening the fold lists every thread, the asking one in its place.
         await act(async () => foldOf('c-6')!.click());

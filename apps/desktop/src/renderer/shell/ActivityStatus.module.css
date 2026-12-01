@@ -1,0 +1,38 @@
+.badge {
+    margin-inline-start: var(--spacing-sm);
+}
+
+.popover {
+    width: 19rem;
+    max-width: calc(100vw - var(--spacing-16));
+    app-region: no-drag;
+}
+
+.panel {
+    padding: var(--spacing-sm);
+}
+
+.heading {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+    height: var(--spacing-30);
+    padding: 0 var(--spacing-lg);
+    color: var(--color-text);
+}
+
+.end {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.row {
+    padding-inline-end: var(--spacing-lg);
+}
+
+.row:focus-within [data-show='item-hover'] {
+    opacity: 1;
+    pointer-events: auto;
+}

@@ -30,6 +30,7 @@ import { classifyThrown, failureEvent, processEnded } from './failure';
 import { BACKGROUND_HANDOFF_MS, BACKGROUND_REPORT_MS } from './layer';
 import { UpdateMapperV2 } from './mapper-v2';
 import { paramsOfV2 } from './permission';
+import { promptImages } from './prompt-images';
 import { PromptSuggestionWindow } from './promptSuggestions';
 import { Turns } from './turns';
 
@@ -41,6 +42,7 @@ import type {
     SessionCapabilities,
 } from '@agentclientprotocol/sdk/experimental/v2/unstable';
 import type { BackgroundItem } from '@clowdy/protocol';
+import type { AgentFile } from '../../attachments/message';
 import type { EngineEvent, EngineFork } from '../types';
 import type { AgentProtocol } from './catalog';
 import type { SelectOption, SteerRequest, SteerResponse } from './conversation';
@@ -230,6 +232,7 @@ export class V2Layer implements ProtocolLayer {
     private mapper?: UpdateMapperV2;
     /** The agent said in `initialize` that it takes a steer through `_session/steering`; unknown (false) until it has answered. */
     private steerable = false;
+    private imageCapable = false;
     /** The background commands and tasks the client asked to cancel: the end of one of them is no work whose report the agent owes. */
     private stopped = new Set<string>();
     /** A turn is open: its prompt is with the agent and its `idle` has not come, so a steer may still land in it. */
@@ -263,7 +266,7 @@ export class V2Layer implements ProtocolLayer {
      * holds a prompt that comes during a turn and answers it after that turn's `idle`, as a turn of its own that this layer never reads, and the SDK may
      * deliver that answer before the `idle` it follows. Such a message is the runtime's to send again.
      */
-    async steer(text: string): Promise<boolean> {
+    async steer(text: string, files: AgentFile[] = []): Promise<boolean> {
         const { host, connection, sessionId } = this;
 
         if (!connection || !sessionId || host.signal.aborted || !this.open) {
@@ -271,23 +274,26 @@ export class V2Layer implements ProtocolLayer {
         }
 
         if (this.steerable) {
-            return this.steerThroughExtension(connection, sessionId, text);
+            return this.steerThroughExtension(connection, sessionId, text, files);
         }
 
         const entry = this.turns.add('steer');
         let landed = false;
 
         try {
-            landed = await Promise.race([
-                connection.agent
-                    .request(methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text }] })
-                    .then(({ messageId }) => {
-                        this.turns.took(entry, messageId);
+            const prompt = await promptImages(text, files, this.imageCapable);
+            if (this.open && !host.signal.aborted) {
+                landed = await Promise.race([
+                    connection.agent
+                        .request(methods.agent.session.prompt, { sessionId, prompt })
+                        .then(({ messageId }) => {
+                            this.turns.took(entry, messageId);
 
-                        return this.landed(messageId);
-                    }),
-                this.turnEnded,
-            ]);
+                            return this.landed(messageId);
+                        }),
+                    this.turnEnded,
+                ]);
+            }
         } catch (error) {
             host.deps.log?.(`${host.agent.id} refused a steer: ${errorMessage(error)}`);
         }
@@ -308,17 +314,20 @@ export class V2Layer implements ProtocolLayer {
     private async steerThroughExtension(
         connection: ClientConnection,
         sessionId: string,
-        text: string
+        text: string,
+        files: AgentFile[]
     ): Promise<boolean> {
         const { host } = this;
 
         try {
+            const prompt = await promptImages(text, files, this.imageCapable);
+            if (!this.open || host.signal.aborted) return false;
             return await steerByExtension(
                 () =>
                     this.request(
                         connection.agent.request<SteerResponse, SteerRequest>(
                             STEER_METHOD,
-                            steerRequest(sessionId, text)
+                            steerRequest(sessionId, text, prompt)
                         )
                     ),
                 { running: () => this.open, aborted: () => host.signal.aborted }
@@ -338,7 +347,7 @@ export class V2Layer implements ProtocolLayer {
      * `done` for the whole activity: the `done` of a turn the agent had under way is held back until this prompt is answered. It does not wait for the
      * stream to be read, and it settles `false` when the session is over, the agent refuses the prompt, or the run is cancelled or the process leaves.
      */
-    async send(text: string): Promise<boolean> {
+    async send(text: string, files: AgentFile[] = []): Promise<boolean> {
         const { host, connection, sessionId } = this;
 
         if (!connection || !sessionId || this.finished || host.signal.aborted) {
@@ -353,12 +362,15 @@ export class V2Layer implements ProtocolLayer {
         this.nudge();
 
         try {
-            const { messageId } = await this.request(
-                connection.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text }] })
-            );
+            const prompt = await promptImages(text, files, this.imageCapable);
+            if (!this.finished && !host.signal.aborted) {
+                const { messageId } = await this.request(
+                    connection.agent.request(methods.agent.session.prompt, { sessionId, prompt })
+                );
 
-            this.turns.took(entry, messageId);
-            taken = !this.finished;
+                this.turns.took(entry, messageId);
+                taken = !this.finished;
+            }
         } catch (error) {
             if (!host.signal.aborted && !(error instanceof ProcessEnded)) {
                 host.deps.log?.(`${host.agent.id} refused a prompt: ${errorMessage(error)}`);
@@ -787,6 +799,9 @@ export class V2Layer implements ProtocolLayer {
 
             this.steerable = advertisesSteering(init);
 
+            this.imageCapable = init.capabilities?.session?.prompt?.image != null;
+            host.setImageCapability(this.imageCapable);
+
             const capabilities = init.capabilities?.session;
 
             if (!capabilities) {
@@ -885,10 +900,12 @@ export class V2Layer implements ProtocolLayer {
             // The answer says the message was inserted, not that the turn is over; only a refusal of it ends the turn here.
             listening = true;
             this.open = true;
+            const prompt = await promptImages(`${preface}${options.prompt}`, options.files ?? [], this.imageCapable);
+            if (signal.aborted) return;
             void connection.agent
                 .request(methods.agent.session.prompt, {
                     sessionId: id,
-                    prompt: [{ type: 'text', text: `${preface}${options.prompt}` } satisfies ContentBlock],
+                    prompt,
                 })
                 .then(
                     () => undefined,

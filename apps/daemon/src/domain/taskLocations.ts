@@ -1,0 +1,83 @@
+import { isAbsolute } from 'node:path';
+
+import { deleteTaskLocation, insertTaskLocation, locationsOfTask, updateTaskLocation } from '../db/taskLocations';
+import { invalid, notFound } from '../errors';
+import { newId } from '../ids';
+import { requireChat } from './chats';
+import { requireTask } from './tasks';
+
+import type { TaskLocation } from '@clowdy/protocol';
+import type { Store } from '../store';
+
+type Fields = { chatId: string; path: string; prUrl?: string };
+type Changes = { chatId?: string; path?: string; prUrl?: string | null };
+
+function validate(store: Store, projectId: string, fields: Partial<Fields>): void {
+    if (fields.chatId !== undefined && requireChat(store, fields.chatId).projectId !== projectId) {
+        throw invalid('The chat belongs to another space');
+    }
+    if (
+        fields.path !== undefined &&
+        (!isAbsolute(fields.path) || fields.path.includes('\0') || fields.path.length > 4096)
+    ) {
+        throw invalid('The checkout path must be an absolute path');
+    }
+    if (fields.prUrl !== undefined) {
+        let url: URL;
+        try {
+            url = new URL(fields.prUrl);
+        } catch {
+            throw invalid('The pull request URL is invalid');
+        }
+        if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) {
+            throw invalid('The pull request URL must be HTTPS without credentials');
+        }
+    }
+}
+
+function publish(store: Store, taskId: string) {
+    const task = requireTask(store, taskId);
+    store.emit(task.projectId, { type: 'task.upserted', task });
+    return task;
+}
+
+export function addLocation(store: Store, taskId: string, fields: Fields) {
+    return store.tx(() => {
+        const task = requireTask(store, taskId);
+        validate(store, task.projectId, fields);
+        const location: TaskLocation = {
+            id: newId('loc'),
+            taskId,
+            chatId: fields.chatId,
+            path: fields.path,
+            ...(fields.prUrl !== undefined && { prUrl: fields.prUrl }),
+        };
+        insertTaskLocation(store.db, location);
+        return { location, task: publish(store, taskId) };
+    });
+}
+
+export function changeLocation(store: Store, taskId: string, locationId: string, changes: Changes) {
+    return store.tx(() => {
+        const task = requireTask(store, taskId);
+        const existing = locationsOfTask(store.db, taskId).find(item => item.id === locationId);
+        if (!existing) throw notFound('Task location', locationId);
+        validate(store, task.projectId, { ...changes, prUrl: changes.prUrl ?? undefined });
+        const location: TaskLocation = {
+            ...existing,
+            chatId: changes.chatId ?? existing.chatId,
+            path: changes.path ?? existing.path,
+            prUrl: changes.prUrl === null ? undefined : (changes.prUrl ?? existing.prUrl),
+        };
+        updateTaskLocation(store.db, location);
+        return { location, task: publish(store, taskId) };
+    });
+}
+
+export function removeLocation(store: Store, taskId: string, locationId: string) {
+    return store.tx(() => {
+        requireTask(store, taskId);
+        if (!deleteTaskLocation(store.db, taskId, locationId)) throw notFound('Task location', locationId);
+        return { task: publish(store, taskId) };
+    });
+}

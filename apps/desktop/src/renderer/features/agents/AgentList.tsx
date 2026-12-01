@@ -11,6 +11,7 @@ import {
 import { PanelContent } from '@clowdy/components/Panel';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
+import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import { Archive, Check, Close, Message, More, NewChat, Plus, Robot2, Summary } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
@@ -47,6 +48,7 @@ import { perform } from '../chats/commands';
 import { draftOf, messageOf, useDraftRevision } from '../chats/composerDrafts';
 import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
 import { deleteChat } from '../chats/deleteChat';
+import { downloadChat } from '../chats/download';
 import { isDraftSending } from '../chats/draftSending';
 import { forkChat } from '../chats/forkChat';
 import { startHandoff } from '../chats/handoff';
@@ -133,6 +135,7 @@ const entryKey = (entry: ListEntry) =>
 interface ChatActions {
     rename: (chat: Chat) => void;
     branch: (chat: Chat, handoff: boolean) => void;
+    download: (chat: Chat) => void;
     canFork: (chat: Chat) => boolean;
     archive: (chat: Chat) => void;
     promote: (chat: Chat) => void;
@@ -173,6 +176,8 @@ export function AgentList({
     const ui = useProjectUi();
     const runLabel = useRunLabel();
     const [archiveOpenKey, setArchiveOpenKey] = useState<string | null>(null);
+    const archiving = useRef(new Set<ChatId>());
+    const [archivingIds, setArchivingIds] = useState<ReadonlySet<ChatId>>(new Set());
     const [renamingId, setRenamingId] = useState<ChatId | null>(null);
     const saveRename = useRef<() => void>(() => {});
     const [menuChat, setMenuChat] = useState<Chat | null>(null);
@@ -198,6 +203,7 @@ export function AgentList({
     const runOf = (chat: Chat) => orchestratorOf(chat, project.runs);
     const branchBusy = useRef(false);
     const actions: ChatActions = {
+        download: chat => void downloadChat(root.transport, chat),
         canFork: chat =>
             Boolean(chat.orchestratorRunId) &&
             chatWritability(chat, runOf(chat), root.agents, root.agentsStatus).writable,
@@ -249,10 +255,32 @@ export function AgentList({
         // The popover hands focus back to its trigger as it closes: starting at once would have that blur end the rename.
         rename: chat => void setTimeout(() => setRenamingId(chat.id), 150),
         promote: chat => void perform(root, { type: 'chat.promote', chatId: chat.id }),
-        archive: chat => void archiveChat(root, ui, chat, selection.chat?.id === chat.id),
+        archive: chat => {
+            if (archiving.current.has(chat.id)) return;
+            archiving.current.add(chat.id);
+            setArchivingIds(new Set(archiving.current));
+            void (async () => {
+                try {
+                    const archived = await archiveChat(root, ui, chat, selection.chat?.id === chat.id);
+                    if (archived) {
+                        // The command can finish before the event that removes the row. Do not hold it forever if the feed is interrupted.
+                        await when(
+                            () => !project.chats.has(chat.id) || project.chats.get(chat.id)?.archivedAt !== undefined,
+                            {
+                                timeout: 3000,
+                            }
+                        ).catch(() => {});
+                    }
+                } finally {
+                    archiving.current.delete(chat.id);
+                    setArchivingIds(new Set(archiving.current));
+                }
+            })();
+        },
         remove: chat => deleteChat(root, chat, runOf(chat) !== undefined, project.threadsBelow(chat.id).length),
         // The daemon refuses both while an agent of the chat works, or an agent of a thread that would go with it.
         busy: chat => {
+            if (archivingIds.has(chat.id)) return 'Archiving chat';
             if (isRunActive(runOf(chat))) return 'Stop the chat first';
 
             return project.threadsBelow(chat.id).some(thread => isActiveThread(thread, project.runs))
@@ -715,7 +743,7 @@ export function AgentList({
                     !draft.reply &&
                     filesOf(`@new-chat:${project.id}:${draft.id}`).length === 0 &&
                     ui.pendingFilesFor(draft.id).length === 0 ? (
-                        <RowControls>
+                        <RowControls className={styles.actionControls}>
                             <RowActionButton
                                 icon={<Close />}
                                 label="Close draft"
@@ -817,6 +845,7 @@ export function AgentList({
                                 id={`${LINKED_THREAD_PREFIX}${chat.id}`}
                                 text={`Thread in another chat: ${chat.title}`}
                                 icon={<Summary />}
+                                className={styles.linkedThread}
                             >
                                 <span
                                     className={styles.title}
@@ -900,7 +929,11 @@ export function AgentList({
         const draft = messageOf(draftOf(chat.id)) !== '' || filesOf(chat.id).length > 0;
         const unread = ui.hasUnreadCompletion(run);
         const showPullRequests = !card || chatDotTone(run, threads, draft, unread) === undefined;
-        const status = (
+        const status = archivingIds.has(chat.id) ? (
+            <span className={styles.archiveStatus} role="status" aria-label="Archiving chat" title="Archiving chat">
+                <Spinner size="xxs" />
+            </span>
+        ) : (
             <ChatStatus
                 run={run}
                 threads={threads}
@@ -1022,7 +1055,7 @@ export function AgentList({
                 >
                     <GridList
                         aria-label="Agents"
-                        size="md"
+                        size="sm"
                         selectionMode="single"
                         disallowEmptySelection
                         selectedKeys={selectedId}
@@ -1049,6 +1082,7 @@ export function AgentList({
                             canFork={actions.canFork(chat)}
                             onFork={() => actions.branch(chat, false)}
                             onHandoff={() => actions.branch(chat, true)}
+                            onDownload={() => actions.download(chat)}
                             onRename={() => actions.rename(chat)}
                             onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
                             onArchive={() => actions.archive(chat)}
@@ -1098,15 +1132,17 @@ const SubagentItem = memo(function SubagentItem({
             icon={<Robot2 />}
             endAffix={
                 canArchive ? (
-                    <RowControls className={styles.chatActions}>
+                    <span className={styles.chatActions}>
                         <ChatStatus run={run} className={styles.archiveStatus} />
-                        <RowActionButton
-                            className={cn(styles.rowAction, styles.archiveAction)}
-                            icon={<Archive />}
-                            label="Archive"
-                            onPress={() => onArchive(run)}
-                        />
-                    </RowControls>
+                        <RowControls>
+                            <RowActionButton
+                                className={cn(styles.rowAction, styles.archiveAction)}
+                                icon={<Archive />}
+                                label="Archive"
+                                onPress={() => onArchive(run)}
+                            />
+                        </RowControls>
+                    </span>
                 ) : (
                     <span className={styles.agentStatus}>
                         <ChatStatus run={run} />
@@ -1151,41 +1187,44 @@ function RowEnd({
     const close = () => onOpenChange(false);
 
     return (
-        <RowControls className={styles.chatActions}>
-            <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
-                <RowActionButton className={styles.rowAction} icon={<More />} label="Chat actions" tooltip={null} />
-                <Popover placement="bottom end" spacing="xs">
-                    <ChatMenu
-                        busy={busy}
-                        onClose={close}
-                        canBranch={Boolean(chat.orchestratorRunId)}
-                        canFork={actions.canFork(chat)}
-                        onFork={() => actions.branch(chat, false)}
-                        onHandoff={() => actions.branch(chat, true)}
-                        onRename={() => actions.rename(chat)}
-                        onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
-                        onArchive={() => actions.archive(chat)}
-                        onDelete={() => actions.remove(chat)}
+        <span className={styles.chatActions}>
+            <RowControls className={styles.actionControls}>
+                <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
+                    <RowActionButton className={styles.rowAction} icon={<More />} label="Chat actions" tooltip={null} />
+                    <Popover placement="bottom end" spacing="xs">
+                        <ChatMenu
+                            busy={busy}
+                            onClose={close}
+                            canBranch={Boolean(chat.orchestratorRunId)}
+                            canFork={actions.canFork(chat)}
+                            onFork={() => actions.branch(chat, false)}
+                            onHandoff={() => actions.branch(chat, true)}
+                            onDownload={() => actions.download(chat)}
+                            onRename={() => actions.rename(chat)}
+                            onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
+                            onArchive={() => actions.archive(chat)}
+                            onDelete={() => actions.remove(chat)}
+                        />
+                    </Popover>
+                </PopoverTrigger>
+                {!busy && (
+                    <RowActionButton
+                        className={cn(styles.rowAction, styles.archiveAction)}
+                        icon={<Archive />}
+                        label="Archive"
+                        onPress={() => actions.archive(chat)}
                     />
-                </Popover>
-            </PopoverTrigger>
-            {!busy && (
-                <RowActionButton
-                    className={cn(styles.rowAction, styles.archiveAction)}
-                    icon={<Archive />}
-                    label="Archive"
-                    onPress={() => actions.archive(chat)}
+                )}
+                <BranchPullRequestBadge
+                    className={styles.pullRequests}
+                    branchKey={branchKey}
+                    visible
+                    hoverOnly={!showPullRequests}
+                    crossWorktree={crossWorktree}
                 />
-            )}
-            <BranchPullRequestBadge
-                className={styles.pullRequests}
-                branchKey={branchKey}
-                visible
-                hoverOnly={!showPullRequests}
-                crossWorktree={crossWorktree}
-            />
+            </RowControls>
             {status}
-        </RowControls>
+        </span>
     );
 }
 

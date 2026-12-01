@@ -1,6 +1,6 @@
 @reference '@clowdy/styles/rulesets';
 
-/* The column beside the chat: the width and the gap to the chat are set by the page (`SUMMARY_COLUMN_WIDTH`, `SUMMARY_COLUMN_GAP`), which also counts them in the room it keeps for the chat. */
+/* The column beside the chat: its width is set in ChatSummaryColumn. */
 .column {
     display: flex;
     flex: none;

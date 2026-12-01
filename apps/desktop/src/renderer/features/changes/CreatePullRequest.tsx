@@ -6,9 +6,10 @@ import { runInAction } from 'mobx';
 
 import { TransportError } from '../../daemon/transport';
 import { useRootStore } from '../../stores';
+import { openEffects } from '../openWith';
 import { CommitCountBadge } from './CommitCountBadge';
 import styles from './CreatePullRequest.module.css';
-import { canCreatePullRequest, commitsWords } from './changesActions';
+import { canCreatePullRequest, commitsWords, gitHubPullRequestLink, gitLabMergeRequestLink } from './changesActions';
 import { gitFactsOf, placeRef } from './gitFacts';
 import { useRemoteActions } from './useRemoteActions';
 
@@ -19,16 +20,88 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const { transport } = useRootStore();
     const remote = useRemoteActions(facts);
     const status = facts.status.value;
+    const gitLabLink = gitLabMergeRequestLink(status, facts.repo);
+
+    if (gitLabLink && facts.github?.gitLabCreate === true && facts.access === 'unsupported') {
+        const disabled =
+            remote.busy ||
+            facts.status.stale ||
+            facts.status.loading ||
+            facts.pullRequest.stale ||
+            facts.pullRequest.loading;
+        return (
+            <Button
+                variant="bordered"
+                color="secondary"
+                size="sm"
+                className={styles.button}
+                isDisabled={disabled}
+                aria-label="Create merge request"
+                tooltip="Open GitLab to create a merge request"
+                tooltipPlacement="bottom"
+                onPress={() => {
+                    if (
+                        !remote.busy &&
+                        !facts.status.stale &&
+                        !facts.status.loading &&
+                        !facts.pullRequest.stale &&
+                        !facts.pullRequest.loading &&
+                        facts.github?.gitLabCreate === true &&
+                        gitLabMergeRequestLink(facts.status.value, facts.repo) === gitLabLink
+                    )
+                        openEffects.openUrl(gitLabLink);
+                }}
+            >
+                <Text truncate>Create merge request</Text>
+            </Button>
+        );
+    }
+
+    const gitHubLink = gitHubPullRequestLink(status, facts.repo);
+    const browserButton = gitHubLink && facts.github?.gitHubCreate === true && facts.pullRequest.settled && (
+        <Button
+            variant="bordered"
+            color="secondary"
+            size="sm"
+            className={styles.button}
+            aria-label="Create pull request on GitHub"
+            tooltip="Open GitHub to create a pull request"
+            tooltipPlacement="bottom"
+            isDisabled={
+                remote.busy ||
+                facts.creatingPullRequest ||
+                facts.status.stale ||
+                facts.status.loading ||
+                facts.pullRequest.stale ||
+                facts.pullRequest.loading
+            }
+            onPress={() => {
+                if (
+                    !remote.busy &&
+                    !facts.creatingPullRequest &&
+                    !facts.status.stale &&
+                    !facts.status.loading &&
+                    !facts.pullRequest.stale &&
+                    !facts.pullRequest.loading &&
+                    facts.github?.gitHubCreate === true &&
+                    gitHubPullRequestLink(facts.status.value, facts.repo) === gitHubLink
+                )
+                    openEffects.openUrl(gitHubLink);
+            }}
+        >
+            <Text truncate>Create PR on GitHub</Text>
+        </Button>
+    );
 
     if (
         status?.isRepository !== true ||
         status.head.kind !== 'branch' ||
         status.base.state !== 'ready' ||
         !facts.pullRequest.settled ||
-        facts.access === 'no_remote' ||
+        facts.access !== 'ready' ||
         !canCreatePullRequest(status)
     ) {
-        return null;
+        return browserButton || null;
     }
 
     const { name: branch, commit } = status.head;
@@ -77,6 +150,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
 
     return (
         <>
+            {browserButton}
             <Button
                 variant="bordered"
                 color="secondary"

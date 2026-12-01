@@ -36,3 +36,32 @@ export function writeDelegation(db: Database, settings: import('@clowdy/protocol
     ).run(JSON.stringify(value));
     return value;
 }
+
+/** Limits are separate from role choices so changing one setting does not overwrite another. */
+export type ThreadLimitKey = 'maxThreadDepth' | 'maxActiveThreads' | 'maxThreads';
+
+export function readThreadLimits(db: Database, config: Pick<import('../config').Config, ThreadLimitKey>) {
+    const limits = {
+        maxThreadDepth: config.maxThreadDepth,
+        maxActiveThreads: config.maxActiveThreads,
+        maxThreads: config.maxThreads,
+    };
+    for (const key of ['maxThreadDepth', 'maxActiveThreads', 'maxThreads'] as const) {
+        const raw = db
+            .query<{ value: string }, [string]>('SELECT value FROM app_settings WHERE key = ?')
+            .get(`threadLimit.${key}`)?.value;
+        if (raw !== undefined) {
+            const value = Number(raw);
+            if (!Number.isSafeInteger(value) || value < 1) throw new Error('Thread limit could not be read');
+            limits[key] = value;
+        }
+    }
+    return limits;
+}
+
+export function writeThreadLimit(db: Database, key: ThreadLimitKey, value: number) {
+    db.query(
+        'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    ).run(`threadLimit.${key}`, String(value));
+    return value;
+}

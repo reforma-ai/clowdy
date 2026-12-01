@@ -108,7 +108,7 @@ export type MergeBase =
     | Exclude<GitBase, { state: 'ready' }>;
 
 /**
- * HEAD's merge base with the place's base. The base is the first of these that resolves (`resolveRef`): the branch asked for (`options.base`), the base the worktree was
+ * HEAD's merge base with the place's base. An explicit worktree comparison is authoritative, even if missing. Otherwise the base is the first that resolves (`resolveRef`): the branch asked for (`options.base`), the base the worktree was
  * made from (`WorkspaceRecord.base`), the folder's own (`baseOf`: its configured base branch, else the default branch). A branch with no commit is `unborn`, a repository
  * with nothing to compare with is `no_base`, and a base that shares no history with HEAD is `no_merge_base`.
  */
@@ -118,6 +118,15 @@ export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Prom
 
     if (!head) return { state: 'unborn' };
 
+    const explicit = place.workspace?.comparisonBase;
+    if (explicit) {
+        const base = await resolveRef(cwd, explicit);
+        if (!base) return { state: 'no_base', name: explicit };
+        const mergeBase = await gitAnswer(cwd, ['merge-base', base.commit, head]);
+        return mergeBase
+            ? { state: 'ready', name: base.name, commit: base.commit, mergeBase, head }
+            : { state: 'no_merge_base', name: base.name, commit: base.commit };
+    }
     const asked = [options.base, place.workspace?.base].filter(
         (name): name is string => name !== undefined && name !== ''
     );

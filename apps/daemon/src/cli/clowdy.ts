@@ -51,6 +51,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     task_get: [
         'clowdy task get CLW-3                                   # also names its parent, the tasks inside it, the files it points at, its checklist count and its latest comments',
     ],
+    task_link: ['clowdy task link CLW-3   # show an existing task in this chat without changing its status'],
     task_create: [
         'clowdy task create "CSV export endpoint" --depends-on CLW-1,CLW-2 --description-file - <<\'EOF\'',
         '<Outcome, Owns, Needs, Check, Out of scope>',

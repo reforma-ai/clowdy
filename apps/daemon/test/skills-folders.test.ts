@@ -398,7 +398,7 @@ describe('materializing the system skills', () => {
     );
 
     test.each(combinations.map(disabled => [disabled]))(
-        'retains independent guidance with disabled skills %j',
+        'removes disabled skill references with disabled skills %j',
         disabled => {
             const { dir } = materializeSystemSkills(defaultSystemSkillsSource(), tempDir(), new Set(disabled));
             for (const file of filesOf(dir).filter(file => file.endsWith('.md'))) {
@@ -406,15 +406,22 @@ describe('materializing the system skills', () => {
                 expect(text).not.toContain('<!-- skill:');
                 for (const name of disabled) expect(text).not.toContain(`clowdy:${name}`);
             }
-            if (!disabled.includes('orchestrate')) {
-                const entry = readFileSync(join(dir, 'skills', 'orchestrate', 'SKILL.md'), 'utf8');
-                expect(entry).toContain("Run the project's checks once to learn the baseline");
-                expect(entry).toContain(
-                    'leave consequential decisions, reasons, evidence and remaining gaps as concise comments'
-                );
-            }
         }
     );
+
+    test('keeps independent guidance when an optional skill is disabled', () => {
+        const plugin = source();
+        const skill = join('skills', 'orchestrate', 'SKILL.md');
+
+        writeFileSync(
+            join(plugin, skill),
+            'First instruction\n<!-- skill:thread -->Use clowdy:thread<!-- /skill -->\nSecond instruction\n'
+        );
+
+        const { dir } = materializeSystemSkills(plugin, tempDir(), new Set(['thread']));
+
+        expect(readFileSync(join(dir, skill), 'utf8')).toBe('First instruction\n\nSecond instruction\n');
+    });
 
     test('rejects new references without an explicit optional section', () => {
         const plugin = source();

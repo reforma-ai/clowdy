@@ -42,7 +42,7 @@ export function queuedLabel(item: QueuedMessage): string {
 
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
 
-    return item.from?.kind === 'thread' ? `${item.from.title}: ${words}` : words;
+    return item.from?.kind === 'thread' || item.from?.kind === 'chat' ? `${item.from.title}: ${words}` : words;
 }
 
 const PAUSED: Record<QueuePause, string> = {

@@ -17,6 +17,7 @@ import { ToolGroup } from './ToolGroup';
 import { workflowLine } from './threadMessages';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
 import { UserBubble } from './UserBubble';
+import { ViewedImages } from './ViewedImages';
 import { Worked } from './Worked';
 
 import type { ApprovalDecision, StreamItem } from '@clowdy/protocol';
@@ -41,11 +42,13 @@ export interface StreamRowContext {
 export function StreamRow({
     item,
     answer = false,
+    animateEntry = false,
     show,
     context,
 }: {
     item: StreamItem;
     answer?: boolean;
+    animateEntry?: boolean;
     show?: MessageActionsShow;
     context: StreamRowContext;
 }) {
@@ -59,7 +62,7 @@ export function StreamRow({
     switch (body.kind) {
         case 'user':
             // A message another thread wrote, or threads that stopped, is a card: the person did not write it.
-            if (body.from?.kind === 'thread')
+            if (body.from?.kind === 'thread' || body.from?.kind === 'chat')
                 return (
                     <ThreadMessageCard
                         turn={item.id}
@@ -73,7 +76,7 @@ export function StreamRow({
                 return <ThreadNoticeCards turn={item.id} threads={body.from.threads} />;
 
             // The daemon's own nudge to an orchestrator that stopped with tasks open: a quiet line, not the person's bubble.
-            if (body.from?.kind === 'autopilot') return <NoteLine text={body.text} at={item.at} />;
+            if (body.from?.kind === 'autopilot') return <NoteLine text={body.text} at={item.at} autopilot />;
 
             // A workflow run that ended: one plain line, the run's details are what the agent was told.
             if (body.from?.kind === 'workflow') return <NoteLine text={workflowLine(body.from)} at={item.at} />;
@@ -87,6 +90,7 @@ export function StreamRow({
 
             return (
                 <UserBubble
+                    animateEntry={animateEntry}
                     turn={item.id}
                     text={body.text}
                     attachments={body.attachments}
@@ -156,7 +160,9 @@ export function WorkedRow({
     return (
         <Worked label={block.label}>
             {groupToolRuns(block.items.map((item): ItemBlock => ({ kind: 'item', item }))).map(part =>
-                part.kind === 'tools' ? (
+                part.kind === 'imageViews' ? (
+                    <ViewedImages key={part.key} items={part.items} />
+                ) : part.kind === 'tools' ? (
                     <ToolGroup key={part.key} items={part.items} />
                 ) : (
                     <Fragment key={part.item.id}>
@@ -199,7 +205,7 @@ function rowActions(
 
         if (forkingId !== undefined) actions.forkState = forkingId === id ? 'pending' : 'blocked';
     } else if (onHandoff && ownAgent && answer) {
-        // The agent cannot cut its session at this answer, so Fork does what a hand-off does: a new-chat page on the same agent with the conversation attached. It asks nothing
+        // The agent cannot cut its session at this answer, so Fork does what a hand-off does: a new-chat page on the same agent with a reference to the conversation. It asks nothing
         // of the daemon, so it waits for no fork that is being made.
         actions.onFork = () => onHandoff(id);
         actions.onHandoff = () => onHandoff(id);

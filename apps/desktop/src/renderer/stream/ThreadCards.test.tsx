@@ -79,6 +79,27 @@ const cards = (slot: string) => [...container.querySelectorAll<HTMLElement>(`[da
 const linkNamed = (scope: HTMLElement, name: string) =>
     [...scope.querySelectorAll('button')].find(button => button.textContent === name);
 
+describe('a message from an independent chat', () => {
+    it('shows and opens its sender in the receiver stream', async () => {
+        const onOpenChat = vi.fn();
+        await draw(
+            [
+                item(0, {
+                    kind: 'user',
+                    text: 'Please check',
+                    from: { kind: 'chat', chatId: 'c-other', title: 'Other chat' },
+                }),
+            ],
+            { onOpenChat, hasChat: () => true }
+        );
+        const [card] = cards('thread-message');
+        expect(card.textContent).toContain('Please check');
+        await act(async () => linkNamed(card, 'Other chat')!.click());
+        expect(onOpenChat).toHaveBeenCalledWith('c-other');
+        expect(container.querySelector('time')).toBeNull();
+    });
+});
+
 describe('a message from another thread', () => {
     it("is a card titled with who wrote it, not the person's bubble, with the words as Markdown", async () => {
         await draw([message]);

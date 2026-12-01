@@ -1,3 +1,5 @@
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
@@ -6,7 +8,12 @@ import { LAST_USED, type QueuedMessageMode } from '@clowdy/protocol';
 import { hotkeys } from '../../hotkeys/registry';
 import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
-import { composerBannerPreferences, SUMMARY_BLOCKS, type SummaryBlock } from '../chats/composerBannerPreferences';
+import {
+    type BannerVisibility,
+    composerBannerPreferences,
+    SUMMARY_BLOCKS,
+    type SummaryBlock,
+} from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { summaryColumnPreferences } from '../chats/summaryColumnPreferences';
 import { swipeToReply } from '../chats/swipeReplyPreference';
@@ -33,6 +40,11 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
     },
     tasks: { title: 'Show tasks', description: "Show the chat's tasks and their progress above the message box" },
 };
+const VISIBILITY: { id: BannerVisibility; label: string }[] = [
+    { id: 'when-info-closed', label: 'When Info is closed' },
+    { id: 'always', label: 'Always' },
+    { id: 'hidden', label: 'Hide' },
+];
 
 /**
  * Settings > Chat: how the message box sends, whether a swipe over a message replies to it, what a new chat starts with where its project follows the app,
@@ -100,11 +112,18 @@ export function ChatPage() {
                             title={BLOCKS[block].title}
                             description={BLOCKS[block].description}
                         >
-                            <Switch
+                            <Select
+                                aria-label={BLOCKS[block].title}
                                 size="sm"
-                                isSelected={composerBannerPreferences.isShownAbove(block)}
-                                onChange={shown => composerBannerPreferences.setShownAbove(block, shown)}
-                            />
+                                items={VISIBILITY}
+                                selectedKey={composerBannerPreferences.above[block]}
+                                onSelectionChange={(key: unknown) => {
+                                    const choice = VISIBILITY.find(option => option.id === key);
+                                    if (choice) composerBannerPreferences.setVisibility(block, choice.id);
+                                }}
+                            >
+                                {option => <ListBoxItem id={option.id} text={option.label} />}
+                            </Select>
                         </SettingsLayout.Row>
                     ))}
                 </SettingsLayout.Card>
@@ -114,7 +133,7 @@ export function ChatPage() {
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Show the summary beside the chat"
-                        description="Show the chat's folder, branch, changes and pull requests in a column when there is room"
+                        description="Show the chat's folder, branch, changes and pull requests beside the chat when the side panel is closed"
                     >
                         <Switch
                             size="sm"

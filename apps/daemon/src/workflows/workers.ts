@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
+import { readThreadLimits } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { hasWorkflowMessage } from '../db/items';
 import { getProject } from '../db/projects';
@@ -379,10 +380,11 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
     private assertDepth(origin: Chat): void {
         const { store, config } = this.deps;
         const depth = chatDepth(store, origin);
+        const { maxThreadDepth } = readThreadLimits(store.db, config);
 
-        if (depth + 1 > config.maxThreadDepth) {
+        if (depth + 1 > maxThreadDepth) {
             throw conflict(
-                `Threads nest ${config.maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start the workers of a workflow. Do this work yourself or with your own sub-agents.`
+                `Threads nest ${maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start the workers of a workflow. Do this work yourself or with your own sub-agents.`
             );
         }
     }

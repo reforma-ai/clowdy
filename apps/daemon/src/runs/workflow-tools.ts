@@ -1,6 +1,7 @@
 import { isTerminalRunStatus } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { readThreadLimits } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { chatDepth, inSameTree, requireChat } from '../domain/chats';
 import { requireWorkflowRun } from '../domain/workflowRuns';
@@ -147,10 +148,11 @@ export function workflowTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                 }
 
                 const depth = chatDepth(store, requireChat(store, chatId));
+                const { maxThreadDepth } = readThreadLimits(store.db, config);
 
-                if (depth + 1 > config.maxThreadDepth) {
+                if (depth + 1 > maxThreadDepth) {
                     throw conflict(
-                        `Threads nest ${config.maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start the workers of a workflow. Do this work yourself or with your own sub-agents.`
+                        `Threads nest ${maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start the workers of a workflow. Do this work yourself or with your own sub-agents.`
                     );
                 }
 

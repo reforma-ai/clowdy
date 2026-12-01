@@ -10,7 +10,7 @@ import { COMPACT_TOOL } from './compaction';
 import { ForkDivider, type ForkOrigin } from './ForkDivider';
 import { IdleNotice } from './IdleNotice';
 import { SelectionReply } from './SelectionReply';
-import { NO_LINKS, type StreamLinks, StreamLinksContext } from './StreamLinks';
+import { ImageAttachmentsContext, NO_LINKS, type StreamLinks, StreamLinksContext } from './StreamLinks';
 import { StreamRow, type StreamRowContext, WorkedRow } from './StreamRow';
 import styles from './StreamView.module.css';
 import { captureScrollPosition, LATEST_THRESHOLD, restoreScrollPosition, type ScrollMemory } from './scrollPosition';
@@ -18,6 +18,7 @@ import { ToolGroup } from './ToolGroup';
 import { TurnRail } from './TurnRail';
 import { turnMarks } from './turnMarks';
 import { forkPointId, hasMessageActions, type StreamBlock, streamBlocks } from './turns';
+import { ViewedImages } from './ViewedImages';
 import { WorkingLine } from './WorkingLine';
 
 import type { ApprovalDecision, StreamItem } from '@clowdy/protocol';
@@ -69,6 +70,9 @@ export interface StreamViewHandle {
 export interface StreamViewProps {
     ref?: Ref<StreamViewHandle>;
     items: StreamItem[];
+    /** Live user messages which should animate once when shown. */
+    entranceIds?: readonly string[];
+    onEntrancesShown?: (ids: readonly string[]) => void;
     /** Reading position for a chat that may be unmounted while the person reads another. */
     scrollMemory?: ScrollMemory;
     /** Height in pixels occupied by a composer overlaid on the bottom of the stream. */
@@ -126,6 +130,8 @@ export interface StreamViewProps {
  */
 export function StreamView({
     items,
+    entranceIds,
+    onEntrancesShown,
     scrollMemory,
     composerInset = 0,
     composerSurfaceInset = composerInset,
@@ -154,6 +160,11 @@ export function StreamView({
     const surfaceInsetRef = useRef(surfaceInset);
     surfaceInsetRef.current = surfaceInset;
     const [initialPosition] = useState(() => scrollMemory?.read());
+    useEffect(() => {
+        if (!entranceIds?.length) return;
+        const visible = entranceIds.filter(id => id !== editing?.itemId && items.some(item => item.id === id));
+        if (visible.length) onEntrancesShown?.(visible);
+    }, [entranceIds, onEntrancesShown, editing?.itemId, items]);
     const {
         scrollRef: stickScrollRef,
         contentRef,
@@ -181,6 +192,13 @@ export function StreamView({
     );
     const marks = useMemo(() => turnMarks(items), [items]);
     const blocks = useMemo(() => streamBlocks(items, active), [items, active]);
+    const imageAttachments = useMemo(
+        () =>
+            items.flatMap(item =>
+                item.body.kind === 'user' || item.body.kind === 'question' ? (item.body.attachments ?? []) : []
+            ),
+        [items]
+    );
     const lastWithActions = messageActions ? blocks.findLast(hasMessageActions)?.item.id : undefined;
     const forkPoint = forkedFrom && forkPointId(items, forkedFrom.atSeq);
     const lastItem = items.at(-1);
@@ -235,87 +253,97 @@ export function StreamView({
 
     return (
         <StreamLinksContext value={links}>
-            <div
-                className={styles.root}
-                data-composer-overlay={inset > 0 || undefined}
-                data-question-open={questionOpen || undefined}
-                style={
-                    {
-                        '--composer-inset': `${inset}px`,
-                        '--composer-surface-inset': `${surfaceInset}px`,
-                    } as CSSProperties
-                }
-            >
-                <div ref={scrollRef} className={styles.scroll} data-swipe-root="">
-                    <ContentColumn ref={contentRef} className={styles.content}>
-                        {items.length === 0 && emptyState}
-                        {blocks.map(block => {
-                            switch (block.kind) {
-                                case 'worked':
-                                    return (
-                                        <Fragment key={block.key}>
-                                            <WorkedRow block={block} context={rowContext} />
-                                            {endsHistory(block) && divider}
-                                        </Fragment>
-                                    );
-                                case 'tools':
-                                    return (
-                                        <Fragment key={block.key}>
-                                            <ToolGroup items={block.items} live={block === liveToolGroup} />
-                                            {endsHistory(block) && divider}
-                                        </Fragment>
-                                    );
-                                case 'item':
-                                    return (
-                                        <Fragment key={block.item.id}>
-                                            <StreamRow
-                                                item={block.item}
-                                                answer={block.answer}
-                                                show={
-                                                    messageActions && hasMessageActions(block)
-                                                        ? block.item.id === lastWithActions
-                                                            ? 'always'
-                                                            : 'hover'
-                                                        : undefined
-                                                }
-                                                context={rowContext}
-                                            />
-                                            {endsHistory(block) && divider}
-                                            {decorate?.(block.item)}
-                                        </Fragment>
-                                    );
-                            }
-                        })}
-                        {showWorking && <WorkingLine text={typeof working === 'string' ? working : undefined} />}
-                        {idleNoticeAfter !== undefined && !active && lastItem && (
-                            <IdleNotice since={lastItem.at} after={idleNoticeAfter} />
-                        )}
-                        {waitingNotice && <WaitingNotice message={waitingNotice} until={waitingUntil} />}
-                        {inset > 0 && <div className={styles.clearance} aria-hidden="true" />}
-                    </ContentColumn>
-                </div>
-
-                <TurnRail marks={marks} scroller={scroller} />
-
-                <Show when={messageActions?.onQuote}>
-                    {onQuote => <SelectionReply scope={scroller} onReply={onQuote} />}
-                </Show>
-
-                <Button
-                    variant="bordered"
-                    color="secondary"
-                    size="sm"
-                    iconOnly
-                    rounded
-                    className={styles.toLatest}
-                    data-hidden={isAtBottom || undefined}
-                    tooltip="Scroll to latest messages"
-                    aria-label="Scroll to latest messages"
-                    onPress={() => scrollToBottom()}
+            <ImageAttachmentsContext value={imageAttachments}>
+                <div
+                    className={styles.root}
+                    data-composer-overlay={inset > 0 || undefined}
+                    data-question-open={questionOpen || undefined}
+                    style={
+                        {
+                            '--composer-inset': `${inset}px`,
+                            '--composer-surface-inset': `${surfaceInset}px`,
+                        } as CSSProperties
+                    }
                 >
-                    <ArrowDown />
-                </Button>
-            </div>
+                    <div ref={scrollRef} className={styles.scroll} data-swipe-root="">
+                        <ContentColumn ref={contentRef} className={styles.content}>
+                            {items.length === 0 && emptyState}
+                            {blocks.map(block => {
+                                switch (block.kind) {
+                                    case 'worked':
+                                        return (
+                                            <Fragment key={block.key}>
+                                                <WorkedRow block={block} context={rowContext} />
+                                                {endsHistory(block) && divider}
+                                            </Fragment>
+                                        );
+                                    case 'tools':
+                                        return (
+                                            <Fragment key={block.key}>
+                                                <ToolGroup items={block.items} live={block === liveToolGroup} />
+                                                {endsHistory(block) && divider}
+                                            </Fragment>
+                                        );
+                                    case 'imageViews':
+                                        return (
+                                            <Fragment key={block.key}>
+                                                <ViewedImages items={block.items} />
+                                                {endsHistory(block) && divider}
+                                            </Fragment>
+                                        );
+                                    case 'item':
+                                        return (
+                                            <Fragment key={block.item.id}>
+                                                <StreamRow
+                                                    item={block.item}
+                                                    animateEntry={entranceIds?.includes(block.item.id)}
+                                                    answer={block.answer}
+                                                    show={
+                                                        messageActions && hasMessageActions(block)
+                                                            ? block.item.id === lastWithActions
+                                                                ? 'always'
+                                                                : 'hover'
+                                                            : undefined
+                                                    }
+                                                    context={rowContext}
+                                                />
+                                                {endsHistory(block) && divider}
+                                                {decorate?.(block.item)}
+                                            </Fragment>
+                                        );
+                                }
+                            })}
+                            {showWorking && <WorkingLine text={typeof working === 'string' ? working : undefined} />}
+                            {idleNoticeAfter !== undefined && !active && lastItem && (
+                                <IdleNotice since={lastItem.at} after={idleNoticeAfter} />
+                            )}
+                            {waitingNotice && <WaitingNotice message={waitingNotice} until={waitingUntil} />}
+                            {inset > 0 && <div className={styles.clearance} aria-hidden="true" />}
+                        </ContentColumn>
+                    </div>
+
+                    <TurnRail marks={marks} scroller={scroller} />
+
+                    <Show when={messageActions?.onQuote}>
+                        {onQuote => <SelectionReply scope={scroller} onReply={onQuote} />}
+                    </Show>
+
+                    <Button
+                        variant="bordered"
+                        color="secondary"
+                        size="sm"
+                        iconOnly
+                        rounded
+                        className={styles.toLatest}
+                        data-hidden={isAtBottom || undefined}
+                        tooltip="Scroll to latest messages"
+                        aria-label="Scroll to latest messages"
+                        onPress={() => scrollToBottom()}
+                    >
+                        <ArrowDown />
+                    </Button>
+                </div>
+            </ImageAttachmentsContext>
         </StreamLinksContext>
     );
 }

@@ -18,6 +18,8 @@ export interface SidebarLayoutProps {
     screen: string;
     /** The column's width until the person drags it, in pixels. */
     defaultWidth: number;
+    /** The maximum width of this screen's column, in pixels. */
+    maxWidth?: number;
     /** The left column: a `Panel` or an `aside` that fills the width it is given. */
     sidebar: ReactNode;
     children: ReactNode;
@@ -27,10 +29,16 @@ export interface SidebarLayoutProps {
  * The frame of a screen with a column on the left and a page beside it. The edge between them can be dragged (or moved with the arrow keys
  * while it has focus) within a range, and the width is remembered for the next visit. The panel library is the one Reforma uses.
  */
-export function SidebarLayout({ screen, defaultWidth, sidebar, children }: SidebarLayoutProps) {
+export function SidebarLayout({
+    screen,
+    defaultWidth,
+    maxWidth = SIDEBAR_MAX_WIDTH,
+    sidebar,
+    children,
+}: SidebarLayoutProps) {
     const sidebarPanel = usePanelRef();
     // Read once, when the screen opens: from then on the panel holds the width, and storage is only for the next visit.
-    const [initialWidth] = useState(() => readSidebarWidth(browserStorage(), screen, defaultWidth));
+    const [initialWidth] = useState(() => readSidebarWidth(browserStorage(), screen, defaultWidth, maxWidth));
 
     return (
         <ResizablePanelGroup
@@ -39,7 +47,7 @@ export function SidebarLayout({ screen, defaultWidth, sidebar, children }: Sideb
             // A window that is resized, or a width the range had to correct, changes the layout too: only the person's own drag is kept.
             onLayoutChanged={(_layout, meta) => {
                 if (meta.isUserInteraction && sidebarPanel.current)
-                    writeSidebarWidth(browserStorage(), screen, sidebarPanel.current.getSize().inPixels);
+                    writeSidebarWidth(browserStorage(), screen, sidebarPanel.current.getSize().inPixels, maxWidth);
             }}
         >
             <ResizablePanel
@@ -48,7 +56,7 @@ export function SidebarLayout({ screen, defaultWidth, sidebar, children }: Sideb
                 className={styles.sidebar}
                 defaultSize={initialWidth}
                 minSize={SIDEBAR_MIN_WIDTH}
-                maxSize={SIDEBAR_MAX_WIDTH}
+                maxSize={maxWidth}
                 groupResizeBehavior="preserve-pixel-size"
             >
                 {sidebar}

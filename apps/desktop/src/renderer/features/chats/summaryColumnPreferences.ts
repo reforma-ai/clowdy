@@ -5,8 +5,8 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 const STORAGE_KEY = 'clowdy:show-summary-column';
 
 /**
- * Whether the chat's summary stands as a column beside the chat when the side panel is shut and the page has room for it (`useSummaryColumn`), a preference of this computer
- * (Settings > Chat). On unless the person turned it off: a stored value that is anything but `false` is the default. With it off the summary is the header's button and its popover.
+ * Whether the chat's summary stands as a column beside the chat when the side panel is shut (`useSummaryColumn`), a preference of this computer
+ * (Settings > Chat). On unless the person turned it off: a stored value that is anything but `false` is the default. The header button toggles it, or opens a popover while the side panel is open.
  */
 export class SummaryColumnPreferences {
     enabled: boolean;

@@ -28,7 +28,7 @@ it('shows a background command as an expandable tool line', async () => {
         expect(button.querySelector('code')?.textContent).toBe(command);
         expect(container.querySelector('pre')).toBeNull();
         await act(async () => button.click());
-        expect(container.querySelector('pre')?.textContent).toBe(command);
+        expect(container.querySelector('pre')?.textContent).toBe(`$ ${command}`);
     } finally {
         act(() => root.unmount());
         container.remove();

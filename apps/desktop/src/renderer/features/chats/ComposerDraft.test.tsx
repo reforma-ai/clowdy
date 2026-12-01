@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RootStore, RootStoreProvider } from '../../stores';
+import { StreamStore } from '../../stores/StreamStore';
 import { branchPrefix } from './branchPrefix';
 import { Composer } from './Composer';
 import { draftOf, messageOf, newChatDraftKey, saveDraft } from './composerDrafts';
@@ -34,6 +35,7 @@ const transport = {
     deleteAttachment: vi.fn(async () => undefined),
     getAttachment: vi.fn(async () => new Blob(['file'])),
     uploadAttachment: vi.fn(() => new Promise<Attachment>(() => undefined)),
+    getItems: vi.fn(async () => []),
 };
 
 let container: HTMLDivElement;
@@ -111,6 +113,7 @@ async function mount(
     const store = {
         command,
         transport,
+        streams: new StreamStore(transport as never),
         skillsRevision: 0,
         selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
         ...(await modelStore()),
@@ -203,6 +206,28 @@ describe('Composer without a chat', () => {
         ]);
         expect(started).toEqual(['c-new']);
         expect(text()).toBe('');
+    });
+
+    it('opens the new chat after its first messages have loaded', async () => {
+        let finish!: (items: never[]) => void;
+        transport.getItems.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+        await mount(input => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted({ runId: 'run-1' })));
+        type('Build the thing');
+        await pressEnter();
+
+        expect(started).toEqual([]);
+        await act(async () => finish([]));
+        expect(started).toEqual(['c-new']);
+    });
+
+    it('opens the new chat when loading its messages fails, without sending again', async () => {
+        transport.getItems.mockRejectedValueOnce(new Error('Offline'));
+        await mount(input => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted({ runId: 'run-1' })));
+        type('Build the thing');
+        await pressEnter();
+
+        expect(started).toEqual(['c-new']);
+        expect(sent.map(input => input.type)).toEqual(['chat.create', 'chat.send']);
     });
 
     it('makes nothing for an empty or blank message', async () => {

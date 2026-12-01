@@ -873,6 +873,8 @@ describe('stop and send for an agent that cannot steer', () => {
         const { h, engine, project } = await setup();
         const task = h.ok('task.create', { projectId: project.id, title: 'Fix the footer' }).task;
         const { runId, chatId } = h.ok('task.start', { taskId: task.id });
+        const active = projectSnapshot(h.store, project.id).statuses.find(status => status.category === 'active')!;
+        h.ok('task.update', { taskId: task.id, statusId: active.id });
 
         await waitFor(() => engine.turns.length === 1 && h.run(runId).status === 'running', 'the first turn');
 
@@ -899,7 +901,7 @@ describe('stop and send for an agent that cannot steer', () => {
 
         expect(trail.filter((category, index) => category !== trail[index - 1])).toEqual(['todo', 'active']);
 
-        // A run that is really over still sends its task back.
+        // An explicit status survives cancellation too.
         h.ok('run.cancel', { runId });
         await waitFor(() => h.run(runId).status === 'cancelled', 'the stop');
 
@@ -907,7 +909,7 @@ describe('stop and send for an agent that cannot steer', () => {
             columns.get(
                 projectSnapshot(h.store, project.id).tasks.find(candidate => candidate.id === task.id)!.statusId
             )
-        ).toBe('todo');
+        ).toBe('active');
     });
 });
 

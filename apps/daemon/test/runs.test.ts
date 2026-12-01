@@ -40,7 +40,11 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
     const project = h.openRepo();
     const task = (title: string, dependsOn: string[] = []) =>
         h.ok('task.create', { projectId: project.id, title, dependsOn }).task;
-    const start = (taskId: string, force?: boolean): string => h.ok('task.start', { taskId, force }).runId;
+    const start = (taskId: string, force?: boolean): string => {
+        const started = h.ok('task.start', { taskId, force });
+        h.ok('chat.setMode', { chatId: started.chatId, mode: 'default' });
+        return started.runId;
+    };
 
     return { h, gate, project, task, start };
 }
@@ -95,7 +99,7 @@ describe('status machine', () => {
         expect(waiting.activeSince).toBe(firstStart);
         expect(runs.setStatus(runId, 'failed', { error: 'broke' })).toMatchObject({ status: 'failed', error: 'broke' });
         expect(h.run(runId).finishedAt).toBeNumber();
-        expect(h.run(runId).activeSince).toBeUndefined();
+        expect(h.run(runId).activeSince).toBe(firstStart);
         expect(() => runs.setStatus(runId, 'running')).toThrow(/Illegal/);
 
         await Bun.sleep(5);
@@ -136,7 +140,7 @@ describe('status machine', () => {
         });
     });
 
-    test('a task moves with its run: in progress, review on success, back to todo when the run dies', async () => {
+    test('run lifecycle leaves assigned task statuses unchanged', async () => {
         const { h, gate, task, start } = await setup();
         const categoryOf = (taskId: string) => {
             const snapshot = h.store.db
@@ -147,18 +151,23 @@ describe('status machine', () => {
         };
         const a = task('A');
         const b = task('B');
+        const active = h.store.db
+            .query("SELECT id FROM task_statuses WHERE project_id = ? AND category = 'active'")
+            .get(a.projectId) as { id: string };
+        h.ok('task.update', { taskId: b.id, statusId: active.id });
         const runA = start(a.id);
         const runB = start(b.id);
 
         await waitFor(() => gate.isStarted('REP-1') && gate.isStarted('REP-2'), 'both engines');
-        expect([categoryOf(a.id), categoryOf(b.id)]).toEqual(['active', 'active']);
+        expect([categoryOf(a.id), categoryOf(b.id)]).toEqual(['todo', 'active']);
 
+        h.ok('task.update', { taskId: a.id, statusId: active.id });
         gate.release('REP-1');
         await waitFor(() => h.run(runA).status === 'succeeded', 'run A');
-        expect(categoryOf(a.id)).toBe('review');
+        expect(categoryOf(a.id)).toBe('active');
 
         h.ok('run.cancel', { runId: runB });
-        expect(categoryOf(b.id)).toBe('todo');
+        expect(categoryOf(b.id)).toBe('active');
     });
 
     test('task.start refuses a second active run on a task unless forced', async () => {
@@ -269,7 +278,7 @@ describe('waiting for background work', () => {
         });
         expect(h.run(runId).statusReason).toBeUndefined();
         expect(h.run(runId).finishedAt).toBeNumber();
-        expect(h.run(runId).activeSince).toBeUndefined();
+        expect(h.run(runId).activeSince).toBe(activeSince);
     });
 
     test('ends as failed, cancelled or interrupted, and refuses every move that is not listed', async () => {
@@ -1100,7 +1109,9 @@ describe('restart recovery', () => {
         const running = task('Running');
         const blockedTask = task('Blocked', [done.id]);
         const queuedTask = task('Queued');
-        const doneRun = first.ok('task.start', { taskId: done.id }).runId as string;
+        const startedDone = first.ok('task.start', { taskId: done.id });
+        first.ok('chat.setMode', { chatId: startedDone.chatId, mode: 'default' });
+        const doneRun = startedDone.runId as string;
         const runningRun = first.ok('task.start', { taskId: running.id }).runId as string;
         const blockedRun = first.ok('task.start', { taskId: blockedTask.id }).runId as string;
         const queuedRun = first.ok('task.start', { taskId: queuedTask.id }).runId as string;
@@ -1132,7 +1143,7 @@ describe('restart recovery', () => {
 
         expect(notice?.data).toMatchObject({ level: 'warn', text: expect.stringContaining('1 run was interrupted') });
 
-        // Their tasks no longer claim to be in progress, and the restarted one is.
+        // Restart recovery does not change task statuses.
         const categories = second.store.db
             .query(
                 'SELECT t.title, s.category FROM tasks t JOIN task_statuses s ON s.id = t.status_id ORDER BY t.number'
@@ -1140,10 +1151,10 @@ describe('restart recovery', () => {
             .all();
 
         expect(categories).toEqual([
-            { title: 'Done', category: 'review' },
+            { title: 'Done', category: 'todo' },
             { title: 'Running', category: 'todo' },
             { title: 'Blocked', category: 'todo' },
-            { title: 'Queued', category: 'active' },
+            { title: 'Queued', category: 'todo' },
         ]);
     });
 

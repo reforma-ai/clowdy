@@ -26,7 +26,9 @@ async function setup() {
     const start = (title: string) => {
         const project = h.openRepo(title);
         const task = h.ok('task.create', { projectId: project.id, title }).task;
-        return h.ok('task.start', { taskId: task.id }).runId as string;
+        const { runId, chatId } = h.ok('task.start', { taskId: task.id });
+        h.ok('chat.setMode', { chatId, mode: 'default' });
+        return runId as string;
     };
     return { h, gate, start, awake: () => awake, sleepBlocker };
 }

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { BLOCKED_LABEL_COLOR, TASK_LABEL_COLORS } from '@clowdy/protocol';
@@ -9,8 +10,9 @@ import { CLI_ENTRY, installShim } from '../src/cli/shim';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { listLabels } from '../src/db/taskLabels';
-import { appendItem } from '../src/domain/items';
+import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { taskCommentsPage } from '../src/domain/taskComments';
+import { linkRunTask } from '../src/domain/tasks';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { toolsFor } from '../src/runs/tools';
 import { worktreeNameTool } from '../src/runs/worktree-tools';
@@ -249,7 +251,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
      * A daemon whose chat "Plan the release" holds its first turn, with that orchestrator's real tools registered on a real bridge the way a session
      * registers them, and the shim the daemon wrote at start first on the shell's `PATH`.
      */
-    async function setup() {
+    async function setup(worktree = false) {
         const routes: [string, Script][] = [];
         const engine = new ScriptEngine(async function* (turn) {
             const route = routes.find(([ending]) => turn.options.prompt.endsWith(ending));
@@ -272,7 +274,11 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         const chatOf = (chatId: string) => getChat(store.db, chatId) as Chat;
         const runOf = (chatId: string) => h.run(chatOf(chatId).orchestratorRunId as string);
         const on = (ending: string, script: Script) => routes.push([ending, script]);
-        const { chat } = h.ok('chat.create', { projectId: project.id }) as { chat: Chat };
+        const { chat } = (
+            worktree
+                ? await h.okAsync('chat.create', { projectId: project.id, workspace: { mode: 'new' } })
+                : h.ok('chat.create', { projectId: project.id })
+        ) as { chat: Chat };
 
         on('Plan the release', held(latch()));
         h.ok('chat.send', { chatId: chat.id, text: 'Plan the release' });
@@ -405,6 +411,275 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect((await shell(`clowdy chat read ${target.id} --limit 51`)).code).not.toBe(0);
     });
 
+    test('continues an oversized encoded chat page without losing Unicode or escaped text', async () => {
+        const { h, chat, chatOf, runOf, shell, json } = await setup();
+        const target = h.ok('chat.create', { projectId: chat.projectId, title: 'Large' }).chat as Chat;
+        h.ok('chat.send', { chatId: target.id, text: 'Start' });
+        await waitFor(
+            () => chatOf(target.id).orchestratorRunId && runOf(target.id).status === 'succeeded',
+            'target ends'
+        );
+        const text = '🙂"\\\n'.repeat(20_000);
+        appendItem(h.store, runOf(target.id).id, { kind: 'assistant', text, done: true });
+        const wrapped = await shell(`clowdy chat read ${target.id} --json`);
+        expect(wrapped.code).toBe(0);
+        expect(Buffer.byteLength(wrapped.stdout)).toBeLessThanOrEqual(32_768);
+        let page = await json(`clowdy chat read ${target.id}`);
+        let content = '';
+        while (true) {
+            expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(32_768);
+            content += page.fragment;
+            if (!page.nextCursor) break;
+            page = await json(`clowdy chat read ${target.id} --cursor ${page.nextCursor}`);
+        }
+        expect(JSON.parse(content).messages.at(-1).text).toBe(text);
+        expect((await shell(`clowdy chat read ${target.id} --cursor invalid`)).code).toBe(1);
+    });
+
+    test('rejects a fragmented page after the source item changes or is replaced', async () => {
+        const { h, chat, chatOf, runOf, shell, json } = await setup();
+        const target = h.ok('chat.create', { projectId: chat.projectId }).chat as Chat;
+        h.ok('chat.send', { chatId: target.id, text: 'Start' });
+        await waitFor(
+            () => chatOf(target.id).orchestratorRunId && runOf(target.id).status === 'succeeded',
+            'target ends'
+        );
+        const run = runOf(target.id);
+        const body = { kind: 'assistant' as const, text: 'x'.repeat(60_000), done: true };
+        const item = appendItem(h.store, run.id, body);
+        const first = await json(`clowdy chat read ${target.id}`);
+        updateItem(h.store, run.id, item.seq, { ...body, text: `${body.text}changed` });
+        const changed = await shell(`clowdy chat read ${target.id} --cursor ${first.nextCursor}`);
+        expect(changed.code).toBe(1);
+        updateItem(h.store, run.id, item.seq, body);
+        cutStream(h.store, run, item.seq);
+        appendItem(h.store, run.id, body);
+        const replaced = await shell(`clowdy chat read ${target.id} --cursor ${first.nextCursor}`);
+        expect(replaced.code).toBe(1);
+    });
+
+    test('finds and reads a bounded field in an archived chat through a selected answer', async () => {
+        const { h, chat, chatOf, runOf, shell, json } = await setup();
+        const target = h.ok('chat.create', { projectId: chat.projectId, title: 'History' }).chat as Chat;
+        h.ok('chat.send', { chatId: target.id, text: 'Start' });
+        await waitFor(
+            () => chatOf(target.id).orchestratorRunId && runOf(target.id).status === 'succeeded',
+            'target ends'
+        );
+        const run = runOf(target.id);
+        const body = {
+            kind: 'assistant' as const,
+            text: `${'🙂'.repeat(9000)}needle${'x'.repeat(113)}🙂${'x'.repeat(10000)}`,
+            done: true,
+        };
+        const selected = appendItem(h.store, run.id, body);
+        appendItem(h.store, run.id, { kind: 'assistant', text: 'later-only assistant', done: true });
+        appendItem(h.store, run.id, { kind: 'reasoning', text: 'hidden-only', done: true });
+        h.ok('chat.setArchived', { chatId: target.id, archived: true });
+        const before = h.store.headCursor();
+        const result = await json(`clowdy chat find ${target.id} --text needle --through ${selected.id}`);
+        expect(result.matches).toHaveLength(1);
+        expect(result.matches[0]).toMatchObject({ item: selected.id, field: '/text', offset: 18000 });
+        expect(result.matches[0].excerpt).toBe(`needle${'x'.repeat(113)}`);
+        const { field, offset, hash } = result.matches[0];
+        const piece = await json(
+            `clowdy chat field ${target.id} --item ${selected.id} --field ${field} --offset ${offset} --hash ${hash} --through ${selected.id}`
+        );
+        expect(piece.text.startsWith('needle')).toBe(true);
+        expect(piece.nextOffset).toBe(offset + 4000);
+        expect(Buffer.byteLength(JSON.stringify(piece))).toBeLessThan(32_768);
+        expect(
+            (await json(`clowdy chat find ${target.id} --text later-only --through ${selected.id}`)).matches
+        ).toEqual([]);
+        expect((await json(`clowdy chat find ${target.id} --text hidden-only`)).matches).toEqual([]);
+        expect((await json(`clowdy chat find ${target.id} --text assistant`)).matches).toMatchObject([
+            { field: '/text', excerpt: 'assistant' },
+        ]);
+        expect(h.store.headCursor()).toBe(before);
+        const other = h.ok('chat.create', { projectId: h.openRepo('private-find').id, title: 'Private' }).chat as Chat;
+        expect((await shell(`clowdy chat find ${other.id} --text needle`)).code).toBe(1);
+        expect((await shell(`clowdy chat field ${other.id} --item ${selected.id} --field ${field}`)).code).toBe(1);
+        updateItem(h.store, run.id, selected.seq, { ...body, text: `${body.text} changed` });
+        expect(
+            (await shell(`clowdy chat field ${target.id} --item ${selected.id} --field ${field} --hash ${hash}`)).code
+        ).toBe(1);
+        cutStream(h.store, run, selected.seq);
+        appendItem(h.store, run.id, body);
+        expect((await shell(`clowdy chat read ${target.id} --through ${selected.id}`)).code).toBe(1);
+    });
+
+    test('validates the handoff checkpoint across archive and in-place changes', async () => {
+        const { h, chat, chatOf, runOf, shell, json } = await setup();
+        const target = h.ok('chat.create', { projectId: chat.projectId, title: 'Checkpoint' }).chat as Chat;
+        h.ok('chat.send', { chatId: target.id, text: 'Initial message' });
+        await waitFor(
+            () => chatOf(target.id).orchestratorRunId && runOf(target.id).status === 'succeeded',
+            'target ends'
+        );
+        const run = runOf(target.id);
+        for (let i = 0; i < 52; i++) appendItem(h.store, run.id, { kind: 'user', text: `Earlier ${i} 🙂` });
+        const anchor = appendItem(h.store, run.id, { kind: 'assistant', text: 'Anchor', done: true });
+        const messages = listItems(h.store.db, run.id, 0).filter(item =>
+            ['user', 'assistant', 'question'].includes(item.body.kind)
+        );
+        const digest = createHash('sha256');
+        for (const item of [...messages].reverse())
+            digest.update(`${JSON.stringify([item.id, item.seq, item.at, item.body])}\n`);
+        const checkpoint = digest.digest('hex');
+        h.ok('chat.setArchived', { chatId: target.id, archived: true });
+        expect(
+            (await json(`clowdy chat read ${target.id} --through ${anchor.id} --checkpoint ${checkpoint}`)).messages.at(
+                -1
+            ).text
+        ).toBe('Anchor');
+        const page = await json(
+            `clowdy chat read ${target.id} --through ${anchor.id} --checkpoint ${checkpoint} --limit 1`
+        );
+        const earlier = await json(
+            `clowdy chat read ${target.id} --through ${anchor.id} --checkpoint ${checkpoint} --limit 1 --before ${page.nextBefore}`
+        );
+        expect(earlier.messages[0].text).toBe('Earlier 51 🙂');
+        const found = await json(
+            `clowdy chat find ${target.id} --text Anchor --through ${anchor.id} --checkpoint ${checkpoint}`
+        );
+        expect(found.matches[0]).toMatchObject({ item: anchor.id, field: '/text' });
+        const fieldArgs = `--item ${anchor.id} --field /text --through ${anchor.id} --checkpoint ${checkpoint}`;
+        expect((await json(`clowdy chat field ${target.id} ${fieldArgs}`)).text).toBe('Anchor');
+        expect((await shell(`clowdy chat read ${target.id} --checkpoint ${checkpoint}`)).code).toBe(1);
+        expect((await shell(`clowdy chat read ${target.id} --through ${anchor.id} --checkpoint malformed`)).code).toBe(
+            1
+        );
+        const original = messages[0]!;
+        updateItem(h.store, run.id, original.seq, { kind: 'user', text: 'Changed in place' });
+        expect(
+            (await shell(`clowdy chat read ${target.id} --through ${anchor.id} --checkpoint ${checkpoint}`)).code
+        ).toBe(1);
+        expect(
+            (
+                await shell(
+                    `clowdy chat find ${target.id} --text Anchor --through ${anchor.id} --checkpoint ${checkpoint}`
+                )
+            ).code
+        ).toBe(1);
+        expect((await shell(`clowdy chat field ${target.id} ${fieldArgs}`)).code).toBe(1);
+    });
+
+    test('finds and messages independent chats in its space', async () => {
+        const { h, chat, chatOf, runOf, engine, on, shell, json } = await setup();
+        const gate = latch();
+        engine.steerAnswer = () => true;
+        on('Hold receiver', held(gate));
+        const target = h.ok('chat.create', { projectId: chat.projectId, title: 'Cache receiver' }).chat as Chat;
+        const idle = h.ok('chat.create', { projectId: chat.projectId, title: 'Cache idle' }).chat as Chat;
+        h.ok('chat.send', { chatId: target.id, text: 'Hold receiver' });
+        h.ok('chat.send', { chatId: idle.id, text: 'Finish receiver' });
+        await waitFor(
+            () => runOf(target.id).status === 'running' && runOf(idle.id).status === 'succeeded',
+            'receivers'
+        );
+        const first = await json('clowdy chat search --query Cache --limit 1');
+        const second = await json(`clowdy chat search --query Cache --limit 1 --after ${first.nextAfter}`);
+        expect([...first.chats, ...second.chats].map((item: { state: string }) => item.state).sort()).toEqual([
+            'idle',
+            'working',
+        ]);
+        expect(await json(`clowdy chat tell ${target.id} Please check`)).toEqual({ delivery: 'queued' });
+        expect(chatOf(target.id).queue).toMatchObject([
+            { text: 'Please check', mode: 'queue', from: { kind: 'chat', chatId: chat.id, title: chat.title } },
+        ]);
+        await Bun.sleep(100);
+        expect(engine.steered).toEqual([]);
+        gate.release();
+        await waitFor(
+            () =>
+                engine.turns.some(
+                    turn => turn.prompt.includes('[Message from chat') && turn.prompt.endsWith('Please check')
+                ),
+            'queued message'
+        );
+        expect((await json(`clowdy chat read ${target.id}`)).messages).toContainEqual(
+            expect.objectContaining({
+                text: 'Please check',
+                source: { kind: 'chat', chatId: chat.id, title: chat.title },
+            })
+        );
+        const foreign = h.ok('chat.create', { projectId: h.openRepo('foreign').id, title: 'Cache foreign' })
+            .chat as Chat;
+        expect((await shell(`clowdy chat tell ${foreign.id} hello`)).code).toBe(1);
+        expect((await shell(`clowdy chat tell ${chat.id} hello`)).code).toBe(1);
+        h.ok('chat.setArchived', { chatId: idle.id, archived: true });
+        expect((await shell(`clowdy chat tell ${idle.id} hello`)).code).toBe(1);
+        expect(
+            (await json('clowdy chat search --query Cache')).chats.map((item: { chatId: string }) => item.chatId)
+        ).toEqual([target.id]);
+    });
+
+    test('finds a chat through a linked task and an unrelated active run assignment', async () => {
+        const { h, project, store, chat, on, runOf, json } = await setup();
+        const linkedTask = h.ok('task.create', { projectId: project.id, title: 'Linked task' }).task;
+        const assignedTask = h.ok('task.create', { projectId: project.id, title: 'Assigned task' }).task;
+        const linked = h.ok('chat.create', { projectId: project.id, taskId: linkedTask.id, title: 'Linked chat' })
+            .chat as Chat;
+        on('Assigned receiver', held(latch()));
+        const assigned = h.ok('chat.create', { projectId: project.id, title: 'Assigned chat' }).chat as Chat;
+        h.ok('chat.send', { chatId: assigned.id, text: 'Assigned receiver' });
+        await waitFor(() => runOf(assigned.id).status === 'running', 'assigned receiver');
+        store.tx(() =>
+            linkRunTask(store, project.id, {
+                runId: runOf(assigned.id).id,
+                taskId: assignedTask.id,
+                relation: 'assigned',
+            })
+        );
+        expect((await json(`clowdy chat search --task ${linkedTask.key}`)).chats).toEqual([
+            expect.objectContaining({ chatId: linked.id, state: 'new' }),
+        ]);
+        expect((await json(`clowdy chat search --task ${assignedTask.key}`)).chats).toEqual([
+            expect.objectContaining({ chatId: assigned.id, state: 'working' }),
+        ]);
+        expect(chat.id).not.toBe(assigned.id);
+    });
+
+    test('messages an idle independent root chat in another worktree', async () => {
+        const { h, project, chat, chatOf, runOf, engine, json } = await setup(true);
+        const { chat: target } = (await h.okAsync('chat.create', {
+            projectId: project.id,
+            title: 'Other workspace',
+            workspace: { mode: 'new' },
+        })) as { chat: Chat };
+        h.ok('chat.send', { chatId: target.id, text: 'Initial work' });
+        await waitFor(() => runOf(target.id).status === 'succeeded', 'target worktree ready');
+        expect(chat.workspace?.path).not.toBe(target.workspace?.path);
+        expect(await json(`clowdy chat tell ${target.id} Continue work`)).toEqual({ delivery: 'started' });
+        await waitFor(() => engine.turns.some(turn => turn.prompt.endsWith('Continue work')), 'continued turn');
+        expect(engine.turns.find(turn => turn.prompt.endsWith('Continue work'))?.cwd).toBe(target.workspace?.path);
+        expect((await json(`clowdy chat read ${target.id}`)).messages).toContainEqual(
+            expect.objectContaining({
+                text: 'Continue work',
+                source: { kind: 'chat', chatId: chat.id, title: chat.title },
+            })
+        );
+        expect(chatOf(target.id).parentChatId).toBeUndefined();
+    });
+
+    test('continues a title search past a bounded window with no matches', async () => {
+        const { h, project, json } = await setup();
+        for (let index = 0; index < 200; index++) h.ok('chat.create', { projectId: project.id, title: 'Unrelated' });
+        const target = h.ok('chat.create', { projectId: project.id, title: 'Unique title' }).chat as Chat;
+        const first = await json('clowdy chat search --query Unique');
+        expect(first.chats).toEqual([]);
+        const next = await json(`clowdy chat search --query Unique --after ${first.nextAfter}`);
+        expect(next.chats).toEqual([expect.objectContaining({ chatId: target.id })]);
+    });
+
+    test('finds non-ASCII titles without case sensitivity', async () => {
+        const { h, project, json } = await setup();
+        const target = h.ok('chat.create', { projectId: project.id, title: 'Проверка КЭША' }).chat as Chat;
+        expect((await json('clowdy chat search --query кэша')).chats).toEqual([
+            expect.objectContaining({ chatId: target.id }),
+        ]);
+    });
+
     test('spawns a thread from a heredoc, then lists, tells, reads, waits for and stops it', async () => {
         const { h, store, chat, chatOf, runOf, on, shell, json } = await setup();
         const brief =
@@ -528,6 +803,47 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         const help = await shell('clowdy thread spawn --help');
 
         expect(help.stdout).toMatch(/--worktree\s+Gives the thread a git worktree of its own/);
+    });
+
+    test('maintains individual task places through the agent shell', async () => {
+        const { chat, json, shell } = await setup();
+        const made = await json('clowdy task create Places');
+        const first = await json(
+            `clowdy task location-add ${made.task.key} --chat-id ${chat.id} --path /missing --pr-url https://example.com/pr/1`
+        );
+        const second = await json(`clowdy task location-add ${made.task.key} --chat-id ${chat.id} --path /other`);
+        await json(`clowdy task location-update ${made.task.key} ${first.location.id} --path /new`);
+        expect((await json(`clowdy task get ${made.task.key}`)).task.locations).toEqual([
+            {
+                id: first.location.id,
+                taskId: made.task.id,
+                chatId: chat.id,
+                path: '/new',
+                prUrl: 'https://example.com/pr/1',
+            },
+            { id: second.location.id, taskId: made.task.id, chatId: chat.id, path: '/other' },
+        ]);
+        expect(
+            (
+                await shell(
+                    `clowdy task location-add ${made.task.key} --chat-id ${chat.id} --path /x --pr-url javascript:alert`
+                )
+            ).code
+        ).toBe(1);
+        await json(`clowdy task location-remove ${made.task.key} ${first.location.id}`);
+        expect((await json(`clowdy task get ${made.task.key}`)).task.locations).toHaveLength(1);
+    });
+
+    test('links an existing task through the agent shell', async () => {
+        const { h, chat, project, shell, json } = await setup();
+        const task = h.ok('task.create', { projectId: project.id, title: 'Existing' }).task;
+        const before = h.store.headCursor();
+
+        expect((await json(`clowdy task link ${task.key}`)).task).toMatchObject({ key: task.key, category: 'todo' });
+        expect((await shell(`clowdy task link ${task.key}`)).code).toBe(0);
+        expect(h.events(before).map(event => event.data)).toEqual([
+            { type: 'link.chatTask', link: { chatId: chat.id, taskId: task.id }, present: true },
+        ]);
     });
 
     test('creates tasks from a heredoc, lists the work in flight, and changes a task with options', async () => {
@@ -1043,13 +1359,21 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         );
 
         expect([...commands.keys()].sort()).toEqual([
+            'chat_field',
+            'chat_find',
             'chat_read',
+            'chat_search',
+            'chat_tell',
             'task_archive',
             'task_comment',
             'task_comments',
             'task_create',
             'task_get',
+            'task_link',
             'task_list',
+            'task_location_add',
+            'task_location_remove',
+            'task_location_update',
             'task_unarchive',
             'task_update',
             'thread_list',

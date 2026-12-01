@@ -163,6 +163,14 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({ ...base, type: z.literal('project.reorder'), projectIds: z.array(z.string()).max(1000) }),
 
     /* Workspaces */
+    /** Select the comparison branch for a worktree. */
+    z.object({
+        ...base,
+        type: z.literal('workspace.setComparisonBase'),
+        projectId: z.string(),
+        workspaceId: z.string(),
+        baseBranch: z.string(),
+    }),
     /**
      * Answers `{ workspace }`, the row of a worktree that exists already, so a page can show its files and shells before the chat that works there is made: the one every
      * chat of that worktree shares (made if there is none; one that no chat points at is dropped after a day), so `chat.create` with the same `{ mode: 'existing', path }`
@@ -286,6 +294,11 @@ export const commandSchema = z.discriminatedUnion('type', [
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
         mode: queuedMode.optional(),
         editorContext: editorContext.optional(),
+        handoffs: z
+            .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
+            .max(20)
+            .optional(),
+        handoffDoc: z.unknown().optional(),
     }),
     /**
      * Takes a message out of the chat's queue. Its files are deleted with it, or, with `keepFiles`, go back to being uploaded and not sent, so a message box
@@ -337,9 +350,32 @@ export const commandSchema = z.discriminatedUnion('type', [
         itemId: z.string(),
         text: z.string(),
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+        handoffs: z
+            .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
+            .max(20)
+            .optional(),
+        handoffDoc: z.unknown().optional(),
     }),
 
     /* Tasks */
+    z.object({
+        ...base,
+        type: z.literal('task.location.add'),
+        taskId: z.string(),
+        chatId: z.string(),
+        path: z.string(),
+        prUrl: z.string().optional(),
+    }),
+    z.object({
+        ...base,
+        type: z.literal('task.location.update'),
+        taskId: z.string(),
+        locationId: z.string(),
+        chatId: z.string().optional(),
+        path: z.string().optional(),
+        prUrl: z.string().nullable().optional(),
+    }),
+    z.object({ ...base, type: z.literal('task.location.remove'), taskId: z.string(), locationId: z.string() }),
     z.object({
         ...base,
         type: z.literal('task.create'),
@@ -541,6 +577,12 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
 
     z.object({ ...base, type: z.literal('settings.setDelegation'), settings: delegationSettingsSchema }),
+    z.object({
+        ...base,
+        type: z.literal('settings.setThreadLimit'),
+        key: z.enum(['maxThreadDepth', 'maxActiveThreads', 'maxThreads']),
+        value: z.number().int().positive().safe(),
+    }),
     z.object({ ...base, type: z.literal('settings.setBranchPrefix'), prefix: z.string().max(500) }),
 
     /* Skills */

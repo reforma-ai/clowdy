@@ -293,9 +293,19 @@ async function trackedChanges(cwd: string, plan: Plan, pathspecs: string[] = [])
         '--',
         ...pathspecs,
     ];
-    const read = await gitRead(cwd, args, { parsed: true, timeoutMs: DIFF_TIMEOUT_MS, maxBytes: DIFF_MAX_BYTES });
+    const read = await gitRead(cwd, args, {
+        parsed: true,
+        timeoutMs: DIFF_TIMEOUT_MS,
+        maxBytes: DIFF_MAX_BYTES,
+        diagnose: true,
+    });
 
-    if (!read.ok) throw unavailable('git did not answer');
+    if (!read.ok) {
+        if (read.detail === 'output_limit') throw unavailable('The Git changes list is too large to read');
+        if (read.detail === 'timeout') throw unavailable('Reading Git changes took too long');
+        if (read.detail === 'failed') throw unavailable('Git could not read the changes');
+        throw unavailable('Git could not finish reading the changes');
+    }
 
     return parseDiff(read.stdout);
 }

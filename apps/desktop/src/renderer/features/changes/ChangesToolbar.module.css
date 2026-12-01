@@ -9,7 +9,7 @@
 .scope {
     flex: 0 1 auto;
     width: auto;
-    min-width: 0;
+    min-width: min(100%, 7rem);
     max-width: 100%;
 }
 

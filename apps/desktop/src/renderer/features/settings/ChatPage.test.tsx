@@ -43,8 +43,16 @@ const BLOCK_TITLES: Record<SummaryBlock, string> = {
     changes: 'Show last run changes',
     tasks: 'Show tasks',
 };
-const blockSwitch = (block: SummaryBlock) => named<HTMLInputElement>(container, 'input', BLOCK_TITLES[block])!;
-const blockSwitches = () => SUMMARY_BLOCKS.map(block => blockSwitch(block).checked);
+const blockSelect = (block: SummaryBlock) => named<HTMLElement>(container, 'button', BLOCK_TITLES[block])!;
+const press = (target: HTMLElement) =>
+    act(async () => {
+        const pointer = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
+        target.dispatchEvent(new PointerEvent('pointerdown', pointer));
+        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        target.dispatchEvent(new PointerEvent('pointerup', pointer));
+        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        target.click();
+    });
 const SUMMARY_COLUMN = 'Show the summary beside the chat';
 const summarySwitch = () => named<HTMLInputElement>(container, 'input', SUMMARY_COLUMN)!;
 const finished = () => named<HTMLInputElement>(container, 'input', 'Show completed threads')!;
@@ -57,7 +65,7 @@ const labels = (group: string) =>
 
 function reset() {
     busyEnter.setMode('steer');
-    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setShownAbove(block, true);
+    for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
     swipeToReply.setEnabled(true);
     summaryColumnPreferences.setEnabled(true);
     newChatDefaults.setEngine(undefined);
@@ -113,21 +121,9 @@ describe('ChatPage', () => {
         expect(named(container, 'input', 'Branch prefix')).toBeNull();
     });
 
-    it('has a section above the composer with a switch for each block, on by default, in the order of the blocks', () => {
+    it('offers a visibility selector for each block', () => {
         expect(container.textContent).toContain('Above the composer');
-        // The blocks have no place to choose any more (the summary holds them all): the section is switches only.
-        expect(container.textContent).not.toContain('Hidden');
-        expect(SUMMARY_BLOCKS.map(block => BLOCK_TITLES[block])).toEqual([
-            'Show running agents',
-            'Show last run changes',
-            'Show tasks',
-        ]);
-        expect(blockSwitches()).toEqual([true, true, true]);
-
-        const rows = SUMMARY_BLOCKS.map(block => container.textContent!.indexOf(BLOCK_TITLES[block]));
-
-        expect(rows).toEqual([...rows].sort((a, b) => a - b));
-        expect(rows.every(row => row >= 0)).toBe(true);
+        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual(['Always', 'Always', 'Always']);
     });
 
     it('says what each switch does in a line with no period after it', () => {
@@ -141,26 +137,29 @@ describe('ChatPage', () => {
         }
     });
 
-    it('stores the three choices independently, and a new session reads them back', () => {
-        act(() => blockSwitch('changes').click());
+    it('shows independent visibility choices in the settings', () => {
+        act(() => composerBannerPreferences.setVisibility('changes', 'when-info-closed'));
+        act(() => composerBannerPreferences.setVisibility('tasks', 'hidden'));
+        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual([
+            'Always',
+            'When Info is closed',
+            'Hide',
+        ]);
+        expect(new ComposerBannerPreferences(window.localStorage).above).toEqual({
+            agents: 'always',
+            changes: 'when-info-closed',
+            tasks: 'hidden',
+        });
+    });
 
-        expect(blockSwitches()).toEqual([true, false, true]);
-        expect(SUMMARY_BLOCKS.map(block => composerBannerPreferences.isShownAbove(block))).toEqual([true, false, true]);
-
-        act(() => blockSwitch('agents').click());
-        act(() => blockSwitch('tasks').click());
-
-        const restored = new ComposerBannerPreferences(window.localStorage);
-
-        expect(SUMMARY_BLOCKS.map(block => restored.isShownAbove(block))).toEqual([false, false, false]);
-        expect(window.localStorage.getItem('clowdy:show-composer-agents')).toBe('false');
-        expect(window.localStorage.getItem('clowdy:show-composer-changes')).toBe('false');
-        expect(window.localStorage.getItem('clowdy:show-composer-tasks')).toBe('false');
-
-        act(() => blockSwitch('changes').click());
-
-        expect(blockSwitches()).toEqual([false, true, false]);
-        expect(composerBannerPreferences.isShownAbove('changes')).toBe(true);
+    it('changes visibility through the menu', async () => {
+        await press(blockSelect('agents'));
+        const choice = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+            item => item.textContent === 'When Info is closed'
+        )!;
+        await press(choice);
+        expect(composerBannerPreferences.above.agents).toBe('when-info-closed');
+        expect(blockSelect('agents').textContent).toBe('When Info is closed');
     });
 
     it('has a Chat summary section after the status blocks with one switch for the column beside the chat, on by default', () => {
@@ -175,7 +174,8 @@ describe('ChatPage', () => {
     });
 
     it('says what the summary switch does in a line with no period after it', () => {
-        const line = "Show the chat's folder, branch, changes and pull requests in a column when there is room";
+        const line =
+            "Show the chat's folder, branch, changes and pull requests beside the chat when the side panel is closed";
 
         expect(container.textContent).toContain(line);
         expect(container.textContent).not.toContain(`${line}.`);
@@ -188,7 +188,7 @@ describe('ChatPage', () => {
         expect(summarySwitch().checked).toBe(false);
         expect(localStorage.getItem('clowdy:show-summary-column')).toBe('false');
         expect(new SummaryColumnPreferences(window.localStorage).enabled).toBe(false);
-        expect(blockSwitches()).toEqual([true, true, true]);
+        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual(['Always', 'Always', 'Always']);
 
         act(() => summarySwitch().click());
 

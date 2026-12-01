@@ -53,6 +53,7 @@
       "devDependencies": {
         "@clowdy/config-typescript": "workspace:*",
         "@modelcontextprotocol/sdk": "1.32.2",
+        "@xmldom/xmldom": "0.8.15",
       },
     },
     "apps/desktop": {

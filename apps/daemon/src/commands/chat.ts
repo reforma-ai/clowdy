@@ -236,6 +236,8 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             attachmentIds: command.attachmentIds,
             mode: command.mode,
             editorContext: command.editorContext,
+            handoffs: command.handoffs,
+            handoffDoc: command.handoffDoc,
         });
 
         return { chatId, runId };
@@ -325,6 +327,8 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
         prepareEdit(services, command.chatId, command.itemId, {
             text: command.text,
             attachmentIds: command.attachmentIds,
+            handoffs: command.handoffs,
+            handoffDoc: command.handoffDoc,
         }),
 
     'chat.delete': async (services, command) => {

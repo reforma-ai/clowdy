@@ -55,6 +55,7 @@ describe('QuestionCard', () => {
         await draw(undefined, vi.fn());
 
         expect(container.querySelector('[data-streamdown="strong"]')?.textContent).toBe('orders');
+        expect(container.querySelector('h4')?.textContent).toBe('Who can export orders?');
         expect(container.textContent).toContain('The orders page is visible to every signed-in user.');
         expect(container.textContent).toContain('My pick: Admins only.');
         expect(container.querySelector('form')).not.toBeNull();
@@ -63,6 +64,35 @@ describe('QuestionCard', () => {
         const form = container.querySelector('form') as HTMLElement;
 
         expect(words.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('keeps an existing Markdown heading and the following paragraphs', async () => {
+        await draw({ text: '### Choose **one**\n\nSome context' });
+
+        expect(container.querySelector('h3')?.textContent).toBe('Choose one');
+        expect(container.querySelector('h4')).toBeNull();
+        expect(container.textContent).toContain('Some context');
+    });
+
+    it('keeps a list directly after the question as a list', async () => {
+        await draw({ text: 'Which **option**?\n- First\n- Second' });
+
+        expect(container.querySelector('h4')?.textContent).toBe('Which option?');
+        expect([...container.querySelectorAll('li')].map(item => item.textContent)).toEqual(['First', 'Second']);
+    });
+
+    it('keeps a setext Markdown heading at its original level', async () => {
+        await draw({ text: 'Choose one\n==========\n\nSome context' });
+
+        expect(container.querySelector('h1')?.textContent).toBe('Choose one');
+        expect(container.querySelector('h4')).toBeNull();
+    });
+
+    it('keeps a code block after the question', async () => {
+        await draw({ text: 'Use this?\n```text\nexample\n```' });
+
+        expect(container.querySelector('h4')?.textContent).toBe('Use this?');
+        expect(container.querySelector('pre')?.textContent).toContain('example');
     });
 
     it('is a form that does nothing without a way to answer, as a question the run no longer waits on', async () => {

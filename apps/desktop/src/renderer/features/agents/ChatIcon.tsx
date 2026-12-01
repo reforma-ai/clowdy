@@ -1,3 +1,4 @@
+import { Tooltip } from '@clowdy/components/Tooltip';
 import { BoltBordered, Edit } from '@clowdy/icons/12';
 import { Robot2 } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
@@ -58,7 +59,9 @@ export function ChatStatus({
 
     // A thread's question takes priority over a completed or working run.
     const own =
-        run !== undefined && chatDotTone(run, undefined, false, unread) === tone && threads !== 'asking'
+        run !== undefined &&
+        chatDotTone(run, undefined, false, unread) === tone &&
+        (threads !== 'asking' || tone !== 'accent' || shownRunStatus(run) === 'waiting_user')
             ? run
             : undefined;
     const ownStatus = own && shownRunStatus(own);
@@ -72,23 +75,27 @@ export function ChatStatus({
             : 'Agents work inside'
         : showBackground
           ? 'Waiting for background work'
-          : ownStatus
-            ? RUN_STATUS_VIEW[ownStatus].label
-            : showDraft
-              ? 'Unsent draft'
-              : 'A thread is waiting for you';
+          : ownStatus === 'waiting_user'
+            ? 'Waiting for you'
+            : ownStatus
+              ? RUN_STATUS_VIEW[ownStatus].label
+              : showDraft
+                ? 'Unsent draft'
+                : 'A thread is waiting for you';
 
     return (
-        <span className={className} role="img" aria-label={label}>
-            {showAgents ? (
-                <Robot2 className={styles.agents} aria-hidden />
-            ) : showDraft ? (
-                <Edit className={styles.draft} aria-hidden />
-            ) : showBackground ? (
-                <BoltBordered className={styles.command} aria-hidden />
-            ) : (
-                <StatusDot status={ownStatus} tone={tone} />
-            )}
-        </span>
+        <Tooltip content={label}>
+            <span className={className} role="img" aria-label={label} tabIndex={-1}>
+                {showAgents ? (
+                    <Robot2 className={styles.agents} aria-hidden />
+                ) : showDraft ? (
+                    <Edit className={styles.draft} aria-hidden />
+                ) : showBackground ? (
+                    <BoltBordered className={styles.command} aria-hidden />
+                ) : (
+                    <StatusDot status={ownStatus} tone={tone} />
+                )}
+            </span>
+        </Tooltip>
     );
 }

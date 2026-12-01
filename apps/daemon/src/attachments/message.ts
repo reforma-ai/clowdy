@@ -29,7 +29,7 @@ export interface AgentFile {
 
 /**
  * What an agent reads of a message with files: the person's text, then after a blank line a list of the files with where they are.
- * With no text it is the list alone. The agent sees plain text only; the chat shows the person's own words and the files as cards.
+ * With no text it is the list alone. The path list remains a fallback when an engine also sends images natively; the chat shows files as cards.
  */
 export function messageWithFiles(text: string, files: AgentFile[]): string {
     if (files.length === 0) {
