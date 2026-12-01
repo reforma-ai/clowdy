@@ -72,13 +72,13 @@ function ActivityPopover() {
 export function ActivityStatus() {
     const { activity } = useRootStore();
     const ready = activity.status === 'ready';
+    if (ready && activity.total === 0) return null;
+
     const label = !ready
         ? activity.status === 'loading'
             ? 'Loading activity'
             : 'Activity unavailable'
-        : activity.total === 0
-          ? 'Idle'
-          : `${activity.total} ${activity.total === 1 ? 'agent' : 'agents'}`;
+        : `${activity.total} ${activity.total === 1 ? 'agent' : 'agents'}`;
 
     return (
         <PopoverTrigger>

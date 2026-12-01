@@ -59,6 +59,16 @@ afterEach(() => {
 });
 
 describe('agent activity in the title band', () => {
+    it('hides when no agents are active and appears again when work starts', async () => {
+        state.store.activity.total = 0;
+        await act(async () => root.render(<ActivityStatus />));
+        expect(container.querySelector('button')).toBeNull();
+
+        state.store.activity.total = 1;
+        await act(async () => root.render(<ActivityStatus />));
+        expect(container.querySelector('button[aria-label="Agent activity: 1 agent"]')).not.toBeNull();
+    });
+
     it('groups active chats and subagents by Space and opens the selected agent', async () => {
         await act(async () => root.render(<ActivityStatus />));
         const badge = container.querySelector<HTMLButtonElement>('button[aria-label="Agent activity: 3 agents"]')!;
