@@ -14,7 +14,7 @@
     min-height: 0;
 }
 
-/* The rows sit 4px in from the column's edges, as in the popover; the first heading stands level with the header's line (12px of the header's top, less the 2px the heading keeps for itself). */
+/* The rows sit 4px in from the column's edges, with room above the first heading. */
 .content {
     padding: calc(var(--spacing-lg) - var(--spacing-xxs)) var(--spacing-xs) var(--spacing-lg);
 }

@@ -1,4 +1,4 @@
-import { PanelEmptyState, PanelHeader } from '@clowdy/components/Panel';
+import { PanelEmptyState } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { useLayoutEffect, useRef } from 'react';
 
@@ -32,7 +32,6 @@ export function InfoTab() {
 
     return (
         <div ref={panel} className={styles.column}>
-            <PanelHeader>Info</PanelHeader>
             {chat ? (
                 <ComposerBannerVariantContext value="popover">
                     <Scrollable className={styles.scroll} contentClass={styles.content}>
