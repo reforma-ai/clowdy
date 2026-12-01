@@ -59,6 +59,8 @@
 **Verify:** Focused daemon Git tests and Changes UI tests, plus real Git scenarios across three places.
 **Commits:** `436907e2` — persisted comparison choice. Checked: daemon Git and PR tests 80 passed, update-race and restart persistence tests passed, Changes and facts tests 68 passed, typechecks and Biome passed; Electron fixture picker at 850px selected origin/dev. Not checked: live GitHub; full remote suite after final changes.
 
+`0796d445` — restore main-checkout PR hint precedence; keep the picker worktree-only. Checked: focused real Git status/changes/update and worktree choice tests, Changes tab tests, typechecks and scoped Biome passed. Not checked: live GitHub or revised toolbar in Electron.
+
 ## Stage 3 — Branch lists in Info
 
 **Depends on:** Stage 2.
