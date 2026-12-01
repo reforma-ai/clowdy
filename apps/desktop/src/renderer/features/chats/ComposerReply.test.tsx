@@ -175,7 +175,9 @@ describe('the card of a reply', () => {
     it('puts the focus in the field', async () => {
         await mount();
 
-        expect(document.activeElement).not.toBe(field());
+        const attach = container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!;
+        attach.focus();
+        expect(document.activeElement).toBe(attach);
 
         await reply(person);
 
