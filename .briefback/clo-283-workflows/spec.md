@@ -55,14 +55,14 @@ return reviews.filter(Boolean);
 | --- | --- |
 | `agent(prompt, opts?)` | Starts one worker and returns a promise. Without `schema` it resolves to the worker's final message as a string. With `schema` it resolves to the value the worker submitted, validated. It rejects when the call failed for good (after retries) or the run was cancelled. |
 | `pipeline(items, ...stages)` | Takes each item through all stages on its own, no barrier between stages. A stage receives `(previous, item, index)`. A stage that throws, or an item that became `null`, drops that item to `null` and skips its remaining stages. Resolves to the array of final values in item order. |
-| `parallel(thunks)` | Runs the thunks at once and waits for all. A thunk that throws resolves to `null`. The result keeps the order of the thunks. The call itself never rejects. |
+| `parallel(thunks)` | Runs the thunks at once and waits for all. A thunk that throws resolves to `null`. The result keeps the order of the thunks. The call rejects only when its argument is not an array, as in BB. |
 | `phase(title)` | Sets the current phase. Calls started after it belong to it. A call's own `opts.phase` applies to that call only. A title not in `meta.phases` is allowed. |
 | `log(message)` | Records a progress line on the run (at most 500 per run, 2,000 characters each; the rest are dropped and counted). |
 | `args` | The JSON the run was started with; `null` when none. Frozen. |
 | `budget()` | The run's limits and use: `{ agentCalls, activeAgents, queuedAgents, maxAgentCalls, maxConcurrentAgents }`. Claude's object form (`budget.total`, `budget.remaining()`) is not provided: Clowdy has no token target to report; `budget.total` and `budget.remaining` do not exist, and a script that needs them must not rely on them. |
 | `workflow(ref, args?)` | Runs another workflow inline and resolves to its result. `ref` is a name, `{ name }`, `{ scriptPath }` or `{ script }`. One level only: a child cannot start a grandchild. The child shares the parent's calls counter, concurrency, cancellation and numbering of calls. Its `meta` is checked; a failure rejects. |
 
-`pipeline` and `parallel` accept at most 4,096 entries. `Date`, `Math.random`, `eval`, `Function`, `import()` and the generator and async constructors are unavailable; `Math` and `JSON` are frozen. A script that runs more than 1 second without yielding to an `await`, uses more than 32 MiB, or nests deeper than 512 KiB of stack is stopped and the run fails with that reason.
+`pipeline` and `parallel` accept at most 4,096 entries. `Date`, `Math.random`, `eval`, `Function`, `import()` and the generator and async constructors are unavailable; `Math` and `JSON` are frozen. A script that runs more than 1 second without yielding to an `await`, uses more than 32 MiB of script heap (each run's engine has a 64 MiB wall besides), or nests deeper than 192 KiB of stack is stopped and the run fails with that reason.
 
 ### 3.3 `agent` options
 
@@ -82,7 +82,7 @@ Unknown options are refused with the option's name, so a misspelling is not sile
 
 ### 3.4 Schemas
 
-Structured results use a deliberately small JSON Schema subset, because the validator runs outside the sandbox and must stay bounded: `type` (one name or a list), `properties`, `required`, `additionalProperties` (boolean or schema), `items`, `enum` and `const` with scalar values, `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`, `minProperties`, `maxProperties`, `nullable`, and the annotations `title`, `description`, `default`, `examples`. Refused, with the path of the keyword: `pattern`, `format`, `$ref`, `$defs`, `allOf`/`anyOf`/`oneOf`/`not`, `if`/`then`/`else`, `uniqueItems`, `contains`, dependent and unevaluated keywords, `enum` of objects or arrays, and any unknown keyword. A schema is at most 64 KiB, 4,096 nodes and 32 deep, without cycles or the keys `__proto__`, `constructor`, `prototype`.
+Structured results use a deliberately small JSON Schema subset, because the validator runs outside the sandbox and must stay bounded: `type` (one name or a list), `properties`, `required`, `additionalProperties` (boolean or schema), `items`, `enum` and `const` with scalar values, `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`, `minProperties`, `maxProperties`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `nullable`, and the annotations `title`, `description`, `default`, `examples`, `$comment`, `$schema`, `$id`, `deprecated`, `readOnly`, `writeOnly` (ignored). Refused, with the path of the keyword: `pattern`, `format`, `$ref`, `$defs`, `allOf`/`anyOf`/`oneOf`/`not`, `if`/`then`/`else`, `uniqueItems`, `contains`, dependent and unevaluated keywords, `enum` of objects or arrays, and any unknown keyword. A schema is at most 64 KiB, 4,096 nodes and 32 deep (JSON nesting: `properties` costs two levels), without cycles or the keys `__proto__`, `constructor`, `prototype`.
 
 ### 3.5 Where a script comes from
 
@@ -105,7 +105,7 @@ The source text is read once, when the run starts, and stored with the run: edit
 | `agentType` | yes | no | refused |
 | `budget` | token target object | `budget()` limits | `budget()` limits |
 | `agent` after a failure | `null` when skipped or dead | rejects | rejects (a script that wants `null` uses `parallel`/`pipeline` or `try`) |
-| Schema | full JSON Schema | the subset of 3.4 | the subset of 3.4 |
+| Schema | full JSON Schema | a subset | the subset of 3.4, which accepts what BB's subset accepts and a few annotations more |
 | Nested `workflow()` | one level | one level | one level |
 | Resume | `resumeFromRunId`, prefix | `resumeRunId`, prefix | `resume`, prefix (7.4); restart of the same run replays by recorded history (7.3) |
 
