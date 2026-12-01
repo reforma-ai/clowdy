@@ -290,15 +290,12 @@ export class RunService {
         });
     }
 
-    /**
-     * The mode of the chat a run belongs to, which decides whether its orchestrator may ask the user. A thread never asks, whatever its chat says: it reports to
-     * its parent. Nor does a workflow worker: nobody answers it.
-     */
+    /** The mode of the chat a run belongs to, which decides whether its orchestrator may ask the user. A thread never asks, whatever its chat says: it reports to its parent. */
     modeOf(run: Run): ChatMode {
         const chatId = run.chatId ?? getRun(this.store.db, run.rootRunId)?.chatId;
         const chat = chatId ? getChat(this.store.db, chatId) : undefined;
 
-        return chat?.parentChatId || chat?.workflowRunId !== undefined ? 'autopilot' : (chat?.mode ?? 'autopilot');
+        return chat?.parentChatId ? 'autopilot' : (chat?.mode ?? 'autopilot');
     }
 
     /* ------------------------------ Status machine ----------------------------- */

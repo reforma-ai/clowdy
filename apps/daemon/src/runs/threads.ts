@@ -203,7 +203,17 @@ export interface ThreadSummary {
     /** Titles of what it has open in the background. */
     open: string[];
     archived?: true;
+    /** Set on a worker of a workflow run: the run and the call it carries out. */
+    workflow?: { runId: string; call: number };
     updatedAt: string;
+}
+
+/** What `list` gives back: the threads, and how many workers of workflow runs it left out. */
+export interface ThreadList {
+    threads: ThreadSummary[];
+    /** How many workers of workflow runs the answer leaves out (they are not listed unless asked for); absent when none were left out. */
+    workflowWorkers?: number;
+    note?: string;
 }
 
 /**
@@ -248,7 +258,8 @@ export class ThreadService {
                 );
             }
 
-            const threads = listChildChats(store.db, parent.id);
+            // The workers of a workflow run are threads of the chat that started it, but not the agent's: the caps are on what the agent starts.
+            const threads = listChildChats(store.db, parent.id).filter(thread => thread.workflowRunId === undefined);
 
             if (threads.length >= config.maxThreads) {
                 throw conflict(
@@ -599,15 +610,27 @@ export class ThreadService {
         };
     }
 
-    /** The caller's threads: the ones its chat started, or with `all` every chat below it, a parent before its threads. */
-    list(caller: Run, all: boolean): { threads: ThreadSummary[] } {
+    /**
+     * The caller's threads: the ones its chat started, or with `all` every chat below it, a parent before its threads. The workers of workflow runs
+     * (`Chat.workflowRunId`) are threads too, but a workflow of a hundred calls would bury the threads the agent started: they are left out unless `workers` is
+     * set, and the answer says how many it left out.
+     */
+    list(caller: Run, all: boolean, workers = false): ThreadList {
         const { store } = this.deps;
         const chat = this.callerChat(caller);
         const entries = all
             ? listChatDescendants(store.db, chat.id)
             : listChildChats(store.db, chat.id).map(thread => ({ chat: thread, depth: 1 }));
+        const shown = workers ? entries : entries.filter(entry => entry.chat.workflowRunId === undefined);
+        const left = entries.length - shown.length;
 
-        return { threads: entries.map(entry => this.summary(entry.chat, all ? entry.depth : undefined)) };
+        return {
+            threads: shown.map(entry => this.summary(entry.chat, all ? entry.depth : undefined)),
+            ...(left > 0 && {
+                workflowWorkers: left,
+                note: `${left} ${left === 1 ? 'worker' : 'workers'} of workflow runs ${left === 1 ? 'is' : 'are'} not listed: thread_list with workers lists ${left === 1 ? 'it' : 'them'}.`,
+            }),
+        };
     }
 
     /* --------------------------------- Helpers -------------------------------- */
@@ -667,6 +690,10 @@ export class ThreadService {
             ...(model && { model }),
             open: openOf(run),
             ...(chat.archivedAt !== undefined && { archived: true as const }),
+            ...(chat.workflowRunId !== undefined &&
+                chat.workflowCall !== undefined && {
+                    workflow: { runId: chat.workflowRunId, call: chat.workflowCall },
+                }),
             updatedAt: new Date(chat.updatedAt).toISOString(),
         };
     }

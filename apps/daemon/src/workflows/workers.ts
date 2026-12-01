@@ -6,7 +6,7 @@ import { listItems } from '../db/items';
 import { getProject } from '../db/projects';
 import { getRun, getRunWork, setRunWork } from '../db/runs';
 import { getWorkflowCall, getWorkflowRun } from '../db/workflowRuns';
-import { requireChat } from '../domain/chats';
+import { chatDepth, requireChat } from '../domain/chats';
 import { workingFolder } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { queueOf } from '../domain/queue';
@@ -153,10 +153,11 @@ interface Attempt {
 }
 
 /**
- * The `WorkflowHost` over chats and runs (spec section 5). A call becomes a worker chat: a root chat marked as the workflow's (`Chat.workflowRunId`), in autopilot, on the
- * agent `select` resolved, working where the origin works or in a worktree of its own. It is a chat like any other for its queue, its stream and its stop, but no thread:
- * it has no parent, so no thread limit counts it and no thread notice tells the origin when it stops. Its first message is the call's prompt in a frame (`workerPrompt`), and
- * its system prompt is the worker's own (`workerIntro`).
+ * The `WorkflowHost` over chats and runs (spec section 5). A call becomes a worker chat: a thread of the origin chat, marked as the workflow's (`Chat.workflowRunId`), in
+ * autopilot, on the agent `select` resolved, working where the origin works or in a worktree of its own, as a thread started with `thread_spawn` does. The marker is
+ * what sets it apart: no thread cap counts it (`ThreadService.spawn`), `thread_list` leaves it out unless asked, and no thread notice tells the origin when it stops (`ThreadNotices`):
+ * the origin hears once, from `notify`, when the run ends. The depth rule is a thread's. Its first message is the call's prompt in a frame (`workerPrompt`), and its system prompt is
+ * the worker's own (`workerIntro`), not the thread skill: its final message is a value, not a report.
  *
  * An attempt lasts until the worker's orchestrator run rests: `succeeded` (the turn is over and nothing runs in the background; `waiting_background` is not the end),
  * `failed`, `cancelled` or `interrupted`. The run is awaited through `Store.subscribe`, never polled. A text call is answered by the final message of the turn; a structured
@@ -184,6 +185,9 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
         const origin = requireChat(store, originChatId);
         const project = requireProject(store, origin.projectId);
         const run = origin.orchestratorRunId ? getRun(store.db, origin.orchestratorRunId) : undefined;
+
+        this.assertDepth(origin);
+
         const current = run ?? {
             engine: runs.resolveEngine(project, origin.engine),
             model: origin.model,
@@ -361,6 +365,18 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
 
     /* ---------------------------------- Attempt --------------------------------- */
 
+    /** A worker is a thread of the origin: a chat at the depth limit cannot start one, as it cannot start any thread. */
+    private assertDepth(origin: Chat): void {
+        const { store, config } = this.deps;
+        const depth = chatDepth(store, origin);
+
+        if (depth + 1 > config.maxThreadDepth) {
+            throw conflict(
+                `Threads nest ${config.maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start the workers of a workflow. Do this work yourself or with your own sub-agents.`
+            );
+        }
+    }
+
     /**
      * Makes the worker's chat and sends its first message, in one transaction: nothing is left when anything is refused. The worker works in the folder the run was
      * started in: the origin's own checkout or worktree (the same row), a folder of its own when that is not where the origin is now (the run keeps it), or a worktree
@@ -385,6 +401,8 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             if (origin.archivedAt !== undefined) {
                 throw conflict(`The chat "${origin.title}" that started the workflow is archived`);
             }
+
+            this.assertDepth(origin);
 
             const project = requireProject(store, origin.projectId);
             const originRun = origin.orchestratorRunId ? getRun(store.db, origin.orchestratorRunId) : undefined;
@@ -417,6 +435,7 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                     engine,
                     model,
                     effort,
+                    parentChatId: origin.id,
                     folderId: origin.folderId,
                     workflowRunId: request.runId,
                     workflowCall: request.index,
@@ -436,6 +455,8 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             const { runId } = sendMessage(this.deps, chat.id, {
                 text: request.prompt,
                 content: workerPrompt(request, name),
+                // As a thread's first message: the stream shows the chat that started the run as its sender.
+                from: { kind: 'thread', chatId: origin.id, title: origin.title },
                 start: { cwd },
             });
 

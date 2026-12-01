@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs';
 import { getChat, upsertChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { insertWorkflowRun, upsertWorkflowCall } from '../src/db/workflowRuns';
+import { createChat } from '../src/domain/chats';
+import { projectSnapshot } from '../src/domain/snapshots';
 import { canNameBranch } from '../src/domain/workspaces';
 import { newId } from '../src/ids';
 import { toolsFor } from '../src/runs/tools';
@@ -121,6 +123,32 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
     const on = (text: string, script: Script) => routes.push([text, script]);
     const turnOf = (text: string) => engine.turns.find(turn => turn.prompt.includes(text));
     const runOf = (chatId: string) => h.run(chatOf(chatId).orchestratorRunId as string);
+    /** Runs a tool of a chat's orchestrator as its agent would: the very definition its turn gets. */
+    const exec = async (chatId: string, name: string, input: Record<string, unknown> = {}): Promise<any> => {
+        const run = runOf(chatId);
+        const tool = toolsFor({ store, runs, threads }, run, runs.modeOf(run)).find(
+            candidate => candidate.name === name
+        );
+
+        if (!tool) {
+            throw new Error(`${run.name} has no ${name} tool`);
+        }
+
+        return tool.execute(input, new AbortController().signal);
+    };
+
+    let lives = 0;
+    /** A chat whose turn is still going, as the chat of an agent that starts threads is: a thread tool refuses a caller whose turn is over. */
+    const startLive = async () => {
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const text = `Stay live ${lives++}`;
+
+        on(text, held(latch()));
+        h.ok('chat.send', { chatId: chat.id, text });
+        await waitFor(() => runOf(chat.id).status === 'running', 'the live chat to run');
+
+        return chatOf(chat.id);
+    };
 
     /** The chat that starts the workflow: one turn, then at rest. */
     const startOrigin = async (script: Script = says('Done')) => {
@@ -232,6 +260,8 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
         run,
         chatOf,
         runOf,
+        exec,
+        startLive,
         bodies,
         on,
         turnOf,
@@ -245,8 +275,9 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
 }
 
 describe('a text call', () => {
-    test("returns the worker's final message, in a chat of its own that the workflow marks and the origin does not own", async () => {
-        const { workers, engine, on, call, attempt, chatOf, runOf, run, origin, store, noticesTo } = await setup();
+    test("returns the worker's final message, in a thread of the origin that the workflow marks, shown under it", async () => {
+        const { h, workers, engine, on, call, attempt, chatOf, runOf, run, origin, store, noticesTo, project } =
+            await setup();
 
         on('Review the parser', says('Looking', 'The parser is fine'));
 
@@ -266,7 +297,14 @@ describe('a text call', () => {
             workflowRunId: run.id,
             workflowCall: request.index,
         });
-        expect(worker.parentChatId).toBeUndefined();
+        expect(worker.parentChatId).toBe(origin.id);
+        expect(projectSnapshot(store, project.id).chats.find(candidate => candidate.id === worker.id)).toMatchObject({
+            parentChatId: origin.id,
+            workflowRunId: run.id,
+        });
+        expect(h.daemon.services.threads.list(runOf(origin.id), true, true).threads).toMatchObject([
+            { threadId: worker.id, parent: origin.id, workflow: { runId: run.id, call: request.index } },
+        ]);
         expect(runOf(worker.id).status).toBe('succeeded');
         // The worker works where the origin does, in the same folder.
         expect(engine.turns.find(turn => turn.prompt.includes('Review the parser'))?.cwd).toBe(
@@ -278,7 +316,7 @@ describe('a text call', () => {
     });
 
     test('is told what it is: the first message is the prompt in a frame without the orchestrator skill, and the system prompt is the worker frame', async () => {
-        const { engine, on, call, attempt, chatOf, bodies } = await setup();
+        const { engine, on, call, attempt, chatOf, bodies, origin } = await setup();
 
         on('Review the parser', says('Done'));
 
@@ -298,8 +336,12 @@ describe('a text call', () => {
         expect(turn?.systemPrompt).not.toContain('<skill name');
         expect(turn?.systemPrompt).not.toContain('Threads: you can hand work');
         expect(turn?.systemPrompt).not.toContain('Ask the user about');
-        // The stream shows the prompt alone.
-        expect(bodies(chats[0])[0]).toMatchObject({ kind: 'user', text: 'Review the parser' });
+        // The stream shows the prompt alone, from the chat that started the run, as a thread's first message.
+        expect(bodies(chats[0])[0]).toMatchObject({
+            kind: 'user',
+            text: 'Review the parser',
+            from: { kind: 'thread', chatId: origin.id, title: origin.title },
+        });
         expect(chatOf(chats[0]).title).toBe(`${NAME} #0`);
     });
 
@@ -739,10 +781,9 @@ describe('a worker with a worktree of its own', () => {
     });
 });
 
-describe('a worker is no thread', () => {
-    test('the origin hears nothing of it: no notice when it finishes or fails, no thread of the origin counts it, no nudge', async () => {
-        const { h, engine, on, call, attempt, origin, store, runOf } = await setup();
-        const turns = () => engine.turns.length;
+describe('a worker is a thread of the origin that does not count as one', () => {
+    test('the origin hears nothing of it: no thread notice when it finishes or fails', async () => {
+        const { h, engine, on, call, attempt, origin, store, runOf, noticesTo } = await setup();
 
         on('Succeed', says('Fine'));
         on('Fail', async function* ({ number }) {
@@ -750,58 +791,186 @@ describe('a worker is no thread', () => {
             yield { type: 'error', message: 'Overloaded', retryable: false, code: 'overloaded' };
         });
 
-        const before = turns();
+        const before = engine.turns.length;
 
         await attempt(call('Succeed')).outcome;
         await attempt(call('Fail')).outcome;
         // The notice window of a thread is a few moments: give it time to be wrong.
         await Bun.sleep(h.config.timings.noticeWindowMs + 100);
 
-        expect(turns()).toBe(before + 2);
+        // The two workers' turns, and no turn of the origin on a notice.
+        expect(engine.turns).toHaveLength(before + 2);
+        expect(noticesTo(origin.id)).toEqual([]);
         expect(getChat(store.db, origin.id)?.queue ?? []).toEqual([]);
         expect(runOf(origin.id).status).toBe('succeeded');
-        expect(h.daemon.services.threads.list(runOf(origin.id), true).threads).toEqual([]);
     });
 
-    test('a chat marked as a worker tells its parent nothing even if its row names one', async () => {
-        const { h, engine, run, noticesTo, project, store } = await setup();
-        const rested = async (text: string) => {
-            const chat = h.ok('chat.create', { projectId: project.id }).chat as Chat;
+    test('the thread caps do not count workers: they start while the caps are full, and thread_spawn still works', async () => {
+        const { h, on, call, attempt, startLive, exec, runOf } = await setup({ maxThreads: 2, maxActiveThreads: 1 });
+        const origin = await startLive();
+        const gate = latch();
 
-            h.ok('chat.send', { chatId: chat.id, text });
-            await waitFor(
-                () => h.run(getChat(store.db, chat.id)?.orchestratorRunId as string).status === 'succeeded',
-                text
-            );
+        on('Work held', held(gate));
 
-            return chat;
-        };
-        // Both parents have a turn behind them, so a notice would be delivered to them.
-        const parent = await rested('Parent of the marked chat');
-        const control = await rested('Parent of the plain thread');
-        const marked = { projectId: project.id, mode: 'autopilot' as const, createdAt: 1, updatedAt: 1 };
-
-        // Not a chat `createChat` would make (a worker is a root chat): the rows are written as a bad migration or a bug would leave them.
-        upsertChat(store.db, {
-            ...marked,
-            id: 'cht_worker',
-            title: 'Marked',
-            parentChatId: parent.id,
-            workflowRunId: run.id,
-            workflowCall: 90,
-        });
-        upsertChat(store.db, { ...marked, id: 'cht_thread', title: 'Plain', parentChatId: control.id });
-        h.ok('chat.send', { chatId: 'cht_worker', text: 'Do the marked work' });
-        h.ok('chat.send', { chatId: 'cht_thread', text: 'Do the plain work' });
-        await waitFor(
-            () => h.run(getChat(store.db, 'cht_thread')?.orchestratorRunId as string).status === 'succeeded',
-            'the thread to end'
+        // Five workers at work at once: past maxThreads and maxActiveThreads together.
+        const started = Array.from({ length: 5 }, (_, index) =>
+            attempt(call(`Work held ${index}`, { originChatId: origin.id }))
         );
-        await waitFor(() => noticesTo(control.id).length === 1, 'the thread to be told of');
-        await Bun.sleep(h.config.timings.noticeWindowMs + 100);
 
-        expect(engine.prompts.some(prompt => prompt.includes('Do the marked work'))).toBe(true);
-        expect(noticesTo(parent.id)).toEqual([]);
+        await waitFor(
+            () => started.every(({ chats }) => chats[0] && runOf(chats[0]).status === 'running'),
+            'the workers to run'
+        );
+
+        on('Plain thread', held(latch()));
+
+        const first = await exec(origin.id, 'thread_spawn', { prompt: 'Plain thread one' });
+
+        expect(first.threadId).toBeDefined();
+        // The agent's own threads are still counted, and the answer counts only them.
+        await expect(exec(origin.id, 'thread_spawn', { prompt: 'Plain thread two' })).rejects.toThrow(
+            'This chat has 1 threads at work, the most it may have at once'
+        );
+
+        gate.release();
+        expect((await Promise.all(started.map(({ outcome }) => outcome))).map(outcome => outcome.kind)).toEqual(
+            Array(5).fill('succeeded')
+        );
+        expect(h.daemon.services.threads.list(runOf(origin.id), false, true).threads).toHaveLength(6);
+    });
+
+    test('maxThreads counts the threads the agent started and not the workers', async () => {
+        const { on, call, attempt, startLive, exec } = await setup({ maxThreads: 1, maxActiveThreads: 4 });
+        const origin = await startLive();
+
+        on('Say done', says('Done'));
+
+        for (let index = 0; index < 4; index++) {
+            expect((await attempt(call(`Say done ${index}`, { originChatId: origin.id })).outcome).kind).toBe(
+                'succeeded'
+            );
+        }
+
+        expect((await exec(origin.id, 'thread_spawn', { prompt: 'Say done once' })).threadId).toBeDefined();
+        await expect(exec(origin.id, 'thread_spawn', { prompt: 'Say done twice' })).rejects.toThrow(
+            'This chat has started 1 threads, the most one chat may start'
+        );
+    });
+
+    test('thread_list leaves workers out and says how many, and lists them when asked', async () => {
+        const { on, call, attempt, startLive, exec, run } = await setup();
+        const origin = await startLive();
+
+        on('Say done', says('Done'));
+        on('Plain thread', says('Done'));
+
+        const first = attempt(call('Say done 1', { originChatId: origin.id }));
+        const second = attempt(call('Say done 2', { originChatId: origin.id }));
+
+        await Promise.all([first.outcome, second.outcome]);
+
+        const plain = await exec(origin.id, 'thread_spawn', { prompt: 'Plain thread' });
+        const ids = (listing: { threads: { threadId: string }[] }) => listing.threads.map(thread => thread.threadId);
+        const hidden = await exec(origin.id, 'thread_list');
+
+        expect(ids(hidden)).toEqual([plain.threadId]);
+        expect(hidden).toMatchObject({
+            workflowWorkers: 2,
+            note: '2 workers of workflow runs are not listed: thread_list with workers lists them.',
+        });
+
+        const all = await exec(origin.id, 'thread_list', { workers: true });
+
+        expect(ids(all).sort()).toEqual([...first.chats, plain.threadId, ...second.chats].sort());
+        expect(all).not.toHaveProperty('workflowWorkers');
+        expect(all.threads.find((thread: { threadId: string }) => thread.threadId === first.chats[0])).toMatchObject({
+            workflow: { runId: run.id, call: 0 },
+        });
+        expect(hidden.threads[0]).not.toHaveProperty('workflow');
+        // With all: the workers of a thread are left out the same way.
+        expect(await exec(origin.id, 'thread_list', { all: true })).toMatchObject({ workflowWorkers: 2 });
+        expect(await exec(origin.id, 'thread_list', { all: true, workers: true })).not.toHaveProperty(
+            'workflowWorkers'
+        );
+    });
+
+    test('thread_output, thread_log, thread_tell and thread_stop work on a worker by id, as on any thread', async () => {
+        const { on, call, attempt, startLive, exec, runOf, engine } = await setup();
+        const origin = await startLive();
+        const gate = latch();
+
+        on('Hold the work', held(gate, 'Half done'));
+
+        const { outcome, chats } = attempt(call('Hold the work', { originChatId: origin.id }));
+
+        await waitFor(() => chats[0] && runOf(chats[0]).status === 'running', 'the worker to run');
+
+        expect(await exec(origin.id, 'thread_output', { thread: chats[0] })).toMatchObject({
+            threadId: chats[0],
+            state: 'working',
+            text: 'Half done',
+        });
+        expect((await exec(origin.id, 'thread_log', { thread: chats[0] })).lines.join('\n')).toContain(
+            `thread "${origin.title}" (${origin.id}): Hold the work`
+        );
+        expect((await exec(origin.id, 'thread_tell', { thread: chats[0], message: 'Hurry' })).delivery).toBe('queued');
+        expect(await exec(origin.id, 'thread_stop', { thread: chats[0] })).toMatchObject({
+            stopped: true,
+            state: 'stopped',
+        });
+        expect(await outcome).toMatchObject({ kind: 'failed', error: 'The worker was stopped before it finished' });
+        // The origin's two turns and the worker's: the message queued for a stopped worker was held, not sent.
+        expect(engine.turns).toHaveLength(3);
+    });
+
+    test('a chat at the depth limit cannot start a workflow worker: select and execute refuse, and no chat is made', async () => {
+        const { h, workers, origin, store, call, attempt, project } = await setup({ maxThreadDepth: 2 });
+        const deeper = createChat(store, { projectId: project.id, parentChatId: origin.id });
+        const message =
+            'Threads nest 2 levels deep at most, counting the chat the user started, and this chat is level 2: it cannot start the workers of a workflow. Do this work yourself or with your own sub-agents.';
+        const chats = () => (store.db.query('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n;
+        const before = chats();
+
+        expect(workers.select(origin.id, {})).toEqual({ engine: 'fake', mode: 'autopilot' });
+        expect(() => workers.select(deeper.id, {})).toThrow(message);
+        expect(await attempt({ ...call('Say done'), originChatId: deeper.id }).outcome).toEqual({
+            kind: 'failed',
+            error: message,
+            transient: false,
+        });
+        expect(chats()).toBe(before);
+        expect(h.run(origin.orchestratorRunId as string).status).toBe('succeeded');
+    });
+
+    test('deleting the origin deletes its workers with it, and a worker at work refuses the delete with the thread message', async () => {
+        const { h, on, call, attempt, origin, runOf, store, project } = await setup();
+        const gate = latch();
+
+        on('Hold the work', held(gate));
+        on('Say done', says('Done'));
+
+        const done = attempt(call('Say done'));
+
+        await done.outcome;
+
+        const busy = attempt(call('Hold the work'));
+
+        await waitFor(() => busy.chats[0] && runOf(busy.chats[0]).status === 'running', 'the worker to run');
+
+        const refused = h.send('chat.delete', { chatId: origin.id });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.ok ? '' : refused.error.message).toBe(
+            `The thread "${NAME} #1" below this chat is still working. Stop it first.`
+        );
+        expect(getChat(store.db, origin.id)).toBeDefined();
+
+        gate.release();
+        await busy.outcome;
+        h.ok('chat.delete', { chatId: origin.id });
+
+        expect(projectSnapshot(store, project.id).chats.map(chat => chat.id)).toEqual([]);
+        expect(getChat(store.db, done.chats[0])).toBeUndefined();
     });
 
     test('is in autopilot whatever its chat says, however it is switched', async () => {
@@ -852,7 +1021,7 @@ describe('a worker is no thread', () => {
         const turn = engine.turns.find(candidate => candidate.prompt.includes('Edit the file'));
 
         expect(worker.workspace?.branch).toMatch(/\/[0-9a-z]{8}$/i);
-        expect(canNameBranch({ ...worker, workflowRunId: undefined })).toBe(true);
+        expect(canNameBranch({ ...worker, parentChatId: undefined })).toBe(true);
         expect(canNameBranch(worker)).toBe(false);
         expect(turn?.tools.map(tool => tool.name)).not.toContain('worktree_name');
         expect(turn?.systemPrompt).not.toContain('worktree name');
