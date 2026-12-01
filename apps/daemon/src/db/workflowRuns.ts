@@ -99,11 +99,12 @@ export function getWorkflowSource(db: Database, runId: WorkflowRunId): string | 
     return row?.source;
 }
 
-/** Which runs: those of a project, those a chat started, those in one of the states; every one given must hold. */
+/** Which runs: those of a project, those a chat started, those in one of the states, those whose completion notice is in one of the notice states; every one given must hold. */
 export interface WorkflowRunFilter {
     projectId?: string;
     originChatId?: ChatId;
     states?: readonly WorkflowRunState[];
+    notices?: readonly WorkflowNotice[];
 }
 
 /** The place of a run in the newest-first order, to start a page after it. */
@@ -132,6 +133,11 @@ function whereOf(
     if (filter.states !== undefined) {
         conditions.push(`state IN (${filter.states.map(() => '?').join(', ')})`);
         params.push(...filter.states);
+    }
+
+    if (filter.notices !== undefined) {
+        conditions.push(`notice IN (${filter.notices.map(() => '?').join(', ')})`);
+        params.push(...filter.notices);
     }
 
     if (after) {
@@ -289,6 +295,29 @@ export function listWorkflowCalls(
             )
             .all(runId, page.after ?? -1, ...(page.limit === undefined ? [] : [page.limit])) as CallRow[]
     ).map(toCall);
+}
+
+/** The calls of the run that are not over: waiting, running or cut off by a restart, by number. */
+export function listUnfinishedWorkflowCalls(db: Database, runId: WorkflowRunId): WorkflowCall[] {
+    return (
+        db
+            .query(
+                "SELECT * FROM workflow_calls WHERE run_id = ? AND state IN ('queued', 'running', 'interrupted') ORDER BY idx"
+            )
+            .all(runId) as CallRow[]
+    ).map(toCall);
+}
+
+/** How many calls of the run were copied from an earlier run (`replayed`) and how many were carried out by workers of their own (`live`: at least one attempt). */
+export function countWorkflowCallsByOrigin(db: Database, runId: WorkflowRunId): { replayed: number; live: number } {
+    const row = db
+        .query(`
+        SELECT COALESCE(SUM(replayed_from_run IS NOT NULL), 0) AS replayed, COALESCE(SUM(replayed_from_run IS NULL AND attempts > 0), 0) AS live
+        FROM workflow_calls WHERE run_id = ?
+    `)
+        .get(runId) as { replayed: number; live: number };
+
+    return { replayed: row.replayed, live: row.live };
 }
 
 export function countWorkflowCalls(db: Database, runId: WorkflowRunId): number {
