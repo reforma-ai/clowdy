@@ -8,6 +8,7 @@
     /* A consistent height for the two-line rows. */
     --clowdy-listbox-item-height: var(--spacing-40);
     min-width: 0;
+    border: 1px solid var(--color-surface-border);
     padding-block: var(--spacing-xs);
 }
 
@@ -35,11 +36,16 @@
     min-width: 0;
 }
 
+.indicators,
 .checkCounts,
 .checkCount {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
+}
+
+.indicators {
+    gap: var(--spacing-xs);
 }
 
 .checkCounts {

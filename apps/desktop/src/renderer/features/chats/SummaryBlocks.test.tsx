@@ -574,16 +574,13 @@ describe('the pull requests block', () => {
 
         expect(rows()).toHaveLength(1);
         expect(rows()[0]!.textContent).toContain('Charge a weekend surcharge');
-        expect(rows()[0]!.textContent).toMatch(/^#128Charge a weekend surcharge/);
+        expect(rows()[0]!.textContent).toMatch(/^Charge a weekend surchargePR #128/);
         expect(rows()[0]!.getAttribute('aria-label')).toContain('Open pull request 128 on GitHub: Open');
         expect(rows()[0]!.querySelector('svg[data-state="open"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="failed"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="passed"]')).not.toBeNull();
 
         await press(rows()[0]!);
-        expect(opened).toEqual([]);
-        await press(item('Open on GitHub'));
-
         expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
         expect(popover()).toBeNull();
     });
@@ -748,33 +745,20 @@ describe('the pull requests block', () => {
 
         expect(facts.of(key).pullRequest.stale).toBe(true);
         expect(rows()).toHaveLength(1);
+        expect(rows()[0]!.hasAttribute('data-stale')).toBe(true);
         expect(rows()[0]!.textContent).toContain('Charge a weekend surcharge');
     });
 
-    it('has a menu on a pull request, from its "…" button and from a right click, that copies its link', async () => {
-        const writeText = vi.fn(async () => undefined);
-
-        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    it('opens the pull request with the keyboard without a menu', async () => {
         await start();
         await open();
-
         const row = rows()[0]!;
-        expect(row.getAttribute('aria-expanded')).toBe('false');
-        await press(row);
+        expect(row.hasAttribute('aria-haspopup')).toBe(false);
+        await act(async () => row.focus());
+        await key(row, 'Enter');
         await settle();
-        expect(opened).toEqual([]);
-        expect(row.getAttribute('aria-expanded')).toBe('true');
-        expect(menuLabels()).toEqual(['Open on GitHub', 'Copy link']);
-
-        await pointerPress(item('Copy link'));
-
-        expect(writeText).toHaveBeenCalledWith('https://github.com/acme/car-rental/pull/128');
-        expect(popover()).toBeNull();
-
-        await open();
-        await rightClick(rows()[0]!);
-        await settle();
-        expect(menuLabels()).toEqual(['Open on GitHub', 'Copy link']);
+        expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
+        expect(menuLabels()).toEqual([]);
     });
 });
 

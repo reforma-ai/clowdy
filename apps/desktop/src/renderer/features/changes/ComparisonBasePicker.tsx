@@ -83,7 +83,18 @@ export function ComparisonBasePicker({
                 if (!writing.current) onClose();
             }}
             content={
-                <div className={styles.body}>
+                <div
+                    className={styles.body}
+                    onKeyDown={event => {
+                        if (event.key !== 'Escape' || writing.current) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onClose();
+                        requestAnimationFrame(() => {
+                            if (anchor instanceof HTMLElement && anchor.isConnected) anchor.focus();
+                        });
+                    }}
+                >
                     {listing && !pending && <ComparisonList listing={listing} selected={selected} onPick={pick} />}
                     {(loading || pending) && (
                         <div className={styles.status} role="status">

@@ -364,6 +364,23 @@ describe('the column', () => {
         expect(column()!.textContent).toContain('3 uncommitted files');
     });
 
+    it('returns focus to the comparison row when Escape closes its picker', async () => {
+        await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
+        await vi.waitFor(() =>
+            expect(column()!.querySelector('[role="row"][aria-label^="Comparison base"]')).not.toBeNull()
+        );
+        const row = column()!.querySelector<HTMLElement>('[role="row"][aria-label^="Comparison base"]')!;
+        await press(row);
+        await vi.waitFor(() => expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull());
+        const search = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
+        await act(async () => {
+            search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        await settle();
+        expect(document.activeElement).toBe(row);
+        expect(column()).not.toBeNull();
+    });
+
     it('scrolls to branch commits before opening a file', async () => {
         const scroll = vi.fn();
         Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
