@@ -257,6 +257,8 @@ describe('the environment block', () => {
         expect(text('Workspace')).not.toContain(HOME);
         expect(text('Workspace')).toContain('clowdy/ab12cd34');
         expect(text('Workspace')).toContain('Worktree');
+        expect(environment?.firstElementChild?.textContent).toBe('WorkspaceWorktree');
+        expect(text('Workspace')).not.toContain('Workspace type');
         expect(text('Workspace')).toContain('Comparison base');
         expect(text('Workspace')).toContain('2 ahead, 1 behind');
         // The space name is not a workspace fact.
@@ -271,6 +273,7 @@ describe('the environment block', () => {
         expect(text('Workspace')).toContain('main');
         expect(text('Workspace')).not.toContain('Worktree');
         expect(text('Workspace')).toContain('Main folder');
+        expect(block('Workspace')?.firstElementChild?.textContent).toBe('WorkspaceMain folder');
         expect(text('Workspace')).not.toContain('Parent:');
     });
 

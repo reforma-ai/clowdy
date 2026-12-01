@@ -236,7 +236,7 @@ export function SummaryChanges({
     }
 
     return (
-        <SummaryGroup title="Workspace">
+        <SummaryGroup title="Workspace" summary={git.place.workspace ? 'Worktree' : 'Main folder'}>
             <div
                 onKeyDown={event => {
                     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
@@ -268,9 +268,6 @@ export function SummaryChanges({
                                 Parent: {parent.title}
                             </SummaryRow>
                         )}
-                        <SummaryRow detail={git.place.workspace ? 'Worktree' : 'Main folder'}>
-                            Workspace type
-                        </SummaryRow>
                         <FolderRow git={git} pending={state.kind === 'pending'} />
                         {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
                         {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
