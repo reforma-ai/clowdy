@@ -5,6 +5,8 @@ import { assertJsonValue } from './key';
 import { parseAgentOptions } from './options';
 
 import type {
+    EmscriptenModuleCallbacks,
+    EmscriptenModuleLoaderOptions,
     QuickJSContext,
     QuickJSDeferredPromise,
     QuickJSHandle,
@@ -24,10 +26,19 @@ export interface SandboxLimits {
     deadlineMs: number;
 }
 
+/**
+ * `stackBytes` is what QuickJS counts on its own stack, and the engine runs on the daemon's stack too, which QuickJS cannot see. A script that recurses
+ * through built-ins (`map`, `JSON.stringify`, a getter, a promise executor) uses several times more of the daemon's stack per level than plain
+ * recursion does, and where the daemon's stack runs out first the script gets no error it can catch: the engine is cut off and dropped. Measured on
+ * Bun 1.4 on macOS, the daemon's stack ends at 230 to 260 KiB of QuickJS's count for the worst recursion through a built-in (an object whose `toString`
+ * calls `String` on itself) and at about 510 KiB for plain recursion. With 512 KiB, 11 of 14 recursions measured ended that way, and plain endless
+ * recursion, the likeliest mistake, stopped one call before the daemon's stack did; with 256 KiB, one did; with 192 KiB every one ended with QuickJS's own
+ * error, with at least 30% to spare. A value 256 levels deep, the deepest the sandbox passes, needs about 96 KiB; plain recursion gets about 1,100 calls.
+ */
 export const SANDBOX_LIMITS: Readonly<SandboxLimits> = {
     memoryBytes: 32 * 1024 * 1024,
     heapBytes: 64 * 1024 * 1024,
-    stackBytes: 512 * 1024,
+    stackBytes: 192 * 1024,
     deadlineMs: 1000,
 };
 
@@ -121,14 +132,55 @@ interface Engine {
  * A QuickJS engine of its own for one run. Its WebAssembly memory has a hard maximum of `heapBytes`, so a script that makes strings or buffers
  * (which QuickJS's own memory limit cannot count here) hits a wall at that size, fails with "out of memory", and leaves nothing behind: the memory
  * goes with the engine, and neither another run nor the daemon feels it. Making one takes about 5 ms; the WASM is a string inside the package.
+ *
+ * The engine prints nothing: the only thing it ever writes to stderr is the `Aborted(...)` line of an engine that cannot be closed (see
+ * `Execution.finish`), which is counted in `sandboxStats` and is no news to whoever reads the daemon's log. The same text comes with the exception.
  */
 async function createEngine(heapBytes: number): Promise<Engine> {
     const memory = new WebAssembly.Memory({
         initial: ENGINE_MIN_PAGES,
         maximum: Math.max(ENGINE_MIN_PAGES, Math.ceil(heapBytes / PAGE_BYTES)),
     });
+    // `printErr` is an Emscripten option the package passes on but does not declare.
+    const emscriptenModule = { printErr: () => {} } as EmscriptenModuleLoaderOptions;
 
-    return { module: await newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmMemory: memory })), memory };
+    return {
+        module: await newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmMemory: memory, emscriptenModule })),
+        memory,
+    };
+}
+
+/** The sandbox cut its engine off half-way through a call, because the script went on running after it was interrupted. */
+class SandboxHardStop extends Error {}
+
+/**
+ * QuickJS reports an interrupt as an exception, and a script can swallow an exception without a `try`: an `async` function, a `Promise` executor, a
+ * promise job and the closing of an iterator all turn it into a rejection or drop it, and the loop that called them goes on. A script that
+ * does that in a loop (`for (;;) { (async () => { for (let i = 0; i < 1e5; i++); })(); }`) is never stopped by the interrupt handler, and the whole
+ * daemon waits on it, since the engine runs on the daemon's own thread. So the first poll after the deadline lets the interrupt through (the usual
+ * way out, which keeps the engine closable), and a second one throws from the host side of the poll: the exception passes through the engine's
+ * frames, which nothing in the script can catch, and ends the call. The engine is half-way through that call and must never be touched again.
+ *
+ * The package catches what its own interrupt handler throws, so the hook is the callback the WebAssembly module imports, which is what `shouldInterrupt` is.
+ */
+function hardenInterrupt(module: QuickJSWASMModule, hardStop: () => boolean): void {
+    const callbacks = (module as unknown as { module?: { callbacks?: Partial<EmscriptenModuleCallbacks> } }).module
+        ?.callbacks;
+    const shouldInterrupt = callbacks?.shouldInterrupt;
+
+    if (!callbacks || typeof shouldInterrupt !== 'function') {
+        throw new Error(
+            'The QuickJS package no longer has the interrupt callback the sandbox hardens: update hardenInterrupt'
+        );
+    }
+
+    callbacks.shouldInterrupt = (...args) => {
+        if (hardStop()) {
+            throw new SandboxHardStop('The script went on running after it was interrupted');
+        }
+
+        return shouldInterrupt.apply(callbacks, args);
+    };
 }
 
 const stats = { open: 0, abandoned: 0 };
@@ -595,11 +647,14 @@ class Execution {
     private root: QuickJSHandle | undefined;
     private phaseTitle: string | null = null;
     private deadline = Number.POSITIVE_INFINITY;
+    /** The script was interrupted at the deadline at least once. It fails the run, whether or not the script let the interrupt through. */
     private timedOut = false;
+    /** How many times the engine asked to stop since the script was last entered: a second one means the first was swallowed (`hardenInterrupt`). */
+    private interrupts = 0;
     private interrupted = false;
     private stopReason: Error | undefined;
     private done = false;
-    /** The engine was cut off half-way through a call by an overflow of the host's stack: it is dropped, not closed. */
+    /** The engine was cut off half-way through a call, by an overflow of the host's stack or by the hard stop: it is dropped, not closed. */
     private poisoned = false;
     private resolve: (value: JsonValue) => void = () => {};
     private reject: (error: unknown) => void = () => {};
@@ -617,11 +672,19 @@ class Execution {
             this.runtime.setMemoryLimit(this.sandbox.memoryBytes);
             this.runtime.setMaxStackSize(this.sandbox.stackBytes);
             this.runtime.setInterruptHandler(() => {
-                if (Date.now() > this.deadline) {
-                    this.timedOut = true;
+                if (!this.mustStop()) {
+                    return false;
                 }
 
-                return this.interrupted || Date.now() > this.deadline;
+                this.timedOut ||= Date.now() > this.deadline;
+                this.interrupts += 1;
+
+                return true;
+            });
+            hardenInterrupt(engine.module, () => {
+                this.poisoned ||= this.interrupts > 0 && this.mustStop();
+
+                return this.poisoned;
             });
             this.vm = this.runtime.newContext();
         } catch (error) {
@@ -661,8 +724,39 @@ class Execution {
         queueMicrotask(() => this.finish({ error: reason }));
     };
 
+    /** Whether the script must stop now: the run was stopped, or the time it was given for this entry has run out. */
+    private mustStop(): boolean {
+        return this.interrupted || Date.now() > this.deadline;
+    }
+
     private enter(ms = this.sandbox.deadlineMs): void {
         this.deadline = Date.now() + ms;
+        this.interrupts = 0;
+    }
+
+    private timeoutError(line?: number): WorkflowRuntimeError {
+        return new WorkflowRuntimeError(
+            `The workflow ran for more than ${this.sandbox.deadlineMs / 1000} s without waiting for an agent (an endless loop?)`,
+            line
+        );
+    }
+
+    /** An interrupt that a promise swallowed, or one the script was past, still means it ran too long. */
+    private checkDeadline(): void {
+        if (this.timedOut) {
+            throw this.timeoutError();
+        }
+    }
+
+    /** What an error that came out of the engine itself means: the engine was cut off half-way through a call and is never touched again. */
+    private cut(error: unknown): WorkflowRuntimeError {
+        this.poisoned = true;
+
+        if (error instanceof SandboxHardStop) {
+            return this.timeoutError();
+        }
+
+        return new WorkflowRuntimeError(isNativeOverflow(error) ? TOO_DEEP : `The sandbox failed: ${messageOf(error)}`);
     }
 
     /** Opens the result of a call into the VM: a handle to free, or an error that carries what the script threw. */
@@ -685,10 +779,16 @@ class Execution {
 
         try {
             return this.explain(this.vm.dump(handle));
-        } catch {
+        } catch (error) {
+            if (error instanceof SandboxHardStop || isNativeOverflow(error)) {
+                return this.cut(error);
+            }
+
             return new WorkflowRuntimeError('The workflow failed, and what it threw could not be read');
         } finally {
-            handle.dispose();
+            if (!this.poisoned) {
+                handle.dispose();
+            }
         }
     }
 
@@ -712,12 +812,9 @@ class Execution {
 
         if (name === 'InternalError') {
             if (message === 'interrupted') {
-                return new WorkflowRuntimeError(
-                    this.timedOut
-                        ? `The workflow ran for more than ${this.sandbox.deadlineMs / 1000} s without waiting for an agent (an endless loop?)`
-                        : 'The workflow was interrupted',
-                    line
-                );
+                return this.timedOut
+                    ? this.timeoutError(line)
+                    : new WorkflowRuntimeError('The workflow was interrupted', line);
             }
 
             if (message === 'out of memory') {
@@ -761,9 +858,14 @@ class Execution {
             body = this.unwrap(vm.evalCode(wrapWorkflowBody(this.input.body), SCRIPT_FILE));
             this.enter();
             this.root = this.unwrap(vm.callFunction(run, vm.undefined, body));
+            this.checkDeadline();
+        } catch (error) {
+            throw error instanceof WorkflowRuntimeError ? error : this.cut(error);
         } finally {
-            for (const handle of [body, run, install, argsText, host]) {
-                handle?.dispose();
+            if (!this.poisoned) {
+                for (const handle of [body, run, install, argsText, host]) {
+                    handle?.dispose();
+                }
             }
         }
 
@@ -956,6 +1058,7 @@ class Execution {
             throw this.thrown(jobs.error);
         }
 
+        this.checkDeadline();
         this.look();
     }
 
@@ -1002,16 +1105,8 @@ class Execution {
     }
 
     private fail(error: unknown): void {
-        let reason: Error;
-
-        if (error instanceof WorkflowRuntimeError || error instanceof WorkflowCancelledError) {
-            reason = error;
-        } else if (isNativeOverflow(error)) {
-            this.poisoned = true;
-            reason = new WorkflowRuntimeError(TOO_DEEP);
-        } else {
-            reason = new WorkflowRuntimeError(`The sandbox failed: ${messageOf(error)}`);
-        }
+        const reason =
+            error instanceof WorkflowRuntimeError || error instanceof WorkflowCancelledError ? error : this.cut(error);
 
         // A script that was stopped while it ran fails with the interruption; the reason it was stopped for is the better account.
         this.finish({ error: this.stopReason ?? reason });
@@ -1029,6 +1124,10 @@ class Execution {
 
         for (const call of this.calls) {
             call.controller.abort(this.stopReason);
+
+            if (this.poisoned) {
+                continue;
+            }
 
             try {
                 call.deferred.dispose();
@@ -1070,7 +1169,7 @@ class Execution {
  * Every run gets an engine of its own, with a heap of its own, so what one script does to its memory never reaches another run or the daemon.
  *
  * The script sees `agent`, `pipeline`, `parallel`, `phase`, `log`, `args`, `budget` and `workflow` and the JavaScript built-ins, minus `Date`,
- * `Math.random`, `eval`, `Function`, dynamic `import()` and the code-making constructors; `Math` and `JSON` are frozen. It has 32 MiB, 512 KiB of
+ * `Math.random`, `eval`, `Function`, dynamic `import()` and the code-making constructors; `Math` and `JSON` are frozen. It has 32 MiB, 192 KiB of
  * stack and 1 s of running time each time it is entered. Every `agent()` call is numbered in the order it was invoked and handed to
  * `capabilities.agent`, at most `limits.maxConcurrentAgents` at a time in first-in first-out order.
  *
