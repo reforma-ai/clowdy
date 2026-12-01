@@ -201,6 +201,17 @@ export function listItemsWithRefs(
     return rows.map(row => ({ item: toItem(row, false), ...(row.ref !== null && { ref: row.ref }) }));
 }
 
+/** Whether the stream of `runId` holds a message that told its chat the workflow run `workflowRunId` ended (`MessageSource` `workflow`), read in the database without parsing the stream. */
+export function hasWorkflowMessage(db: Database, runId: string, workflowRunId: string): boolean {
+    return (
+        db
+            .query(
+                "SELECT 1 FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'user' AND json_extract(body, '$.from.kind') = 'workflow' AND json_extract(body, '$.from.runId') = ? LIMIT 1"
+            )
+            .get(runId, workflowRunId) !== null
+    );
+}
+
 /**
  * The item a turn that starts at `seq` follows: the last item before it that is neither a note nor the agent's reasoning, with the rewind point it holds (`null` for one that holds none);
  * `undefined` when nothing comes before it, which makes it the first message of the chat.
