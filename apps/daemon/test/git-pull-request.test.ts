@@ -48,6 +48,10 @@ describe('parseRemote', () => {
 
     test("keeps the port of a web address, which is the server's, and drops the port of ssh", () => {
         expect(parseRemote('https://ghe.example.com:8443/acme/app.git')).toEqual(repo('ghe.example.com:8443'));
+        expect(parseRemote('https://gitlab.com:443/group/app.git')).toEqual(repo('gitlab.com', 'group', 'app'));
+        expect(parseRemote('http://gitlab.com:80/group/app.git')).toEqual(repo('gitlab.com', 'group', 'app'));
+        expect(parseRemote('http://gitlab.com:443/group/app.git')).toEqual(repo('gitlab.com:443', 'group', 'app'));
+        expect(parseRemote('https://ghe.example.com:443/acme/app.git')).toEqual(repo('ghe.example.com:443'));
         expect(parseRemote('ssh://git@ghe.example.com:22/acme/app.git')).toEqual(repo('ghe.example.com'));
     });
 
@@ -503,16 +507,19 @@ withStandIn('PullRequests', () => {
         });
 
         test('says gh is not signed in for the host by the exit code of auth status, and names the host', async () => {
-            const { place } = repoOn();
+            const { place } = repoOn('git@ghe.example.com:team/app.git');
 
             gh.signOut();
 
             expect(await pullRequests.read(place)).toEqual({
                 isRepository: true,
                 access: 'not_signed_in',
-                repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                repo: { host: 'ghe.example.com', owner: 'team', name: 'app' },
             });
-            expect(gh.calls()).toEqual([['--version'], ['auth', 'status', '--hostname', 'github.com', '--active']]);
+            expect(gh.calls()).toEqual([
+                ['--version'],
+                ['auth', 'status', '--hostname', 'ghe.example.com', '--active'],
+            ]);
         });
 
         test('asks about the active account alone, so a second account of the host with a bad token does not sign the person out', async () => {
@@ -548,24 +555,36 @@ withStandIn('PullRequests', () => {
         test('identifies GitLab and nested unknown hosts without invoking gh', async () => {
             const gitlab = repoOn('https://user:secret@gitlab.com/group/subgroup/app.git');
             const unknown = repoOn('git@git.example.com:group/subgroup/app.git');
-            const enterprise = repoOn('git@ghe.example.com:team/app.git');
+            const standardPort = repoOn('https://gitlab.com:443/group/app.git');
 
             expect(await pullRequests.read(gitlab.place)).toEqual({
                 isRepository: true,
                 access: 'unsupported',
                 repo: { host: 'gitlab.com', owner: 'group/subgroup', name: 'app' },
             });
+            expect(await pullRequests.read(standardPort.place)).toEqual({
+                isRepository: true,
+                access: 'unsupported',
+                repo: { host: 'gitlab.com', owner: 'group', name: 'app' },
+            });
             expect(await pullRequests.read(unknown.place)).toEqual({
                 isRepository: true,
                 access: 'unknown_host',
                 repo: { host: 'git.example.com', owner: 'group/subgroup', name: 'app' },
             });
-            expect(await pullRequests.read(enterprise.place)).toEqual({
-                isRepository: true,
-                access: 'unknown_host',
-                repo: { host: 'ghe.example.com', owner: 'team', name: 'app' },
-            });
             expect(gh.calls()).toEqual([]);
+        });
+
+        test('reads an authenticated enterprise host through gh', async () => {
+            const { place } = repoOn('git@ghe.example.com:team/app.git');
+            gh.reply('feature', { body: graphql([node({ headRepositoryOwner: { login: 'team' } })]) });
+            expect(await pullRequests.read(place)).toMatchObject({
+                isRepository: true,
+                access: 'ready',
+                repo: { host: 'ghe.example.com', owner: 'team', name: 'app' },
+                pullRequest: { number: 7 },
+            });
+            expect(gh.calls().some(call => call.includes('ghe.example.com') && call.includes('graphql'))).toBe(true);
         });
 
         test('says there is no remote for a repository with no origin, and runs no gh', async () => {
@@ -1726,9 +1745,9 @@ withStandIn('Branch pull request history', () => {
     });
 
     test('retains saved history and allows archiving when a host is no longer identified', async () => {
-        const { place } = repoOn('git@ghe.example.com:team/app.git');
-        const repo = { host: 'ghe.example.com', owner: 'team', name: 'app' };
-        writePullRequestHistory(store.db, 'ghe.example.com/team/app', 'feature', [
+        const { place } = repoOn('git@git.example.com:team/subgroup/app.git');
+        const repo = { host: 'git.example.com', owner: 'team/subgroup', name: 'app' };
+        writePullRequestHistory(store.db, 'git.example.com/team/subgroup/app', 'feature', [
             {
                 number: 1,
                 title: 'Change',

@@ -28,7 +28,7 @@ function repoAt(host: string, path: string): GitHubRepo | undefined {
  * The repository a git remote's address names, as `host/owner/name`, or nothing for an address that is not that (a path on the disk, a bare name, a path of fewer
  * than two parts). The forms are `https://[user[:token]@]host[:port]/owner/repo[.git]` (and `http`), `ssh://[user@]host[:port]/owner/repo[.git]` (and `git`), and the
  * short ssh form `[user@]host:owner/repo[.git]`. Nothing but the host, the owner and the name is kept: a credential in the address, or a port of ssh, goes no further than
- * this function, so none can reach a log, an answer, an error or a key. A port is kept for `http` and `https`, where it is the server's own.
+ * this function, so none can reach a log, an answer, an error or a key. Web ports are kept, except GitLab.com's standard port, which names the same service.
  */
 export function parseRemote(address: string): GitHubRepo | undefined {
     const text = address.trim();
@@ -51,7 +51,12 @@ export function parseRemote(address: string): GitHubRepo | undefined {
         const web = scheme === 'https' || scheme === 'http';
         const repo = repoAt(hostAndPort[1]!, url[3]!);
 
-        return repo && web && hostAndPort[2] !== undefined ? { ...repo, host: `${repo.host}:${hostAndPort[2]}` } : repo;
+        const port = hostAndPort[2];
+        const defaultPort =
+            repo?.host === 'gitlab.com' &&
+            ((scheme === 'https' && port === '443') || (scheme === 'http' && port === '80'));
+
+        return repo && web && port !== undefined && !defaultPort ? { ...repo, host: `${repo.host}:${port}` } : repo;
     }
 
     // `[user@]host:owner/repo`: the host has no slash, and a single letter before the colon is a drive of Windows.
@@ -60,8 +65,8 @@ export function parseRemote(address: string): GitHubRepo | undefined {
     return short ? repoAt(short[1]!, short[2]!) : undefined;
 }
 
-/** Only public GitHub and GitLab are identifiable from their addresses. */
+/** GitLab.com is known; other nested paths cannot be used as GitHub owner/repository pairs. */
 export function remoteAccess(repo: GitHubRepo): 'unsupported' | 'unknown_host' | undefined {
     if (repo.host === 'gitlab.com') return 'unsupported';
-    return repo.host === 'github.com' ? undefined : 'unknown_host';
+    return repo.owner.includes('/') ? 'unknown_host' : undefined;
 }

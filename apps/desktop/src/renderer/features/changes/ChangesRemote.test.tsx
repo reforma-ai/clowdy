@@ -1749,6 +1749,37 @@ describe('Create PR in the sidebar', () => {
         expect(createPRButton()).toBeUndefined();
     });
 
+    it('supports an authenticated enterprise host and reports missing authentication', async () => {
+        await start({
+            tweak: data => {
+                noPullRequest(data);
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@ghe.example.com:team/service.git' };
+            },
+            gitWrites: { remote: 'behind' },
+        });
+
+        await press(createPRButton()!);
+        expect(opened).toEqual([]);
+        await settle();
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+
+        act(() => root.unmount());
+        stop();
+        store.dispose();
+        root = createRoot(container);
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'not_signed_in' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@git.example.com:acme/app.git' };
+            },
+            gitWrites: { remote: 'behind' },
+        });
+
+        expect(createPRButton()).toBeUndefined();
+        expect(buttonOf('Publish first')).toBeUndefined();
+        expect(container.querySelector('[title^="If git.example.com is a GitHub Enterprise host"]')).not.toBeNull();
+    });
+
     it.each(['unsupported', 'unknown_host'] as const)(
         'hides creation when hosting availability is %s',
         async access => {
