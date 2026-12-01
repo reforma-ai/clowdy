@@ -5,6 +5,7 @@ import { draftOf, messageOf, subscribeDrafts } from '../features/chats/composerD
 import { filesOf, subscribeDraftFiles } from '../features/chats/composerFiles';
 
 import type { ActivityChat, ActivityRun, ActivitySnapshot, ClowdyEvent, Project, ProjectId } from '@clowdy/protocol';
+import type { ProjectState } from './ProjectState';
 import type { ProjectUi } from './UiStore';
 
 export interface ActivityEntry {
@@ -26,6 +27,7 @@ export interface SpaceActivity {
 interface ActivityContext {
     projects: () => readonly Project[];
     projectUi: (projectId: ProjectId) => ProjectUi;
+    projectState: (projectId: ProjectId) => ProjectState | undefined;
     connected: () => boolean;
     open: (projectId: ProjectId, chatId: string, runId?: string) => void;
 }
@@ -134,14 +136,21 @@ export class ActivityStore {
             const space = byProject.get(chat.projectId);
             if (!run || !space) continue;
             if (!isTerminalRunStatus(run.status)) markAncestors(chat, false);
-            if (working(run))
+            if (working(run)) {
+                // Older daemons omit the provider from the compact snapshot. Reuse a loaded Space, without opening one for this indicator.
+                const loaded = this.context.projectState(chat.projectId);
                 space.entries.push({
                     id: run.id,
                     chatId: chat.id,
                     title: chat.title,
                     kind: 'chat',
-                    engine: chat.engine ?? run.engine,
+                    engine:
+                        chat.engine ??
+                        loaded?.chats.get(chat.id)?.engine ??
+                        run.engine ??
+                        loaded?.runs.get(run.id)?.engine,
                 });
+            }
         }
         for (const run of this.runs.values()) {
             if (run.parentRunId === undefined || run.archivedAt !== undefined) continue;

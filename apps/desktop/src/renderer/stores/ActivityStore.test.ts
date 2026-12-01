@@ -105,6 +105,38 @@ describe('Activity across spaces', () => {
         root.dispose();
     });
 
+    it('uses a loaded space provider with older snapshots without opening the space for activity', async () => {
+        const active = run('loaded-provider', 'running');
+        const target = chat('chat-loaded-provider', active.id);
+        const data = createFixtureData();
+        data.chats = [target];
+        data.runs = [active];
+        const base = new FixtureTransport({ data });
+        const root = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    for (const chat of snapshot.activity!.chats) delete chat.engine;
+                    for (const run of snapshot.activity!.runs) delete run.engine;
+                    return snapshot;
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+
+        await root.load();
+        const engines: (string | undefined)[] = [];
+        const stop = autorun(() => engines.push(activityOf(root).entries[0].engine));
+        expect(root.projectState(projectId)).toBeUndefined();
+        root.prepareProject(projectId);
+        await vi.waitFor(() => expect(activityOf(root).entries[0].engine).toBe('codex'));
+        expect(engines).toContain('codex');
+        root.handleEvent(event({ type: 'chat.upserted', chat: { ...target, engine: 'claude' } }));
+        expect(activityOf(root).entries[0].engine).toBe('claude');
+        stop();
+        root.dispose();
+    });
+
     it('counts a waiting parent and two working children while another chat has an unread completion', async () => {
         const parent = run('parent', 'waiting_background');
         const first = run('first', 'running', {

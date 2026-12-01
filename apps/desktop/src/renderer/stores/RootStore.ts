@@ -1,4 +1,4 @@
-import { makeAutoObservable, observableRef, runInAction } from 'mobx';
+import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
 
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { homeFolder } from '../shared/homeFolder';
@@ -78,7 +78,7 @@ export class RootStore {
     readonly projectIcons: ProjectIconsStore;
     /** Back and forward through what the window showed. */
     readonly history: NavHistory;
-    readonly #states = new Map<ProjectId, ProjectState>();
+    readonly #states = observable.map<ProjectId, ProjectState>({}, { deep: false });
     readonly #storage: KeyValueStorage | undefined;
     readonly #notify: ((notice: Notice) => void) | undefined;
     #unsubscribe: (() => void) | undefined;
@@ -105,6 +105,7 @@ export class RootStore {
         this.activity = new ActivityStore({
             projects: () => this.projects,
             projectUi: projectId => this.ui.forProject(projectId),
+            projectState: projectId => this.projectState(projectId),
             connected: () => this.syncStatus === 'connected',
             open: (projectId, chatId, runId) => {
                 this.selectProject(projectId, {

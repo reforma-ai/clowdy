@@ -1,6 +1,6 @@
-import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { OverlayTriggerStateContext, Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
+import { Menu, MenuHeader, MenuItem, MenuSection, MenuTrigger } from '@clowdy/components/List';
+import { OverlayTriggerStateContext, Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { Robot2 } from '@clowdy/icons/14';
 import { use } from 'react';
@@ -21,60 +21,55 @@ function ActivityPopover() {
         <Popover placement="bottom start" spacing="none" aria-label="Agent activity" className={styles.popover}>
             <PopoverScroll maxHeight="min(70vh, 34rem)">
                 <div className={styles.panel}>
-                    {activity.status === 'loading' ? (
-                        <Text color="secondary">Loading activity</Text>
-                    ) : activity.status === 'unavailable' ? (
-                        <Text color="secondary">Activity unavailable</Text>
-                    ) : activity.total === 0 ? (
-                        <Text color="secondary">No active agents</Text>
-                    ) : (
-                        root.projects.map(project => {
-                            const space = activity.spaces.find(candidate => candidate.projectId === project.id);
+                    <Menu aria-label="Active agents" size="sm">
+                        {activity.status === 'loading' ? (
+                            <MenuItem id="loading" text="Loading activity" isDisabled />
+                        ) : activity.status === 'unavailable' ? (
+                            <MenuItem id="unavailable" text="Activity unavailable" isDisabled />
+                        ) : activity.total === 0 ? (
+                            <MenuItem id="empty" text="No active agents" isDisabled />
+                        ) : (
+                            root.projects.map(project => {
+                                const space = activity.spaces.find(candidate => candidate.projectId === project.id);
 
-                            if (!space?.entries.length) return null;
+                                if (!space?.entries.length) return null;
 
-                            return (
-                                <section key={project.id} aria-label={project.name} className={styles.space}>
-                                    <div className={styles.heading}>
-                                        <ProjectIcon project={project} />
-                                        <Text weight="medium" truncate>
-                                            {project.name}
-                                        </Text>
-                                    </div>
-                                    <ul className={styles.list}>
+                                return (
+                                    <MenuSection key={project.id} aria-label={project.name}>
+                                        <MenuHeader className={styles.heading}>
+                                            <ProjectIcon project={project} />
+                                            <Text weight="medium" truncate>
+                                                {project.name}
+                                            </Text>
+                                        </MenuHeader>
                                         {space.entries.map(entry => (
-                                            <li key={entry.id}>
-                                                <Button
-                                                    variant="filling"
-                                                    size="xs"
-                                                    className={styles.entry}
-                                                    contentClassName={styles.entryContent}
-                                                    onPress={() => {
-                                                        overlay?.close();
-                                                        activity.open(project.id, entry.chatId, entry.runId);
-                                                    }}
-                                                >
-                                                    <span className={styles.entryMain}>
-                                                        <span className={styles.entryIcon} aria-hidden>
-                                                            {entry.kind === 'subagent' ? (
-                                                                <Robot2 />
-                                                            ) : (
-                                                                <AgentMark engine={entry.engine} />
-                                                            )}
-                                                        </span>
-                                                        <span className={styles.entryTitle}>{entry.title}</span>
-                                                    </span>
+                                            <MenuItem
+                                                key={entry.id}
+                                                id={entry.id}
+                                                text={entry.title}
+                                                icon={
+                                                    entry.kind === 'subagent' ? (
+                                                        <Robot2 />
+                                                    ) : (
+                                                        <AgentMark engine={entry.engine} />
+                                                    )
+                                                }
+                                                endAffix={
                                                     <Text color="secondary" variant="xs">
                                                         {entry.kind === 'subagent' ? 'Subagent' : 'Chat'}
                                                     </Text>
-                                                </Button>
-                                            </li>
+                                                }
+                                                onAction={() => {
+                                                    overlay?.close();
+                                                    activity.open(project.id, entry.chatId, entry.runId);
+                                                }}
+                                            />
                                         ))}
-                                    </ul>
-                                </section>
-                            );
-                        })
-                    )}
+                                    </MenuSection>
+                                );
+                            })
+                        )}
+                    </Menu>
                 </div>
             </PopoverScroll>
         </Popover>
@@ -93,7 +88,7 @@ export function ActivityStatus() {
         : `${activity.total} ${activity.total === 1 ? 'agent' : 'agents'}`;
 
     return (
-        <PopoverTrigger>
+        <MenuTrigger>
             <Chip
                 shape="pill"
                 size="sm"
@@ -106,6 +101,6 @@ export function ActivityStatus() {
                 {label}
             </Chip>
             <ActivityPopover />
-        </PopoverTrigger>
+        </MenuTrigger>
     );
 }

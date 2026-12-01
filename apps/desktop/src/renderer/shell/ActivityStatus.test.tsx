@@ -84,11 +84,11 @@ describe('agent activity in the title band', () => {
         expect(sections[1].textContent).toContain('LayoutChat');
         expect(sections[0].querySelector('[data-provider="codex"]')).not.toBeNull();
 
-        const research = [...sections[0].querySelectorAll('button')].find(button =>
-            button.textContent?.includes('Research')
+        const research = [...sections[0].querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+            item.textContent?.includes('Research')
         )!;
-        const layout = [...sections[1].querySelectorAll('button')].find(button =>
-            button.textContent?.includes('Layout')
+        const layout = [...sections[1].querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+            item.textContent?.includes('Layout')
         )!;
         expect(research.querySelector('svg')).not.toBeNull();
         expect(layout.querySelector('svg')).not.toBeNull();
@@ -116,5 +116,12 @@ describe('agent activity in the title band', () => {
         });
 
         expect(document.body.querySelector('section[aria-label="Clowdy"]')).not.toBeNull();
+        const first = document.querySelector<HTMLElement>('section[aria-label="Clowdy"] [role="menuitem"]')!;
+        await act(async () => {
+            first.focus();
+            first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+            first.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true }));
+        });
+        expect(document.activeElement?.textContent).toContain('Research');
     });
 });
