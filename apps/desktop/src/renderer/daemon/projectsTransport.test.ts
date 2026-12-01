@@ -1714,7 +1714,12 @@ describe('HttpTransport git writes', () => {
             await transport.createGitPullRequest(
                 'prj a',
                 { folderId: 'fld/b', workspaceId: 'wks 1' },
-                { branch: 'feature/a', commit: 'abc', base: { name: 'origin/next', commit: 'def' } },
+                {
+                    branch: 'feature/a',
+                    commit: 'abc',
+                    base: { name: 'origin/next', commit: 'def' },
+                    attribution: false,
+                },
                 signal
             )
         ).toEqual({ url: 'https://github.com/acme/repo/pull/1' });
@@ -1728,6 +1733,7 @@ describe('HttpTransport git writes', () => {
                     branch: 'feature/a',
                     commit: 'abc',
                     base: { name: 'origin/next', commit: 'def' },
+                    attribution: false,
                 },
             ],
         ]);

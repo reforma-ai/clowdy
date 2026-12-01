@@ -137,6 +137,7 @@ const gitCreatePullRequestBody = gitRemoteBody.extend({
     branch: z.string().min(1).max(250),
     commit: gitCommitHash,
     base: z.object({ name: z.string().min(1).max(250), commit: gitCommitHash }),
+    attribution: z.boolean().optional(),
 });
 const gitSyncBase = gitRemoteBody.extend({ branch: z.string().min(1).max(250) });
 const gitSyncBody = z.union([
