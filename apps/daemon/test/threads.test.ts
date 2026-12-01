@@ -24,6 +24,7 @@ import {
     scriptEngines,
     startHarness,
     tempDir,
+    toolDeps,
     untilAborted,
     waitFor,
 } from './helpers';
@@ -111,7 +112,7 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
         input: Record<string, unknown> = {},
         signal = new AbortController().signal
     ): Promise<any> => {
-        const tool = toolsFor({ store, runs, threads }, run, runs.modeOf(run)).find(
+        const tool = toolsFor(toolDeps(h.daemon.services), run, runs.modeOf(run)).find(
             candidate => candidate.name === name
         );
 

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 
 import { getChat, upsertChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
-import { insertWorkflowRun, upsertWorkflowCall } from '../src/db/workflowRuns';
+import { getWorkflowRun, insertWorkflowRun, upsertWorkflowCall } from '../src/db/workflowRuns';
 import { createChat } from '../src/domain/chats';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { canNameBranch, reserveRemoval } from '../src/domain/workspaces';
@@ -20,7 +20,7 @@ import {
     WorkflowWorkers,
     workerPrompt,
 } from '../src/workflows/workers';
-import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, tempDir, waitFor } from './helpers';
+import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, tempDir, toolDeps, waitFor } from './helpers';
 
 import type { Chat, StreamItemBody, WorkflowCall, WorkflowCallOptions, WorkflowRun } from '@clowdy/protocol';
 import type { RunNotice, WorkerOutcome, WorkerRequest } from '../src/workflows/host';
@@ -129,7 +129,7 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}, validat
     /** Runs a tool of a chat's orchestrator as its agent would: the very definition its turn gets. */
     const exec = async (chatId: string, name: string, input: Record<string, unknown> = {}): Promise<any> => {
         const run = runOf(chatId);
-        const tool = toolsFor({ store, runs, threads }, run, runs.modeOf(run)).find(
+        const tool = toolsFor(toolDeps(h.daemon.services), run, runs.modeOf(run)).find(
             candidate => candidate.name === name
         );
 
@@ -893,8 +893,8 @@ describe('an attempt that ends in a way of its own', () => {
         expect(() => workers.submit(chats[0], { count: 4 })).toThrow('No workflow call is waiting for a value');
     });
 
-    test('keeps its origin from being archived while it works, and goes on, and the origin is no place for a notice once it is archived', async () => {
-        const { h, workers, on, call, attempt, runOf, origin, notice } = await setup();
+    test('stops its worker when its origin is archived, whose run is cancelled, and the origin is no place for a notice once it is archived', async () => {
+        const { h, workers, on, call, attempt, runOf, origin, notice, store, run } = await setup();
         const gate = latch();
 
         on('Hold the work', held(gate));
@@ -903,15 +903,12 @@ describe('an attempt that ends in a way of its own', () => {
 
         await waitFor(() => chats[0] && runOf(chats[0]).status === 'running', 'the worker to run');
 
-        const refused = h.send('chat.setArchived', { chatId: origin.id, archived: true });
-
-        expect(refused.ok).toBe(false);
-        expect(refused.ok ? '' : refused.error.message).toBe(
-            `The thread "${NAME} #0" below this chat is still working. Stop it first.`
-        );
-        gate.release();
-        expect(await outcome).toMatchObject({ kind: 'succeeded', value: 'working' });
+        // The archive goes through: the run the worker works for is cancelled and the worker stopped, which it would otherwise be refused for.
         h.ok('chat.setArchived', { chatId: origin.id, archived: true });
+        expect(getWorkflowRun(store.db, run.id)).toMatchObject({ state: 'cancelled', notice: 'abandoned' });
+        expect(runOf(chats[0]).status).toBe('cancelled');
+        expect(await outcome).toMatchObject({ kind: 'failed', transient: false });
+        gate.release();
         expect(workers.originFolder(origin.id)).toBeUndefined();
         expect(workers.notify(origin.id, notice())).toBe('abandoned');
         expect((await attempt(call('Too late')).outcome).kind).toBe('failed');
@@ -1147,7 +1144,7 @@ describe('a worker is a thread of the origin that does not count as one', () => 
         expect(h.run(origin.orchestratorRunId as string).status).toBe('succeeded');
     });
 
-    test('deleting the origin deletes its workers with it, and a worker at work refuses the delete with the thread message', async () => {
+    test('deleting the origin deletes its workers with it, a worker at work included, which is stopped first', async () => {
         const { h, on, call, attempt, origin, runOf, store, project } = await setup();
         const gate = latch();
 
@@ -1162,18 +1159,12 @@ describe('a worker is a thread of the origin that does not count as one', () => 
 
         await waitFor(() => busy.chats[0] && runOf(busy.chats[0]).status === 'running', 'the worker to run');
 
-        const refused = h.send('chat.delete', { chatId: origin.id });
-
-        expect(refused.ok).toBe(false);
-        expect(refused.ok ? '' : refused.error.message).toBe(
-            `The thread "${NAME} #1" below this chat is still working. Stop it first.`
-        );
-        expect(getChat(store.db, origin.id)).toBeDefined();
-
-        gate.release();
-        await busy.outcome;
         h.ok('chat.delete', { chatId: origin.id });
 
+        // The worker's attempt is over with its chat, and nothing waits for it.
+        expect(await busy.outcome).toMatchObject({ kind: 'failed', transient: false });
+        gate.release();
+        expect(getChat(store.db, origin.id)).toBeUndefined();
         expect(projectSnapshot(store, project.id).chats.map(chat => chat.id)).toEqual([]);
         expect(getChat(store.db, done.chats[0])).toBeUndefined();
     });
@@ -1545,7 +1536,7 @@ describe('the pieces', () => {
 
         const namesOf = (chatId: string) =>
             toolsFor(
-                { store, runs, threads },
+                toolDeps(h.daemon.services),
                 runs.require(chatOf(chatId).orchestratorRunId as string),
                 'autopilot'
             ).map(tool => tool.name);
@@ -1555,7 +1546,7 @@ describe('the pieces', () => {
 
         // An MCP tool, not a shell command, whose one field takes any JSON: Claude and Codex both call it with an object and an array, though the schema gives `value` no type.
         const tool = toolsFor(
-            { store, runs, threads },
+            toolDeps(h.daemon.services),
             runs.require(chatOf(chats[0]).orchestratorRunId as string),
             'autopilot'
         ).find(candidate => candidate.name === 'workflow_result');

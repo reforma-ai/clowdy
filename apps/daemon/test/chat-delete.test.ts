@@ -225,21 +225,35 @@ describe('chat.delete of a chat that started workflows', () => {
         expect(nested.workflowRunId).toBe('wfr_nested');
     });
 
-    test('is refused while a worker is at work, naming it as it names any thread, and then nothing is deleted', async () => {
+    test('cancels the run and stops a worker that is at work, then deletes the chat with its workers', async () => {
         const { h, project, chat } = await setup();
-        const [first, second] = startRun(h, project.id, chat.id, 'wfr_1');
+        const [, second] = startRun(h, project.id, chat.id, 'wfr_1');
 
         working(h, project.id, second.id);
+        h.ok('chat.delete', { chatId: chat.id });
+
+        expect(chatIds(h, project.id)).toEqual([]);
+        expect(getWorkflowRun(h.store.db, 'wfr_1')).toBeUndefined();
+    });
+
+    test('is still refused while a thread that is no worker of its runs is at work, naming it, and then nothing is cancelled or deleted', async () => {
+        const { h, project, chat } = await setup();
+        const [first, second] = startRun(h, project.id, chat.id, 'wfr_1');
+        const thread = createChat(h.store, { projectId: project.id, parentChatId: chat.id, title: 'Reader' });
+
+        working(h, project.id, second.id);
+        working(h, project.id, thread.id);
 
         const result = h.send('chat.delete', { chatId: chat.id });
 
         expect(result.ok).toBe(false);
         expect(result.ok ? '' : result.error.code).toBe('conflict');
         expect(result.ok ? '' : result.error.message).toBe(
-            'The thread "worker 1" below this chat is still working. Stop it first.'
+            'The thread "Reader" below this chat is still working. Stop it first.'
         );
-        expect(chatIds(h, project.id)).toEqual([chat.id, first.id, second.id].sort());
-        expect(getWorkflowRun(h.store.db, 'wfr_1')).toBeDefined();
+        expect(chatIds(h, project.id)).toEqual([chat.id, first.id, second.id, thread.id].sort());
+        expect(getWorkflowRun(h.store.db, 'wfr_1')?.state).toBe('running');
+        expect(h.run(`run_${second.id}`).status).toBe('running');
     });
 
     test('deleting the chat of a worker leaves the run it works for', async () => {

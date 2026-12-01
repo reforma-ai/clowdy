@@ -24,6 +24,7 @@ import type { ThreadService } from '../runs/threads';
 import type { SkillsService } from '../skills/service';
 import type { Store } from '../store';
 import type { TerminalService } from '../terminals/service';
+import type { WorkflowService } from '../workflows/service';
 
 /** What a command handler may use. */
 export interface Services {
@@ -38,6 +39,8 @@ export interface Services {
     autopilot: Autopilot;
     /** Threads: chats an agent of another chat starts and drives with its `thread_*` tools. */
     threads: ThreadService;
+    /** Workflows: the scripts an agent starts with its `workflow_*` tools, run in a sandbox with one worker chat per call. */
+    workflows: WorkflowService;
     files: FilesService;
     /** The files of a project's folders for the file manager. */
     fs: FsService;

@@ -15,7 +15,17 @@ import { ToolBridge } from '../src/engine/acp/bridge';
 import { toolsFor } from '../src/runs/tools';
 import { worktreeNameTool } from '../src/runs/worktree-tools';
 import { collect, FAKE_AGENT, PROTOCOLS, rig, textOf, tool } from './acp-helpers';
-import { cleanTempDirs, git, latch, ScriptEngine, scriptEngines, startHarness, tempDir, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    git,
+    latch,
+    ScriptEngine,
+    scriptEngines,
+    startHarness,
+    tempDir,
+    toolDeps,
+    waitFor,
+} from './helpers';
 
 import type { Chat } from '@clowdy/protocol';
 import type { CliTool } from '../src/cli/args';
@@ -276,7 +286,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
 
         bridges.push(bridge);
 
-        const tools = toolsFor({ store, runs, threads }, parent, runs.modeOf(parent));
+        const tools = toolsFor(toolDeps(h.daemon.services), parent, runs.modeOf(parent));
         const access = bridge.register(tools, new AbortController().signal);
         const shimDir = join(h.config.dataDir, 'bin');
         const env = {
@@ -1020,13 +1030,13 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(JSON.parse(ended.stdout)).toMatchObject({ ok: false, error: { code: 'unreachable' } });
     });
 
-    test("the help's examples use only commands and options the task, thread and worktree tools have", async () => {
+    test("the help's examples use only commands and options the task, thread, workflow and worktree tools have", async () => {
         const { h, store, chat, tools } = await setup();
         const { runs, threads } = h.daemon.services;
         // `worktree_name` is there only for a chat whose worktree is its own and has no name yet; its definition is the same whichever chat asks.
         const all = [
             ...tools,
-            worktreeNameTool({ store, runs, threads }, h.run(chat.orchestratorRunId as string), chat.id),
+            worktreeNameTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), chat.id),
         ];
         const commands = new Map(
             all.filter(candidate => candidate.cli).map(candidate => [candidate.name, candidate as unknown as CliTool])
@@ -1049,6 +1059,12 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'thread_stop',
             'thread_tell',
             'thread_wait',
+            'workflow_history',
+            'workflow_list',
+            'workflow_run',
+            'workflow_status',
+            'workflow_stop',
+            'workflow_validate',
             'worktree_name',
         ]);
 
