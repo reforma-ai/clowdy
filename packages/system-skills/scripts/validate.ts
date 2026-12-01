@@ -20,7 +20,17 @@ const TOOLS = new Set(['ask_user']);
  * The commands of `clowdy task` an agent may be told to run in its shell. They are the daemon's task tools marked as shell commands, which no skill
  * names as tools (`task_get` is caught below); `apps/daemon/test/skills-vocabulary.test.ts` checks this list against the daemon.
  */
-const TASK_COMMANDS = new Set(['get', 'list', 'create', 'update', 'comment', 'comments', 'archive', 'unarchive']);
+const TASK_COMMANDS = new Set([
+    'get',
+    'list',
+    'link',
+    'create',
+    'update',
+    'comment',
+    'comments',
+    'archive',
+    'unarchive',
+]);
 /** The commands of `clowdy thread`, the daemon's thread tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const THREAD_COMMANDS = new Set(['spawn', 'tell', 'stop', 'wait', 'output', 'log', 'list']);
 /** The read-only chat commands, checked against the daemon like `TASK_COMMANDS`. */

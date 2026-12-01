@@ -795,6 +795,18 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(help.stdout).toMatch(/--worktree\s+Gives the thread a git worktree of its own/);
     });
 
+    test('links an existing task through the agent shell', async () => {
+        const { h, chat, project, shell, json } = await setup();
+        const task = h.ok('task.create', { projectId: project.id, title: 'Existing' }).task;
+        const before = h.store.headCursor();
+
+        expect((await json(`clowdy task link ${task.key}`)).task).toMatchObject({ key: task.key, category: 'todo' });
+        expect((await shell(`clowdy task link ${task.key}`)).code).toBe(0);
+        expect(h.events(before).map(event => event.data)).toEqual([
+            { type: 'link.chatTask', link: { chatId: chat.id, taskId: task.id }, present: true },
+        ]);
+    });
+
     test('creates tasks from a heredoc, lists the work in flight, and changes a task with options', async () => {
         const { shell, json } = await setup();
         const description = 'Outcome: it exports.\nIt\'s "quoted"; $HOME and `date` stay as written.\nCheck: the page';
@@ -1318,6 +1330,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'task_comments',
             'task_create',
             'task_get',
+            'task_link',
             'task_list',
             'task_unarchive',
             'task_update',

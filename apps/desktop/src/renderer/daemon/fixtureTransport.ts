@@ -1889,10 +1889,6 @@ export class FixtureTransport implements Transport {
         this.#emit(run.projectId, { type: 'run.upserted', run });
     }
 
-    #saveTask(task: Task): void {
-        this.#emit(task.projectId, { type: 'task.upserted', task });
-    }
-
     /** Adds or replaces a stream item (by id) and announces it. */
     #saveItem(run: Run, item: StreamItem): void {
         const items = (this.#data.items[run.id] ??= []);
@@ -3511,19 +3507,6 @@ export class FixtureTransport implements Transport {
         };
         const link = { runId: id, taskId, relation: 'assigned' as const };
         const chatLink = { chatId: chat.id, taskId };
-        const statuses = data.statuses[task.projectId] ?? DEFAULT_STATUSES;
-        const categoryOf = (candidate: Task) =>
-            statuses.find(status => status.id === candidate.statusId)?.category ?? 'todo';
-        const moveTo = (category: 'active' | 'review') => {
-            const status = statuses.find(candidate => candidate.category === category);
-
-            if (!status) return;
-
-            task.statusId = status.id;
-            task.updatedAt = Date.now();
-            this.#saveTask(task);
-        };
-
         data.chats.push(chat);
         data.runs.push(run);
         data.runTaskLinks.push(link);
@@ -3533,10 +3516,6 @@ export class FixtureTransport implements Transport {
         this.#emit(task.projectId, { type: 'link.chatTask', link: chatLink, present: true });
         this.#emit(task.projectId, { type: 'link.runTask', link, present: true });
 
-        // Like the daemon (`syncTasks`): a run that starts moves a task that waits, To do or Backlog, to the first active status, and no other task; a task that is closed,
-        // or is in progress or in review already, stays where it is.
-        if (categoryOf(task) === 'todo' || categoryOf(task) === 'backlog') moveTo('active');
-
         this.#appendItem(run, { kind: 'user', text: `Work on ${task.key}: ${task.title}.` });
         this.#later(500, () => this.#streamReply(run, `I will start on ${task.key} by reading the code around it.`));
         this.#later(2500, () => {
@@ -3544,9 +3523,6 @@ export class FixtureTransport implements Transport {
             run.result = `Finished ${task.key}.`;
             run.finishedAt = Date.now();
             this.#saveRun(run);
-
-            // And a run that finishes moves a task that is in progress to review, as long as someone has not moved it elsewhere meanwhile.
-            if (data.tasks.includes(task) && categoryOf(task) === 'active') moveTo('review');
         });
 
         // Like the daemon: `{ runId, chatId }`.

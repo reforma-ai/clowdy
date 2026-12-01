@@ -37,7 +37,7 @@ ask_user({
 ## 1. Start
 
 1. **Asking.** Follow the system prompt's instructions for this chat's mode. Skip questions already answered or unnecessary for the request. The mode is fixed for the cycle; never change it yourself.
-2. **Bound task.** If the chat was started from a task, read it with `clowdy task get <key>`: that is the request. Do not create a duplicate. If the work splits, create the stages as tasks inside it (`clowdy task create "<title>" --parent <key>`): the bound task is then the whole, and you set it Done only after you verified the whole.
+2. **Bound task.** If the chat was started from a task, read it with `clowdy task get <key>`: that is the request. Do not create a duplicate. To show an existing task in this chat, use `clowdy task link <key>`; it leaves its status unchanged. If the work splits, create the stages as tasks inside it (`clowdy task create "<title>" --parent <key>`): the bound task is then the whole, and you set it Done only after you verified the whole.
 3. **Classify** (next section). For work that needs tracking, or when you have reason to suspect overlap, search existing work: `clowdy task list --query "<words>"` also searches closed tasks. For tasks In progress or in Review, `clowdy task get` names the runs working on them (`activeRuns`) and shows recent comments; `clowdy task comments <key>` reads them all. If related work is active elsewhere, do not duplicate it: build on it with `--depends-on`, or tell the user what is running. Do not search the task list as a routine step for a self-contained quick change or a question.
 
 ## 2. Classify

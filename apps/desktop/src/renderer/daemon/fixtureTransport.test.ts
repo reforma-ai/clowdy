@@ -180,7 +180,7 @@ describe('FixtureTransport', () => {
         });
     });
 
-    it('opens a chat for a started task, with its orchestrator assigned to it, and runs it to the Review column', async () => {
+    it('opens a chat for a started task without changing its status', async () => {
         const { transport, events } = await connected();
         const started = await transport.command({ type: 'task.start', taskId: 't-28' });
 
@@ -202,7 +202,10 @@ describe('FixtureTransport', () => {
             event.data.type === 'task.upserted' && event.data.task.id === 't-28' ? [event.data.task.statusId] : []
         );
 
-        expect(taskStatuses).toEqual(['active', 'review']);
+        expect(taskStatuses).toEqual([]);
+        expect(
+            (await transport.getProjectSnapshot(FIXTURE_PROJECT_ID)).tasks.find(task => task.id === 't-28')?.statusId
+        ).toBe(snapshot.tasks.find(task => task.id === 't-28')?.statusId);
         expect(events.some(event => event.data.type === 'run.upserted' && event.data.run.status === 'succeeded')).toBe(
             true
         );

@@ -13,7 +13,15 @@ import { addTaskComment, taskCommentsPage } from '../domain/taskComments';
 import { labelNamed, labelsNamed } from '../domain/taskLabels';
 import { countByCategory, DEFAULT_LIMIT, isoTime, MAX_LIMIT, parseSince, queryTasks } from '../domain/taskQuery';
 import { referenceFromText, referencesNamed, spellReference } from '../domain/taskReferences';
-import { categoryOf, createTask, linkRunTask, resolveTask, updateTask } from '../domain/tasks';
+import {
+    categoryOf,
+    createTask,
+    linkChatTask,
+    linkRunTask,
+    requireNotArchived,
+    resolveTask,
+    updateTask,
+} from '../domain/tasks';
 import { sameArchiveSide, TaskTree } from '../domain/taskTree';
 import { invalid } from '../errors';
 import { clip, defineTool, taskRef } from './tool-kit';
@@ -470,6 +478,24 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
     return [
         ...readTaskTools(deps, run),
+
+        defineTool(
+            'task_link',
+            'Links an existing task to this chat so it appears in the chat task list. Archived and canceled tasks cannot be linked. Does not change its status or assign a run. Repeating the call is safe.',
+            z.strictObject({ taskId: taskRef }),
+            input =>
+                store.tx(() => {
+                    if (!run.chatId) throw invalid('This run has no chat');
+                    const task = resolveTask(store, run.projectId, input.taskId);
+                    requireNotArchived(task);
+                    if (categoryOf(store, task) === 'canceled') {
+                        throw invalid(`Task ${task.key} is canceled: reopen it first`);
+                    }
+                    linkChatTask(store, run.projectId, { chatId: run.chatId, taskId: task.id });
+                    return { task: describeTask(deps, task) };
+                }),
+            { cli: { positional: ['taskId'] } }
+        ),
 
         defineTool(
             'task_create',
