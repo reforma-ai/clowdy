@@ -12,7 +12,6 @@ import { openChat } from './archiveChat';
 import { ChangesNote as SummaryNote, ChangesItem as SummaryRow, WorkspaceMenuOwner } from './ChangesItem';
 import { ComparisonBaseRow } from './ComparisonBaseRow';
 import { plateTotals } from './lastRunRows';
-import { SummaryPullRequests } from './SummaryBlocks';
 import styles from './SummaryBlocks.module.css';
 import { BranchRow, FolderRow } from './SummaryEnvironment';
 import { SummaryGroup } from './SummaryRow';
@@ -254,7 +253,6 @@ export function SummaryChanges({
                         )}
                         {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
                         {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
-                        <SummaryPullRequests git={git} />
                     </GridList>
                 </WorkspaceMenuOwner>
             </div>

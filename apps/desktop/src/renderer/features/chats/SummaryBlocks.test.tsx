@@ -561,8 +561,9 @@ describe('the changes block', () => {
 
 describe('the pull requests block', () => {
     const rows = () => [
-        ...(block('Workspace')?.querySelectorAll<HTMLButtonElement>('[role="row"][aria-label^="Open pull request"]') ??
-            []),
+        ...(block('Pull requests')?.querySelectorAll<HTMLButtonElement>(
+            '[role="row"][aria-label^="Open pull request"]'
+        ) ?? []),
     ];
     const noPullRequest = (worktree: 'none' | 'no_gh' | 'not_signed_in' | 'unavailable') => (data: FixtureData) => {
         data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree };
@@ -583,6 +584,70 @@ describe('the pull requests block', () => {
         await press(rows()[0]!);
         expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
         expect(popover()).toBeNull();
+    });
+
+    it('opens the archived history alongside active requests', async () => {
+        await start({
+            tweak: data => {
+                data.branchPullRequests = {
+                    [CAR_RENTAL]: {
+                        'clowdy/ab12cd34': [
+                            {
+                                number: 125,
+                                state: 'closed',
+                                title: 'Earlier attempt',
+                                url: 'https://github.com/acme/car-rental/pull/125',
+                                head: 'clowdy/ab12cd34',
+                                base: 'main',
+                                updatedAt: 1,
+                            },
+                        ],
+                    },
+                };
+            },
+        });
+        await open();
+        expect(rows()).toHaveLength(1);
+        expect(block('Workspace')?.querySelector('[aria-label^="Open pull request"]')).toBeNull();
+        const archive = block('Pull requests').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        expect(archive.getAttribute('aria-expanded')).toBe('false');
+        await press(archive);
+        await settle();
+        expect(rows()).toHaveLength(2);
+        expect(rows()[1]!.getAttribute('aria-label')).toContain('pull request 125');
+        await press(rows()[1]!);
+        expect(opened).toEqual(['https://github.com/acme/car-rental/pull/125']);
+        expect(popover()).toBeNull();
+    });
+
+    it('shows archived-only history when no current request exists', async () => {
+        await start({
+            tweak: data => {
+                noPullRequest('none')(data);
+                data.branchPullRequests = {
+                    [CAR_RENTAL]: {
+                        'clowdy/ab12cd34': [
+                            {
+                                number: 125,
+                                state: 'closed',
+                                title: 'Earlier attempt',
+                                url: 'https://github.com/acme/car-rental/pull/125',
+                                head: 'clowdy/ab12cd34',
+                                base: 'main',
+                                updatedAt: 1,
+                            },
+                        ],
+                    },
+                };
+            },
+        });
+        await open();
+        expect(rows()).toHaveLength(0);
+        const archive = block('Pull requests').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        await press(archive);
+        await settle();
+        expect(rows()).toHaveLength(1);
+        expect(rows()[0]!.getAttribute('aria-label')).toContain('pull request 125');
     });
 
     it('lists the newest merged pull request when the branch has no live one', async () => {
@@ -632,7 +697,7 @@ describe('the pull requests block', () => {
         await open();
 
         expect(rows()).toHaveLength(0);
-        expect(text('Workspace')).not.toContain('No pull request');
+        expect(block('Pull requests')).toBeNull();
     });
 
     it('reports a failed pull request history read when there is no current pull request', async () => {
@@ -646,7 +711,7 @@ describe('the pull requests block', () => {
                 }),
         });
         await open();
-        expect(text('Workspace')).toContain("Couldn't read pull requests");
+        expect(text('Pull requests')).toContain("Couldn't read pull requests");
     });
 
     it('is not there for a place on a detached HEAD', async () => {
@@ -674,11 +739,11 @@ describe('the pull requests block', () => {
     it('says what the Changes tab says when gh is missing or signed out, for a branch with commits only', async () => {
         await start({ tweak: noPullRequest('not_signed_in') });
         await open();
-        expect(text('Workspace')).toContain('Sign in with gh');
+        expect(text('Pull requests')).toContain('Sign in with gh');
 
         await start({ tweak: noPullRequest('no_gh') });
         await open();
-        expect(text('Workspace')).toContain('Install gh to see pull requests');
+        expect(text('Pull requests')).toContain('Install gh to see pull requests');
 
         // The folder's own checkout on its default branch has nothing to make a pull request of: its group is not there, hint or not.
         await start({
@@ -696,7 +761,7 @@ describe('the pull requests block', () => {
         await open();
 
         expect(rows()).toHaveLength(0);
-        expect(text('Workspace')).toContain("Couldn't read pull requests");
+        expect(text('Pull requests')).toContain("Couldn't read pull requests");
 
         await start({ tweak: noRepository });
         await open();
@@ -1413,7 +1478,7 @@ describe('the rows of the changes group', () => {
         expect(summary.stage).toBe('pullRequest');
         expect(railLines()).toEqual([summary.stageLine, '3 uncommitted files']);
         expect(commitLines()).toEqual(['3 uncommitted files']);
-        expect(text('Workspace')).toContain('#54');
+        expect(text('Pull requests')).toContain('#54');
 
         // A clean checkout has no uncommitted row.
         await start({ chat: CHECKOUT_CHAT_ID, undrawn: true });
