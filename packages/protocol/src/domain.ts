@@ -211,9 +211,9 @@ export interface Chat {
      */
     parentChatId?: ChatId;
     /**
-     * Set on a worker: the chat that carries out one attempt of one `agent()` call of a workflow run (`WorkflowRun`). A worker is a root chat, not a thread
-     * (`parentChatId` stays empty): it does not wake the chat that started the run, and the Agents list leaves it out. The run it belongs to, set when the chat is
-     * made and never changed after. Absent on every other chat.
+     * Set on a worker: the chat that carries out one attempt of one `agent()` call of a workflow run (`WorkflowRun`). A worker is a thread of the chat that started
+     * the run (`parentChatId`), marked: that chat is not told when it stops (it hears once, from the run, when the run ends), the thread limits do not count it, and
+     * `thread_list` leaves it out unless asked. The run it belongs to, set when the chat is made and never changed after. Absent on every other chat.
      */
     workflowRunId?: WorkflowRunId;
     /** The number of the call within `workflowRunId` (from 0, in the order the script invoked the calls). Set together with `workflowRunId` and never changed; absent on every other chat. */

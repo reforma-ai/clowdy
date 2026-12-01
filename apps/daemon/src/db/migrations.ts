@@ -663,8 +663,8 @@ export const MIGRATIONS: Migration[] = [
             // and goes with it; a call and a log line go with their run. `source` is the script as it was when the run started and is never rewritten, so a restart
             // evaluates the same text; it is read for the service only and is in no protocol type. `phases`, `args`, `result`, `limits` and `options` are JSON text, NULL where
             // there is none. `resumed_from` and the `replayed_from_*` pair name an earlier run and its call without a key: that run may be gone, as a fork's source may be.
-            // `chats` of a call lists the worker chats in the order of the attempts; the chats are not linked by key, since they are deleted by the code that deletes the
-            // origin chat (`deleteChat`), which also removes their runs and streams.
+            // `chats` of a call lists the worker chats in the order of the attempts; the chats are not linked by key: they are threads of the origin chat and are deleted
+            // with it (`deleteChat`), which also removes their runs and streams.
             db.run(`
                 CREATE TABLE workflow_runs (
                     id TEXT PRIMARY KEY,
@@ -725,8 +725,8 @@ export const MIGRATIONS: Migration[] = [
                 );
             `);
 
-            // What marks a chat as a worker of a run (see `Chat.workflowRunId`): NULL for every chat that exists, written when the chat is made and never changed. No key to
-            // the run: the run's rows are removed with the origin chat, the workers by the code that finds them through this column.
+            // What marks a chat as a worker of a run (see `Chat.workflowRunId`): NULL for every chat that exists, written when the chat is made and never changed. A worker is a
+            // thread of the chat that started the run, so it goes with that chat as its threads do; there is no key to the run.
             db.run(`
                 ALTER TABLE chats ADD COLUMN workflow_run_id TEXT;
                 ALTER TABLE chats ADD COLUMN workflow_call INTEGER;

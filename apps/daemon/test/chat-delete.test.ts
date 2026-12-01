@@ -154,7 +154,13 @@ describe('chat.delete of a chat that started workflows', () => {
         });
 
         return Array.from({ length: workers }, (_, call) =>
-            createChat(h.store, { projectId, title: `worker ${call}`, workflowRunId: id, workflowCall: call })
+            createChat(h.store, {
+                projectId,
+                title: `worker ${call}`,
+                parentChatId: originChatId,
+                workflowRunId: id,
+                workflowCall: call,
+            })
         );
     }
 
@@ -219,7 +225,7 @@ describe('chat.delete of a chat that started workflows', () => {
         expect(nested.workflowRunId).toBe('wfr_nested');
     });
 
-    test('is refused while a worker is at work, and then nothing is deleted', async () => {
+    test('is refused while a worker is at work, naming it as it names any thread, and then nothing is deleted', async () => {
         const { h, project, chat } = await setup();
         const [first, second] = startRun(h, project.id, chat.id, 'wfr_1');
 
@@ -229,6 +235,9 @@ describe('chat.delete of a chat that started workflows', () => {
 
         expect(result.ok).toBe(false);
         expect(result.ok ? '' : result.error.code).toBe('conflict');
+        expect(result.ok ? '' : result.error.message).toBe(
+            'The thread "worker 1" below this chat is still working. Stop it first.'
+        );
         expect(chatIds(h, project.id)).toEqual([chat.id, first.id, second.id].sort());
         expect(getWorkflowRun(h.store.db, 'wfr_1')).toBeDefined();
     });
@@ -243,15 +252,15 @@ describe('chat.delete of a chat that started workflows', () => {
         expect(getWorkflowRun(h.store.db, 'wfr_1')).toBeDefined();
     });
 
-    test('archiving the chat that started a run leaves its workers alone', async () => {
+    test('archiving the chat that started a run puts its workers away as it does its threads, and leaves the run', async () => {
         const { h, project, chat } = await setup();
         const [first] = startRun(h, project.id, chat.id, 'wfr_1', 1);
 
         h.ok('chat.setArchived', { chatId: chat.id, archived: true });
 
-        expect(
-            projectSnapshot(h.store, project.id).chats.find(candidate => candidate.id === first.id)
-        ).not.toHaveProperty('archivedAt');
+        expect(projectSnapshot(h.store, project.id).chats.find(candidate => candidate.id === first.id)).toHaveProperty(
+            'archivedAt'
+        );
         expect(getWorkflowRun(h.store.db, 'wfr_1')).toBeDefined();
     });
 });
