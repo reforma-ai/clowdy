@@ -1,4 +1,13 @@
-import type { ChatId, FolderId, Task, TaskComment, WorkspaceId } from './domain';
+import type {
+    ChatId,
+    FolderId,
+    Task,
+    TaskComment,
+    WorkflowCall,
+    WorkflowLogLine,
+    WorkflowRun,
+    WorkspaceId,
+} from './domain';
 import type { GitRemoteAction } from './git';
 
 /** Version of this contract. The daemon refuses clients that send a different major in `x-clowdy-protocol`. */
@@ -50,6 +59,11 @@ export interface RunPromptSuggestion {
  * GET  /v1/projects/:id/archived-tasks?limit=&cursor= -> TaskArchivePage (the project's archived tasks, the ones the snapshot leaves out, newest archived
  *                                            first; `limit` 1 to 100, default 25; `cursor` is the `nextCursor` of the page before, which is absent on the
  *                                            last page)
+ * GET  /v1/projects/:id/workflow-runs?chatId=&limit=&cursor= -> WorkflowRunsPage (the project's workflow runs, newest first; `chatId` keeps those the chat started; `limit` 1 to 100,
+ *                                            default 25; `cursor` is the `nextCursor` of the page before, which is absent on the last page; `not_found` for no such project.
+ *                                            Runs are not in the snapshot, and a script's source is in no answer)
+ * GET  /v1/workflow-runs/:id?limit=&cursor= -> WorkflowRunDetail (the run, its calls by number, and the lines it logged; `limit` 1 to 100, default 100, and `cursor` page the calls
+ *                                            as above; `not_found` for no such run)
  * GET  /v1/projects/:id/docs              -> DocsTree (one entry per folder in the project's order, with the document sources it has: the roots of
  *                                            `DOC_SOURCES` that are folders (`.briefback`, `.clowdy/docs`, Spec Kit's, OpenSpec's, Kiro's), each with its
  *                                            Markdown tree; a source with no Markdown file, or that is a link out of the folder, is left out, so a folder
@@ -149,6 +163,8 @@ export const ROUTES = {
     projectTaskDetail: (projectId: string, key: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(key)}/detail`,
     taskComments: (taskId: string) => `/v1/tasks/${encodeURIComponent(taskId)}/comments`,
+    projectWorkflowRuns: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/workflow-runs`,
+    workflowRun: (runId: string) => `/v1/workflow-runs/${encodeURIComponent(runId)}`,
     projectArchivedTasks: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/archived-tasks`,
     docsTree: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/docs`,
     projectGit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git`,
@@ -374,6 +390,27 @@ export interface TaskArchivePage {
     total: number;
     /** Passed as `cursor` it gives the next page; absent on the last one. */
     nextCursor?: string;
+}
+
+/** One page of a project's workflow runs, newest first. */
+export interface WorkflowRunsPage {
+    runs: WorkflowRun[];
+    /** How many runs match (the project's, or the chat's when `chatId` was given), whatever the page holds. */
+    total: number;
+    /** Passed as `cursor` it gives the next page; absent on the last one. */
+    nextCursor?: string;
+}
+
+/** What `GET /v1/workflow-runs/:id` says: the run with a page of its calls and all the lines its script logged (at most 500). */
+export interface WorkflowRunDetail {
+    run: WorkflowRun;
+    /** The calls by number, a page of them. */
+    calls: WorkflowCall[];
+    /** How many calls the run has, whatever the page holds. */
+    totalCalls: number;
+    /** Passed as `cursor` it gives the next page of calls; absent on the last one. */
+    nextCursor?: string;
+    log: WorkflowLogLine[];
 }
 
 /** One page of a task's comments, oldest first. */

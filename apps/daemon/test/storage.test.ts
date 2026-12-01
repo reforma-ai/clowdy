@@ -67,6 +67,9 @@ describe('migrations', () => {
                 'task_deps',
                 'task_statuses',
                 'tasks',
+                'workflow_calls',
+                'workflow_logs',
+                'workflow_runs',
             ])
         );
         expect(version(db)).toBe(MIGRATIONS.length);
@@ -343,6 +346,38 @@ describe('migrations', () => {
                 )
                 .run()
         ).toThrow();
+        db.close();
+    });
+
+    test('version 38 adds the workflow tables and the worker columns to an older database, and its chats stay as they were', () => {
+        const path = join(tempDir(), 'clowdy.db');
+        const before = openDatabase(
+            path,
+            MIGRATIONS.filter(migration => migration.version < 38)
+        );
+
+        expect(tables(before)).not.toContain('workflow_runs');
+        before
+            .query('INSERT INTO projects (id, name, task_prefix, created_at) VALUES (?, ?, ?, ?)')
+            .run('prj_1', 'Old', 'OLD', 1);
+        before
+            .query('INSERT INTO chats (id, project_id, title, mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run('cht_1', 'prj_1', 'Old chat', 'autopilot', 1, 1);
+        before.close();
+
+        const db = openDatabase(path);
+        const columns = (name: string) =>
+            (db.query(`PRAGMA table_info(${name})`).all() as { name: string }[]).map(column => column.name);
+
+        expect(version(db)).toBe(MIGRATIONS.length);
+        expect(MIGRATIONS.find(migration => migration.version === 38)).toBeDefined();
+        expect(tables(db)).toEqual(expect.arrayContaining(['workflow_calls', 'workflow_logs', 'workflow_runs']));
+        expect(columns('chats')).toEqual(expect.arrayContaining(['workflow_run_id', 'workflow_call']));
+        // A chat of an older database is no worker, and reads as it did.
+        expect(getChat(db, 'cht_1')).toMatchObject({ title: 'Old chat' });
+        expect(getChat(db, 'cht_1')).not.toHaveProperty('workflowRunId');
+        expect(getChat(db, 'cht_1')).not.toHaveProperty('workflowCall');
+        expect(db.query('SELECT COUNT(*) AS n FROM workflow_runs').get()).toEqual({ n: 0 });
         db.close();
     });
 

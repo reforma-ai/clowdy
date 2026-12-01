@@ -3,7 +3,7 @@ import { toast } from '@clowdy/components/Toast';
 import { MAX_ATTACHMENT_BYTES } from '@clowdy/protocol';
 import { when } from 'mobx';
 
-import { noticeLine } from '../../stream/threadMessages';
+import { noticeLine, workflowLine } from '../../stream/threadMessages';
 import { chatProvider } from './chatProvider';
 import { messageOf, newChatDraftKey, saveDraft } from './composerDrafts';
 import { admitFiles, filesOf } from './composerFiles';
@@ -24,6 +24,8 @@ function threadWords(from: MessageSource, text: string): string {
         return [`Message from ${oneLine(from.title)}`, text.trim()].filter(Boolean).join('\n\n');
 
     if (from.kind === 'autopilot') return text.trim();
+
+    if (from.kind === 'workflow') return [workflowLine(from), text.trim()].filter(Boolean).join('\n\n');
 
     return from.threads
         .map(notice =>

@@ -10,6 +10,7 @@ export type ChatId = string;
 export type TaskId = string;
 export type TaskLabelId = string;
 export type RunId = string;
+export type WorkflowRunId = string;
 export type ArtifactId = string;
 
 /** How a chat's orchestrator works: decides alone, or asks the user about significant forks. */
@@ -210,6 +211,14 @@ export interface Chat {
      */
     parentChatId?: ChatId;
     /**
+     * Set on a worker: the chat that carries out one attempt of one `agent()` call of a workflow run (`WorkflowRun`). A worker is a root chat, not a thread
+     * (`parentChatId` stays empty): it does not wake the chat that started the run, and the Agents list leaves it out. The run it belongs to, set when the chat is
+     * made and never changed after. Absent on every other chat.
+     */
+    workflowRunId?: WorkflowRunId;
+    /** The number of the call within `workflowRunId` (from 0, in the order the script invoked the calls). Set together with `workflowRunId` and never changed; absent on every other chat. */
+    workflowCall?: number;
+    /**
      * The folder of the project the chat works in, set when the chat was made from a folder other than the main one and never changed after. Absent
      * for a chat that follows the main folder, whichever it is. A folder that leaves the project hands its chats back to the main folder: the daemon
      * clears the field, and the chat's next turn starts a new conversation. A thread has its parent's.
@@ -382,12 +391,14 @@ export interface ThreadNotice {
 /**
  * Where a message came from when the person did not write it. `thread` is a message another thread of the same tree sent (`clowdy thread tell`, or the
  * first message a parent gave when it started the thread); `threadNotice` is what a parent is told when threads below it stop, one entry per thread;
- * `autopilot` is the daemon's own nudge to an orchestrator that stopped with its tasks still open.
+ * `autopilot` is the daemon's own nudge to an orchestrator that stopped with its tasks still open; `workflow` is what the chat that started a workflow run is
+ * told, once, when the run ends (`runId` and the workflow's `name`, so the line can be drawn without the run).
  */
 export type MessageSource =
     | { kind: 'thread'; chatId: ChatId; title: string }
     | { kind: 'threadNotice'; threads: ThreadNotice[] }
-    | { kind: 'autopilot' };
+    | { kind: 'autopilot' }
+    | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState };
 
 /** How a message written while the orchestrator works reaches it: `steer` hands it to the turn in flight when the agent can take one, `queue` waits for the next turn. */
 export type QueuedMessageMode = 'steer' | 'queue';
@@ -879,6 +890,130 @@ export interface QuestionOption {
     id: string;
     label: string;
     consequence?: string;
+}
+
+/* -------------------------------- Workflows ------------------------------- */
+
+/** Where a workflow run stands. The last four are final: a final run is never changed (a resume makes a new run). `interrupted` is a run a restart cut off and did not continue. */
+export type WorkflowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
+
+/** The states a run ends in, which is also what the chat that started it is told (`MessageSource`). */
+export type WorkflowEndState = Extract<WorkflowRunState, 'succeeded' | 'failed' | 'cancelled' | 'interrupted'>;
+
+/** Where one call stands. `interrupted` is a call a restart found running. */
+export type WorkflowCallState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
+
+/** Whether the chat that started a run was told that it ended: `pending` until then, `abandoned` when that chat is gone or archived. */
+export type WorkflowNotice = 'pending' | 'delivered' | 'abandoned';
+
+/** One entry of the workflow's `meta.phases`. */
+export interface WorkflowPhase {
+    title: string;
+    detail?: string;
+}
+
+/** The limits one run started with, copied from the daemon's configuration when the run was made. */
+export interface WorkflowLimits {
+    maxConcurrentAgents: number;
+    maxAgentCalls: number;
+    runTimeoutMs: number;
+    callTimeoutMs: number;
+    maxRecoveries: number;
+}
+
+/**
+ * One execution of a workflow script. The script's source is stored with the run but is not part of this type: it can be large, and an agent's prompt is not
+ * the person's to read here. A run is removed with the chat that started it (`chat.deleted`; there is no event of its own for that).
+ */
+export interface WorkflowRun {
+    id: WorkflowRunId;
+    projectId: ProjectId;
+    /** The chat whose agent started the run: it is told when the run ends, and the run is removed with it. */
+    originChatId: ChatId;
+    /** From the script's `meta`. */
+    name: string;
+    description: string;
+    /** The phases the script declared, in order; empty when it declared none. */
+    phases: WorkflowPhase[];
+    /** The SHA-256 of the script's source, in hex. */
+    sourceHash: string;
+    /** What the run was started with; absent when it was started without. */
+    args?: unknown;
+    state: WorkflowRunState;
+    /** The phase the script is in now; absent before it names one. */
+    phase?: string;
+    /** What the script returned, once the run succeeded. Present then even when the script returned nothing (`null`); absent in every other state. */
+    result?: unknown;
+    /** Why the run failed, or was cut off; absent otherwise. */
+    error?: string;
+    limits: WorkflowLimits;
+    /** The folder the run was started in (an absolute path): where its workers work, and what a resume has to match. */
+    folder: string;
+    /** The run this one resumed. It may name a run that is gone, as `Chat.forkedFrom` may name a chat that is gone. Absent on a run that started fresh. */
+    resumedFrom?: WorkflowRunId;
+    /** How many restarts continued this run so far. */
+    recoveries: number;
+    /** When a stop was asked for, which comes before the run ends; absent when none was. */
+    cancelRequestedAt?: number;
+    notice: WorkflowNotice;
+    createdAt: number;
+    /** Absent while the run is queued. */
+    startedAt?: number;
+    /** Absent until the run is final. */
+    finishedAt?: number;
+}
+
+/** What a call was asked for and what the daemon made of it: the options of `agent()` after the aliases are folded, and the agent they resolved to. */
+export interface WorkflowCallOptions {
+    label?: string;
+    phase?: string;
+    /** The JSON Schema of the result the call asked for. */
+    schema?: unknown;
+    role?: 'research' | 'code' | 'review';
+    engine?: string;
+    model?: string;
+    effort?: string;
+    isolation?: 'worktree';
+    /** What a restart does to this call when it finds it unfinished: run it again (`rerun`) or fail it (`fail`). */
+    onRestart: 'rerun' | 'fail';
+    /** The agent the call runs on, as the daemon resolved it when the call started; absent while it has not. `mode` is the permission mode of the worker. */
+    selection?: { engine: string; model?: string; effort?: string; mode: string };
+}
+
+/** One `agent()` invocation of a run. A call that is retried has several workers (`chats`). */
+export interface WorkflowCall {
+    /** The number of the call within its run, from 0, in the order the script invoked them. */
+    index: number;
+    /** The replay key: the same key at the same number means the same request. */
+    key: string;
+    /** The call's display name; absent when the script gave none. */
+    label?: string;
+    phase?: string;
+    prompt: string;
+    options: WorkflowCallOptions;
+    state: WorkflowCallState;
+    /** How many workers were started for it. */
+    attempts: number;
+    /** The worker chats, one per attempt, in the order they were started. */
+    chats: ChatId[];
+    /** What the call returned once it succeeded (a string, or the value of a structured call); present then even when it is `null`. */
+    result?: unknown;
+    error?: string;
+    /** Set on a call that was not run but copied: the call of an earlier run whose recorded answer it returns. It may name a run that is gone. */
+    replayedFrom?: { runId: WorkflowRunId; index: number };
+    createdAt: number;
+    startedAt?: number;
+    finishedAt?: number;
+}
+
+/** One line the script logged with `log()`. */
+export interface WorkflowLogLine {
+    /** The number of the line within its run, from 0. */
+    seq: number;
+    /** The phase the script was in; absent before it named one. */
+    phase?: string;
+    message: string;
+    at: number;
 }
 
 /* -------------------------------- Artifacts ------------------------------- */
