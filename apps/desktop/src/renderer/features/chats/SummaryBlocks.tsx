@@ -1,11 +1,12 @@
 import { Button } from '@clowdy/components/Button';
+import { GridList } from '@clowdy/components/List';
 import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
 import { Collapse, Merge } from '@clowdy/icons/14';
 
 import { useAgents } from '../../stores';
+import { BranchPullRequestList } from '../changes/BranchPullRequestList';
 import { accessHint, accessHintTitle } from '../changes/gitSummary';
-import { PullRequestChip } from '../changes/PullRequestChip';
 import { ChangesNote } from './ChangesItem';
 import { compactState } from './compactState';
 import { contextFill } from './contextUsage';
@@ -87,7 +88,7 @@ export function hasOwnCommits(git: SummaryGit): boolean {
     return base.state === 'ready' && base.ahead > 0 && base.name !== git.branch && base.name !== `origin/${git.branch}`;
 }
 
-/** Pull request rows and meaningful lookup states inside the Changes group. */
+/** Pull request rows and meaningful lookup states for the branch. */
 export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     const { facts, pullRequests } = git;
     const closeSummary = useCloseSummary();
@@ -95,9 +96,7 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     let content: ReactNode;
 
     if (pullRequests.length > 0) {
-        content = pullRequests.map(pr => (
-            <PullRequestChip key={pr.url} pr={pr} stale={pr.stale} onOpen={closeSummary} inset />
-        ));
+        content = <BranchPullRequestList rows={pullRequests} onOpen={closeSummary} />;
     } else if (!hasOwnCommits(git) || !facts) {
         return null;
     } else {
@@ -115,5 +114,17 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
         ) : null;
     }
 
-    return content;
+    if (!content) return null;
+
+    return (
+        <SummaryGroup title="Pull requests">
+            {pullRequests.length > 0 ? (
+                <div className={styles.pullRequests}>{content}</div>
+            ) : (
+                <GridList size="sm" aria-label="Pull request status">
+                    {content}
+                </GridList>
+            )}
+        </SummaryGroup>
+    );
 }

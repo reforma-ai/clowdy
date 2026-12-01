@@ -8,6 +8,7 @@ import { useLastRunPlate } from './LastRunPlate';
 import { chatProgress } from './progress';
 import { RunningAgents } from './RunningAgents';
 import { summaryWork } from './runningAgentRows';
+import { SummaryPullRequests } from './SummaryBlocks';
 import { SummaryBranchLists } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
 import { TasksBanner } from './TasksBanner';
@@ -93,6 +94,7 @@ export function SummaryContent({
                 branchChanges={changes}
                 onCommits={() => commits.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
             />
+            <SummaryPullRequests key={`${chat.id}/${folder.id}/${workspace?.id ?? ''}/${git.branch ?? ''}`} git={git} />
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
             <RunningAgents chat={chat} />
             <SummaryBranchLists git={git} changes={changes} commitsRef={commits} />

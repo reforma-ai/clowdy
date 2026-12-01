@@ -37,3 +37,9 @@
     color: var(--color-secondary-muted-text);
     text-align: right;
 }
+
+/* The cards and the list highlight share the same inset from the group heading. */
+.pullRequests {
+    margin-inline: var(--spacing-lg);
+    min-width: 0;
+}
