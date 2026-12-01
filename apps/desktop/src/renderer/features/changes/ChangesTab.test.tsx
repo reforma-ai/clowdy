@@ -80,6 +80,9 @@ vi.mock('./ChangesSidebar', async importOriginal => ({
     ...(await importOriginal<typeof import('./ChangesSidebar')>()),
     ChangesSidebar: observer((await importOriginal<typeof import('./ChangesSidebar')>()).ChangesSidebar),
 }));
+vi.mock('./RemoteMenu', async importOriginal => ({
+    RemoteMenu: observer((await importOriginal<typeof import('./RemoteMenu')>()).RemoteMenu),
+}));
 vi.mock('./CommitBox', async importOriginal => ({
     CommitBox: observer((await importOriginal<typeof import('./CommitBox')>()).CommitBox),
 }));
@@ -713,23 +716,31 @@ const commitRows = [
 ];
 
 describe('comparison base', () => {
-    it('does not offer the worktree picker for the main checkout', async () => {
-        await start({ chat: 'c-1' });
-        await draw();
-        expect(button('Comparison base')).toBeNull();
-    });
-
-    it('selects a worktree base and refreshes its facts', async () => {
+    it('changes the worktree base from the source control menu and refreshes its displayed value', async () => {
         await start();
         await draw();
-        const picker = button('Comparison base');
-        expect(picker).toBeTruthy();
-        await press(picker);
-        await vi.waitFor(() => expect(options().some(option => option.textContent === 'origin/dev')).toBe(true));
-        await press(options().find(option => option.textContent === 'origin/dev')!);
-        await settle();
-        await vi.waitFor(() => expect(picker.textContent).toContain('origin/dev'));
-        expect(store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace?.comparisonBase).toBe(
+        expect(button('Comparison base')).toBeNull();
+        const menuButton = button('More source control actions');
+        await press(menuButton);
+        await press(document.querySelector('[role="menuitem"][data-key="change-base"]')!);
+        await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="origin/dev"]')).toBeTruthy());
+        await press(document.querySelector('[role="option"][data-key="origin/dev"]')!);
+        await vi.waitFor(() =>
+            expect(store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace?.comparisonBase).toBe(
+                'origin/dev'
+            )
+        );
+        await vi.waitFor(() =>
+            expect(
+                gitFactsOf(transport).of({
+                    projectId: FIXTURE_PROJECT_ID,
+                    folderId: 'fld_car_rental',
+                    workspaceId: 'wks_ab12cd34',
+                }).base
+            ).toMatchObject({ name: 'origin/dev' })
+        );
+        await press(menuButton);
+        expect(document.querySelector('[role="menuitem"][data-key="change-base"]')?.textContent).toContain(
             'origin/dev'
         );
     });
