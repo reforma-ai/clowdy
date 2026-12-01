@@ -26,6 +26,7 @@ export interface ChipProps extends Omit<HTMLAttributes<HTMLElement>, 'children' 
     tooltipPlacement?: 'top' | 'bottom' | 'left' | 'right';
     /** Makes the chip a button. */
     onPress?: (event: PressEvent) => void;
+    onPressStart?: (event: PressEvent) => void;
     isDisabled?: boolean;
 }
 
@@ -43,6 +44,7 @@ export function Chip({
     tooltip,
     tooltipPlacement,
     onPress,
+    onPressStart,
     isDisabled,
     className,
     ...rest
@@ -72,6 +74,7 @@ export function Chip({
                 ref={ref as Ref<HTMLButtonElement>}
                 data-interactive=""
                 isDisabled={isDisabled}
+                onPressStart={onPressStart}
                 onPress={onPress}
             >
                 {content}
