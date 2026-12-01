@@ -250,6 +250,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.commitMessages.stop();
                 await pruning;
                 await driver.stop();
+                // Once more: a `workflow_run` that was still reading its script when the first call let go of the runs begins its evaluation after it, and the store closes next.
+                await workflows.shutdown();
                 created?.stop();
                 providers.stop();
                 services.models.stop();
