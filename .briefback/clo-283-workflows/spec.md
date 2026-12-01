@@ -22,7 +22,7 @@ Not in scope: starting a workflow on a schedule or a trigger (`CLO-282` automati
 | --- | --- |
 | Workflow | The script file. |
 | Run | One execution of a workflow, with its own id `wfr_…`, arguments and recorded calls. |
-| Call | One `agent()` invocation, numbered from 0 in the order the script invoked it. |
+| Call | One `agent()` invocation, numbered from 0 in the order the script first invoked it; identified by what it asks (6.2), not by its number. |
 | Worker | The chat that carries out one attempt of a call. A call that is retried has several workers. |
 | Origin | The chat whose agent started the run. It receives the completion and is the authority the workers inherit. |
 
@@ -166,7 +166,9 @@ All of it is written in transactions of the same database as chats, in the same 
 
 ### 6.2 Replay key
 
-The key of call *n* is the SHA-256 of a canonical JSON (sorted keys, no whitespace) of: a version tag, the key of call *n − 1* (`null` for the first), the prompt, the resolved selection (engine, model, effort), the permission mode the worker runs in, the isolation, the schema (or `null`) and the protocol version of the worker frame. `label`, `title`, `phase` and `onRestart` are not in it. Calls are numbered in the order the script invokes them, so concurrent calls started in the same tick have fixed numbers; a script that is a pure function of its arguments and of earlier results always produces the same numbers and keys.
+The key of a call is the SHA-256 of a canonical JSON (sorted keys, no whitespace) of: a version tag, the prompt, the resolved selection (engine, model, effort), the permission mode the worker runs in, the isolation, the schema (or `null`) and the protocol version of the worker frame. `label`, `title`, `phase` and `onRestart` are not in it.
+
+The identity of a call within a run is its key and its occurrence: the *k*-th call of the run with that key (identical requests are interchangeable, so which of them gets which record does not matter). The identity does **not** depend on when the call was invoked relative to others. A call that waits for the answer of another (a later stage of a `pipeline`) is invoked in the order those answers arrive, which is not the same in a replay as in the first execution, so numbering by invocation order would not match; content does. The call's `index` is its place in the order of first invocation, kept for display and for paging; a call found again by identity keeps its stored `index`, a new one gets the next free number.
 
 ### 6.3 Restart of a run (same run, same source)
 
@@ -174,15 +176,15 @@ When the daemon starts, workers that were running are marked interrupted as ever
 
 1. Calls that were `running` become `interrupted`; their workers are left as they are, as history.
 2. The run's own source is evaluated from the first line.
-3. For each invoked call, if a call with the same number and the same key exists in `succeeded`, its recorded result is returned at once, and the call is counted as replayed. This holds also for calls after an unfinished one: the history is a record of what happened, and the script is deterministic, so it asks the same questions.
+3. For each invoked call, if a call with the same identity (key and occurrence, 6.2) exists in `succeeded`, its recorded result is returned at once, and the call is counted as replayed. This holds also for calls that were invoked after an unfinished one: the history is a record of what happened, and the script is deterministic, so it asks the same questions, in whatever order the answers arrive.
 4. A call that is unrecorded, unfinished, failed or cancelled starts live. An interrupted call starts a new worker whose prompt is preceded by a note: an earlier attempt was interrupted by a restart and may have changed files already; look at the current state before doing anything again, and do not repeat what is done. With `onRestart: 'fail'` it fails instead, with the error `interrupted by a restart, outcome unknown`, and the script handles it.
-5. If call *n* is invoked with a key other than the recorded one (a divergence: should not happen, since the script and `args` are stored), replay stops there and every later call is live; the run records a note.
+5. A call with no record of its identity is live, which is the normal case for work not yet started. A script that asks questions the history never held (it should not, since the script and `args` are stored and it is deterministic) simply runs those calls live; the run records a note when a recorded call is left unused at the end.
 
 A run with more restarts than `maxRecoveries` becomes `interrupted`.
 
 ### 6.4 Resume of a finished run (new run)
 
-`workflow_run` with `resume: <runId>` starts a new run from a final run of the same project (and a script that may be edited): the longest unchanged prefix of the old run's calls is replayed. It stops at the first call that is changed, new, failed, cancelled, interrupted or without a result, and everything after it runs live, whatever its key. A replayed call is copied into the new run with a pointer to its source. The resume takes `args` of the old run unless new `args` are given. It is refused when the origin's folder differs from the old run's, because a replayed call stands for files that may exist only there.
+`workflow_run` with `resume: <runId>` starts a new run from a final run of the same project (and a script that may be edited): the calls are replayed while nothing has run live yet: a call is replayed when its identity (6.2) has a succeeded record in the old run **and** every call the new run invoked before it was replayed too. The first call that is changed, new, failed, cancelled, interrupted or without a result runs live, and so does every call invoked after it, whatever its key: an edit may have changed the files that later calls would see. A replayed call is copied into the new run with a pointer to its source. The resume takes `args` of the old run unless new `args` are given. It is refused when the origin's folder differs from the old run's, because a replayed call stands for files that may exist only there.
 
 ### 6.5 Effects: what is and is not promised
 

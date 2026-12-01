@@ -19,7 +19,7 @@ Spec: [spec.md](spec.md). Research: [research/format.md](research/format.md), [r
 - `agent()` rejects on a failed call; `parallel` and `pipeline` turn a rejection into `null` [3.2, 3.6].
 - A worker is a root chat marked `workflowRunId` and `workflowCall`, in autopilot, without a parent: it does not wake the origin and does not count against the origin's thread limits. Its system prompt carries a short worker frame, not the `thread` skill [5.1].
 - The origin is told once when the run ends, by a message whose source is `{ kind: 'workflow' }` [4.3].
-- Replay key: SHA-256 over the previous call's key, prompt, resolved selection and mode, isolation, schema and the protocol version. Restart of the same run replays every recorded success by number and key; resume of a finished run replays the unchanged prefix only [6.2 to 6.4].
+- Replay key: SHA-256 over prompt, resolved selection and mode, isolation, schema and the protocol version; no chain to the previous call. A call's identity is its key plus its occurrence among calls with that key, so it does not depend on the order in which concurrent answers arrive (a later `pipeline` stage is invoked in completion order, which differs in a replay). Restart of the same run replays every recorded success by identity; resume of a finished run replays only while nothing has run live yet [6.2 to 6.4].
 - A call interrupted by a restart runs again with a note by default; `onRestart: 'fail'` makes it fail instead. A succeeded call is never run again by a restart. Effects are at least once, never undone [6.5].
 - Cancel records first, then stops workers; it does not undo effects [7].
 - Workers have the origin's authority and cannot ask the user [8].
@@ -40,7 +40,7 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 - `apps/daemon/src/workflows/types.ts` and `host.ts` (written with this plan): `JsonValue`, `JsonSchema`, `WorkflowMeta`, `AgentOptions`, `WorkflowLimits`, states, `WorkflowHost`, `WorkerRequest`, `WorkerOutcome`, `RunNotice`.
 - Tables (migration 38, Stage 2): `workflow_runs`, `workflow_calls`, `workflow_logs`, columns `chats.workflow_run_id` and `chats.workflow_call`. Protocol (Stage 2): `WorkflowRun`, `WorkflowCall`, `Chat.workflowRunId?`, `Chat.workflowCall?`, `MessageSource` kind `workflow`, events `workflow.run.upserted` and `workflow.call.upserted`, id prefix `wfr`.
-- Script engine (Stage 1) exports: `parseWorkflow(source)` → `{ meta, body }` or throws `WorkflowSourceError { line, message }`; `resolveSource(input, root)`; `parseAgentOptions(value)` → `AgentOptions`; `assertSchema(schema, path)`, `validateValue(schema, value)` → `string[]` of errors; `callKey(previous, input)`; `executeWorkflow({ body, args, limits, signal, capabilities })` where `capabilities` are `agent(prompt, options, signal)`, `workflow(ref, args, context)`, `log(message)`, `phase(title)` and the call numbering is done by the caller of `agent` in invocation order.
+- Script engine (Stage 1) exports: `parseWorkflow(source)` → `{ meta, body }` or throws `WorkflowSourceError { line, message }`; `resolveSource(input, root)`; `parseAgentOptions(value)` → `AgentOptions`; `assertSchema(schema, path)`, `validateValue(schema, value)` → `string[]` of errors; `callKey(input)` (no previous key); `executeWorkflow({ body, args, limits, signal, capabilities })` where `capabilities` are `agent(prompt, options, signal)`, `workflow(ref, args, context)`, `log(message)`, `phase(title)` and the call numbering is done by the caller of `agent` in invocation order.
 
 ## Stage 1 — Script engine
 
@@ -107,8 +107,8 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 - [ ] Complete
   - [ ] Start, state transitions, `maxActiveRuns`, `maxConcurrentAgents`, `maxAgentCalls`, `runTimeoutMs`, `callTimeoutMs`
-  - [ ] Calls are numbered in invocation order, keyed, written before dispatch and settled in one transaction with their state
-  - [ ] Replay by number and key after a restart; prefix replay on resume; divergence stops replay
+  - [ ] Calls are keyed, matched to stored rows by identity or given the next index, written before dispatch and settled in one transaction with their state
+  - [ ] Replay by identity (key and occurrence) after a restart, stored index kept; replay-while-nothing-ran-live on resume
   - [ ] Transient retry twice with 5 s and 20 s backoff, count stored; `onRestart: 'fail'`; the restart note
   - [ ] Cancel: records first, aborts workers, rejects pending calls, wins races with completions
   - [ ] Recovery on start up to `maxRecoveries`, then `interrupted`; the origin is told once, `retry` and `abandoned` handled
