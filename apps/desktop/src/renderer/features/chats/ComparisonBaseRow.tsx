@@ -1,3 +1,4 @@
+import { MergeBase } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import { ComparisonBasePicker } from '../changes/ComparisonBasePicker';
@@ -25,6 +26,7 @@ export function ComparisonBaseRow({ base, facts }: { base: GitBase; facts: Place
 
     return (
         <SummaryRow
+            icon={<MergeBase aria-hidden="true" />}
             detail={label}
             pressLabel={selectable ? `Comparison base ${label}` : undefined}
             pressRef={anchor}

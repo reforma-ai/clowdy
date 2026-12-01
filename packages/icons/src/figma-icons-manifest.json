@@ -2831,6 +2831,18 @@
                     "fingerprint": "cf26e80e3149a3ec327a79bce086cd2cbabe4e33a93540358bddf325f35f7297",
                     "name": "spatula",
                     "sourceHash": "c0d6dda7e2a79d30089d9d49dc1eb6b1114ebd8c58c6a114b21a2fdcc63dd73f"
+                },
+                "16827:129031": {
+                    "file": "merge-base.svg",
+                    "fingerprint": "4de0d37d96c028e7cf784278d9a6830333a3f9ba872acd3b81fe1878a13bff3d",
+                    "name": "merge-base",
+                    "sourceHash": "0fb30371d5fc5df9efa1574ea9e9aba826a47b14275c5006e7e8aa0fecef2508"
+                },
+                "16827:129039": {
+                    "file": "diff.svg",
+                    "fingerprint": "3c37cd6624af0a1a67e39d5ce599f0c10fa0768f840657d1889c572eb9186902",
+                    "name": "diff",
+                    "sourceHash": "ba00f8860658f74f48de42c4e10750dbe1ed3a000920f47d9c38fb571fe21db0"
                 }
             },
             "nodeId": "12522:118247"
