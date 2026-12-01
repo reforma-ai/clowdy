@@ -2,6 +2,7 @@
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
+import { setInteractionModality } from 'react-aria';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -216,8 +217,14 @@ describe('the column', () => {
             expect(column()!.querySelector('[role="row"][aria-label^="Comparison base"]')).not.toBeNull()
         );
         const row = column()!.querySelector<HTMLElement>('[role="row"][aria-label^="Comparison base"]')!;
+        await act(async () => {
+            setInteractionModality('keyboard');
+            row.focus();
+        });
+        await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')).not.toBeNull());
         await press(row);
         await vi.waitFor(() => expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull());
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
         const search = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
         await act(async () => {
             search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
