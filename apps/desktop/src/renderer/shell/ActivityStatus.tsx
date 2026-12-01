@@ -85,6 +85,8 @@ function ActivityPopover() {
                                                     <span className={styles.end}>
                                                         {entry.unread && (
                                                             <RowControls
+                                                                onPointerUp={event => event.stopPropagation()}
+                                                                onMouseUp={event => event.stopPropagation()}
                                                                 onKeyDown={event => {
                                                                     if (event.key === 'Tab' && event.shiftKey) {
                                                                         event.preventDefault();
@@ -99,13 +101,16 @@ function ActivityPopover() {
                                                                     icon={<Broom />}
                                                                     data-show={listBoxItemDataShow.itemHover}
                                                                     label={`Mark ${entry.title} completion seen`}
-                                                                    onPress={() =>
-                                                                        activity.markSeen(
-                                                                            project.id,
-                                                                            entry.id,
-                                                                            entry.finishedAt
-                                                                        )
-                                                                    }
+                                                                    onPress={() => {
+                                                                        // Keep the row mounted until the pointer click finishes.
+                                                                        setTimeout(() => {
+                                                                            activity.markSeen(
+                                                                                project.id,
+                                                                                entry.id,
+                                                                                entry.finishedAt
+                                                                            );
+                                                                        }, 0);
+                                                                    }}
                                                                 />
                                                             </RowControls>
                                                         )}

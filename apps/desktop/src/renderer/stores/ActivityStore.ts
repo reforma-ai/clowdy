@@ -183,6 +183,7 @@ export class ActivityStore {
                 this.context.projectUi(chat.projectId).hasUnreadCompletion(run)
             ) {
                 space.unread = true;
+                if (chat.parentChatId) continue;
                 space.entries.push({
                     id: run.id,
                     chatId: chat.id,
