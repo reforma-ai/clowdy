@@ -34,6 +34,15 @@ describe('sidebar width', () => {
         expect(readSidebarWidth(storage, 'agents', 270)).toBe(SIDEBAR_MIN_WIDTH);
     });
 
+    it('applies a screen-specific maximum to saved and new widths', () => {
+        const storage = memory({ 'clowdy:sidebar-width:agents': '480' });
+
+        expect(readSidebarWidth(storage, 'agents', 270, 320)).toBe(320);
+        writeSidebarWidth(storage, 'agents', 400, 320);
+        expect(readSidebarWidth(storage, 'agents', 270, 320)).toBe(320);
+        expect(readSidebarWidth(memory(), 'agents', 400, 320)).toBe(320);
+    });
+
     it('ignores what is not a width', () => {
         const storage = memory({ 'clowdy:sidebar-width:docs': '"wide"', 'clowdy:sidebar-width:agents': 'not json' });
 
