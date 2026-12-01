@@ -1,9 +1,11 @@
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
 import { cn } from '@clowdy/lib';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { browserStorage } from '../../stores/storage';
 import {
+    INFO_PANEL_DEFAULT_WIDTH,
+    INFO_PANEL_MAX_WIDTH,
     readSidePanelWidth,
     SIDE_PANEL_MIN_WIDTH,
     TREE_PANEL_MIN_WIDTH,
@@ -29,7 +31,8 @@ export function SidePanelLayout({ children }: { children: ReactNode }) {
     const panel = usePanelRef();
     const interaction = useRef<{ generation: number; pointer: boolean } | null>(null);
     const current = useRef<{ kind: PanelWidthKind; open: boolean; generation: number }>({ kind, open, generation: 0 });
-    if (current.current.kind !== kind || current.current.open !== open) {
+    const kindChanged = current.current.kind !== kind;
+    if (kindChanged || current.current.open !== open) {
         current.current = { kind, open, generation: current.current.generation + 1 };
     }
     useEffect(() => {
@@ -85,13 +88,14 @@ export function SidePanelLayout({ children }: { children: ReactNode }) {
 
             {open && (
                 <SideColumn
+                    key={kind}
                     panel={panel}
                     group={group}
                     kind={kind}
                     interaction={interaction}
                     current={current}
                     generation={current.current.generation}
-                    animateOnMount={!initiallyOpen.current}
+                    animateOnMount={!initiallyOpen.current && !kindChanged}
                 />
             )}
         </ResizablePanelGroup>
@@ -123,13 +127,6 @@ function SideColumn({
     const [width] = useState(() => readSidePanelWidth(browserStorage(), kind));
     const id = useId();
     const { expanded, tabHasTree } = useSidePanel();
-    const previousKind = useRef(kind);
-    useLayoutEffect(() => {
-        if (previousKind.current === kind) return;
-        previousKind.current = kind;
-        panel.current?.resize(`${readSidePanelWidth(browserStorage(), kind)}px`);
-    }, [kind, panel]);
-
     useEffect(() => {
         const element = group.current;
         if (!element) return;
@@ -160,6 +157,15 @@ function SideColumn({
             <ResizableHandle
                 aria-label="Resize the side panel"
                 className={cn(styles.edge, expanded && styles.edgeCovered)}
+                disableDoubleClick={kind === 'info'}
+                onDoubleClick={
+                    kind === 'info'
+                        ? () => {
+                              writeSidePanelWidth(browserStorage(), INFO_PANEL_DEFAULT_WIDTH, 'info');
+                              panel.current?.resize(`${INFO_PANEL_DEFAULT_WIDTH}px`);
+                          }
+                        : undefined
+                }
             />
 
             <ResizablePanel
@@ -168,6 +174,7 @@ function SideColumn({
                 className={styles.side}
                 defaultSize={width}
                 minSize={minSize}
+                maxSize={kind === 'info' ? INFO_PANEL_MAX_WIDTH : undefined}
                 groupResizeBehavior="preserve-pixel-size"
             >
                 <SidePanel expanded={expanded} animateOnMount={animateOnMount} />
