@@ -1767,18 +1767,33 @@ describe('Create PR in the sidebar', () => {
         stop();
         store.dispose();
         root = createRoot(container);
-        // `gh` is signed in only to the GitHub hosts: for another site it says it is not.
         await start({
             tweak: data => {
                 data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'not_signed_in' };
-                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@gitlab.com:acme/app.git' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@git.example.com:acme/app.git' };
             },
             gitWrites: { remote: 'behind' },
         });
 
         expect(createPRButton()).toBeUndefined();
         expect(buttonOf('Publish first')).toBeUndefined();
+        expect(container.querySelector('[title^="If git.example.com is a GitHub Enterprise host"]')).not.toBeNull();
     });
+
+    it.each(['unsupported', 'unknown_host'] as const)(
+        'hides creation when hosting availability is %s',
+        async access => {
+            await start({
+                tweak: data => {
+                    data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: access };
+                    data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@gitlab.com:acme/app.git' };
+                },
+                gitWrites: { remote: 'behind' },
+            });
+            expect(createPRButton()).toBeUndefined();
+            expect(syncButton()).toBeDefined();
+        }
+    );
 
     it('does not offer creation when gh is missing', async () => {
         await start({

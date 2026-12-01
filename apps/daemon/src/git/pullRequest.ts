@@ -15,7 +15,7 @@ import { gitAnswer, gitLine, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { TtlCache } from '../lib/cache';
 import { runProgram } from '../process/run';
-import { parseRemote } from './githubRemote';
+import { parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import { workingTreeRoot } from './state';
 import { commitAt } from './status';
@@ -375,8 +375,19 @@ export class PullRequests {
         const repo = await this.#historyRepository(place, branch);
 
         if (!repo) return { branch, access: 'no_remote', pullRequests: [] };
-
+        const remoteState = remoteAccess(repo);
         const repository = repositoryKey(repo);
+        if (remoteState) {
+            const saved = readPullRequestHistory(store.db, repository, branch);
+            const pullRequests = withPullRequestArchives(store.db, repository, saved ?? []);
+            return {
+                branch,
+                repo,
+                access: remoteState,
+                stale: true,
+                pullRequests: await this.#withMovedPast(place.path, branch, pullRequests),
+            };
+        }
         const history = await this.#historyAnswers.get(historyKey(repo, branch), () =>
             this.#withHistorySlot(async () => {
                 const stale = (access: GitHubAccess) => {
@@ -474,7 +485,7 @@ export class PullRequests {
             return {
                 branch,
                 repo,
-                access: cached?.access ?? 'ready',
+                access: remoteAccess(repo) ?? cached?.access ?? 'ready',
                 pullRequests: withPullRequestArchives(store.db, repository, pullRequests),
                 ...((cached === undefined || cached.stale) && { stale: true as const }),
             };
@@ -520,6 +531,8 @@ export class PullRequests {
         const { branch, commit, repo } = await this.#target(cwd);
 
         if (!repo) return this.#answer(cwd, { isRepository: true, access: 'no_remote' });
+        const remoteState = remoteAccess(repo);
+        if (remoteState) return this.#answer(cwd, { isRepository: true, repo, access: remoteState });
 
         // A detached HEAD and a branch with no commit have no branch to look up: `gh` is not asked.
         if (branch === undefined || commit === undefined)

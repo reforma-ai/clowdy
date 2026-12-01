@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from 'node:path';
 
 import { openDatabase } from '../src/db/connection';
+import { writePullRequestHistory } from '../src/db/pullRequests';
 import { CommandError } from '../src/errors';
 import { parseRemote } from '../src/git/githubRemote';
 import { PullRequests } from '../src/git/pullRequest';
@@ -47,6 +48,10 @@ describe('parseRemote', () => {
 
     test("keeps the port of a web address, which is the server's, and drops the port of ssh", () => {
         expect(parseRemote('https://ghe.example.com:8443/acme/app.git')).toEqual(repo('ghe.example.com:8443'));
+        expect(parseRemote('https://gitlab.com:443/group/app.git')).toEqual(repo('gitlab.com', 'group', 'app'));
+        expect(parseRemote('http://gitlab.com:80/group/app.git')).toEqual(repo('gitlab.com', 'group', 'app'));
+        expect(parseRemote('http://gitlab.com:443/group/app.git')).toEqual(repo('gitlab.com:443', 'group', 'app'));
+        expect(parseRemote('https://ghe.example.com:443/acme/app.git')).toEqual(repo('ghe.example.com:443'));
         expect(parseRemote('ssh://git@ghe.example.com:22/acme/app.git')).toEqual(repo('ghe.example.com'));
     });
 
@@ -545,6 +550,41 @@ withStandIn('PullRequests', () => {
 
             now += 60_000;
             expect(ready(await pullRequests.read(place)).access).toBe('not_signed_in');
+        });
+
+        test('identifies GitLab and nested unknown hosts without invoking gh', async () => {
+            const gitlab = repoOn('https://user:secret@gitlab.com/group/subgroup/app.git');
+            const unknown = repoOn('git@git.example.com:group/subgroup/app.git');
+            const standardPort = repoOn('https://gitlab.com:443/group/app.git');
+
+            expect(await pullRequests.read(gitlab.place)).toEqual({
+                isRepository: true,
+                access: 'unsupported',
+                repo: { host: 'gitlab.com', owner: 'group/subgroup', name: 'app' },
+            });
+            expect(await pullRequests.read(standardPort.place)).toEqual({
+                isRepository: true,
+                access: 'unsupported',
+                repo: { host: 'gitlab.com', owner: 'group', name: 'app' },
+            });
+            expect(await pullRequests.read(unknown.place)).toEqual({
+                isRepository: true,
+                access: 'unknown_host',
+                repo: { host: 'git.example.com', owner: 'group/subgroup', name: 'app' },
+            });
+            expect(gh.calls()).toEqual([]);
+        });
+
+        test('reads an authenticated enterprise host through gh', async () => {
+            const { place } = repoOn('git@ghe.example.com:team/app.git');
+            gh.reply('feature', { body: graphql([node({ headRepositoryOwner: { login: 'team' } })]) });
+            expect(await pullRequests.read(place)).toMatchObject({
+                isRepository: true,
+                access: 'ready',
+                repo: { host: 'ghe.example.com', owner: 'team', name: 'app' },
+                pullRequest: { number: 7 },
+            });
+            expect(gh.calls().some(call => call.includes('ghe.example.com') && call.includes('graphql'))).toBe(true);
         });
 
         test('says there is no remote for a repository with no origin, and runs no gh', async () => {
@@ -1702,6 +1742,29 @@ withStandIn('Branch pull request history', () => {
         const [latest] = (await withGitSilentOnCommits(() => read(place))).pullRequests;
 
         expect([latest?.number, latest?.movedPast]).toEqual([10, undefined]);
+    });
+
+    test('retains saved history and allows archiving when a host is no longer identified', async () => {
+        const { place } = repoOn('git@git.example.com:team/subgroup/app.git');
+        const repo = { host: 'git.example.com', owner: 'team/subgroup', name: 'app' };
+        writePullRequestHistory(store.db, 'git.example.com/team/subgroup/app', 'feature', [
+            {
+                number: 1,
+                title: 'Change',
+                url: 'https://ghe.example.com/team/app/pull/1',
+                state: 'closed',
+                base: 'main',
+                head: 'feature',
+                updatedAt: 1,
+            },
+        ]);
+        expect(await read(place)).toMatchObject({ access: 'unknown_host', stale: true, pullRequests: [{ number: 1 }] });
+        expect(await pullRequests.archiveHistory(store, place, 'feature', 1, true, repo)).toMatchObject({
+            access: 'unknown_host',
+            stale: true,
+            pullRequests: [{ number: 1, archived: true }],
+        });
+        expect(gh.calls()).toEqual([]);
     });
 
     test('keeps the complete stored history and archive across restarts, partial failures, offline reads and restores', async () => {

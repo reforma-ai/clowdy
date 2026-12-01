@@ -46,6 +46,9 @@ export const filesWords = (count: number) => `${count} ${count === 1 ? 'file' : 
 export function accessHint(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
     if (!repo) return undefined;
 
+    if (access === 'unsupported') return 'GitLab merge requests are not supported yet';
+    if (access === 'unknown_host') return 'Pull requests unavailable for this host';
+
     if (access === 'no_gh')
         return repo.host === 'github.com' ? 'Install gh to see pull requests' : 'GitHub pull requests unavailable';
 
@@ -58,6 +61,9 @@ export function accessHint(access: GitHubAccess | undefined, repo: GitHubRepo | 
 /** What the hint's tooltip tells the person to do, as the daemon's own words are not shown. */
 export function accessHintTitle(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
     if (!repo) return undefined;
+
+    if (access === 'unsupported') return 'GitLab merge requests are not supported yet';
+    if (access === 'unknown_host') return 'The hosting provider could not be identified from this remote';
 
     if (access === 'no_gh')
         return repo.host === 'github.com'
