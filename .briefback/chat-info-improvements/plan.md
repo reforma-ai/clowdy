@@ -42,10 +42,10 @@
 
 **This stage:** Add an explicit worktree comparison setting without changing the stored creation base used for removal checks. Add a Changes picker and propagate updates to all chats sharing the worktree. Resolve missing explicit refs as unavailable rather than falling back silently. Apply the same selected base to reads, updates and new PR creation, preserving fresh-ref checks and existing PRs.
 
-- [ ] Complete
-  - [ ] Independent persistent choices for worktrees and main folder
-  - [ ] Explicit choice wins over PR hint and remains visible when unavailable
-  - [ ] Update and new PR target use the choice and reject stale state
+- [x] Complete
+  - [x] Independent persistent choices for worktrees and main folder
+  - [x] Explicit choice wins over PR hint and remains visible when unavailable
+  - [x] Update and new PR target use the choice and reject stale state
 
 **Files**
 
@@ -57,7 +57,7 @@
 
 **Done when:** Separate places retain their choices across restart and all operations use the same selected ref without changing existing PRs.
 **Verify:** Focused daemon Git tests and Changes UI tests, plus real Git scenarios across three places.
-**Commits:** None yet.
+**Commits:** `436907e2` — persisted comparison choice. Checked: daemon Git and PR tests 80 passed, update-race and restart persistence tests passed, Changes and facts tests 68 passed, typechecks and Biome passed; Electron fixture picker at 850px selected origin/dev. Not checked: live GitHub; full remote suite after final changes.
 
 ## Stage 3 — Branch lists in Info
 
@@ -65,9 +65,9 @@
 
 **This stage:** Use the existing branch status and changes facts for expandable commit and file lists after Tasks and Agents. Overview rows scroll to the lists, while a file opens its branch diff; keep uncommitted and last-run navigation.
 
-- [ ] Complete
-  - [ ] Lists, counts, truncation and unavailable states agree
-  - [ ] Scroll, expand and file navigation work in column and popover with keyboard and narrow layouts
+- [x] Complete
+  - [x] Lists, counts, truncation and unavailable states agree
+  - [x] Scroll, expand and file navigation work in column and popover with keyboard and narrow layouts
 
 **Files**
 
@@ -78,4 +78,4 @@
 
 **Done when:** Both Info surfaces expose the branch's commits and files against the chosen base and preserve the other scopes.
 **Verify:** Focused Info tests and isolated Electron interaction checks.
-**Commits:** None yet.
+**Commits:** `093b89ec` — Info branch lists. Checked: 147 focused tests, desktop typecheck and Biome passed; isolated Electron fixture expanded and scrolled in the popover, and the column opened a branch diff. Not checked: real Git through Electron or physical keyboard interaction.
