@@ -6,9 +6,10 @@ import { runInAction } from 'mobx';
 
 import { TransportError } from '../../daemon/transport';
 import { useRootStore } from '../../stores';
+import { openEffects } from '../openWith';
 import { CommitCountBadge } from './CommitCountBadge';
 import styles from './CreatePullRequest.module.css';
-import { canCreatePullRequest, commitsWords } from './changesActions';
+import { canCreatePullRequest, commitsWords, gitLabMergeRequestLink } from './changesActions';
 import { gitFactsOf, placeRef } from './gitFacts';
 import { useRemoteActions } from './useRemoteActions';
 
@@ -19,6 +20,42 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const { transport } = useRootStore();
     const remote = useRemoteActions(facts);
     const status = facts.status.value;
+    const gitLabLink = gitLabMergeRequestLink(status, facts.repo);
+
+    if (gitLabLink && facts.github?.gitLabCreate === true && facts.access === 'unsupported') {
+        const disabled =
+            remote.busy ||
+            facts.status.stale ||
+            facts.status.loading ||
+            facts.pullRequest.stale ||
+            facts.pullRequest.loading;
+        return (
+            <Button
+                variant="bordered"
+                color="secondary"
+                size="sm"
+                className={styles.button}
+                isDisabled={disabled}
+                aria-label="Create merge request"
+                tooltip="Open GitLab to create a merge request"
+                tooltipPlacement="bottom"
+                onPress={() => {
+                    if (
+                        !remote.busy &&
+                        !facts.status.stale &&
+                        !facts.status.loading &&
+                        !facts.pullRequest.stale &&
+                        !facts.pullRequest.loading &&
+                        facts.github?.gitLabCreate === true &&
+                        gitLabMergeRequestLink(facts.status.value, facts.repo) === gitLabLink
+                    )
+                        openEffects.openUrl(gitLabLink);
+                }}
+            >
+                <Text truncate>Create merge request</Text>
+            </Button>
+        );
+    }
 
     if (
         status?.isRepository !== true ||

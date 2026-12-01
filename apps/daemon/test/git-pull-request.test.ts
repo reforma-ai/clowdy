@@ -561,11 +561,13 @@ withStandIn('PullRequests', () => {
                 isRepository: true,
                 access: 'unsupported',
                 repo: { host: 'gitlab.com', owner: 'group/subgroup', name: 'app' },
+                gitLabCreate: true,
             });
             expect(await pullRequests.read(standardPort.place)).toEqual({
                 isRepository: true,
                 access: 'unsupported',
                 repo: { host: 'gitlab.com', owner: 'group', name: 'app' },
+                gitLabCreate: true,
             });
             expect(await pullRequests.read(unknown.place)).toEqual({
                 isRepository: true,
@@ -573,6 +575,35 @@ withStandIn('PullRequests', () => {
                 repo: { host: 'git.example.com', owner: 'group/subgroup', name: 'app' },
             });
             expect(gh.calls()).toEqual([]);
+        });
+
+        test('offers GitLab creation only when every effective push URL names the fetch project', async () => {
+            const { path, place } = repoOn('https://user:secret@gitlab.com/group/subgroup/app.git');
+            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'git@gitlab.com:group/subgroup/app.git');
+            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'https://gitlab.com/group/subgroup/app.git');
+            expect(await pullRequests.read(place)).toEqual({
+                isRepository: true,
+                access: 'unsupported',
+                repo: { host: 'gitlab.com', owner: 'group/subgroup', name: 'app' },
+                gitLabCreate: true,
+            });
+
+            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'git@gitlab.com:group/other.git');
+            expect(await pullRequests.read(place)).toEqual({
+                isRepository: true,
+                access: 'unsupported',
+                repo: { host: 'gitlab.com', owner: 'group/subgroup', name: 'app' },
+            });
+        });
+
+        test('does not offer GitLab creation when origin pushes to another host', async () => {
+            const { path, place } = repoOn('https://gitlab.com/group/app.git');
+            git(path, 'remote', 'set-url', '--push', 'origin', 'git@git.example.com:group/app.git');
+            expect(await pullRequests.read(place)).toEqual({
+                isRepository: true,
+                access: 'unsupported',
+                repo: { host: 'gitlab.com', owner: 'group', name: 'app' },
+            });
         });
 
         test('reads an authenticated enterprise host through gh', async () => {

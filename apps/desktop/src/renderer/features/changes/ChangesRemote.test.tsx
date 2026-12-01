@@ -1780,20 +1780,57 @@ describe('Create PR in the sidebar', () => {
         expect(container.querySelector('[title^="If git.example.com is a GitHub Enterprise host"]')).not.toBeNull();
     });
 
-    it.each(['unsupported', 'unknown_host'] as const)(
-        'hides creation when hosting availability is %s',
-        async access => {
-            await start({
-                tweak: data => {
-                    data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: access };
-                    data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@gitlab.com:acme/app.git' };
-                },
-                gitWrites: { remote: 'behind' },
-            });
-            expect(createPRButton()).toBeUndefined();
-            expect(syncButton()).toBeDefined();
-        }
-    );
+    it('opens GitLab creation for the published branch without starting GitHub creation', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'unsupported' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@gitlab.com:acme/app.git' };
+            },
+            gitWrites: { remote: 'behind' },
+        });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        act(() =>
+            runInAction(() => {
+                model.facts.pullRequest.value = {
+                    isRepository: true,
+                    access: 'unsupported',
+                    repo: { host: 'gitlab.com', owner: 'acme', name: 'app' },
+                    gitLabCreate: true,
+                };
+            })
+        );
+        await press(buttonOf('Create merge request')!);
+        expect(opened).toEqual([
+            'https://gitlab.com/acme/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34',
+        ]);
+        expect(create).not.toHaveBeenCalled();
+        expect(syncButton()).toBeDefined();
+    });
+
+    it('does not offer creation for an unidentified host', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'unknown_host' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@git.example.com:acme/app.git' };
+            },
+            gitWrites: { remote: 'behind' },
+        });
+        expect(createPRButton()).toBeUndefined();
+        expect(buttonOf('Create merge request')).toBeUndefined();
+        expect(syncButton()).toBeDefined();
+    });
+
+    it('does not offer GitLab creation when the push destination was not verified', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'unsupported' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@gitlab.com:acme/app.git' };
+            },
+            gitWrites: { remote: 'behind' },
+        });
+        expect(buttonOf('Create merge request')).toBeUndefined();
+        expect(syncButton()).toBeDefined();
+    });
 
     it('does not offer creation when gh is missing', async () => {
         await start({
