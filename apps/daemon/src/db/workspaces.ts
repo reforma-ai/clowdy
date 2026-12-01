@@ -15,6 +15,8 @@ export interface WorkspaceRecord {
     branch?: string;
     /** The ref a new worktree starts from (`origin/main`), kept for the check that its work was merged; absent for a worktree that was found, not made. */
     base?: string;
+    /** The explicit comparison branch, separate from the creation base. */
+    comparisonBase?: string;
     /** Clowdy made it, under the workspaces folder, so Clowdy may remove it. */
     managed: boolean;
     /** The worktree exists and is set up; false until the first turn made it. */
@@ -29,6 +31,7 @@ interface WorkspaceRow {
     path: string;
     branch: string | null;
     base: string | null;
+    comparison_base: string | null;
     managed: number;
     ready: number;
     created_at: number;
@@ -41,6 +44,7 @@ const toRecord = (row: WorkspaceRow): WorkspaceRecord => ({
     path: row.path,
     ...(row.branch !== null && { branch: row.branch }),
     ...(row.base !== null && { base: row.base }),
+    ...(row.comparison_base !== null && { comparisonBase: row.comparison_base }),
     managed: row.managed === 1,
     ready: row.ready === 1,
     createdAt: row.created_at,
@@ -52,6 +56,7 @@ export const toChatWorkspace = (record: WorkspaceRecord): ChatWorkspace => ({
     folderId: record.folderId,
     path: record.path,
     ...(record.branch !== undefined && { branch: record.branch }),
+    ...(record.comparisonBase !== undefined && { comparisonBase: record.comparisonBase }),
     managed: record.managed,
     ready: record.ready,
 });
@@ -61,7 +66,7 @@ export const toChatWorkspace = (record: WorkspaceRecord): ChatWorkspace => ({
  * worktree and no second read is needed. All `NULL` for a chat that has none.
  */
 export const EMBEDDED_WORKSPACE =
-    'w.id AS w_id, w.folder_id AS w_folder_id, w.path AS w_path, w.branch AS w_branch, w.managed AS w_managed, w.ready AS w_ready';
+    'w.id AS w_id, w.folder_id AS w_folder_id, w.path AS w_path, w.branch AS w_branch, w.comparison_base AS w_comparison_base, w.managed AS w_managed, w.ready AS w_ready';
 
 /** The joined columns (`EMBEDDED_WORKSPACE`) of a chat row; absent from a row that was not read with the join (`UPDATE ... RETURNING`), which reads as no workspace. */
 export interface EmbeddedWorkspaceRow {
@@ -69,6 +74,7 @@ export interface EmbeddedWorkspaceRow {
     w_folder_id?: string | null;
     w_path?: string | null;
     w_branch?: string | null;
+    w_comparison_base?: string | null;
     w_managed?: number | null;
     w_ready?: number | null;
 }
@@ -84,6 +90,7 @@ export function embeddedWorkspace(row: EmbeddedWorkspaceRow): ChatWorkspace | un
         folderId: row.w_folder_id,
         path: row.w_path,
         ...(row.w_branch != null && { branch: row.w_branch }),
+        ...(row.w_comparison_base != null && { comparisonBase: row.w_comparison_base }),
         managed: row.w_managed === 1,
         ready: row.w_ready === 1,
     };
@@ -135,7 +142,7 @@ export function chatsOfWorkspace(db: Database, workspaceId: string): string[] {
 
 export function insertWorkspace(db: Database, record: WorkspaceRecord): void {
     db.query(`
-        INSERT INTO workspaces (id, project_id, folder_id, path, branch, base, managed, ready, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO workspaces (id, project_id, folder_id, path, branch, base, comparison_base, managed, ready, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
         record.id,
         record.projectId,
@@ -143,6 +150,7 @@ export function insertWorkspace(db: Database, record: WorkspaceRecord): void {
         record.path,
         record.branch ?? null,
         record.base ?? null,
+        record.comparisonBase ?? null,
         record.managed ? 1 : 0,
         record.ready ? 1 : 0,
         record.createdAt
@@ -150,7 +158,7 @@ export function insertWorkspace(db: Database, record: WorkspaceRecord): void {
 }
 
 /** What a worktree's row may change once it exists: whether it is ready, and its branch (the one the chat was given, once the worktree is known to be on another). */
-export type WorkspaceChange = Partial<Pick<WorkspaceRecord, 'ready' | 'branch'>>;
+export type WorkspaceChange = Partial<Pick<WorkspaceRecord, 'ready' | 'branch' | 'comparisonBase'>>;
 
 /** Applies the change and returns the row as it is now, or nothing when there is no such worktree. */
 export function updateWorkspace(db: Database, id: string, change: WorkspaceChange): WorkspaceRecord | undefined {
@@ -162,9 +170,10 @@ export function updateWorkspace(db: Database, id: string, change: WorkspaceChang
 
     const next = { ...current, ...change };
 
-    db.query('UPDATE workspaces SET ready = ?, branch = ? WHERE id = ?').run(
+    db.query('UPDATE workspaces SET ready = ?, branch = ?, comparison_base = ? WHERE id = ?').run(
         next.ready ? 1 : 0,
         next.branch ?? null,
+        next.comparisonBase ?? null,
         id
     );
 

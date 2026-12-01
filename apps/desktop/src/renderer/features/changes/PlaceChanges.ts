@@ -316,6 +316,14 @@ export class PlaceChanges {
         this.revealRequest = path;
     }
 
+    /** Opens a branch file after the branch list has loaded. */
+    showBranchFile(path: string): void {
+        this.setScope('branch');
+        if (!compileChangeFilter(this.filter).matches(path)) this.setFilter('');
+        if (this.hideViewed) this.setHideViewed(false);
+        this.revealRequest = path;
+    }
+
     /** Shows a merge file in the uncommitted diff list. */
     showUncommittedFile(path: string): void {
         this.setScope('uncommitted');

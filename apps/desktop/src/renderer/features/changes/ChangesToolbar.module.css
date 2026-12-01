@@ -9,8 +9,16 @@
 .scope {
     flex: 0 1 auto;
     width: auto;
-    min-width: 0;
+    min-width: min(100%, 7rem);
     max-width: 100%;
+}
+
+/* Keep the comparison compact so it cannot take the scope selector's room. */
+.basePicker {
+    flex: 0 1 9rem;
+    width: 9rem;
+    min-width: 3.5rem;
+    max-width: 9rem;
 }
 
 /* The button is as wide as the choice it shows, and the chevron stays beside it. */

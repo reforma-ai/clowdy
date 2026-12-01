@@ -4,14 +4,17 @@ import { ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/L
 import { PanelHeader } from '@clowdy/components/Panel';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { CollapseAll, ExpandAll, EyeOff } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Collection } from 'react-aria-components';
 
+import { useRootStore } from '../../stores';
 import styles from './ChangesToolbar.module.css';
 import viewStyles from './ChangesView.module.css';
 import { isRunScope, LAST_RUN_TOOLTIP, scopeOptions } from './changeScopes';
+import { gitFactsOf } from './gitFacts';
 import { summaryOf } from './summary';
 import { VIEWED_TEXT } from './viewedMarks';
 
@@ -54,6 +57,56 @@ const Summary = observer(function Summary({ model }: { model: PlaceChanges }) {
         </div>
     );
 });
+
+function ComparisonBasePicker({ model, workspaceId }: { model: PlaceChanges; workspaceId: string }) {
+    const root = useRootStore();
+    const { projectId, folderId } = model.facts.key;
+    const [branches, setBranches] = useState<string[]>([]);
+    const [pending, setPending] = useState(false);
+    const base = model.base;
+    const selected = base && 'name' in base ? base.name : undefined;
+    useEffect(() => {
+        let active = true;
+        root.transport
+            .getFolderGit(projectId, folderId)
+            .then(git => {
+                if (active && git.isRepository) setBranches(git.branches.map(branch => branch.name));
+            })
+            .catch(() => {
+                if (active) setBranches([]);
+            });
+        return () => {
+            active = false;
+        };
+    }, [root, projectId, folderId, model.facts.generation]);
+    const names = [...new Set([...(selected ? [selected] : []), ...branches])];
+    if (!names.length) return null;
+    return (
+        <Select
+            aria-label="Comparison base"
+            className={styles.basePicker}
+            size="sm"
+            variant="filling"
+            valueDisplay="text"
+            selectedKey={selected}
+            items={names.map(name => ({ id: name }))}
+            isDisabled={pending}
+            onSelectionChange={(key: unknown) => {
+                if (typeof key !== 'string') return;
+                setPending(true);
+                void root
+                    .command({ type: 'workspace.setComparisonBase', projectId, workspaceId, baseBranch: key })
+                    .then(result => {
+                        if (!result.ok) toast.error({ message: result.error.message });
+                        else gitFactsOf(root.transport).refresh(model.facts.key);
+                    })
+                    .finally(() => setPending(false));
+            }}
+        >
+            {item => <ListBoxItem id={item.id} text={item.id} />}
+        </Select>
+    );
+}
 
 /**
  * The bars over the cards: the scope menu, a button that folds all shown cards or opens them when all are folded, the Hide viewed toggle, and, where the sidebar's button goes when the sidebar is hidden (`end`, the
@@ -108,6 +161,9 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                         )}
                     </Select>
                 </span>
+                {model.facts.key.workspaceId && (
+                    <ComparisonBasePicker model={model} workspaceId={model.facts.key.workspaceId} />
+                )}
                 <PanelHeader.Actions>
                     <PanelHeader.Button
                         aria-label={`${foldAction} files`}

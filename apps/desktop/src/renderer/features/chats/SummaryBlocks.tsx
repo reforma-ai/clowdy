@@ -107,9 +107,10 @@ function PullRequestRow({ pr }: { pr: SummaryPullRequest }) {
 
     return (
         <ChangesItem
-            icon={<PullRequestMark pr={pr} />}
+            icon={<Github size={14} aria-hidden="true" />}
             detail={
                 <span className={styles.counts}>
+                    <PullRequestMark pr={pr} />
                     {`PR #${pr.number}`}
                     {hasChecks(pr) && <PullRequestChecks pr={pr} />}
                 </span>

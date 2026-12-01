@@ -103,6 +103,7 @@ export class CreatePullRequests {
             const initial = await current();
             const configuredBase = initial.place.folder.settings?.baseBranch;
             const workspaceBase = initial.place.workspace?.base;
+            const comparisonBase = initial.place.workspace?.comparisonBase;
             const hint = initial.options.base;
             const inspect = async () => {
                 const fresh = await current();
@@ -110,6 +111,7 @@ export class CreatePullRequests {
                     fresh.place.path !== place.path ||
                     fresh.place.folder.settings?.baseBranch !== configuredBase ||
                     fresh.place.workspace?.base !== workspaceBase ||
+                    fresh.place.workspace?.comparisonBase !== comparisonBase ||
                     fresh.options.base !== hint
                 )
                     throw conflict('The comparison base changed; refresh and try again');
@@ -196,6 +198,7 @@ export class CreatePullRequests {
                 latest.place.path !== place.path ||
                 latest.place.folder.settings?.baseBranch !== configuredBase ||
                 latest.place.workspace?.base !== workspaceBase ||
+                latest.place.workspace?.comparisonBase !== comparisonBase ||
                 latest.options.base !== hint
             )
                 throw conflict('The comparison base changed; refresh and try again');

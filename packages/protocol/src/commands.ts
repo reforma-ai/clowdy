@@ -163,6 +163,14 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({ ...base, type: z.literal('project.reorder'), projectIds: z.array(z.string()).max(1000) }),
 
     /* Workspaces */
+    /** Select the comparison branch for a worktree. */
+    z.object({
+        ...base,
+        type: z.literal('workspace.setComparisonBase'),
+        projectId: z.string(),
+        workspaceId: z.string(),
+        baseBranch: z.string(),
+    }),
     /**
      * Answers `{ workspace }`, the row of a worktree that exists already, so a page can show its files and shells before the chat that works there is made: the one every
      * chat of that worktree shares (made if there is none; one that no chat points at is dropped after a day), so `chat.create` with the same `{ mode: 'existing', path }`

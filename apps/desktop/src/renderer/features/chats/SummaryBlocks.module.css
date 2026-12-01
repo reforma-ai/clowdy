@@ -42,3 +42,22 @@
     color: var(--color-secondary-muted-text);
     text-align: right;
 }
+
+.fileBars {
+    display: inline-flex;
+    gap: 2px;
+}
+
+.addedBar,
+.removedBar {
+    height: 4px;
+    border-radius: var(--radius-sm);
+}
+
+.addedBar {
+    background: var(--color-success-text);
+}
+
+.removedBar {
+    background: var(--color-danger-text);
+}
