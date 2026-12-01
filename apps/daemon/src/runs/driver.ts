@@ -26,6 +26,7 @@ import {
     backgroundStoppedMessage,
     CONTINUE_MESSAGE,
     lostBackgroundMessage,
+    PULL_REQUEST_ATTRIBUTION_TURN,
     skillAvailable,
     skillPrompt,
     systemPrompt,
@@ -1059,18 +1060,23 @@ export class RunDriver {
      * `lost` says it was told.
      */
     private compose(work: RunWork, engine: EngineId) {
+        // A retry stores the prompt already sent. Strip a trailing copy so the instruction is not added again.
+        const suffix = `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`;
+        const source = work.nextPrompt?.endsWith(suffix) ? work.nextPrompt.slice(0, -suffix.length) : work.nextPrompt;
         // A compact turn is the command alone: work its session lost is told in the turn after it.
-        const compact = this.isCompactCommand(engine, work.nextPrompt);
+        const compact = this.isCompactCommand(engine, source);
         const lostItems = compact || !work.lostBackground?.length ? undefined : work.lostBackground;
         const prompt =
-            [work.nextPrompt, lostItems && lostBackgroundMessage(lostItems)].filter(Boolean).join('\n\n') ||
-            CONTINUE_MESSAGE;
+            [source, lostItems && lostBackgroundMessage(lostItems)].filter(Boolean).join('\n\n') || CONTINUE_MESSAGE;
 
         const delivered = skillAvailable(this.deps.config.systemSkillsDir, 'orchestrate')
             ? prompt
             : prompt.replace(/^Follow clowdy:orchestrate\.\s*/, '');
 
-        return { prompt: delivered, lost: lostItems !== undefined };
+        return {
+            prompt: compact ? delivered : `${delivered}${suffix}`,
+            lost: lostItems !== undefined,
+        };
     }
 
     private promptFiles(runId: string, ids: readonly string[]) {

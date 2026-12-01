@@ -1,8 +1,50 @@
 import { branchPrefixOf, branchPrefixProblem, delegationSettingsSchema } from '@clowdy/protocol';
 
-import { invalid } from '../errors';
+import { conflict, invalid } from '../errors';
 
 import type { Database } from 'bun:sqlite';
+
+const ATTRIBUTION_CONFLICT = 'Pull request attribution preferences conflict; resolve this in Source Control settings';
+
+/** The daemon is the authority for all devices and agent sessions connected to it. */
+export function readPullRequestAttribution(db: Database): boolean {
+    const conflictRow = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'pullRequestAttributionConflict'")
+        .get();
+    if (conflictRow) throw conflict(ATTRIBUTION_CONFLICT);
+    const value = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'pullRequestAttribution'")
+        .get()?.value;
+    if (value === undefined) return true;
+    if (value !== 'true' && value !== 'false') throw invalid('Pull request attribution could not be read');
+    return value === 'true';
+}
+
+export function writePullRequestAttribution(db: Database, enabled: boolean, migrate = false): boolean {
+    // One transaction: a crash must not clear a conflict without storing the choice, or store the flag and then roll it back.
+    const blocked = db.transaction(() => {
+        if (migrate && !enabled) {
+            const existing = db
+                .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'pullRequestAttribution'")
+                .get();
+            if (existing?.value === 'true') {
+                db.query(
+                    "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('pullRequestAttributionConflict', 'true')"
+                ).run();
+                return true;
+            }
+        }
+        if (!migrate) db.query("DELETE FROM app_settings WHERE key = 'pullRequestAttributionConflict'").run();
+        db.query(
+            migrate
+                ? "INSERT INTO app_settings (key, value) VALUES ('pullRequestAttribution', ?) ON CONFLICT(key) DO NOTHING"
+                : "INSERT INTO app_settings (key, value) VALUES ('pullRequestAttribution', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        ).run(String(enabled));
+        return false;
+    })();
+    if (blocked) throw conflict(ATTRIBUTION_CONFLICT);
+    return readPullRequestAttribution(db);
+}
 
 export function readBranchPrefix(db: Database): string | undefined {
     return db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'branchPrefix'").get()?.value;

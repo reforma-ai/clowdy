@@ -1,5 +1,6 @@
 import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
 
+import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { homeFolder } from '../shared/homeFolder';
 import { ActivityStore } from './ActivityStore';
@@ -168,6 +169,8 @@ export class RootStore {
         try {
             const prefixRevision = branchPrefix.revision;
             const snapshot = await this.transport.getRootSnapshot();
+            // An old opt-out is imported before this window starts a chat; a failed import is retried by the PR controls.
+            await currentPullRequestAttribution(this.transport).catch(() => undefined);
 
             homeFolder.set(snapshot.home);
             runInAction(() => {

@@ -148,6 +148,7 @@ export interface RunPromptSuggestion {
 export const ROUTES = {
     health: '/v1/health',
     power: '/v1/power',
+    pullRequestAttribution: '/v1/pull-request-attribution',
     snapshot: '/v1/snapshot',
     projectsInfo: '/v1/projects/info',
     projectSnapshot: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/snapshot`,

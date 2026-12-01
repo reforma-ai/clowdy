@@ -19,6 +19,7 @@ import {
     startHarness,
     tempDir,
     waitFor,
+    withAttribution,
 } from './helpers';
 
 import type { Attachment, Chat, CommandResult, Project, StreamItem } from '@clowdy/protocol';
@@ -345,7 +346,7 @@ describe('chat.fork', () => {
         );
 
         expect(engine.turns[0].prompt).toStartWith('Follow clowdy:orchestrate');
-        expect(engine.turns[1]).toMatchObject({ prompt: 'And now?', resumeSessionId: 's1-fork-1' });
+        expect(engine.turns[1]).toMatchObject({ prompt: withAttribution('And now?'), resumeSessionId: 's1-fork-1' });
         expect(
             (await read(made.id)).map(item => (item.body.kind === 'user' ? item.body.text : item.body.kind))
         ).toEqual(['foo', 'assistant', 'And now?', 'assistant']);

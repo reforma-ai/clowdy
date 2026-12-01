@@ -42,6 +42,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
+import { scriptLines } from './fake-acp-prompt';
+
 import type { McpServer, SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 
 interface FakeSession {
@@ -359,7 +361,7 @@ const app = agent({ name: 'fake-acp-agent' })
         let calls = 0;
         let echoed = false;
         const later: { ms: number; title: string }[] = [];
-        const lines = text.split('\n');
+        const lines = scriptLines(text);
 
         session.prompting = true;
 

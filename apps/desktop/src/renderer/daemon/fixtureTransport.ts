@@ -1765,6 +1765,31 @@ export class FixtureTransport implements Transport {
     }
 
     #sleepMode: SleepMode = DEFAULT_SLEEP_MODE;
+    #pullRequestAttribution: boolean | undefined;
+    #pullRequestAttributionConflict = false;
+
+    async getPullRequestAttribution(): Promise<{ enabled: boolean }> {
+        if (this.#pullRequestAttributionConflict) {
+            throw new TransportError(
+                'Pull request attribution preferences conflict; resolve this in Source Control settings',
+                409
+            );
+        }
+        return { enabled: this.#pullRequestAttribution ?? true };
+    }
+
+    async setPullRequestAttribution(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
+        if (migrate && !enabled && this.#pullRequestAttribution === true) {
+            this.#pullRequestAttributionConflict = true;
+            throw new TransportError(
+                'Pull request attribution preferences conflict; resolve this in Source Control settings',
+                409
+            );
+        }
+        if (!migrate) this.#pullRequestAttributionConflict = false;
+        if (!migrate || this.#pullRequestAttribution === undefined) this.#pullRequestAttribution = enabled;
+        return this.getPullRequestAttribution();
+    }
 
     async getPowerSettings(): Promise<PowerSettings> {
         return { sleepMode: this.#sleepMode };

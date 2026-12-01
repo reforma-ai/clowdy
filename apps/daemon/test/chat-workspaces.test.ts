@@ -48,6 +48,7 @@ import {
     git,
     latch,
     makeRepo,
+    messageOf,
     ScriptEngine,
     SHORT_TIMINGS,
     scriptEngines,
@@ -2257,7 +2258,7 @@ describe('what a turn works in', () => {
 
         await waitFor(() => engine.turns.length === 3, 'both threads to start');
 
-        const turnOf = (text: string) => engine.turns.find(turn => turn.prompt.endsWith(text));
+        const turnOf = (text: string) => engine.turns.find(turn => messageOf(turn.prompt).endsWith(text));
 
         // The thread is in the parent's worktree, with its row; the run's own cwd still wins.
         expect(chatOf(thread.threadId).workspace).toEqual(chatOf(chat.id).workspace);

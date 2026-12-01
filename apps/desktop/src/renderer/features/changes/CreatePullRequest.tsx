@@ -14,7 +14,7 @@ import { CommitCountBadge } from './CommitCountBadge';
 import styles from './CreatePullRequest.module.css';
 import { canCreatePullRequest, commitsWords, gitHubPullRequestLink, gitLabMergeRequestLink } from './changesActions';
 import { gitFactsOf, placeRef } from './gitFacts';
-import { sourceControlPreferences } from './sourceControlPreferences';
+import { currentPullRequestAttribution } from './sourceControlPreferences';
 import { useRemoteActions } from './useRemoteActions';
 
 import type { PlaceFacts } from './gitFacts';
@@ -140,7 +140,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 branch,
                 commit,
                 base: { name: baseName, commit: baseCommit },
-                attribution: sourceControlPreferences.pullRequestAttribution,
+                attribution: await currentPullRequestAttribution(transport),
             });
         } catch (error) {
             runInAction(() => {
