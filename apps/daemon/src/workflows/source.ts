@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -672,7 +673,8 @@ function inside(root: string, candidate: string): boolean {
 }
 
 async function readSource(file: string, shown: string): Promise<string> {
-    const handle = await open(file, 'r');
+    // Without `O_NONBLOCK`, opening a named pipe waits for a writer that may never come, and holds a thread of the file system for ever.
+    const handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
 
     try {
         const info = await handle.stat();

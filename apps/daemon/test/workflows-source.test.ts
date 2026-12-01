@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -642,6 +643,22 @@ describe('resolveSource', () => {
             'scripts/latin.js is not valid UTF-8 text'
         );
     });
+
+    // `mkfifo` is POSIX only. Opening a named pipe for reading waits for a writer, so a pipe named like a workflow must be refused without being opened blocking.
+    test.skipIf(process.platform === 'win32')(
+        'refuses a named pipe at once instead of waiting for a writer',
+        async () => {
+            const { root } = folder();
+
+            execFileSync('mkfifo', [join(root, 'scripts', 'pipe.js')]);
+            symlinkSync(join(root, 'scripts', 'pipe.js'), join(root, '.clowdy', 'workflows', 'pipe-link.js'));
+
+            expect(await refused(resolveSource({ scriptPath: 'scripts/pipe.js' }, root))).toBe(
+                'scripts/pipe.js is not a file'
+            );
+            expect(await refused(resolveSource({ name: 'pipe-link' }, root))).toBe('pipe-link is not a file');
+        }
+    );
 
     test('refuses a folder that does not exist', async () => {
         expect(
