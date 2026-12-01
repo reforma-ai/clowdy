@@ -485,6 +485,7 @@ export const commandSchema = z.discriminatedUnion('type', [
 
     /* Runs */
     z.object({ ...base, type: z.literal('run.cancel'), runId: z.string() }),
+    z.object({ ...base, type: z.literal('run.cancelQuestion'), runId: z.string(), questionId: z.string() }),
     /**
      * Puts a native sub-agent away from the Agents list (`Run.archivedAt`), or brings it back, as `chat.setArchived` does for a chat: nothing is deleted, only its
      * `archivedAt` is set or cleared. Refused (`invalid`) for a run that is not a native sub-agent, and (`conflict`) while the sub-agent or any sub-agent it started is

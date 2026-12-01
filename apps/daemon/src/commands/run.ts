@@ -4,7 +4,13 @@ import type { Handlers } from './context';
 
 export const runHandlers: Pick<
     Handlers,
-    'run.cancel' | 'run.setArchived' | 'run.stopAgents' | 'run.stopBackground' | 'run.answer' | 'run.decide'
+    | 'run.cancel'
+    | 'run.cancelQuestion'
+    | 'run.setArchived'
+    | 'run.stopAgents'
+    | 'run.stopBackground'
+    | 'run.answer'
+    | 'run.decide'
 > = {
     /** Stopping a chat's orchestrator holds its queue: what the person wrote for the stopped work waits until they send it. */
     'run.cancel': ({ runs, queue }, command) => {
@@ -16,6 +22,15 @@ export const runHandlers: Pick<
         }
 
         return { cancelled };
+    },
+
+    'run.cancelQuestion': ({ runs, queue, store }, command) => {
+        store.tx(() => {
+            const { chatId } = runs.require(command.runId);
+            if (chatId) queue.pause(chatId, 'stopped');
+            runs.cancelQuestion(command.runId, command.questionId);
+        });
+        return { runId: command.runId };
     },
 
     /** Puts a native sub-agent away, or brings it back; archiving takes the sub-agents it started along (`setRunArchived`). */

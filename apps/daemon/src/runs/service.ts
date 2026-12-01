@@ -610,11 +610,7 @@ export class RunService {
         } catch (error) {
             failure = error;
             const item = findQuestion(this.store.db, runId, questionId);
-            if (
-                item?.body.kind === 'question' &&
-                item.body.answer === undefined &&
-                !(item.body.durable && item.body.state === 'preparing')
-            ) {
+            if (item?.body.kind === 'question' && item.body.answer === undefined && item.body.state === undefined) {
                 updateItem(this.store, runId, item.seq, { ...item.body, state: 'cancelled' });
             }
         } finally {
@@ -644,6 +640,21 @@ export class RunService {
             call.turnEnded = true;
             call.controller.abort();
         }
+    }
+
+    /** Ends an open question and parks its orchestrator until the user sends a message. */
+    cancelQuestion(runId: string, questionId: string): void {
+        this.store.tx(() => {
+            const run = this.require(runId);
+            const item = findQuestion(this.store.db, runId, questionId);
+            if (!item || item.body.kind !== 'question') throw notFound('Question', questionId);
+            if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined)
+                throw conflict('This question is no longer open');
+            updateItem(this.store, runId, item.seq, { ...item.body, state: 'dismissed' });
+            this.setAwaitingUser(runId, false);
+            this.setStatus(runId, 'cancelled', { reason: 'Question cancelled' });
+            this.store.afterCommit(() => this.controllers.get(runId)?.abort());
+        });
     }
 
     /**

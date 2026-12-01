@@ -29,8 +29,8 @@ export function editDraftKey(chatId: ChatId, itemId: string): string {
 
 /** What was typed and not sent, so that moving to another chat and back does not lose it. Keyed by a chat's id, `newChatDraftKey` or `editDraftKey`. */
 const drafts = new Map<string, ComposerDoc>();
-// New chats have their own persistent journal; edit and question sessions are temporary.
-const persistent = (key: string) => !key.startsWith('@') && !key.includes(':');
+// New chats have their own persistent journal; edit sessions are temporary.
+const persistent = (key: string) => key.startsWith('question:') || (!key.startsWith('@') && !key.includes(':'));
 
 export function isDoc(value: unknown): value is ComposerDoc {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;

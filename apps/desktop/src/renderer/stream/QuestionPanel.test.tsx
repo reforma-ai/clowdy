@@ -40,15 +40,19 @@ const question = (fields: Partial<Question> = {}): Question => ({
     recommended: 'admins',
     ...fields,
 });
-const draw = (fields?: Partial<Question>, onAnswer?: (answer: string) => void | Promise<void>) =>
-    act(async () => root.render(<QuestionPanel question={question(fields)} onAnswer={onAnswer} />));
+const draw = (
+    fields?: Partial<Question>,
+    onAnswer?: (answer: string) => void | Promise<void>,
+    onCancel?: () => Promise<void>
+) =>
+    act(async () => root.render(<QuestionPanel question={question(fields)} onAnswer={onAnswer} onCancel={onCancel} />));
 const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
 /** The block of the person's own answer, which is no row of the list. */
 const own = () => container.querySelector<HTMLElement>('[data-own-answer]') as HTMLElement;
 const row = (label: string) => rows().find(candidate => candidate.textContent?.includes(label));
 const send = () => container.querySelector<HTMLButtonElement>('button[aria-label="Next"]');
-const skip = () =>
-    [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Skip');
+const cancel = () =>
+    [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Cancel');
 const field = () => container.querySelector<HTMLTextAreaElement>('textarea')!;
 const typeInField = async (text: string) => {
     await act(async () => field().focus());
@@ -251,29 +255,32 @@ describe('QuestionPanel', () => {
         await draw();
 
         expect(send()?.disabled).toBe(true);
-        expect(skip()?.disabled).toBe(true);
+        expect(cancel()?.disabled).toBe(true);
     });
 
-    it('gives the agent Skipped when the person skips', async () => {
+    it('cancels without answering the question', async () => {
         const onAnswer = vi.fn();
+        const onCancel = vi.fn(async () => {});
 
-        await draw(undefined, onAnswer);
+        await draw(undefined, onAnswer, onCancel);
         await typeInField('Not sent');
-        await act(async () => skip()!.click());
+        await act(async () => cancel()!.click());
 
-        expect(onAnswer).toHaveBeenCalledOnce();
-        expect(onAnswer).toHaveBeenCalledWith('Skipped');
+        expect(onCancel).toHaveBeenCalledOnce();
+        expect(onAnswer).not.toHaveBeenCalled();
     });
 
     it('takes no second answer while one is on its way', async () => {
         const onAnswer = vi.fn(() => new Promise<void>(() => undefined));
+        const onCancel = vi.fn(async () => undefined);
 
-        await draw(undefined, onAnswer);
+        await draw(undefined, onAnswer, onCancel);
         await act(async () => send()!.click());
-        await act(async () => skip()!.click());
+        await act(async () => cancel()!.click());
 
         expect(onAnswer).toHaveBeenCalledOnce();
-        expect(skip()?.disabled).toBe(true);
+        expect(onCancel).not.toHaveBeenCalled();
+        expect(cancel()?.disabled).toBe(true);
     });
 
     describe('the words of an option', () => {

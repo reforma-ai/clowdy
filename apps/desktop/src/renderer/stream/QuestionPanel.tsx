@@ -14,7 +14,7 @@ import { Focusable } from 'react-aria-components';
 
 import styles from './QuestionPanel.module.css';
 import { dropQuestionDraft, questionDraftOf, saveQuestionDraft } from './questionDrafts';
-import { SKIPPED_ANSWER, splitQuestion } from './questionParts';
+import { splitQuestion } from './questionParts';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 import type { MouseEvent, PointerEvent } from 'react';
@@ -28,10 +28,12 @@ const CUSTOM_ID = '~custom';
 
 export interface QuestionPanelProps {
     question: QuestionBody;
-    /** Called with the label of the chosen option, the person's own words, or `Skipped`, and the ids of the files that go with the words. Without it the panel is read-only. */
+    /** Called with the chosen option or the person's own words and files. Without it the panel is read-only. */
     onAnswer?: (answer: string, attachmentIds?: string[]) => void | Promise<void>;
     /** The field of the person's own words, when the box under the chat provides a message box for it. Without it the panel has a plain text field. */
     own?: OwnAnswer;
+    onCancel?: () => Promise<void>;
+    cancelBlocked?: boolean;
 }
 
 /** The label of the option the agent recommends, with a check mark after it whose tip says so. The mark sticks to the last word, so it never wraps onto a line of its own. */
@@ -59,12 +61,12 @@ function WithRecommendedMark({ label }: { label: string }) {
 
 /**
  * The form under the words of a question the run waits on (default mode): the options as numbered rows with what each one means, the recommended one
- * preselected, a block with the field for another answer (a message box when the chat gives one, a plain field otherwise), Skip at the start of the line under
+ * preselected, a block with the field for another answer (a message box when the chat gives one, a plain field otherwise), Cancel at the start of the line under
  * them and the send button at its end. `QuestionCard` draws it in the stream under the question.
  *
  * The field is not a row of the list: the list's own keys (type-ahead, Space, arrows) and its way of giving the focus back to a row would fight with typing.
  */
-export function QuestionPanel({ question, onAnswer, own: provided }: QuestionPanelProps) {
+export function QuestionPanel({ question, onAnswer, own: provided, onCancel, cancelBlocked }: QuestionPanelProps) {
     const { text, options, recommended, questionId } = question;
     const { title } = splitQuestion(text);
     const start = recommended ?? options[0]?.id ?? CUSTOM_ID;
@@ -253,10 +255,15 @@ export function QuestionPanel({ question, onAnswer, own: provided }: QuestionPan
                 <Button
                     size="sm"
                     variant="filling"
-                    isDisabled={!onAnswer || isPending}
-                    onPress={() => void deliver(SKIPPED_ANSWER)}
+                    isDisabled={!onCancel || isPending || cancelBlocked}
+                    tooltip={cancelBlocked ? 'Wait until the files are uploaded' : undefined}
+                    onPress={() => {
+                        if (!onCancel) return;
+                        setIsPending(true);
+                        void onCancel().finally(() => setIsPending(false));
+                    }}
                 >
-                    Skip
+                    Cancel
                 </Button>
                 <Button
                     type="submit"
@@ -273,5 +280,39 @@ export function QuestionPanel({ question, onAnswer, own: provided }: QuestionPan
                 </Button>
             </div>
         </form>
+    );
+}
+
+/** The options of a cancelled question remain visible without selection controls. */
+export function CancelledQuestionOptions({ question }: { question: QuestionBody }) {
+    return (
+        <div className={styles.panel}>
+            <Text variant="sm" color="secondary">
+                Question cancelled
+            </Text>
+            <div className={styles.choices}>
+                {question.options.map((option, index) => (
+                    <div className={styles.cancelledOption} key={option.id}>
+                        <Text variant="sm" className={styles.number} aria-hidden>
+                            {index + 1}
+                        </Text>
+                        <div className={styles.body}>
+                            <span>
+                                {option.id === question.recommended ? (
+                                    <WithRecommendedMark label={option.label} />
+                                ) : (
+                                    option.label
+                                )}
+                            </span>
+                            {option.consequence && (
+                                <Text variant="md" color="secondary">
+                                    {option.consequence}
+                                </Text>
+                            )}
+                        </div>
+                    </div>
+                ))}
+            </div>
+        </div>
     );
 }
