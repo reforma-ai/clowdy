@@ -47,6 +47,15 @@ describe('canonical JSON', () => {
         expect(() => canonicalJson({ a: { b: [1, Number.NaN] } })).toThrow('$.a.b[1]');
     });
 
+    test.each([
+        [undefined, '$.a is undefined, which is not JSON'],
+        [() => 1, '$.a is a function, which is not JSON'],
+        [Symbol('x'), '$.a is a symbol, which is not JSON'],
+        [1n, '$.a is a bigint, which is not JSON'],
+    ])('says what it refuses as a sentence: %p', (value, message) => {
+        expect(() => canonicalJson({ a: value })).toThrow(message);
+    });
+
     test('refuses a cycle but not a value used twice', () => {
         const cyclic: Record<string, unknown> = {};
 

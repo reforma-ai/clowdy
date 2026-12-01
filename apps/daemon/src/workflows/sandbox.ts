@@ -893,9 +893,12 @@ class Execution {
             return undefined;
         });
         define('phase', title => {
-            if (!this.stopReason && !this.done) {
-                this.phaseTitle = read(title);
-                this.input.capabilities.phase(this.phaseTitle);
+            const next = read(title);
+
+            // Moving to the phase the script is in already changes nothing, and a loop of them would be a call to the host each.
+            if (!this.stopReason && !this.done && next !== this.phaseTitle) {
+                this.phaseTitle = next;
+                this.input.capabilities.phase(next);
             }
 
             return undefined;
@@ -993,6 +996,8 @@ class Execution {
         try {
             reference = parseReference(referenceText);
             args = JSON.parse(argsText) as JsonValue;
+            // The text was made by the script's own code, which may have changed the built-ins that code used: what the host gets is checked here.
+            assertJsonValue(args, 'the workflow arguments');
         } catch (error) {
             return this.rejectedPromise(messageOf(error));
         }

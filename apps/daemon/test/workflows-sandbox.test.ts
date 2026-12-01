@@ -267,6 +267,14 @@ describe('the script and its globals', () => {
         expect(Object.hasOwn(host.calls[0].options, 'phase')).toBe(false);
     });
 
+    test('tells the host of a phase once, however often the script says it', async () => {
+        const host = new Host();
+
+        await host.run("for (let i = 0; i < 1000; i++) phase('A'); phase('B'); phase('B'); phase('A');");
+
+        expect(host.phases).toEqual(['A', 'B', 'A']);
+    });
+
     test('refuses a phase title that is not text', async () => {
         const host = new Host();
 
@@ -1226,6 +1234,32 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
 
         expect(error).toBeInstanceOf(WorkflowRuntimeError);
         expect(error.message).toContain(message);
+    });
+
+    test('hands the host nothing a poisoned built-in made up: workflow arguments are checked where they cross', async () => {
+        const host = new Host();
+        const asked: unknown[] = [];
+
+        host.capabilities.workflow = async (_reference, args) => {
+            asked.push(args);
+
+            return null;
+        };
+
+        // `JSON` is frozen, but the helpers that write the text are plain methods of `Array.prototype`, which a script may replace.
+        const error = await failure(
+            host.run(`
+                const join = Array.prototype.join;
+                Array.prototype.join = function () {
+                    return this.length === 1 && this[0] === '"x":1' ? '"__proto__":{"polluted":true},"x":1' : join.apply(this, arguments);
+                };
+                await workflow('child', { x: 1 });
+            `)
+        );
+
+        expect(error.message).toContain('the workflow arguments has the key "__proto__"');
+        expect(asked).toEqual([]);
+        expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
     });
 
     test('has no require, process, fetch, timers, console or any other name of the host', async () => {
