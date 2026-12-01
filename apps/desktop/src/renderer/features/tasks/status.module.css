@@ -6,5 +6,4 @@
 .count {
     margin-inline-start: var(--spacing-xs);
     opacity: var(--opacity-inactive);
-    font-variant-numeric: tabular-nums;
 }

@@ -93,7 +93,6 @@ button.row:focus-visible {
 
     flex-shrink: 0;
     color: var(--color-secondary-muted-text);
-    font-variant-numeric: tabular-nums;
 }
 
 .failed {

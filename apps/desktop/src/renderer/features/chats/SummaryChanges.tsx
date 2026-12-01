@@ -1,6 +1,6 @@
 import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { AttentionCircle, Commit, FilePlus, Oclock, Upload } from '@clowdy/icons/14';
+import { AttentionCircle, Commit, Diff, FilePlus, Oclock, Upload } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { changesSummary } from '../changes/changesStage';
@@ -138,7 +138,11 @@ export function SummaryChanges({
         );
         if (base.state === 'ready')
             rows.push(
-                <SummaryRow key="divergence" detail={`${base.ahead} ahead, ${base.behind} behind`}>
+                <SummaryRow
+                    key="divergence"
+                    icon={<Diff aria-hidden="true" />}
+                    detail={`${base.ahead} ahead, ${base.behind} behind`}
+                >
                     Compared with {base.name}
                 </SummaryRow>
             );
