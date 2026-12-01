@@ -25,7 +25,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         status.head.kind !== 'branch' ||
         status.base.state !== 'ready' ||
         !facts.pullRequest.settled ||
-        facts.access === 'no_remote' ||
+        facts.access !== 'ready' ||
         !canCreatePullRequest(status)
     ) {
         return null;

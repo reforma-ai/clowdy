@@ -1776,10 +1776,19 @@ describe('Create PR in the sidebar', () => {
             gitWrites: { remote: 'behind' },
         });
 
-        expect(createPRButton()).toBeDefined();
-        await press(createPRButton()!);
-        expect(alert()?.textContent).toContain('Sign in');
+        expect(createPRButton()).toBeUndefined();
         expect(buttonOf('Publish first')).toBeUndefined();
+    });
+
+    it('does not offer creation when gh is missing', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+            },
+            gitWrites: { clean: true, remote: 'level' },
+        });
+
+        expect(createPRButton()).toBeUndefined();
     });
 
     it('is not drawn for a folder with no remote', async () => {
