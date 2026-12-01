@@ -1,4 +1,4 @@
-import { noticeLine } from './threadMessages';
+import { noticeLine, workflowLine } from './threadMessages';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
 
@@ -56,6 +56,9 @@ function plainOf(item: StreamItem, text: string): string {
 function titleOf(item: StreamItem, body: UserBody): string {
     // A notice has no words of its own: its line is which threads stopped.
     if (body.from?.kind === 'threadNotice') return body.from.threads.map(noticeLine).join(', ');
+
+    // A workflow's end is told in words for the agent; the mark says which run ended.
+    if (body.from?.kind === 'workflow') return workflowLine(body.from);
 
     const text = plainOf(item, body.text);
 

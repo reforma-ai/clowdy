@@ -260,6 +260,26 @@ describe('the queue in the composer', () => {
         });
     });
 
+    describe('a workflow that ended', () => {
+        it('waits as one line after the outcome mark, with nothing to edit and none of the long message', async () => {
+            await mount(
+                chatWith([
+                    queued('q-w', 'Workflow wfr_1 (review-change) succeeded after 3 min.\n\nResult: [...]', {
+                        from: { kind: 'workflow', runId: 'wfr_1', name: 'review-change', state: 'succeeded' },
+                    }),
+                ])
+            );
+
+            const row = container.querySelector<HTMLElement>('[data-thread]')!;
+
+            expect(row.textContent).toContain('Workflow review-change succeeded');
+            expect(row.textContent).not.toContain('Result');
+            expect(row.querySelector('svg')).not.toBeNull();
+            expect(buttonIn(row, 'Edit')).toBeUndefined();
+            expect(buttonIn(row, 'Remove')).toBeDefined();
+        });
+    });
+
     describe('an item a thread sent', () => {
         const notice = queued('q-n', 'Thread "Fix login" finished', {
             from: {

@@ -30,6 +30,18 @@ describe('turnMarks', () => {
         ]);
     });
 
+    it('names a workflow that ended by one line, not by the long message the agent was told', () => {
+        const ended = item('u1', {
+            kind: 'user',
+            text: 'Workflow wfr_1 (review-change) succeeded after 3 min.\n\nResult: [...]',
+            from: { kind: 'workflow', runId: 'wfr_1', name: 'review-change', state: 'succeeded' },
+        });
+
+        expect(turnMarks([ended, assistant('a1', 'Both areas are clean.')])).toEqual([
+            { id: 'u1', title: 'Workflow review-change succeeded', reply: 'Both areas are clean.' },
+        ]);
+    });
+
     it('keeps a reply that is still arriving, and ignores an empty one after it', () => {
         const marks = turnMarks([user('u1', 'Go'), assistant('a1', 'Hel', false), assistant('a2', '   ')]);
 
