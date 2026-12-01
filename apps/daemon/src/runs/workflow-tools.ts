@@ -95,7 +95,7 @@ function parseArgs(text: string | undefined): JsonValue | undefined {
 export function workflowTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
     const { store, runs, workflows, config } = deps;
     const chatId = caller.chatId as string;
-    const limits = `At most ${config.workflowMaxAgentCalls} agent calls per run, ${config.workflowMaxConcurrentAgents} workers at once, ${spokenLimit(config.workflowRunTimeoutMs)} per run and ${spokenLimit(config.workflowCallTimeoutMs)} per call (the daemon's settings, copied into each run when it starts).`;
+    const limits = `At most ${config.workflowMaxAgentCalls} agent calls per run, the worker concurrency set in Delegation, ${spokenLimit(config.workflowRunTimeoutMs)} per run and ${spokenLimit(config.workflowCallTimeoutMs)} per call (the daemon's settings, copied into each run when it starts).`;
 
     /** A run started by a chat of the caller's thread tree: the caller's own chat, a thread of it, its parent or a sibling. */
     const ownRun = (runId: string): WorkflowRun => {

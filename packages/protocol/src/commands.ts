@@ -578,6 +578,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
 
     z.object({ ...base, type: z.literal('settings.setDelegation'), settings: delegationSettingsSchema }),
+    z.object({ ...base, type: z.literal('settings.setWorkflowConcurrency'), value: z.number().int().min(1).max(64) }),
     z.object({
         ...base,
         type: z.literal('settings.setThreadLimit'),

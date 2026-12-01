@@ -494,3 +494,18 @@ describe('delegation thread limits', () => {
         ).toBe(false);
     });
 });
+
+describe('workflow concurrency setting', () => {
+    test.each([0, -1, 1.5, 65])('rejects an invalid limit %s', value => {
+        expect(
+            commandSchema.safeParse({ requestId: 'request-limit', type: 'settings.setWorkflowConcurrency', value })
+                .success
+        ).toBe(false);
+    });
+    test.each([1, 64])('accepts the boundary %s', value => {
+        expect(
+            commandSchema.safeParse({ requestId: 'request-limit', type: 'settings.setWorkflowConcurrency', value })
+                .success
+        ).toBe(true);
+    });
+});

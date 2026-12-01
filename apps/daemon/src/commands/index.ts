@@ -1,4 +1,5 @@
 import { writeBranchPrefix, writeDelegation, writeThreadLimit } from '../db/appSettings';
+import { writeWorkflowConcurrency } from '../db/workflowSettings';
 import { CommandError, errorMessage } from '../errors';
 import { agentsHandlers } from './agents';
 import { chatAsyncHandlers, chatHandlers } from './chat';
@@ -15,6 +16,7 @@ import type { AsyncHandlers, CommandOf, Handlers, Services, SometimesAsyncComman
 export type { Services } from './context';
 
 const handlers: Handlers = {
+    'settings.setWorkflowConcurrency': ({ store }, { value }) => ({ value: writeWorkflowConcurrency(store.db, value) }),
     'settings.setThreadLimit': ({ store }, { key, value }) => ({ value: writeThreadLimit(store.db, key, value) }),
     'settings.setDelegation': ({ store }, { settings }) => ({ settings: writeDelegation(store.db, settings) }),
     'settings.setBranchPrefix': ({ store }, { prefix }) => ({ prefix: writeBranchPrefix(store.db, prefix) }),
