@@ -165,12 +165,14 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                     ownAnswer={asked && { questionId: asked.questionId, own: ownAnswer }}
                     banners={
                         <>
-                            {composerBannerPreferences.isShownAbove('agents') && <RunningAgents chat={chat} />}
+                            {composerBannerPreferences.isShownAbove('agents', summaryColumn) && (
+                                <RunningAgents chat={chat} />
+                            )}
                             {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
-                            {composerBannerPreferences.isShownAbove('changes') && (
+                            {composerBannerPreferences.isShownAbove('changes', summaryColumn) && (
                                 <LastRunBanner chat={chat} run={run} stream={stream} />
                             )}
-                            {composerBannerPreferences.isShownAbove('tasks') && progress && (
+                            {composerBannerPreferences.isShownAbove('tasks', summaryColumn) && progress && (
                                 <TasksBanner key={chat.id} progress={progress} />
                             )}
                         </>
