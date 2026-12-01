@@ -113,6 +113,7 @@ describe('RunDetail, the page', () => {
 
     it('has none of the chat banners over its box', async () => {
         // c-1 has two sub-agents at work and tasks: on its own page their plates stand over the box, and here nothing does.
+        store.ui.forProject(FIXTURE_PROJECT_ID).openSidePanelTab('changes');
         const banners = ['Work in progress', 'Chat tasks', 'Changes from the last run'];
         const { ChatView } = await import('../chats/ChatView');
         const chat = store.selectedProject!.chats.get('c-1')!;
