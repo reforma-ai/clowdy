@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { docMentions } from '@clowdy/components/RichInput';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -113,8 +114,12 @@ describe('Hand off to', () => {
         expect(modelLabel()).toContain('Opus 5.5');
         expect(filesOf(draftKey())).toEqual([]);
         expect(messageOf(draftOf(draftKey()))).toContain('`chat:c-2`');
-        expect(messageOf(draftOf(draftKey()))).toContain('--through ');
-        expect(messageOf(draftOf(draftKey()))).toContain('--checkpoint ');
+        const selected = store.streams.of('r-orch-2').items.find(item => item.canFork)!;
+        expect(docMentions(draftOf(draftKey()))[0]?.data).toMatchObject({
+            chatId: 'c-2',
+            through: selected.id,
+            checkpoint: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
         expect(container.textContent).toContain('First version');
         expect(ui().pendingFiles).toEqual([]);
     });
@@ -136,6 +141,12 @@ describe('Hand off to', () => {
         const command = vi.spyOn(store, 'command');
 
         await forkTo();
+        const { chatId, through, checkpoint } = docMentions(draftOf(draftKey()))[0].data as {
+            chatId: string;
+            through: string;
+            checkpoint: string;
+        };
+        const reference = { chatId, through, checkpoint };
 
         await act(async () => {
             field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
@@ -152,7 +163,7 @@ describe('Hand off to', () => {
             projectId: FIXTURE_PROJECT_ID,
         });
         const message = sent.find(input => input.type === 'chat.send');
-        expect(message).toMatchObject({ text: expect.stringContaining('`chat:c-2`') });
+        expect(message).toMatchObject({ text: expect.stringContaining('`chat:c-2`'), handoffs: [reference] });
         expect(message?.type === 'chat.send' && (message.attachmentIds ?? [])).toEqual([]);
     });
 

@@ -127,7 +127,7 @@ export function sendMessage(
         ...(attached && { attachments: attached }),
         ...(input.from && { from: input.from }),
         ...(input.handoffs?.length && { handoffs: input.handoffs }),
-        ...(input.handoffs?.length && input.handoffDoc && { handoffDoc: input.handoffDoc }),
+        ...(input.handoffs?.length && input.handoffDoc ? { handoffDoc: input.handoffDoc } : {}),
     };
     const now = Date.now();
 

@@ -2,7 +2,7 @@
 
 import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
-import { emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
+import { docMentions, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
@@ -231,7 +231,11 @@ describe('chat row handoff', () => {
         expect(ui().pendingFiles).toEqual([]);
         const draft = ui().newChatDrafts.get(ui().draftId!)!;
         expect(messageOf(draft.doc)).toContain('`chat:c-2`');
-        expect(messageOf(draft.doc)).toMatch(/--through \S+.*--checkpoint [a-f0-9]{64}/);
+        expect(docMentions(draft.doc)[0]?.data).toMatchObject({
+            chatId: 'c-2',
+            through: store.streams.of('r-orch-2').items.findLast(item => item.body.kind === 'assistant')?.id,
+            checkpoint: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
         expect(
             command.mock.calls.filter(([input]) => input.type === 'chat.send' || input.type === 'chat.fork')
         ).toEqual([]);

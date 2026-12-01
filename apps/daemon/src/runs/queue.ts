@@ -120,7 +120,7 @@ export class ChatQueue {
             ...(input.files.length > 0 && { attachments: input.files.map(toAttachment) }),
             content: input.content,
             ...(input.handoffs?.length && { handoffs: input.handoffs }),
-            ...(input.handoffs?.length && input.handoffDoc && { handoffDoc: input.handoffDoc }),
+            ...(input.handoffs?.length && input.handoffDoc ? { handoffDoc: input.handoffDoc } : {}),
             ...(input.from && { from: input.from }),
             createdAt: Date.now(),
         };

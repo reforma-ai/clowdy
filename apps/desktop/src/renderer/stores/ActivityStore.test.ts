@@ -176,7 +176,7 @@ describe('Activity across spaces', () => {
         expect([activityOf(root).unread, root.activity.unreadTotal]).toEqual([true, 1]);
         root.dispose();
     });
-    it('places active and unread descendants under inactive ancestors without counting the ancestors', async () => {
+    it('places active descendants under inactive ancestors and keeps completed threads unread without listing them', async () => {
         const parent = run('hier-parent', 'failed');
         const child = run('hier-child', 'running');
         const done = run('hier-done', 'succeeded', { finishedAt: 10 });
@@ -207,16 +207,18 @@ describe('Activity across spaces', () => {
                 ['hier-child', 1, false, false],
                 ['hier-middle', 2, true, false],
                 ['hier-worker', 3, false, false],
-                ['hier-done', 1, false, true],
             ]
         );
         expect([root.activity.total, root.activity.unreadTotal, root.projectState(projectId)]).toEqual([
             2,
-            1,
+            0,
             undefined,
         ]);
+        expect(activityOf(root).unread).toBe(true);
         root.handleEvent(event({ type: 'run.upserted', run: { ...middle, status: 'succeeded', finishedAt: 11 } }));
         expect(activityOf(root).entries.find(entry => entry.id === worker.id)?.depth).toBe(2);
+        root.activity.markSeen(projectId, done.id, 10);
+        expect(activityOf(root).unread).toBe(false);
         root.dispose();
     });
 
