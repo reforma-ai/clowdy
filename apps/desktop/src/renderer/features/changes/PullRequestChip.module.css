@@ -49,7 +49,9 @@
 }
 
 .status {
-    gap: var(--spacing-2);
+    gap: var(--spacing-4);
+    font-size: calc(var(--text-xs) - var(--spacing-1));
+    font-weight: 500;
 }
 
 .indicators,
