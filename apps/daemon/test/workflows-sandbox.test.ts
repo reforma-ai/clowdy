@@ -1649,6 +1649,14 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
             "const spin = () => Promise.resolve().then(() => { for (;;) {} }).catch(() => spin()); spin(); await agent('a');",
         ],
         [
+            'a regular expression that backtracks, in a promise executor made in a loop',
+            "for (;;) { new Promise(() => { /(a+)+$/.test('a'.repeat(60) + '!'); }); }",
+        ],
+        [
+            'a slow comparison of a sort in an async function called in a loop',
+            'for (;;) { (async () => { [3, 2, 1].sort(() => { for (let i = 0; i < 100000; i++) {} return 0; }); })(); }',
+        ],
+        [
             'the close of an iterator, which drops what the close throws',
             'const items = { [Symbol.iterator]() { return { next() { return { value: 1, done: false }; }, return() { for (let i = 0; i < 100000; i++) {} return {}; } }; } }; for (;;) { try { for (const x of items) { throw 1; } } catch (error) {} }',
         ],
@@ -1664,6 +1672,23 @@ describe('the sandbox refuses what would make a replay differ or reach the daemo
         expect(performance.now() - started).toBeLessThan(2000);
         // Cut off half-way through a call, the engine is dropped and never closed.
         expect(sandboxStats().abandoned).toBe(abandoned + 1);
+    });
+
+    test('cancels a script that swallows the interrupt, without waiting for the time limit', async () => {
+        const host = new Host();
+        const controller = new AbortController();
+        const started = performance.now();
+
+        host.capabilities.log = () => controller.abort();
+
+        const error = await failure(
+            host.run("log('go'); for (;;) { (async () => { for (let i = 0; i < 100000; i++) {} })(); }", {
+                signal: controller.signal,
+            })
+        );
+
+        expect(error).toBeInstanceOf(WorkflowCancelledError);
+        expect(performance.now() - started).toBeLessThan(500);
     });
 
     test('stops a script that swallows the interrupt at the full second the spec gives it', async () => {

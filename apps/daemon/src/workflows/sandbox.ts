@@ -134,7 +134,7 @@ interface Engine {
 /**
  * A QuickJS engine of its own for one run. Its WebAssembly memory has a hard maximum of `heapBytes`, so a script that makes strings or buffers
  * (which QuickJS's own memory limit cannot count here) hits a wall at that size, fails with "out of memory", and leaves nothing behind: the memory
- * goes with the engine, and neither another run nor the daemon feels it. Making one takes about 5 ms; the WASM is a string inside the package.
+ * goes with the engine, and neither another run nor the daemon feels it. Making one takes about 10 ms, on the daemon's thread (a run costs that much of the event loop, as does a child workflow); the WASM is a string inside the package.
  *
  * The engine prints nothing: the only thing it ever writes to stderr is the `Aborted(...)` line of an engine that cannot be closed (see
  * `Execution.finish`), which is counted in `sandboxStats` and is no news to whoever reads the daemon's log. The same text comes with the exception.
