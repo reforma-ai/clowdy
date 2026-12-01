@@ -1,0 +1,920 @@
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+
+import { getChat } from '../src/db/chats';
+import { listItems } from '../src/db/items';
+import { insertWorkflowRun, upsertWorkflowCall } from '../src/db/workflowRuns';
+import { canNameBranch } from '../src/domain/workspaces';
+import { newId } from '../src/ids';
+import { toolsFor } from '../src/runs/tools';
+import {
+    isTransientFailure,
+    MAX_RESULT_BYTES,
+    noticeBody,
+    spokenDuration,
+    WorkflowWorkers,
+    workerPrompt,
+} from '../src/workflows/workers';
+import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, tempDir, waitFor } from './helpers';
+
+import type { Chat, StreamItemBody, WorkflowCall, WorkflowCallOptions, WorkflowRun } from '@clowdy/protocol';
+import type { RunNotice, WorkerOutcome, WorkerRequest } from '../src/workflows/host';
+import type { JsonSchema, JsonValue } from '../src/workflows/types';
+import type { Harness, Script } from './helpers';
+
+afterAll(cleanTempDirs);
+
+const harnesses: Harness[] = [];
+
+afterEach(async () => {
+    await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
+});
+
+const NAME = 'review-change';
+const SCHEMA: JsonSchema = {
+    type: 'object',
+    properties: { count: { type: 'number' } },
+    required: ['count'],
+    additionalProperties: false,
+};
+
+/**
+ * A stand-in for `validateValue` of the script engine's `schema.ts`: a number `count` is the only shape the tests ask for. The host takes the real one from its
+ * daemon's wiring, so what is checked here is what the host does with the answer of a validator, not the validator.
+ */
+function validate(_schema: JsonSchema, value: JsonValue): string[] {
+    const count = (value as { count?: unknown } | null)?.count;
+
+    return typeof count === 'number' ? [] : ['/count: expected a number'];
+}
+
+/** A turn that says each text as a message of its own and ends. */
+function says(...texts: string[]): Script {
+    return async function* ({ number }) {
+        yield { type: 'session', sessionId: `s-${number}` };
+
+        for (const text of texts) {
+            yield { type: 'text', delta: text, done: true };
+        }
+
+        yield { type: 'done', result: texts.at(-1) };
+    };
+}
+
+/** A turn that says `say`, then holds until the latch is released (or the run is stopped), then ends. */
+function held(gate: ReturnType<typeof latch>, say = 'working'): Script {
+    return async function* ({ number, signal }) {
+        yield { type: 'session', sessionId: `s-${number}` };
+        yield { type: 'text', delta: say, done: true };
+        await gate.wait(signal);
+        yield { type: 'done', result: say };
+    };
+}
+
+/** A turn that submits each value in turn with `workflow_result`, keeps what the tool answered, and ends with `final`. */
+function submits(answers: string[], values: unknown[], final = 'Submitted'): Script {
+    return async function* (turn) {
+        yield { type: 'session', sessionId: `s-${turn.number}` };
+
+        for (const value of values) {
+            try {
+                yield* turn.call('workflow_result', { value });
+                answers.push('accepted');
+
+                break;
+            } catch (error) {
+                answers.push((error as Error).message);
+            }
+        }
+
+        yield { type: 'text', delta: final, done: true };
+        yield { type: 'done', result: final };
+    };
+}
+
+const noResult = Symbol('no result yet');
+
+/**
+ * A daemon whose one engine runs the script of the route whose text the turn's prompt holds, and answers "Done" to any other: the origin chat's turns, and the
+ * messages the workflow sends it. The host under test is built over the daemon's own services, as the daemon will build it.
+ */
+async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
+    const routes: [string, Script][] = [];
+    const engine = new ScriptEngine(async function* (turn) {
+        const route = routes.find(([text]) => turn.options.prompt.includes(text));
+
+        yield* (route ? route[1] : says('Done'))(turn);
+    });
+    const h = await startHarness(overrides, { engines: scriptEngines(engine) });
+
+    harnesses.push(h);
+
+    const project = h.openRepo();
+    const { store, config, runs, driver, queue, attachments, agents, threads, autopilot } = h.daemon.services;
+    const workers = new WorkflowWorkers(
+        { store, config, runs, driver, queue, attachments, agents, threads, autopilot },
+        { validate }
+    );
+    const chatOf = (chatId: string) => getChat(store.db, chatId) as Chat;
+    const bodies = (chatId: string): StreamItemBody[] =>
+        listItems(store.db, chatOf(chatId).orchestratorRunId as string, 0).map(item => item.body);
+    const on = (text: string, script: Script) => routes.push([text, script]);
+    const turnOf = (text: string) => engine.turns.find(turn => turn.prompt.includes(text));
+    const runOf = (chatId: string) => h.run(chatOf(chatId).orchestratorRunId as string);
+
+    /** The chat that starts the workflow: one turn, then at rest. */
+    const startOrigin = async (script: Script = says('Done')) => {
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+
+        on('Start the workflow', script);
+        h.ok('chat.send', { chatId: chat.id, text: 'Start the workflow' });
+        await waitFor(() => runOf(chat.id).status === 'succeeded', 'the origin to rest');
+
+        return chatOf(chat.id);
+    };
+    const origin = await startOrigin();
+    const run: WorkflowRun = {
+        id: newId('wfr'),
+        projectId: project.id,
+        originChatId: origin.id,
+        name: NAME,
+        description: 'Review a change',
+        phases: [],
+        sourceHash: 'ab'.repeat(32),
+        state: 'running',
+        limits: {
+            maxConcurrentAgents: 8,
+            maxAgentCalls: 100,
+            runTimeoutMs: 86_400_000,
+            callTimeoutMs: 3_600_000,
+            maxRecoveries: 3,
+        },
+        folder: project.path,
+        recoveries: 0,
+        notice: 'pending',
+        createdAt: Date.now(),
+    };
+
+    insertWorkflowRun(store.db, run, 'return 1;');
+
+    let counter = 0;
+
+    /** A call of the run: its row is written as the service writes it before it dispatches (the schema the worker's tool reads), and its request is what the host gets. */
+    const call = (
+        prompt: string,
+        fields: Partial<WorkerRequest> = {},
+        options: Partial<WorkflowCallOptions> = {}
+    ): WorkerRequest => {
+        const index = fields.index ?? counter++;
+        const schema = 'schema' in fields ? fields.schema : undefined;
+        const row: WorkflowCall = {
+            index,
+            key: `key-${index}`,
+            prompt,
+            options: { onRestart: 'rerun', ...(schema !== undefined && { schema }), ...options },
+            state: 'running',
+            attempts: 1,
+            chats: [],
+            createdAt: Date.now(),
+        };
+
+        upsertWorkflowCall(store.db, run.id, row);
+
+        return {
+            runId: run.id,
+            originChatId: origin.id,
+            folder: project.path,
+            index,
+            attempt: 1,
+            title: `${NAME} #${index}`,
+            prompt,
+            selection: { engine: 'fake', mode: 'autopilot' },
+            ...fields,
+        };
+    };
+    /** Runs one attempt with a signal of its own and gives back the pieces a test looks at. */
+    const attempt = (request: WorkerRequest, controller = new AbortController()) => {
+        const chats: string[] = [];
+        const outcome = workers.execute(request, chatId => chats.push(chatId), controller.signal);
+
+        return { outcome, chats, controller };
+    };
+    /** Gives an attempt time to settle on its own, and says whether it has. */
+    const settled = async (outcome: Promise<WorkerOutcome>) =>
+        Promise.race([outcome, Bun.sleep(300).then(() => noResult)]);
+    const notice = (overrides: Partial<RunNotice> = {}): RunNotice => ({
+        runId: run.id,
+        name: NAME,
+        state: 'succeeded',
+        durationMs: 83_000,
+        calls: { total: 2, live: 1, replayed: 1, failed: 0 },
+        result: '["a","b"]',
+        ...overrides,
+    });
+    /** The notices of threads that stopped that reached a chat, oldest first. */
+    const noticesTo = (chatId: string) =>
+        bodies(chatId).flatMap(body =>
+            body.kind === 'user' && body.from?.kind === 'threadNotice' ? [body.from.threads] : []
+        );
+    /** The messages the workflow sent a chat, from the stream and from the queue, oldest first. */
+    const workflowMessages = (chatId: string) => [
+        ...bodies(chatId).flatMap(body => (body.kind === 'user' && body.from?.kind === 'workflow' ? [body.from] : [])),
+        ...(chatOf(chatId).queue ?? []).flatMap(item => (item.from?.kind === 'workflow' ? [item.from] : [])),
+    ];
+
+    return {
+        h,
+        engine,
+        project,
+        store,
+        workers,
+        origin,
+        run,
+        chatOf,
+        runOf,
+        bodies,
+        on,
+        turnOf,
+        call,
+        attempt,
+        settled,
+        notice,
+        noticesTo,
+        workflowMessages,
+    };
+}
+
+describe('a text call', () => {
+    test("returns the worker's final message, in a chat of its own that the workflow marks and the origin does not own", async () => {
+        const { workers, engine, on, call, attempt, chatOf, runOf, run, origin, store, noticesTo } = await setup();
+
+        on('Review the parser', says('Looking', 'The parser is fine'));
+
+        const request = call('Review the parser', { title: 'review:parser' });
+        const { outcome, chats } = attempt(request);
+        const result = await outcome;
+
+        expect(result).toEqual({ kind: 'succeeded', value: 'The parser is fine', chatId: chats[0] });
+        expect(chats).toHaveLength(1);
+
+        const worker = chatOf(chats[0]);
+
+        expect(worker).toMatchObject({
+            title: 'review:parser',
+            mode: 'autopilot',
+            engine: 'fake',
+            workflowRunId: run.id,
+            workflowCall: request.index,
+        });
+        expect(worker.parentChatId).toBeUndefined();
+        expect(runOf(worker.id).status).toBe('succeeded');
+        // The worker works where the origin does, in the same folder.
+        expect(engine.turns.find(turn => turn.prompt.includes('Review the parser'))?.cwd).toBe(
+            origin.workspace?.path ?? request.folder
+        );
+        expect(noticesTo(origin.id)).toEqual([]);
+        expect(workers.originFolder(origin.id)).toBe(request.folder);
+        expect(getChat(store.db, origin.id)?.queue ?? []).toEqual([]);
+    });
+
+    test('is told what it is: the first message is the prompt in a frame without the orchestrator skill, and the system prompt is the worker frame', async () => {
+        const { engine, on, call, attempt, chatOf, bodies } = await setup();
+
+        on('Review the parser', says('Done'));
+
+        const { outcome, chats } = attempt(call('Review the parser'));
+
+        await outcome;
+
+        const turn = engine.turns.find(candidate => candidate.prompt.includes('Review the parser'));
+
+        expect(turn?.prompt).toBe(`Workflow "${NAME}", call #0.\n\nReview the parser`);
+        expect(turn?.systemPrompt).toContain(`You are a worker of the Clowdy workflow "${NAME}", call #0`);
+        expect(turn?.systemPrompt).toContain('Nobody can answer a question here');
+        expect(turn?.systemPrompt).toContain('Space: ');
+        // None of the skills an orchestrator or a thread starts from, and none of the paragraphs about tasks and threads.
+        expect(turn?.systemPrompt).not.toContain('clowdy:orchestrate');
+        expect(turn?.systemPrompt).not.toContain('clowdy:thread');
+        expect(turn?.systemPrompt).not.toContain('<skill name');
+        expect(turn?.systemPrompt).not.toContain('Threads: you can hand work');
+        expect(turn?.systemPrompt).not.toContain('Ask the user about');
+        // The stream shows the prompt alone.
+        expect(bodies(chats[0])[0]).toMatchObject({ kind: 'user', text: 'Review the parser' });
+        expect(chatOf(chats[0]).title).toBe(`${NAME} #0`);
+    });
+
+    test('fails when the worker said nothing or answered with more than 1 MiB', async () => {
+        const { on, call, attempt } = await setup();
+
+        on('Say nothing', async function* ({ number }) {
+            yield { type: 'session', sessionId: `s-${number}` };
+            yield { type: 'done', result: '' };
+        });
+        on('Say a lot', says('x'.repeat(MAX_RESULT_BYTES + 1)));
+
+        expect(await attempt(call('Say nothing')).outcome).toMatchObject({
+            kind: 'failed',
+            error: 'The worker said nothing',
+            transient: false,
+        });
+        expect(await attempt(call('Say a lot')).outcome).toMatchObject({
+            kind: 'failed',
+            error: 'The worker answered with more than 1 MiB of text',
+            transient: false,
+        });
+    });
+
+    test('is not finished while the worker keeps work running in the background, and ends with the report that follows it', async () => {
+        const { h, engine, on, call, attempt, settled, runOf } = await setup();
+        const build = latch();
+
+        // The session stays open for the work it started, as an agent's does.
+        engine.sendAnswer = () => true;
+
+        on('Start the build', async function* (turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            yield { type: 'text', delta: 'Started the build', done: true };
+            yield { type: 'background', items: [{ id: 'bg-1', kind: 'command', title: 'bun run build' }] };
+            yield { type: 'done', result: 'Started the build' };
+
+            if (!(await turn.hold(build))) {
+                return;
+            }
+
+            yield { type: 'background', items: [] };
+            yield { type: 'text', delta: 'The build passed', done: true };
+            yield { type: 'done', result: 'The build passed' };
+        });
+
+        const { outcome, chats } = attempt(call('Start the build'));
+
+        await waitFor(
+            () => chats[0] && runOf(chats[0]).status === 'waiting_background',
+            'the worker to wait for its build'
+        );
+        expect(await settled(outcome)).toBe(noResult);
+
+        build.release();
+
+        expect(await outcome).toEqual({ kind: 'succeeded', value: 'The build passed', chatId: chats[0] });
+        expect(h.run(runOf(chats[0]).id).status).toBe('succeeded');
+    });
+
+    test('carries the note of a restart only when an earlier attempt was cut off', async () => {
+        const { engine, on, call, attempt } = await setup();
+
+        on('Fix the typo', says('Fixed'));
+        on('Fix the other typo', says('Fixed'));
+
+        await attempt(call('Fix the typo')).outcome;
+        await attempt(call('Fix the other typo', { afterRestart: true, attempt: 2 })).outcome;
+
+        const plain = engine.turns.find(turn => turn.prompt.includes('Fix the typo'));
+        const again = engine.turns.find(turn => turn.prompt.includes('Fix the other typo'));
+
+        expect(plain?.prompt).not.toContain('interrupted by a restart');
+        expect(again?.prompt).toContain(
+            'An earlier attempt at this call was interrupted by a restart and may have changed files already'
+        );
+        expect(again?.prompt).toContain('do not repeat what is done');
+    });
+
+    test('works in the folder the run was started in when the origin is not there now', async () => {
+        const { engine, on, call, attempt } = await setup();
+        const elsewhere = tempDir('workflow-folder');
+
+        on('Look around', says('Looked'));
+
+        expect(await attempt(call('Look around', { folder: elsewhere })).outcome).toMatchObject({ kind: 'succeeded' });
+        expect(engine.turns.find(turn => turn.prompt.includes('Look around'))?.cwd).toBe(elsewhere);
+    });
+
+    test('fails, not rejects, when the folder it was started in is gone', async () => {
+        const { call, attempt } = await setup();
+
+        expect(await attempt(call('Look around', { folder: '/nowhere/at/all' })).outcome).toMatchObject({
+            kind: 'failed',
+            transient: false,
+            error: 'The folder /nowhere/at/all the workflow was started in is gone',
+        });
+    });
+});
+
+describe('a structured call', () => {
+    test('returns the value the worker submits, once the schema accepts it, and gives only this worker the tool', async () => {
+        const { engine, on, call, attempt } = await setup();
+        const answers: string[] = [];
+
+        on('Count the files', submits(answers, [{ count: 3 }]));
+        on('Say hello', says('Hello'));
+
+        const { outcome, chats } = attempt(call('Count the files', { schema: SCHEMA }));
+
+        expect(await outcome).toEqual({ kind: 'succeeded', value: { count: 3 }, chatId: chats[0] });
+        expect(answers).toEqual(['accepted']);
+        expect((await attempt(call('Say hello')).outcome).kind).toBe('succeeded');
+
+        const names = (prompt: string) =>
+            engine.turns.find(turn => turn.prompt.includes(prompt))?.tools.map(tool => tool.name);
+
+        expect(names('Count the files')).toContain('workflow_result');
+        expect(names('Say hello')).not.toContain('workflow_result');
+        // The first message tells it where the value goes, with the schema.
+        expect(engine.turns.find(turn => turn.prompt.includes('Count the files'))?.prompt).toContain(
+            '"required": [\n    "count"\n  ]'
+        );
+        expect(engine.turns.find(turn => turn.prompt.includes('Count the files'))?.systemPrompt).toContain(
+            'workflow_result'
+        );
+    });
+
+    test('answers a value the schema refuses with its errors and takes the corrected one in the same turn', async () => {
+        const { engine, on, call, attempt } = await setup();
+        const answers: string[] = [];
+
+        on('Count the files', submits(answers, [{ count: 'three' }, { count: 3 }]));
+
+        const { outcome, chats } = attempt(call('Count the files', { schema: SCHEMA }));
+
+        expect(await outcome).toEqual({ kind: 'succeeded', value: { count: 3 }, chatId: chats[0] });
+        expect(answers).toHaveLength(2);
+        expect(answers[0]).toContain('The value does not match the schema (try 1 of 3):\n- /count: expected a number');
+        expect(answers[0]).toContain('call workflow_result again');
+        expect(answers[1]).toBe('accepted');
+        // One worker, one session: nobody asked it again.
+        expect(engine.turns.filter(turn => turn.prompt.includes('Count the files'))).toHaveLength(1);
+        expect(engine.turns).toHaveLength(2);
+    });
+
+    test('fails on the third value the schema refuses, stops the worker, and does not retry', async () => {
+        const { h, on, call, attempt, runOf, workers } = await setup();
+
+        on('Count the files', held(latch()));
+
+        const { outcome, chats } = attempt(call('Count the files', { schema: SCHEMA }));
+
+        await waitFor(() => chats[0] && runOf(chats[0]).status === 'running', 'the worker to run');
+        expect(() => workers.submit(chats[0], { count: 'a' })).toThrow(
+            'The value does not match the schema (try 1 of 3):\n- /count: expected a number\nCorrect it and call workflow_result again.'
+        );
+        expect(() => workers.submit(chats[0], { count: 'b' })).toThrow('(try 2 of 3)');
+        expect(() => workers.submit(chats[0], { count: 'c' })).toThrow(
+            'The value does not match the schema, and this was the last try. The call has failed.'
+        );
+        expect(await outcome).toEqual({
+            kind: 'failed',
+            error: 'The worker submitted 3 values the schema refuses: /count: expected a number',
+            transient: false,
+            chatId: chats[0],
+        });
+        // The worker's run was stopped with the call, and a later value has nowhere to go.
+        expect(h.run(runOf(chats[0]).id).status).toBe('cancelled');
+        expect(() => workers.submit(chats[0], { count: 4 })).toThrow('No workflow call is waiting for a value');
+    });
+
+    test('tells a worker that ends its turn without a value to submit it, once, and takes it then', async () => {
+        const { engine, on, call, attempt } = await setup();
+        const answers: string[] = [];
+
+        // The first turn answers in words; the turn that follows the reminder submits.
+        on('Count the files', says('There are seven files'));
+        on('Your turn ended without a value', submits(answers, [{ count: 7 }]));
+
+        const { outcome, chats } = attempt(call('Count the files', { schema: SCHEMA }));
+
+        expect(await outcome).toEqual({ kind: 'succeeded', value: { count: 7 }, chatId: chats[0] });
+
+        const reminders = engine.turns.filter(turn => turn.prompt.includes('Your turn ended without a value'));
+
+        expect(reminders).toHaveLength(1);
+        expect(reminders[0].prompt).toContain('workflow_result');
+    });
+
+    test('fails a worker that ends its turn twice without a value', async () => {
+        const { engine, on, call, attempt } = await setup();
+
+        on('Count the files', says('There are seven files'));
+
+        const { outcome, chats } = attempt(call('Count the files', { schema: SCHEMA }));
+
+        expect(await outcome).toEqual({
+            kind: 'failed',
+            error: 'The worker ended its turn twice without submitting a value with workflow_result',
+            transient: false,
+            chatId: chats[0],
+        });
+        expect(engine.turns.filter(turn => turn.prompt.includes('Your turn ended without a value'))).toHaveLength(1);
+    });
+
+    test('refuses a second value after one was accepted, and a value from a chat no call waits on', async () => {
+        const { workers, on, call, attempt, engine } = await setup();
+        const answers: string[] = [];
+        const gate = latch();
+
+        on('Count the files', async function* (turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            yield* turn.call('workflow_result', { value: { count: 1 } });
+
+            try {
+                yield* turn.call('workflow_result', { value: { count: 2 } });
+            } catch (error) {
+                answers.push((error as Error).message);
+            }
+
+            await gate.wait(turn.signal);
+            yield { type: 'done', result: 'ok' };
+        });
+
+        const { outcome, chats } = attempt(call('Count the files', { schema: SCHEMA }));
+
+        await waitFor(() => answers.length === 1, 'the second value to be answered');
+        expect(answers[0]).toBe('A value was accepted for this call already. End your turn.');
+        gate.release();
+        expect(await outcome).toEqual({ kind: 'succeeded', value: { count: 1 }, chatId: chats[0] });
+        expect(() => workers.submit(chats[0], { count: 3 })).toThrow('No workflow call is waiting for a value');
+        expect(engine.turns).toHaveLength(2);
+    });
+
+    test('fails a value over 1 MiB at once', async () => {
+        const { h, on, call, attempt, runOf, workers } = await setup();
+
+        on('Dump everything', held(latch()));
+
+        const { outcome, chats } = attempt(call('Dump everything', { schema: true }));
+
+        await waitFor(() => chats[0] && runOf(chats[0]).status === 'running', 'the worker to run');
+        expect(() => workers.submit(chats[0], { text: 'x'.repeat(MAX_RESULT_BYTES) })).toThrow(
+            'The value is larger than 1 MiB, which is the most a call may return. The call has failed.'
+        );
+        expect(await outcome).toMatchObject({
+            kind: 'failed',
+            transient: false,
+            error: 'The value the worker submitted is larger than 1 MiB',
+        });
+        expect(h.run(runOf(chats[0]).id).status).toBe('cancelled');
+    });
+});
+
+describe('a failed worker', () => {
+    test.each([
+        ['overloaded', true],
+        ['rate_limited', true],
+        ['server_error', true],
+        ['process_crashed', true],
+        ['usage_limit', false],
+        ['not_logged_in', false],
+        ['auth_failed', false],
+        ['billing', false],
+        ['invalid_request', false],
+        ['context_too_long', false],
+        ['unknown', false],
+        [undefined, false],
+    ])('with the code %s is transient: %s', async (code, transient) => {
+        const { on, call, attempt } = await setup();
+
+        on('Fail now', async function* ({ number }) {
+            yield { type: 'session', sessionId: `s-${number}` };
+            yield { type: 'error', message: `The agent said ${code}`, retryable: false, ...(code && { code }) };
+        });
+
+        const { outcome, chats } = attempt(call('Fail now'));
+
+        expect(await outcome).toEqual({
+            kind: 'failed',
+            error: `The agent said ${code}`,
+            transient,
+            chatId: chats[0],
+        });
+        expect(isTransientFailure(code)).toBe(transient);
+    });
+
+    test('is given the model of its selection, and the agent may not fall back to another one', async () => {
+        const { engine, on, call, attempt } = await setup();
+
+        on('Use the model', says('Done'));
+        await attempt(
+            call('Use the model', { selection: { engine: 'fake', model: 'big', effort: 'high', mode: 'autopilot' } })
+        ).outcome;
+
+        const turn = engine.turns.find(candidate => candidate.prompt.includes('Use the model'));
+
+        expect(turn).toMatchObject({ model: 'big', effort: 'high', strictModel: true });
+    });
+});
+
+describe('a stopped call', () => {
+    test("settles cancelled when the signal aborts, with the worker's run cancelled and its session ended", async () => {
+        const { engine, on, call, attempt, runOf, h } = await setup();
+
+        on('Take your time', held(latch()));
+
+        const { outcome, chats, controller } = attempt(call('Take your time'));
+
+        await waitFor(() => chats[0] && runOf(chats[0]).status === 'running', 'the worker to run');
+        controller.abort(new Error('Workflow cancelled'));
+
+        expect(await outcome).toEqual({ kind: 'cancelled', chatId: chats[0] });
+        expect(h.run(runOf(chats[0]).id)).toMatchObject({
+            status: 'cancelled',
+            statusReason: 'Stopped because the workflow was stopped',
+        });
+        await waitFor(() => engine.closed >= 2, 'the worker session to close');
+    });
+
+    test('settles cancelled without a chat when the signal aborted before the attempt began', async () => {
+        const { call, attempt, store } = await setup();
+        const controller = new AbortController();
+
+        controller.abort();
+
+        const before = (store.db.query('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n;
+        const { outcome, chats } = attempt(call('Never started'), controller);
+
+        expect(await outcome).toEqual({ kind: 'cancelled' });
+        expect(chats).toEqual([]);
+        expect((store.db.query('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n).toBe(before);
+    });
+
+    test('settles failed, not cancelled, when someone stops the worker by hand', async () => {
+        const { h, on, call, attempt, runOf } = await setup();
+
+        on('Take your time', held(latch()));
+
+        const { outcome, chats } = attempt(call('Take your time'));
+
+        await waitFor(() => chats[0] && runOf(chats[0]).status === 'running', 'the worker to run');
+        h.daemon.services.runs.cancel(runOf(chats[0]).id, 'Stopped by the user');
+
+        expect(await outcome).toEqual({
+            kind: 'failed',
+            error: 'The worker was stopped before it finished',
+            transient: false,
+            chatId: chats[0],
+        });
+    });
+});
+
+describe('a worker with a worktree of its own', () => {
+    test('works in a worktree made for it, never in the origin’s folder, and has no say over its branch name', async () => {
+        const { engine, on, call, attempt, chatOf, project } = await setup();
+
+        on('Edit the file', says('Edited'));
+
+        const { outcome, chats } = attempt(call('Edit the file', { isolation: 'worktree', title: 'edit:file' }));
+
+        expect(await outcome).toMatchObject({ kind: 'succeeded', value: 'Edited' });
+
+        const worker = chatOf(chats[0]);
+        const turn = engine.turns.find(candidate => candidate.prompt.includes('Edit the file'));
+
+        expect(worker.workspace?.path).toBeDefined();
+        expect(worker.workspace?.path).not.toBe(project.path);
+        expect(worker.workspace?.branch).toContain('edit-file');
+        expect(turn?.cwd).toBe(worker.workspace?.path as string);
+        expect(existsSync(worker.workspace?.path as string)).toBe(true);
+        expect(turn?.tools.map(tool => tool.name)).not.toContain('worktree_name');
+        expect(turn?.systemPrompt).toContain(`you work in a git worktree of ${project.path}`);
+        expect(turn?.systemPrompt).not.toContain('The name of your branch is a placeholder');
+    });
+
+    test('fails with the reason when the folder is no repository', async () => {
+        const { h, call, attempt } = await setup();
+        const folder = tempDir('not-a-repo');
+        const { project } = h.ok('project.add', { folders: [folder] });
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const request = { ...call('Edit the file', { isolation: 'worktree' }), originChatId: chat.id };
+
+        expect(await attempt(request).outcome).toMatchObject({
+            kind: 'failed',
+            transient: false,
+            error: expect.stringContaining('Cannot give the worker a worktree of its own'),
+        });
+    });
+});
+
+describe('a worker is no thread', () => {
+    test('the origin hears nothing of it: no notice when it finishes or fails, no thread of the origin counts it, no nudge', async () => {
+        const { h, engine, on, call, attempt, origin, store, runOf } = await setup();
+        const turns = () => engine.turns.length;
+
+        on('Succeed', says('Fine'));
+        on('Fail', async function* ({ number }) {
+            yield { type: 'session', sessionId: `s-${number}` };
+            yield { type: 'error', message: 'Overloaded', retryable: false, code: 'overloaded' };
+        });
+
+        const before = turns();
+
+        await attempt(call('Succeed')).outcome;
+        await attempt(call('Fail')).outcome;
+        // The notice window of a thread is a few moments: give it time to be wrong.
+        await Bun.sleep(h.config.timings.noticeWindowMs + 100);
+
+        expect(turns()).toBe(before + 2);
+        expect(getChat(store.db, origin.id)?.queue ?? []).toEqual([]);
+        expect(runOf(origin.id).status).toBe('succeeded');
+        expect(h.daemon.services.threads.list(runOf(origin.id), true).threads).toEqual([]);
+    });
+
+    test('is in autopilot whatever its chat says, however it is switched', async () => {
+        const { h, on, call, attempt, chatOf } = await setup();
+
+        on('Say hello', says('Hello'));
+
+        const { chats, outcome } = attempt(call('Say hello'));
+
+        await outcome;
+        h.ok('chat.setMode', { chatId: chats[0], mode: 'default' });
+
+        expect(chatOf(chats[0]).mode).toBe('default');
+        expect(h.daemon.services.runs.modeOf(h.run(chatOf(chats[0]).orchestratorRunId as string))).toBe('autopilot');
+    });
+
+    test('is not nudged to go on when it stops with a task of its own still open', async () => {
+        const { engine, on, call, attempt } = await setup();
+
+        on('Plan the work', async function* (turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            yield* turn.call('task_create', { title: 'Build it' });
+            yield { type: 'text', delta: 'Planned', done: true };
+            yield { type: 'done', result: 'Planned' };
+        });
+
+        const before = engine.turns.length;
+
+        expect(await attempt(call('Plan the work')).outcome).toMatchObject({ kind: 'succeeded', value: 'Planned' });
+        // Time for the daemon to nudge, were it going to (it does for a chat of the person's).
+        await Bun.sleep(300);
+
+        expect(engine.turns).toHaveLength(before + 1);
+        expect(engine.turns.some(turn => turn.prompt.includes('are still open'))).toBe(false);
+    });
+
+    test('cannot name its branch: it has no worktree_name tool, whatever its branch is called', async () => {
+        const { engine, on, call, attempt, chatOf } = await setup();
+
+        // A title with no ASCII letter leaves the branch with the placeholder a chat of the person's is asked to rename.
+        on('Edit the file', says('Edited'));
+
+        const { chats, outcome } = attempt(call('Edit the file', { isolation: 'worktree', title: '解析' }));
+
+        await outcome;
+
+        const worker = chatOf(chats[0]);
+        const turn = engine.turns.find(candidate => candidate.prompt.includes('Edit the file'));
+
+        expect(worker.workspace?.branch).toMatch(/\/[0-9a-z]{8}$/i);
+        expect(canNameBranch({ ...worker, workflowRunId: undefined })).toBe(true);
+        expect(canNameBranch(worker)).toBe(false);
+        expect(turn?.tools.map(tool => tool.name)).not.toContain('worktree_name');
+        expect(turn?.systemPrompt).not.toContain('worktree name');
+    });
+});
+
+describe('select', () => {
+    test("is the origin's own agent unless the call names one, and refuses what a thread refuses", async () => {
+        const { workers, origin } = await setup();
+
+        expect(workers.select(origin.id, {})).toEqual({ engine: 'fake', mode: 'autopilot' });
+        expect(() => workers.select(origin.id, { engine: 'fake' })).toThrow(
+            'The fake engine is not available to agents'
+        );
+        expect(() => workers.select(origin.id, { engine: 'nonesuch' })).toThrow(
+            'The nonesuch engine is not available in this daemon'
+        );
+        expect(() => workers.select('cht_nothing', {})).toThrow('does not exist');
+    });
+});
+
+describe('notify', () => {
+    test('sends the origin one message that starts its turn, with the run id and the result, and not a second one for the same run', async () => {
+        const { engine, workers, origin, run, notice, workflowMessages, runOf, bodies, h } = await setup();
+        const turns = engine.turns.length;
+
+        expect(workers.notify(origin.id, notice())).toBe('delivered');
+        await waitFor(() => engine.turns.length === turns + 1, 'the origin to take the message');
+        await waitFor(() => runOf(origin.id).status === 'succeeded', 'the origin to rest again');
+
+        const prompt = engine.turns.at(-1)?.prompt as string;
+
+        expect(prompt).toContain(
+            `Workflow "${NAME}" (${run.id}) succeeded after 1m 23s. Calls: 2 (1 live, 1 replayed, 0 failed).`
+        );
+        expect(prompt).toContain('Result:\n["a","b"]');
+        expect(prompt).toContain(`clowdy workflow status ${run.id}`);
+        expect(workflowMessages(origin.id)).toEqual([
+            { kind: 'workflow', runId: run.id, name: NAME, state: 'succeeded' },
+        ]);
+
+        // Again, as after a restart that lost the record of it.
+        expect(workers.notify(origin.id, notice())).toBe('delivered');
+        await Bun.sleep(100);
+        expect(engine.turns).toHaveLength(turns + 1);
+        expect(workflowMessages(origin.id)).toHaveLength(1);
+        expect(bodies(origin.id).filter(body => body.kind === 'user')).toHaveLength(2);
+        expect(h.run(runOf(origin.id).id).status).toBe('succeeded');
+    });
+
+    test('tells how it failed, and cuts a result that is too long', async () => {
+        const { workers, origin, notice, engine, run } = await setup();
+
+        expect(
+            noticeBody(notice({ state: 'failed', result: undefined, error: 'Call 3 failed: the worker said nothing' }))
+        ).toBe(
+            `Workflow "${NAME}" (${run.id}) failed after 1m 23s. Calls: 2 (1 live, 1 replayed, 0 failed).\n\nError: Call 3 failed: the worker said nothing\n\nRead the whole run with \`clowdy workflow status ${run.id}\`. Do not reply to this message just to acknowledge it.`
+        );
+        expect(noticeBody(notice({ result: 'x'.repeat(20_000) }))).toContain('[... 3616 more characters cut ...]');
+        expect(workers.notify(origin.id, notice({ state: 'cancelled', result: undefined }))).toBe('delivered');
+        await waitFor(() => engine.turns.some(turn => turn.prompt.includes('cancelled after')), 'the message');
+    });
+
+    test('waits in the queue of an origin that is busy, and goes as its next turn', async () => {
+        const { h, engine, on, workers, notice, workflowMessages, runOf, chatOf, project } = await setup();
+        const gate = latch();
+
+        on('Keep busy', held(gate));
+
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+
+        h.ok('chat.send', { chatId: chat.id, text: 'Keep busy' });
+        await waitFor(() => runOf(chat.id).status === 'running', 'the origin to be busy');
+
+        expect(workers.notify(chat.id, notice())).toBe('delivered');
+        expect(workflowMessages(chat.id)).toHaveLength(1);
+        expect(chatOf(chat.id).queue).toHaveLength(1);
+
+        const turns = engine.turns.length;
+
+        gate.release();
+        await waitFor(() => engine.turns.length === turns + 1, 'the queued message to start a turn');
+        expect(engine.turns.at(-1)?.prompt).toContain('clowdy workflow status');
+    });
+
+    test('is abandoned when the origin is gone or archived, and tried again when the origin cannot take it now', async () => {
+        const { h, workers, notice, origin, engine } = await setup();
+        const turns = engine.turns.length;
+
+        expect(workers.notify('cht_nothing', notice())).toBe('abandoned');
+        h.ok('chat.setArchived', { chatId: origin.id, archived: true });
+        expect(workers.notify(origin.id, notice())).toBe('abandoned');
+        // Archived chats are not brought back by it.
+        expect(getChat(h.store.db, origin.id)?.archivedAt).toBeDefined();
+        expect(engine.turns).toHaveLength(turns);
+    });
+});
+
+describe('the pieces', () => {
+    test('frames a prompt with the call, the restart note and the schema, and says a duration plainly', () => {
+        const request = {
+            runId: 'wfr_1',
+            originChatId: 'cht_1',
+            folder: '/work',
+            index: 4,
+            attempt: 2,
+            title: 'a',
+            prompt: 'Count it',
+            selection: { engine: 'fake', mode: 'autopilot' },
+            schema: { type: 'number' },
+            afterRestart: true,
+        } satisfies WorkerRequest;
+        const text = workerPrompt(request, 'count');
+
+        expect(
+            text.startsWith(
+                'Workflow "count", call #4.\n\nAn earlier attempt at this call was interrupted by a restart'
+            )
+        ).toBe(true);
+        expect(text).toContain('\n\nCount it\n\n');
+        expect(text.endsWith('```json\n{\n  "type": "number"\n}\n```')).toBe(true);
+        expect([0, 400, 1000, 59_000, 83_000, 3_600_000, 5_400_000].map(spokenDuration)).toEqual([
+            '0 ms',
+            '400 ms',
+            '1s',
+            '59s',
+            '1m 23s',
+            '1h 0m',
+            '1h 30m',
+        ]);
+    });
+
+    test('toolsFor offers workflow_result to a structured worker only, not to a chat the person made', async () => {
+        const { h, call, attempt, on, chatOf, origin } = await setup();
+        const { store, runs, threads } = h.daemon.services;
+
+        on('Count the files', submits([], [{ count: 1 }]));
+
+        const { chats, outcome } = attempt(call('Count the files', { schema: SCHEMA }));
+
+        await outcome;
+
+        const namesOf = (chatId: string) =>
+            toolsFor(
+                { store, runs, threads },
+                runs.require(chatOf(chatId).orchestratorRunId as string),
+                'autopilot'
+            ).map(tool => tool.name);
+
+        expect(namesOf(chats[0])).toContain('workflow_result');
+        expect(namesOf(origin.id)).not.toContain('workflow_result');
+    });
+});
