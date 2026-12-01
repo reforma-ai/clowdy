@@ -24,6 +24,7 @@ import { projectSnapshot, rootSnapshot, taskDetail, taskDetailByKey } from '../d
 import { archivedTasksPage } from '../domain/taskArchive';
 import { taskCommentsPage } from '../domain/taskComments';
 import { DEFAULT_LIMIT } from '../domain/taskQuery';
+import { workflowRunDetail, workflowRunsPage } from '../domain/workflowRuns';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
 import { projectWorktrees } from '../domain/worktrees';
 import { CommandError, invalid, notFound, unavailable } from '../errors';
@@ -45,6 +46,8 @@ import type {
     Project,
     TaskArchivePage,
     TaskCommentsPage,
+    WorkflowRunDetail,
+    WorkflowRunsPage,
 } from '@clowdy/protocol';
 import type { Services } from '../commands';
 import type { ViewedPlace } from '../db/viewed';
@@ -496,6 +499,36 @@ export function createRoutes(context: RouteContext): Route[] {
                     ...(nextCursor !== undefined && { nextCursor }),
                 } satisfies TaskArchivePage);
             },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/workflow-runs$/,
+            handle: (_request, url, [id]) => {
+                const { runs, total, nextCursor } = workflowRunsPage(store, id, {
+                    chatId: url.searchParams.get('chatId') ?? undefined,
+                    limit: integerParam(url.searchParams.get('limit'), 'limit', DEFAULT_LIMIT),
+                    cursor: url.searchParams.get('cursor') ?? undefined,
+                });
+
+                return json({
+                    runs,
+                    total,
+                    ...(nextCursor !== undefined && { nextCursor }),
+                } satisfies WorkflowRunsPage);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/workflow-runs\/([^/]+)$/,
+            handle: (_request, url, [id]) =>
+                json(
+                    workflowRunDetail(store, id, {
+                        limit: url.searchParams.has('limit')
+                            ? integerParam(url.searchParams.get('limit'), 'limit', 0)
+                            : undefined,
+                        cursor: url.searchParams.get('cursor') ?? undefined,
+                    }) satisfies WorkflowRunDetail
+                ),
         },
         {
             method: 'GET',

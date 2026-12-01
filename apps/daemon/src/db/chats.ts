@@ -16,6 +16,8 @@ interface ChatRow extends EmbeddedWorkspaceRow {
     effort: string | null;
     orchestrator_run_id: string | null;
     parent_chat_id: string | null;
+    workflow_run_id: string | null;
+    workflow_call: number | null;
     folder_id: string | null;
     workspace_id: string | null;
     source_chat_id: string | null;
@@ -39,6 +41,8 @@ const toChat = (row: ChatRow): Chat =>
         effort: row.effort,
         orchestratorRunId: row.orchestrator_run_id,
         parentChatId: row.parent_chat_id,
+        workflowRunId: row.workflow_run_id,
+        workflowCall: row.workflow_call,
         folderId: row.folder_id,
         workspace: embeddedWorkspace(row),
         forkedFrom:
@@ -72,13 +76,14 @@ export function listChats(db: Database, projectId: string): Chat[] {
 
 /**
  * A chat's folder, worktree and fork are set when made; its parent changes only through `detachChat`, so an update leaves them alone: a stale copy
- * of a chat cannot bring back a folder `clearChatFolders` took away (`setForkPoint` moves where a fork's history ends).
+ * of a chat cannot bring back a folder `clearChatFolders` took away (`setForkPoint` moves where a fork's history ends). The run a worker belongs to
+ * and its call are set when made and nothing changes them.
  */
 export function upsertChat(db: Database, chat: Chat): void {
     db.query(`
-        INSERT INTO chats (id, project_id, title, mode, engine, model, effort, orchestrator_run_id, parent_chat_id, folder_id, workspace_id, source_chat_id, forked_at_seq, archived_at, queue,
-            queue_paused, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chats (id, project_id, title, mode, engine, model, effort, orchestrator_run_id, parent_chat_id, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
+            archived_at, queue, queue_paused, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, engine = excluded.engine, model = excluded.model, effort = excluded.effort,
             orchestrator_run_id = excluded.orchestrator_run_id, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
             updated_at = excluded.updated_at
@@ -92,6 +97,8 @@ export function upsertChat(db: Database, chat: Chat): void {
         chat.effort ?? null,
         chat.orchestratorRunId ?? null,
         chat.parentChatId ?? null,
+        chat.workflowRunId ?? null,
+        chat.workflowCall ?? null,
         chat.folderId ?? null,
         chat.workspace?.id ?? null,
         chat.forkedFrom?.chatId ?? null,
@@ -180,6 +187,22 @@ export function listChatDescendants(db: Database, chatId: string): { chat: Chat;
         .all(chatId) as (ChatRow & { tree_depth: number })[];
 
     return rows.map(({ tree_depth: depth, ...row }) => ({ chat: toChat(row), depth }));
+}
+
+/**
+ * The workers of the workflow runs the given chats started: the chats marked with one of their runs (`Chat.workflowRunId`), oldest first. A worker is a root chat, not a
+ * thread, so `listChatDescendants` does not reach it.
+ */
+export function listWorkflowWorkers(db: Database, originChatIds: readonly string[]): Chat[] {
+    return (
+        db
+            .query(`
+        ${SELECT_CHAT}
+        WHERE chats.workflow_run_id IN (SELECT id FROM workflow_runs WHERE origin_chat_id IN (SELECT value FROM json_each(?)))
+        ORDER BY chats.created_at, chats.id
+    `)
+            .all(JSON.stringify(originChatIds)) as ChatRow[]
+    ).map(toChat);
 }
 
 export function listChatTaskLinks(db: Database, projectId: string): ChatTaskLink[] {

@@ -6,9 +6,11 @@ import {
     getChat,
     getChatLastRun,
     listChatDescendants,
+    listWorkflowWorkers,
     runsOfChat,
     upsertChat,
 } from '../db/chats';
+import { getWorkflowRun } from '../db/workflowRuns';
 import { chatsOfWorkspace, deleteWorkspace, getWorkspace, toChatWorkspace } from '../db/workspaces';
 import { conflict, invalid, notFound } from '../errors';
 import { newId } from '../ids';
@@ -130,6 +132,12 @@ export interface NewChat extends ChatChoice {
     repository?: RepositoryFacts;
     /** The worktree of another chat, taken as it is (the same row): a thread's, a fork's. */
     workspaceId?: string;
+    /**
+     * Makes the chat a worker of that workflow run, which must exist and be the project's, for the call `workflowCall` (both or neither). A worker is a root chat:
+     * it is no thread, so it has no `parentChatId`.
+     */
+    workflowRunId?: string;
+    workflowCall?: number;
 }
 
 /** The folder of the project a new chat works in: the one named, which has to be one of the project's (`invalid` otherwise), else the main folder. */
@@ -156,6 +164,22 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
         const project = requireProject(store, input.projectId);
 
         if (input.parentChatId) assertChatAvailable(store, input.parentChatId);
+
+        if ((input.workflowRunId === undefined) !== (input.workflowCall === undefined)) {
+            throw invalid('A workflow worker is given its run and its call together');
+        }
+
+        if (input.workflowRunId !== undefined) {
+            if (input.parentChatId) throw invalid('A workflow worker is no thread');
+
+            if (!Number.isInteger(input.workflowCall) || input.workflowCall! < 0) {
+                throw invalid('A workflow call is numbered from 0');
+            }
+
+            if (getWorkflowRun(store.db, input.workflowRunId)?.projectId !== input.projectId) {
+                throw notFound('Workflow run', input.workflowRunId);
+            }
+        }
 
         if (input.folderId !== undefined) {
             chatFolder(project, input.folderId);
@@ -198,6 +222,10 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
             ...(input.model && { model: input.model }),
             ...(input.effort && { effort: input.effort }),
             ...(input.parentChatId && { parentChatId: input.parentChatId }),
+            ...(input.workflowRunId !== undefined && {
+                workflowRunId: input.workflowRunId,
+                workflowCall: input.workflowCall,
+            }),
             ...(folderId && { folderId }),
             ...(workspace && { workspace }),
             createdAt: now,
@@ -252,15 +280,17 @@ export function inSameTree(store: Store, a: Chat, b: Chat): boolean {
     return rootChatOf(store, a).id === rootChatOf(store, b).id;
 }
 
+/** The first of the chats whose agents have not all finished (a run in `waiting_background` has not), if any. */
+const busyChat = (store: Store, chats: readonly Chat[]): Chat | undefined =>
+    chats.find(candidate => runsOfChat(store.db, candidate.id).some(run => !isTerminalRunStatus(run.status)));
+
 /**
  * The chat and every chat below it, a parent before its threads, once every run of them is over (one in `waiting_background` is not): refuses otherwise,
  * naming the thread at work when it is not `chat` itself, the one the person acts on.
  */
 export function stoppedSubtree(store: Store, chat: Chat): Chat[] {
     const chats = [chat, ...listChatDescendants(store.db, chat.id).map(entry => entry.chat)];
-    const busy = chats.find(candidate =>
-        runsOfChat(store.db, candidate.id).some(run => !isTerminalRunStatus(run.status))
-    );
+    const busy = busyChat(store, chats);
 
     if (busy?.id === chat.id) {
         throw conflict('The agents of this chat are still working. Stop the chat first.');
@@ -274,9 +304,44 @@ export function stoppedSubtree(store: Store, chat: Chat): Chat[] {
 }
 
 /**
- * Removes the chat with every thread below it, their runs, and the files sent in them. Their agents must have stopped: a live run would be left without
- * its row, so one at work anywhere in the tree refuses the whole delete. Each chat is announced on its own (`chat.deleted`, the deepest first), so a client
- * drops them all. The files' folders go once the transaction commits. Returns the ids of every run removed.
+ * The chats that go with `chat`: its subtree (`stoppedSubtree`), then the workers of the workflow runs those chats started, each with the threads below it, then
+ * the workers of the runs those started, and so on (a worker may start a run too). A worker is a root chat that no thread tree reaches, and its run goes with the chat
+ * that started it, so nothing else would find it. A worker whose agent is still at work refuses the delete, as a thread does: stopping the run is the caller's.
+ * Each wave comes after the one that started it.
+ */
+function chatsDeletedWith(store: Store, chat: Chat): Chat[] {
+    const found = new Set<string>();
+    const doomed: Chat[] = [];
+    let wave = stoppedSubtree(store, chat);
+
+    while (wave.length > 0) {
+        for (const each of wave) found.add(each.id);
+
+        doomed.push(...wave);
+        wave = listWorkflowWorkers(
+            store.db,
+            wave.map(each => each.id)
+        )
+            .filter(worker => !found.has(worker.id))
+            .flatMap(worker => {
+                const subtree = [worker, ...listChatDescendants(store.db, worker.id).map(entry => entry.chat)];
+
+                if (busyChat(store, subtree)) {
+                    throw conflict('A worker of a workflow of this chat is still working. Stop the workflow first.');
+                }
+
+                return subtree;
+            });
+    }
+
+    return doomed;
+}
+
+/**
+ * Removes the chat with every thread below it, the workers of the workflow runs they started, their runs, and the files sent in them. Their agents must have
+ * stopped: a live run would be left without its row, so one at work anywhere in the tree refuses the whole delete. Each chat is announced on its own
+ * (`chat.deleted`, the deepest first), so a client drops them all, a workflow run with the chat that started it. The files' folders go once the transaction commits.
+ * Returns the ids of every run removed.
  *
  * A chat's worktree row goes with the last chat that points at it. A standalone worktree keeps its row and setup state.
  * The worktree on the disk and its branch are not touched here
@@ -284,7 +349,8 @@ export function stoppedSubtree(store: Store, chat: Chat): Chat[] {
  */
 export function deleteChat(store: Store, chatId: string, attachments: AttachmentsService): string[] {
     return store.tx(() => {
-        const chats = stoppedSubtree(store, requireChat(store, chatId));
+        // Found before the first row goes: the workers are found through the runs of the chats that started them, which go with those chats.
+        const chats = chatsDeletedWith(store, requireChat(store, chatId));
         for (const each of chats) assertChatAvailable(store, each.id);
         const workspaceIds = new Set(chats.flatMap(each => (each.workspace ? [each.workspace.id] : [])));
         const runIds = chats.reverse().flatMap(each => {
