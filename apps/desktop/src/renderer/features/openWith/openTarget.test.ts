@@ -192,11 +192,13 @@ describe('the items of the menu', () => {
             'Open in Finder',
             'Open in Ghostty',
             'Open in GitHub',
+            'Open repository in browser',
         ]);
         expect(actions.map(action => action.group)).toEqual([
             'inside',
             'inside',
             'copy',
+            'outside',
             'outside',
             'outside',
             'outside',
@@ -264,7 +266,59 @@ describe('the items of the menu', () => {
             ['fileManager', true],
             ['terminalApp', true],
             ['github', false],
+            ['repository', false],
         ]);
+    });
+
+    it.each([
+        ['https://user:secret@git.example.com:8443/team/sub/app.git', 'https://git.example.com:8443/team/sub/app'],
+        ['git@gitlab.example.com:team/sub/app.git', 'https://gitlab.example.com/team/sub/app'],
+        ['ssh://git:secret@gitlab.example.com:2222/team/sub/app.git', 'https://gitlab.example.com/team/sub/app'],
+    ])('opens the repository from %s only when selected', (remoteUrl, expected) => {
+        const done = effects();
+        const actions = openActions({
+            target: target('', 'directory'),
+            programs: {},
+            git: { remoteUrl },
+            effects: done,
+        });
+        const action = actions.find(item => item.id === 'repository');
+
+        expect(done.openUrl).not.toHaveBeenCalled();
+        expect(action).toMatchObject({ group: 'outside', isDisabled: false });
+        action!.run();
+        expect(done.openUrl).toHaveBeenCalledExactlyOnceWith(expected);
+    });
+
+    it.each([
+        ['/srv/git/app.git'],
+        ['file:///srv/git/app.git'],
+        ['http://git.example.com/team/app.git'],
+        ['https://user:secret@git.example.com:bad/team/app.git'],
+        ['git@bad[.host:team/app'],
+        ['git@evil.com:team/app?redirect=secret'],
+        ['git@evil.com:team/app#fragment'],
+        ['git@evil.com:team/../app'],
+        ['git@evil.com:team\\other/app'],
+    ])('does not offer the repository action for an unsafe remote %s', remoteUrl => {
+        const actions = openActions({
+            target: target('', 'directory'),
+            programs: {},
+            git: { remoteUrl },
+            effects: effects(),
+        });
+
+        expect(ids(actions)).not.toContain('repository');
+    });
+
+    it.each([
+        ['src', 'directory'],
+        ['src/index.ts', 'file'],
+        ['', 'file'],
+    ] as const)('does not offer the repository action on %s (%s)', (relative, kind) => {
+        const actions = openActions({ target: target(relative, kind), programs: {}, git: GIT, effects: effects() });
+
+        expect(ids(actions)).not.toContain('repository');
     });
 
     it('runs each item against the path, the program and the address it belongs to', () => {
