@@ -2668,6 +2668,60 @@ export class FixtureTransport implements Transport {
             case 'chat.edit':
                 return this.#editMessage(command.chatId, command.itemId, command.text, command.attachmentIds ?? []);
 
+            case 'task.location.add':
+            case 'task.location.update':
+            case 'task.location.remove': {
+                const task = data.tasks.find(item => item.id === command.taskId);
+                if (!task) return fail('not_found', `Task ${command.taskId} does not exist`);
+                const locations = task.locations ?? [];
+                const previous =
+                    command.type === 'task.location.add'
+                        ? undefined
+                        : locations.find(item => item.id === command.locationId);
+                if (command.type !== 'task.location.add' && !previous)
+                    return fail('not_found', `Task location ${command.locationId} does not exist`);
+                if (command.type === 'task.location.remove') {
+                    const remaining = locations.filter(item => item.id !== command.locationId);
+                    if (remaining.length) task.locations = remaining;
+                    else delete task.locations;
+                    this.#emit(task.projectId, { type: 'task.upserted', task });
+                    return ok({ task });
+                }
+                const chatId = command.chatId ?? previous!.chatId;
+                const path = command.path ?? previous!.path;
+                if (command.chatId !== undefined) {
+                    const chat = data.chats.find(item => item.id === chatId);
+                    if (!chat) return fail('not_found', `Chat ${chatId} does not exist`);
+                    if (chat.projectId !== task.projectId) return fail('invalid', 'The chat belongs to another space');
+                }
+                if (
+                    command.path !== undefined &&
+                    (!/^(?:\/|[a-zA-Z]:[\\/])/.test(path) || path.includes('\0') || path.length > 4096)
+                )
+                    return fail('invalid', 'The checkout path must be an absolute path');
+                const prUrl = command.prUrl === null ? undefined : (command.prUrl ?? previous?.prUrl);
+                if (command.prUrl != null) {
+                    try {
+                        const url = new URL(command.prUrl);
+                        if (url.protocol !== 'https:' || !url.hostname || url.username || url.password)
+                            return fail('invalid', 'The pull request URL must be HTTPS without credentials');
+                    } catch {
+                        return fail('invalid', 'The pull request URL is invalid');
+                    }
+                }
+                const location = {
+                    id: previous?.id ?? this.#id('loc'),
+                    taskId: task.id,
+                    chatId,
+                    path,
+                    ...(prUrl !== undefined && { prUrl }),
+                };
+                task.locations = previous
+                    ? locations.map(item => (item.id === location.id ? location : item))
+                    : [...locations, location];
+                this.#emit(task.projectId, { type: 'task.upserted', task });
+                return ok({ task, location });
+            }
             case 'task.create':
                 return this.#tasks.create(command);
             case 'task.update':

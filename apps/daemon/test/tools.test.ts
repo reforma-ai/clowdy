@@ -98,6 +98,9 @@ describe('the tool vocabulary', () => {
             'task_get',
             'task_list',
             'task_comments',
+            'task_location_add',
+            'task_location_update',
+            'task_location_remove',
             'task_link',
             'task_create',
             'task_update',
@@ -118,6 +121,9 @@ describe('the tool vocabulary', () => {
             'task_get',
             'task_list',
             'task_comments',
+            'task_location_add',
+            'task_location_update',
+            'task_location_remove',
             'task_link',
             'task_create',
             'task_update',
@@ -153,6 +159,9 @@ describe('the tool vocabulary', () => {
             'task_get',
             'task_list',
             'task_comments',
+            'task_location_add',
+            'task_location_update',
+            'task_location_remove',
             'task_link',
             'task_create',
             'task_update',
@@ -333,6 +342,33 @@ describe('the tool vocabulary', () => {
         expect((await exec(orchestrator, 'task_list', { mine: true, all: true, limit: 1 })).total).toBe(31);
         await expect(exec(orchestrator, 'task_list', { updatedSince: 'last week' })).rejects.toThrow(/is not a time/);
         await expect(exec(orchestrator, 'task_list', { limit: 500 })).rejects.toThrow(/Invalid input for task_list/);
+    });
+
+    test('concurrent agents can declare places without replacing one another', async () => {
+        const { chat, orchestrator, exec, task } = await setup();
+        const made = await task('Places');
+        const [first, second] = await Promise.all([
+            exec(orchestrator, 'task_location_add', { taskId: made.key, chatId: chat.id, path: '/one' }),
+            exec(orchestrator, 'task_location_add', { taskId: made.key, chatId: chat.id, path: '/two' }),
+        ]);
+        expect((await exec(orchestrator, 'task_get', { taskId: made.key })).task.locations).toEqual([
+            first.location,
+            second.location,
+        ]);
+    });
+
+    test('agents cannot change locations of a task in another space', async () => {
+        const { h, orchestrator, exec, chat } = await setup();
+        const foreign = h.openRepo('foreign');
+        const other = h.ok('task.create', { projectId: foreign.id, title: 'Other' }).task;
+        await expect(
+            exec(orchestrator, 'task_location_add', {
+                taskId: other.id,
+                chatId: chat.id,
+                path: '/work',
+            })
+        ).rejects.toThrow();
+        expect(getTask(h.store.db, other.id)?.locations).toBeUndefined();
     });
 
     test('task_list rows leave the description out; task_get has it whole', async () => {

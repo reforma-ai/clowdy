@@ -795,6 +795,35 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(help.stdout).toMatch(/--worktree\s+Gives the thread a git worktree of its own/);
     });
 
+    test('maintains individual task places through the agent shell', async () => {
+        const { chat, json, shell } = await setup();
+        const made = await json('clowdy task create Places');
+        const first = await json(
+            `clowdy task location-add ${made.task.key} --chat-id ${chat.id} --path /missing --pr-url https://example.com/pr/1`
+        );
+        const second = await json(`clowdy task location-add ${made.task.key} --chat-id ${chat.id} --path /other`);
+        await json(`clowdy task location-update ${made.task.key} ${first.location.id} --path /new`);
+        expect((await json(`clowdy task get ${made.task.key}`)).task.locations).toEqual([
+            {
+                id: first.location.id,
+                taskId: made.task.id,
+                chatId: chat.id,
+                path: '/new',
+                prUrl: 'https://example.com/pr/1',
+            },
+            { id: second.location.id, taskId: made.task.id, chatId: chat.id, path: '/other' },
+        ]);
+        expect(
+            (
+                await shell(
+                    `clowdy task location-add ${made.task.key} --chat-id ${chat.id} --path /x --pr-url javascript:alert`
+                )
+            ).code
+        ).toBe(1);
+        await json(`clowdy task location-remove ${made.task.key} ${first.location.id}`);
+        expect((await json(`clowdy task get ${made.task.key}`)).task.locations).toHaveLength(1);
+    });
+
     test('links an existing task through the agent shell', async () => {
         const { h, chat, project, shell, json } = await setup();
         const task = h.ok('task.create', { projectId: project.id, title: 'Existing' }).task;
@@ -1332,6 +1361,9 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'task_get',
             'task_link',
             'task_list',
+            'task_location_add',
+            'task_location_remove',
+            'task_location_update',
             'task_unarchive',
             'task_update',
             'thread_list',

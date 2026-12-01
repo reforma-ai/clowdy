@@ -1,8 +1,9 @@
 import { clean, parseJson } from './json';
 import { labelIdsOf } from './taskLabels';
+import { locationsOfProject, locationsOfTask } from './taskLocations';
 
 import type { Database } from 'bun:sqlite';
-import type { Task } from '@clowdy/protocol';
+import type { Task, TaskLocation } from '@clowdy/protocol';
 
 interface TaskRow {
     id: string;
@@ -24,7 +25,7 @@ interface TaskRow {
 
 const SELECT = 'SELECT t.*, p.task_prefix FROM tasks t JOIN projects p ON p.id = t.project_id';
 
-const toTask = (row: TaskRow, dependsOn: string[], labelIds: string[]): Task =>
+const toTask = (row: TaskRow, dependsOn: string[], labelIds: string[], locations: TaskLocation[]): Task =>
     clean({
         id: row.id,
         projectId: row.project_id,
@@ -36,6 +37,7 @@ const toTask = (row: TaskRow, dependsOn: string[], labelIds: string[]): Task =>
         dependsOn,
         parentId: row.parent_id,
         references: parseJson(row.refs),
+        locations: locations.length > 0 ? locations : undefined,
         labelIds: labelIds.length > 0 ? labelIds : undefined,
         createdBy: JSON.parse(row.created_by),
         external: parseJson(row.external),
@@ -71,13 +73,15 @@ export function childIdsOf(db: Database, taskId: string): string[] {
 export function getTask(db: Database, id: string): Task | undefined {
     const row = db.query(`${SELECT} WHERE t.id = ?`).get(id) as TaskRow | null;
 
-    return row ? toTask(row, dependenciesOf(db, id), labelIdsOf(db, id)) : undefined;
+    return row ? toTask(row, dependenciesOf(db, id), labelIdsOf(db, id), locationsOfTask(db, id)) : undefined;
 }
 
 export function getTaskByNumber(db: Database, projectId: string, number: number): Task | undefined {
     const row = db.query(`${SELECT} WHERE t.project_id = ? AND t.number = ?`).get(projectId, number) as TaskRow | null;
 
-    return row ? toTask(row, dependenciesOf(db, row.id), labelIdsOf(db, row.id)) : undefined;
+    return row
+        ? toTask(row, dependenciesOf(db, row.id), labelIdsOf(db, row.id), locationsOfTask(db, row.id))
+        : undefined;
 }
 
 /** Every task of the project, the archived ones too: what the domain reads to walk a tree or to look a dependency up. */
@@ -119,7 +123,9 @@ export function listArchivedTasks(db: Database, projectId: string, limit: number
             : db.query(`${SELECT} WHERE t.project_id = ? AND t.archived_at IS NOT NULL ${order}`).all(projectId, limit)
     ) as TaskRow[];
 
-    return rows.map(row => toTask(row, dependenciesOf(db, row.id), labelIdsOf(db, row.id)));
+    return rows.map(row =>
+        toTask(row, dependenciesOf(db, row.id), labelIdsOf(db, row.id), locationsOfTask(db, row.id))
+    );
 }
 
 export function countArchivedTasks(db: Database, projectId: string): number {
@@ -152,6 +158,7 @@ function withDependencies(db: Database, projectId: string, rows: TaskRow[]): Tas
         SELECT l.task_id, l.label_id FROM task_label_links l JOIN tasks t ON t.id = l.task_id WHERE t.project_id = ? ORDER BY l.rowid
     `)
         .all(projectId) as { task_id: string; label_id: string }[];
+    const locations = locationsOfProject(db, projectId);
     const byTask = new Map<string, string[]>();
     const labelsByTask = new Map<string, string[]>();
 
@@ -163,7 +170,9 @@ function withDependencies(db: Database, projectId: string, rows: TaskRow[]): Tas
         labelsByTask.set(link.task_id, [...(labelsByTask.get(link.task_id) ?? []), link.label_id]);
     }
 
-    return rows.map(row => toTask(row, byTask.get(row.id) ?? [], labelsByTask.get(row.id) ?? []));
+    return rows.map(row =>
+        toTask(row, byTask.get(row.id) ?? [], labelsByTask.get(row.id) ?? [], locations.get(row.id) ?? [])
+    );
 }
 
 export function upsertTask(db: Database, task: Task): void {

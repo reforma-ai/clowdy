@@ -6,6 +6,7 @@ import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
 import { addTaskComment, deleteTaskComment, editTaskComment } from '../domain/taskComments';
 import { createLabel, deleteLabel, updateLabel } from '../domain/taskLabels';
+import { addLocation, changeLocation, removeLocation } from '../domain/taskLocations';
 import { createTask, deleteTask, linkChatTask, requireStartableTask, updateTask } from '../domain/tasks';
 import { requireEnabled } from '../runs/messages';
 import { firstMessage, taskMessage } from '../runs/prompts';
@@ -14,6 +15,9 @@ import type { Handlers } from './context';
 
 export const taskHandlers: Pick<
     Handlers,
+    | 'task.location.add'
+    | 'task.location.update'
+    | 'task.location.remove'
     | 'task.create'
     | 'task.update'
     | 'task.delete'
@@ -27,6 +31,11 @@ export const taskHandlers: Pick<
     | 'task.label.update'
     | 'task.label.delete'
 > = {
+    'task.location.add': ({ store }, command) =>
+        addLocation(store, command.taskId, { chatId: command.chatId, path: command.path, prUrl: command.prUrl }),
+    'task.location.update': ({ store }, command) => changeLocation(store, command.taskId, command.locationId, command),
+    'task.location.remove': ({ store }, command) => removeLocation(store, command.taskId, command.locationId),
+
     'task.create': ({ store }, command) => ({ task: createTask(store, { ...command, createdBy: { kind: 'user' } }) }),
 
     'task.update': ({ store }, command) => ({ task: updateTask(store, command.taskId, command) }),

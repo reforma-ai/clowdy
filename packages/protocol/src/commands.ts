@@ -360,6 +360,24 @@ export const commandSchema = z.discriminatedUnion('type', [
     /* Tasks */
     z.object({
         ...base,
+        type: z.literal('task.location.add'),
+        taskId: z.string(),
+        chatId: z.string(),
+        path: z.string(),
+        prUrl: z.string().optional(),
+    }),
+    z.object({
+        ...base,
+        type: z.literal('task.location.update'),
+        taskId: z.string(),
+        locationId: z.string(),
+        chatId: z.string().optional(),
+        path: z.string().optional(),
+        prUrl: z.string().nullable().optional(),
+    }),
+    z.object({ ...base, type: z.literal('task.location.remove'), taskId: z.string(), locationId: z.string() }),
+    z.object({
+        ...base,
         type: z.literal('task.create'),
         projectId: z.string(),
         title: z.string().min(1),

@@ -522,6 +522,15 @@ export interface TaskExternalRef {
     url?: string;
 }
 
+/** A declared current place, retained even when its chat or checkout disappears. */
+export interface TaskLocation {
+    id: string;
+    taskId: TaskId;
+    chatId: ChatId;
+    path: string;
+    prUrl?: string;
+}
+
 export interface Task {
     id: TaskId;
     projectId: ProjectId;
@@ -537,6 +546,7 @@ export interface Task {
     parentId?: TaskId;
     /** The files and folders the task points at, in the order they were added; absent when it has none. */
     references?: TaskReference[];
+    locations?: TaskLocation[];
     /** The labels the task carries (`TaskLabel.id` of its project), in the order they were put on; absent when it has none. Archiving or closing the task keeps them. */
     labelIds?: TaskLabelId[];
     createdBy: Actor;

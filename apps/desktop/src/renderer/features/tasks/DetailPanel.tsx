@@ -22,6 +22,7 @@ import styles from './DetailPanel.module.css';
 import { LatestActivity, Results, Section, TaskChats } from './DetailSections';
 import { EditableText } from './EditableText';
 import { LabelsSection } from './LabelsSection';
+import { LocationsSection } from './LocationsSection';
 import { ParentRow } from './ParentRow';
 import { ReferencesSection } from './ReferencesSection';
 import { SubtasksSection } from './SubtasksSection';
@@ -208,6 +209,8 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                         onOpen={id => nav.openTask(id)}
                     />
                 </Section>
+
+                <LocationsSection task={task} />
 
                 <ReferencesSection
                     references={references}

@@ -11,6 +11,7 @@ import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
 import { addTaskComment, taskCommentsPage } from '../domain/taskComments';
 import { labelNamed, labelsNamed } from '../domain/taskLabels';
+import { addLocation, changeLocation, removeLocation } from '../domain/taskLocations';
 import { countByCategory, DEFAULT_LIMIT, isoTime, MAX_LIMIT, parseSince, queryTasks } from '../domain/taskQuery';
 import { referenceFromText, referencesNamed, spellReference } from '../domain/taskReferences';
 import {
@@ -204,6 +205,7 @@ export function describeTask({ store, runs }: ToolDeps, task: Task) {
         category: categoryOf(store, task),
         ...(task.archivedAt !== undefined && { archived: true as const, archivedAt: isoTime(task.archivedAt) }),
         ...(parent && { parent: { key: parent.key, title: parent.title } }),
+        ...(task.locations && { locations: task.locations }),
         ...(task.references && { references: spelledReferences(store, task, task.references) }),
         ...(labels.length > 0 && { labels }),
         dependsOn: summaries(task.dependsOn),
@@ -225,7 +227,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
     return [
         defineTool(
             'task_get',
-            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the labels it carries (names), the files and folders it points at (references), the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks waiting for it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
+            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the labels it carries (names), the files and folders it points at (references), its declared work locations, the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks waiting for it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
             z.strictObject({ taskId: taskRef }),
             input => {
                 const task = resolveTask(store, run.projectId, input.taskId);
@@ -478,6 +480,41 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
     return [
         ...readTaskTools(deps, run),
+
+        defineTool(
+            'task_location_add',
+            'Declare a current place for task work. Supply the working chat and absolute checkout path; optionally supply an HTTPS pull request URL.',
+            z.strictObject({ taskId: taskRef, chatId: z.string(), path: z.string(), prUrl: z.string().optional() }),
+            input => addLocation(store, resolveTask(store, run.projectId, input.taskId).id, input),
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_location_update',
+            'Update one declared place by its ID. Set clearPr to remove its pull request association.',
+            z.strictObject({
+                taskId: taskRef,
+                locationId: z.string(),
+                chatId: z.string().optional(),
+                path: z.string().optional(),
+                prUrl: z.string().optional(),
+                clearPr: z.boolean().optional(),
+            }),
+            input => {
+                if (input.clearPr && input.prUrl !== undefined) throw invalid('Use prUrl or clearPr, not both');
+                return changeLocation(store, resolveTask(store, run.projectId, input.taskId).id, input.locationId, {
+                    ...input,
+                    prUrl: input.clearPr ? null : input.prUrl,
+                });
+            },
+            { cli: { positional: ['taskId', 'locationId'] } }
+        ),
+        defineTool(
+            'task_location_remove',
+            'Remove one obsolete declared place by its ID.',
+            z.strictObject({ taskId: taskRef, locationId: z.string() }),
+            input => removeLocation(store, resolveTask(store, run.projectId, input.taskId).id, input.locationId),
+            { cli: { positional: ['taskId', 'locationId'] } }
+        ),
 
         defineTool(
             'task_link',

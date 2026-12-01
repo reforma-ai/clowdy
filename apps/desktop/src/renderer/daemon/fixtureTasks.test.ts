@@ -1084,3 +1084,39 @@ describe('task comments', () => {
         expect(rest.comments.at(-1)?.body).toBe('Later');
     });
 });
+
+it('keeps task locations independent in the fixture', async () => {
+    const { send, snapshot, task } = await connected();
+    const chat = (await snapshot()).chats[0];
+    const first = await send<{ location: { id: string } }>({
+        type: 'task.location.add',
+        taskId: 't-34',
+        chatId: chat.id,
+        path: '/first',
+        prUrl: 'https://example.com/pr/1',
+    });
+    const second = await send<{ location: { id: string } }>({
+        type: 'task.location.add',
+        taskId: 't-34',
+        chatId: chat.id,
+        path: '/second',
+    });
+    if (!first.ok || !second.ok) throw new Error('Could not create fixture locations');
+    await send({ type: 'task.location.update', taskId: 't-34', locationId: first.data.location.id, path: '/moved' });
+    expect((await task('t-34')).locations).toMatchObject([
+        { path: '/moved', prUrl: 'https://example.com/pr/1' },
+        { path: '/second' },
+    ]);
+    expect(
+        refusal(
+            await send({
+                type: 'task.location.update',
+                taskId: 't-34',
+                locationId: second.data.location.id,
+                prUrl: 'javascript:alert(1)',
+            })
+        )?.code
+    ).toBe('invalid');
+    await send({ type: 'task.location.remove', taskId: 't-34', locationId: first.data.location.id });
+    expect((await task('t-34')).locations).toMatchObject([{ path: '/second' }]);
+});
