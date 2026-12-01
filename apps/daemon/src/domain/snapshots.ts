@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { readBranchPrefix, readDelegation } from '../db/appSettings';
 import { listArtifactsOfTask } from '../db/artifacts';
 import { chatIdsOfTask, listChats, listChatTaskLinks } from '../db/chats';
+import { clean } from '../db/json';
 import { listProjects, listStatuses } from '../db/projects';
 import { listRuns, listRunTaskLinks, runIdsOfTask } from '../db/runs';
 import { listLabels } from '../db/taskLabels';
@@ -11,7 +12,15 @@ import { notFound } from '../errors';
 import { requireProject } from './projects';
 import { findTaskByKey, requireTask } from './tasks';
 
-import type { ProjectSnapshot, RootSnapshot, Task, TaskDetail } from '@clowdy/protocol';
+import type {
+    ActivityChat,
+    ActivityRun,
+    ActivitySnapshot,
+    ProjectSnapshot,
+    RootSnapshot,
+    Task,
+    TaskDetail,
+} from '@clowdy/protocol';
 import type { Store } from '../store';
 
 /** The cursor and the state are read in one transaction, so a client resuming at `cursor` misses and repeats nothing. */
@@ -19,10 +28,44 @@ export function rootSnapshot(store: Store): RootSnapshot {
     return store.read(() => ({
         cursor: store.headCursor(),
         projects: listProjects(store.db),
+        activity: activitySnapshot(store),
         home: homedir(),
         branchPrefix: readBranchPrefix(store.db),
         delegation: readDelegation(store.db),
     }));
+}
+
+/** Only the chat and run fields needed for the cross-space activity view. */
+function activitySnapshot(store: Store): ActivitySnapshot {
+    const chats = store.db
+        .query(`
+        WITH RECURSIVE visible(id) AS (
+            SELECT id FROM chats WHERE archived_at IS NULL
+            UNION
+            SELECT c.parent_chat_id FROM chats c JOIN visible v ON v.id = c.id
+            WHERE c.parent_chat_id IS NOT NULL
+        )
+        SELECT id, project_id AS projectId, title, orchestrator_run_id AS orchestratorRunId,
+               parent_chat_id AS parentChatId, archived_at AS archivedAt
+        FROM chats WHERE id IN (SELECT id FROM visible)
+    `)
+        .all() as ActivityChat[];
+    const runs = store.db
+        .query(`
+        SELECT id, project_id AS projectId, root_run_id AS rootRunId, parent_run_id AS parentRunId,
+               chat_id AS chatId, name, summary, status, awaiting_user AS awaitingUser,
+               archived_at AS archivedAt, finished_at AS finishedAt
+        FROM runs WHERE archived_at IS NULL AND (
+            id IN (SELECT orchestrator_run_id FROM chats WHERE archived_at IS NULL)
+            OR (parent_run_id IS NOT NULL AND status IN ('running', 'waiting_background', 'waiting_user', 'queued', 'blocked'))
+        )
+    `)
+        .all() as ActivityRun[];
+
+    return {
+        chats: chats.map(chat => clean(chat)),
+        runs: runs.map(run => clean({ ...run, awaitingUser: run.awaitingUser ? true : undefined })),
+    };
 }
 
 export function projectSnapshot(store: Store, projectId: string): ProjectSnapshot {

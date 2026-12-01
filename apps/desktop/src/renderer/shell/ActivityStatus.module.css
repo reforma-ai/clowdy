@@ -1,0 +1,52 @@
+.badge {
+    margin-inline-start: var(--spacing-sm);
+}
+
+.popover {
+    width: 19rem;
+    max-width: calc(100vw - var(--spacing-16));
+    app-region: no-drag;
+}
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-lg);
+}
+
+.space {
+    min-width: 0;
+}
+
+.heading {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding-inline: var(--spacing-sm);
+}
+
+.list {
+    display: flex;
+    flex-direction: column;
+    list-style: none;
+    margin: var(--spacing-xs) 0 0;
+    padding: 0;
+}
+
+.entry {
+    width: 100%;
+}
+
+.entryContent {
+    width: 100%;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.entryTitle {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

@@ -6,6 +6,7 @@ import { ChevronDown, Folder, Home, Sliders } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import { ProjectIcon } from '../shared/ProjectIcon';
+import { StatusDot } from '../shared/StatusDot';
 import { SCREEN_TITLE } from '../shared/screenTitle';
 import { useProjectState, useRootStore } from '../stores';
 import { ProjectCard, useProjectRow } from './ProjectCard';
@@ -66,16 +67,45 @@ export function ProjectSelect() {
     const personal = root.projects.find(project => project.personal);
     const own = root.projects.filter(project => !project.personal);
     const cardProject = root.projects.find(project => project.id === cardRow?.dataset.projectRow);
-    const settings = (project: Project) => (
-        <SettingsButton
-            project={project}
-            held={held}
-            onPress={() => {
-                setIsOpen(false);
-                root.ui.openProjectSettings(project.id);
-            }}
-        />
-    );
+    const spaceActivity = (project: Project) =>
+        root.activity.status === 'ready'
+            ? root.activity.spaces.find(space => space.projectId === project.id)
+            : undefined;
+    const label = (project: Project) => {
+        const activity = spaceActivity(project);
+        const parts = [project.name];
+
+        if (activity?.working) parts.push('Agents working');
+        if (activity?.unread) parts.push('Unseen completed chats');
+
+        return parts.join(', ');
+    };
+    const affix = (project: Project) => {
+        const activity = spaceActivity(project);
+
+        return (
+            <span className={styles.affix}>
+                {activity?.working && (
+                    <span role="img" aria-label="Agents working">
+                        <StatusDot tone="success" />
+                    </span>
+                )}
+                {activity?.unread && (
+                    <span role="img" aria-label="Unseen completed chats">
+                        <StatusDot tone="warning" />
+                    </span>
+                )}
+                <SettingsButton
+                    project={project}
+                    held={held}
+                    onPress={() => {
+                        setIsOpen(false);
+                        root.ui.openProjectSettings(project.id);
+                    }}
+                />
+            </span>
+        );
+    };
 
     return (
         <MenuTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
@@ -114,6 +144,7 @@ export function ProjectSelect() {
                         {personal && (
                             <MenuItem
                                 id={personal.id}
+                                aria-label={label(personal)}
                                 text={personal.name}
                                 description="For personal work"
                                 icon={<Home />}
@@ -121,7 +152,7 @@ export function ProjectSelect() {
                                 data-align="center"
                                 // The row shuts the menu itself (`onAction`): a press on the settings button inside it must not.
                                 shouldCloseOnSelect={false}
-                                endAffix={settings(personal)}
+                                endAffix={affix(personal)}
                                 data-project-row={personal.id}
                             />
                         )}
@@ -130,10 +161,11 @@ export function ProjectSelect() {
                             <MenuItem
                                 key={project.id}
                                 id={project.id}
+                                aria-label={label(project)}
                                 text={project.name}
                                 icon={<ProjectIcon project={project} />}
                                 shouldCloseOnSelect={false}
-                                endAffix={settings(project)}
+                                endAffix={affix(project)}
                                 data-project-row={project.id}
                             />
                         ))}

@@ -1,0 +1,182 @@
+import { isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
+import { makeAutoObservable, runInAction } from 'mobx';
+
+import { draftOf, messageOf, subscribeDrafts } from '../features/chats/composerDrafts';
+import { filesOf, subscribeDraftFiles } from '../features/chats/composerFiles';
+
+import type { ActivityChat, ActivityRun, ActivitySnapshot, ClowdyEvent, Project, ProjectId } from '@clowdy/protocol';
+import type { ProjectUi } from './UiStore';
+
+export interface ActivityEntry {
+    id: string;
+    chatId: string;
+    runId?: string;
+    title: string;
+    kind: 'chat' | 'subagent';
+}
+
+export interface SpaceActivity {
+    projectId: ProjectId;
+    working: boolean;
+    unread: boolean;
+    entries: ActivityEntry[];
+}
+
+interface ActivityContext {
+    projects: () => readonly Project[];
+    projectUi: (projectId: ProjectId) => ProjectUi;
+    connected: () => boolean;
+    open: (projectId: ProjectId, chatId: string, runId?: string) => void;
+}
+
+/** A compact view of work in every space. The cursor belongs to the root snapshot and feed. */
+export class ActivityStore {
+    readonly chats = new Map<string, ActivityChat>();
+    readonly runs = new Map<string, ActivityRun>();
+    supported = false;
+    loaded = false;
+    resyncing = false;
+    cursor = 0;
+    draftRevision = 0;
+    readonly #unsubscribeDrafts: () => void;
+    readonly #unsubscribeFiles: () => void;
+
+    constructor(private readonly context: ActivityContext) {
+        makeAutoObservable<ActivityStore, 'context'>(this, {
+            context: false,
+        });
+        const changed = () => runInAction(() => this.draftRevision++);
+        this.#unsubscribeDrafts = subscribeDrafts(changed);
+        this.#unsubscribeFiles = subscribeDraftFiles(changed);
+    }
+
+    get status(): 'loading' | 'ready' | 'unavailable' {
+        if (!this.loaded) return 'loading';
+
+        return this.supported && !this.resyncing && this.context.connected() ? 'ready' : 'unavailable';
+    }
+
+    /** Replace the view at the root snapshot's cursor; events after it are replayed by the root feed. */
+    applySnapshot(snapshot: ActivitySnapshot | undefined, projects: readonly Project[], cursor: number): void {
+        this.chats.clear();
+        this.runs.clear();
+        this.cursor = cursor;
+        this.supported = snapshot !== undefined;
+        this.loaded = true;
+        if (!snapshot) return;
+
+        // Start tracking completions even for spaces the window has not opened yet.
+        for (const project of projects) this.context.projectUi(project.id);
+        for (const chat of snapshot.chats) this.chats.set(chat.id, chat);
+        for (const run of snapshot.runs) this.runs.set(run.id, run);
+    }
+
+    applyEvent(event: ClowdyEvent): void {
+        if (!this.supported || event.cursor <= this.cursor) return;
+        this.cursor = event.cursor;
+        const { data } = event;
+        switch (data.type) {
+            case 'project.upserted':
+                this.context.projectUi(data.project.id);
+                break;
+            case 'project.deleted':
+                for (const [id, chat] of this.chats) if (chat.projectId === event.projectId) this.chats.delete(id);
+                for (const [id, run] of this.runs) if (run.projectId === event.projectId) this.runs.delete(id);
+                break;
+            case 'chat.upserted':
+                this.chats.set(data.chat.id, data.chat);
+                break;
+            case 'run.upserted':
+                this.runs.set(data.run.id, data.run);
+                break;
+            case 'chat.deleted':
+                this.chats.delete(data.chatId);
+                for (const id of data.runIds) this.runs.delete(id);
+                break;
+            case 'stream.truncated':
+                for (const id of data.removedRunIds) this.runs.delete(id);
+                break;
+        }
+    }
+
+    get spaces(): SpaceActivity[] {
+        // The draft journals use external-store subscriptions, not MobX observables.
+        void this.draftRevision;
+        const spaces = this.context.projects().map(project => ({
+            projectId: project.id,
+            working: false,
+            unread: false,
+            entries: [] as ActivityEntry[],
+        }));
+        const byProject = new Map(spaces.map(space => [space.projectId, space]));
+        const chats = [...this.chats.values()].filter(chat => chat.archivedAt === undefined);
+        const byRoot = new Map(
+            chats.flatMap(chat => (chat.orchestratorRunId ? [[chat.orchestratorRunId, chat] as const] : []))
+        );
+        const busyBelow = new Set<string>();
+        const markAncestors = (chat: ActivityChat, includeSelf: boolean) => {
+            let id = includeSelf ? chat.id : chat.parentChatId;
+            const visited = new Set<string>();
+            while (id && !visited.has(id)) {
+                visited.add(id);
+                busyBelow.add(id);
+                id = this.chats.get(id)?.parentChatId;
+            }
+        };
+        const working = (run: ActivityRun) => {
+            const status = shownRunStatus(run);
+            return run.archivedAt === undefined && (status === 'running' || status === 'waiting_background');
+        };
+
+        for (const chat of chats) {
+            const run = chat.orchestratorRunId && this.runs.get(chat.orchestratorRunId);
+            const space = byProject.get(chat.projectId);
+            if (!run || !space) continue;
+            if (!isTerminalRunStatus(run.status)) markAncestors(chat, false);
+            if (working(run)) space.entries.push({ id: run.id, chatId: chat.id, title: chat.title, kind: 'chat' });
+        }
+        for (const run of this.runs.values()) {
+            if (run.parentRunId === undefined || run.archivedAt !== undefined) continue;
+            const chat = byRoot.get(run.rootRunId);
+            const space = chat && byProject.get(chat.projectId);
+            if (!chat || !space) continue;
+            if (!isTerminalRunStatus(run.status)) markAncestors(chat, true);
+            if (working(run))
+                space.entries.push({
+                    id: run.id,
+                    chatId: chat.id,
+                    runId: run.id,
+                    title: run.summary || run.name,
+                    kind: 'subagent',
+                });
+        }
+        for (const chat of chats) {
+            const run = chat.orchestratorRunId && this.runs.get(chat.orchestratorRunId);
+            const space = byProject.get(chat.projectId);
+            const draft = messageOf(draftOf(chat.id)) !== '' || filesOf(chat.id).length > 0;
+            if (
+                space &&
+                run &&
+                !draft &&
+                !busyBelow.has(chat.id) &&
+                this.context.projectUi(chat.projectId).hasUnreadCompletion(run)
+            )
+                space.unread = true;
+        }
+        for (const space of spaces) space.working = space.entries.length > 0;
+        return spaces;
+    }
+
+    get total(): number {
+        return this.spaces.reduce((total, space) => total + space.entries.length, 0);
+    }
+
+    open(projectId: ProjectId, chatId: string, runId?: string): void {
+        this.context.open(projectId, chatId, runId);
+    }
+
+    dispose(): void {
+        this.#unsubscribeDrafts();
+        this.#unsubscribeFiles();
+    }
+}

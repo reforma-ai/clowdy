@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight } from '@clowdy/icons/16';
 import { RemoteIndicator } from '../features/remote';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
+import { ActivityStatus } from './ActivityStatus';
 import { SearchButton } from './SearchButton';
 import styles from './TitleBand.module.css';
 import { UsageStatus } from './UsageStatus';
@@ -47,6 +48,7 @@ export function TitleBand() {
                         >
                             <ChevronRight />
                         </Button>
+                        <ActivityStatus />
                         <RemoteIndicator />
                     </div>
                     <div className={styles.center}>{root.showsProjectScreen && <SearchButton />}</div>

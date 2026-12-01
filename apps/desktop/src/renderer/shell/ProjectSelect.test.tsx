@@ -103,6 +103,68 @@ afterEach(async () => {
 });
 
 describe('ProjectSelect', () => {
+    async function withActivity() {
+        await open();
+        act(() =>
+            store.activity.applySnapshot(
+                {
+                    chats: [
+                        {
+                            id: 'working',
+                            projectId: FIXTURE_PROJECT_ID,
+                            title: 'Working',
+                            orchestratorRunId: 'running',
+                        },
+                        { id: 'done', projectId: FIXTURE_PROJECT_ID, title: 'Done', orchestratorRunId: 'finished' },
+                    ],
+                    runs: [
+                        {
+                            id: 'running',
+                            projectId: FIXTURE_PROJECT_ID,
+                            rootRunId: 'running',
+                            chatId: 'working',
+                            name: 'Agent',
+                            summary: '',
+                            status: 'running',
+                        },
+                        {
+                            id: 'finished',
+                            projectId: FIXTURE_PROJECT_ID,
+                            rootRunId: 'finished',
+                            chatId: 'done',
+                            name: 'Agent',
+                            summary: '',
+                            status: 'succeeded',
+                            finishedAt: Date.now() + 1000,
+                        },
+                    ],
+                },
+                store.projects,
+                0
+            )
+        );
+        await flush();
+    }
+
+    it('shows working and unseen completion together for a Space', async () => {
+        await withActivity();
+
+        const row = items().find(item => item.getAttribute('aria-label')?.startsWith('Car Rental'))!;
+        expect(row.getAttribute('aria-label')).toBe('Car Rental, Agents working, Unseen completed chats');
+        expect(row.querySelector('[data-tone="success"]')).not.toBeNull();
+        expect(row.querySelector('[data-tone="warning"]')).not.toBeNull();
+    });
+
+    it('hides stale Space activity while reconnecting', async () => {
+        await withActivity();
+        act(() => void (store.activity.resyncing = true));
+        await flush();
+
+        const row = items().find(item => item.getAttribute('aria-label') === 'Car Rental')!;
+        expect(row.querySelector('[data-tone="success"]')).toBeNull();
+        expect(row.querySelector('[data-tone="warning"]')).toBeNull();
+    });
+
     it('lists the personal space on top, then the projects, then Manage spaces…, with no Add space…', async () => {
         await open();
 

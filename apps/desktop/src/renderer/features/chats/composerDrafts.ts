@@ -72,13 +72,13 @@ function changed() {
     listeners.forEach(listener => listener());
 }
 
-function subscribe(listener: () => void) {
+export function subscribeDrafts(listener: () => void) {
     listeners.add(listener);
     return () => void listeners.delete(listener);
 }
 
 export function useDraftRevision() {
-    return useSyncExternalStore(subscribe, () => revision);
+    return useSyncExternalStore(subscribeDrafts, () => revision);
 }
 
 export function draftOf(key: string): ComposerDoc {

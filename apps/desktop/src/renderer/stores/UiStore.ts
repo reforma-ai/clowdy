@@ -396,7 +396,7 @@ export class ProjectUi {
         );
     }
 
-    hasUnreadCompletion(run: Run | undefined): boolean {
+    hasUnreadCompletion(run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined): boolean {
         return (
             run?.status === 'succeeded' &&
             run.finishedAt !== undefined &&

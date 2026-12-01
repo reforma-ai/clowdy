@@ -350,9 +350,64 @@ export class FixtureTransport implements Transport {
     }
 
     async getRootSnapshot(): Promise<RootSnapshot> {
+        const byId = new Map(this.#data.chats.map(chat => [chat.id, chat]));
+        const visible = new Set(this.#data.chats.filter(chat => chat.archivedAt === undefined).map(chat => chat.id));
+        for (const id of visible) {
+            const parent = byId.get(id)?.parentChatId;
+            if (parent && byId.has(parent)) visible.add(parent);
+        }
         return structuredClone({
             cursor: this.#cursor,
             projects: this.#listed(),
+            activity: {
+                chats: this.#data.chats
+                    .filter(chat => visible.has(chat.id))
+                    .map(({ id, projectId, title, orchestratorRunId, parentChatId, archivedAt }) => ({
+                        id,
+                        projectId,
+                        title,
+                        orchestratorRunId,
+                        parentChatId,
+                        archivedAt,
+                    })),
+                runs: this.#data.runs
+                    .filter(
+                        run =>
+                            run.archivedAt === undefined &&
+                            (this.#data.chats.some(
+                                chat => chat.archivedAt === undefined && chat.orchestratorRunId === run.id
+                            ) ||
+                                (run.parentRunId !== undefined &&
+                                    ['running', 'waiting_background', 'waiting_user', 'queued', 'blocked'].includes(
+                                        run.status
+                                    )))
+                    )
+                    .map(
+                        ({
+                            id,
+                            projectId,
+                            rootRunId,
+                            parentRunId,
+                            chatId,
+                            name,
+                            summary,
+                            status,
+                            awaitingUser,
+                            finishedAt,
+                        }) => ({
+                            id,
+                            projectId,
+                            rootRunId,
+                            parentRunId,
+                            chatId,
+                            name,
+                            summary,
+                            status,
+                            awaitingUser,
+                            finishedAt,
+                        })
+                    ),
+            },
             home: '/Users/dev',
             delegation: this.#delegation,
         });

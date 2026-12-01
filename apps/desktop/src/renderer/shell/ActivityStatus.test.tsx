@@ -1,0 +1,102 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ActivityStatus } from './ActivityStatus';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const state = vi.hoisted(() => ({
+    store: {
+        projects: [
+            { id: 'one', name: 'Clowdy' },
+            { id: 'two', name: 'Reforma' },
+        ],
+        activity: {
+            status: 'ready',
+            total: 3,
+            spaces: [
+                {
+                    projectId: 'one',
+                    working: true,
+                    unread: true,
+                    entries: [
+                        { id: 'a', chatId: 'chat-one', title: 'Spaces', kind: 'chat' },
+                        { id: 'b', chatId: 'chat-one', runId: 'run-two', title: 'Research', kind: 'subagent' },
+                    ],
+                },
+                {
+                    projectId: 'two',
+                    working: true,
+                    unread: false,
+                    entries: [{ id: 'c', chatId: 'chat-two', title: 'Layout', kind: 'chat' }],
+                },
+            ],
+            open: vi.fn(),
+        },
+    },
+}));
+
+vi.mock('../stores', () => ({ useRootStore: () => state.store }));
+vi.mock('../shared/ProjectIcon', () => ({ ProjectIcon: () => null }));
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    state.store.activity.status = 'ready';
+    state.store.activity.total = 3;
+    state.store.activity.open.mockClear();
+});
+
+afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = '';
+});
+
+describe('agent activity in the title band', () => {
+    it('groups active chats and subagents by Space and opens the selected agent', async () => {
+        await act(async () => root.render(<ActivityStatus />));
+        const badge = container.querySelector<HTMLButtonElement>('button[aria-label="Agent activity: 3 agents"]')!;
+
+        await act(async () => badge.click());
+
+        const sections = [...document.body.querySelectorAll<HTMLElement>('section')];
+        expect(sections.map(section => section.getAttribute('aria-label'))).toEqual(['Clowdy', 'Reforma']);
+        expect(sections[0].textContent).toContain('SpacesChat');
+        expect(sections[0].textContent).toContain('ResearchSubagent');
+        expect(sections[1].textContent).toContain('LayoutChat');
+
+        const research = [...sections[0].querySelectorAll('button')].find(button =>
+            button.textContent?.includes('Research')
+        )!;
+        await act(async () => research.click());
+        expect(state.store.activity.open).toHaveBeenCalledWith('one', 'chat-one', 'run-two');
+    });
+
+    it('does not say Idle while activity is unavailable', async () => {
+        state.store.activity.status = 'unavailable';
+        state.store.activity.total = 0;
+        await act(async () => root.render(<ActivityStatus />));
+
+        expect(container.querySelector('button[aria-label="Agent activity: Activity unavailable"]')).not.toBeNull();
+        expect(container.textContent).not.toContain('Idle');
+    });
+
+    it('opens the activity list from the keyboard', async () => {
+        await act(async () => root.render(<ActivityStatus />));
+        const badge = container.querySelector<HTMLButtonElement>('button[aria-label="Agent activity: 3 agents"]')!;
+
+        await act(async () => {
+            badge.focus();
+            badge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            badge.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        });
+
+        expect(document.body.querySelector('section[aria-label="Clowdy"]')).not.toBeNull();
+    });
+});
