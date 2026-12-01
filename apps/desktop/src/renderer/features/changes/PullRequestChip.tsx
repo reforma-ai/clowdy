@@ -52,13 +52,24 @@ export function pullRequestLabel(pr: ChipPullRequest): string {
     return `Open pull request ${pr.number} on GitHub: ${PULL_REQUEST_STATE_LABEL[pr.state]}, ${pr.title}${counts ? `, ${counts}` : ''}`;
 }
 
-export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; stale: boolean; onOpen?: () => void }) {
+export function PullRequestChip({
+    pr,
+    stale,
+    onOpen,
+    inset = false,
+}: {
+    pr: ChipPullRequest;
+    stale: boolean;
+    onOpen?: () => void;
+    inset?: boolean;
+}) {
     return (
         <GridListItem
             id={pr.url}
             textValue={`${pr.title} PR #${pr.number}`}
             className={styles.row}
             data-stale={stale || undefined}
+            data-inset={inset || undefined}
             aria-label={pullRequestLabel(pr)}
             icon={<Github size={14} aria-hidden="true" />}
             onAction={() => {

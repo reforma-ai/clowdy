@@ -96,7 +96,7 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
 
     if (pullRequests.length > 0) {
         content = pullRequests.map(pr => (
-            <PullRequestChip key={pr.url} pr={pr} stale={pr.stale} onOpen={closeSummary} />
+            <PullRequestChip key={pr.url} pr={pr} stale={pr.stale} onOpen={closeSummary} inset />
         ));
     } else if (!hasOwnCommits(git) || !facts) {
         return null;

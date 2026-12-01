@@ -12,6 +12,22 @@
     padding-block: var(--spacing-xs);
 }
 
+/* Info keeps the list's full hover target while aligning the card with its content. */
+.row[data-inset] {
+    border: 0;
+    padding-inline: calc(var(--clowdy-listbox-item-padding-inline) * 2);
+}
+
+.row[data-inset]::after {
+    content: '';
+    position: absolute;
+    inset: 0 var(--clowdy-listbox-item-padding-inline);
+    border: 1px solid var(--color-surface-border);
+    border-radius: inherit;
+    corner-shape: inherit;
+    pointer-events: none;
+}
+
 .prMark {
     flex-shrink: 0;
     color: var(--color-secondary-muted-text);
