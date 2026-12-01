@@ -45,6 +45,13 @@ describe('side panel width', () => {
         expect([readSidePanelWidth(storage, 'info'), readSidePanelWidth(storage)]).toEqual([420, 800]);
     });
 
+    it('limits old and newly saved Info widths without limiting other tabs', () => {
+        const storage = memory({ 'clowdy:info-panel-width': '2000', 'clowdy:side-panel-width': '900' });
+        expect(readSidePanelWidth(storage, 'info')).toBe(500);
+        writeSidePanelWidth(storage, 700, 'info');
+        expect([storage.getItem('clowdy:info-panel-width'), readSidePanelWidth(storage)]).toEqual(['500', 900]);
+    });
+
     it('has no widest, so a wide window can give the panel what it was left at, and keeps it from being narrower than its least', () => {
         expect(readSidePanelWidth(memory({ 'clowdy:side-panel-width': '2000' }))).toBe(2000);
         expect(readSidePanelWidth(memory({ 'clowdy:side-panel-width': '10' }))).toBe(SIDE_PANEL_MIN_WIDTH);
