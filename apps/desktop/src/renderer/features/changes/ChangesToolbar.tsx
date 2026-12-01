@@ -58,9 +58,9 @@ const Summary = observer(function Summary({ model }: { model: PlaceChanges }) {
     );
 });
 
-function ComparisonBasePicker({ model }: { model: PlaceChanges }) {
+function ComparisonBasePicker({ model, workspaceId }: { model: PlaceChanges; workspaceId: string }) {
     const root = useRootStore();
-    const { projectId, folderId, workspaceId } = model.facts.key;
+    const { projectId, folderId } = model.facts.key;
     const [branches, setBranches] = useState<string[]>([]);
     const [pending, setPending] = useState(false);
     const base = model.base;
@@ -95,11 +95,7 @@ function ComparisonBasePicker({ model }: { model: PlaceChanges }) {
                 if (typeof key !== 'string') return;
                 setPending(true);
                 void root
-                    .command(
-                        workspaceId
-                            ? { type: 'workspace.setComparisonBase', projectId, workspaceId, baseBranch: key }
-                            : { type: 'project.updateFolder', projectId, folderId, settings: { baseBranch: key } }
-                    )
+                    .command({ type: 'workspace.setComparisonBase', projectId, workspaceId, baseBranch: key })
                     .then(result => {
                         if (!result.ok) toast.error({ message: result.error.message });
                         else gitFactsOf(root.transport).refresh(model.facts.key);
@@ -165,7 +161,9 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                         )}
                     </Select>
                 </span>
-                <ComparisonBasePicker model={model} />
+                {model.facts.key.workspaceId && (
+                    <ComparisonBasePicker model={model} workspaceId={model.facts.key.workspaceId} />
+                )}
                 <PanelHeader.Actions>
                     <PanelHeader.Button
                         aria-label={`${foldAction} files`}

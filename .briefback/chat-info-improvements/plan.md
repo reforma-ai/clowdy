@@ -7,7 +7,7 @@
 
 **Decisions**
 
-- The choice belongs to the worktree and is shared by its chats; the main folder has its own choice.
+- The choice belongs to the worktree and is shared by its chats. The main folder keeps its configured base as a fallback to an existing PR base hint, as before; its settings remain separate and the worktree picker is not offered there.
 - Comparison, update and new PR creation use that choice. Existing PRs are never retargeted, and their cached base must not override an explicit choice.
 - Info shows Parent only for subthreads, separates workspace type and folder, names the comparison base and its divergence independently of upstream push and pull, and identifies PRs with GitHub's mark.
 - Branch commits and files appear after Tasks and Agents; overview rows scroll there, file rows open Changes. Uncommitted and last-run scopes remain distinct.

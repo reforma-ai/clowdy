@@ -1178,7 +1178,8 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             git(other, 'commit', '-q', '-m', 'Squash feature');
             const base = git(other, 'rev-parse', 'HEAD');
             git(other, 'push', '-q', 'origin', 'next');
-            const { result } = await open(path, h);
+            const { project, folderId, result } = await open(path, h);
+            h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch: 'main' } });
 
             expect(await result('update', { syncBase: true })).toMatchObject({
                 state: 'done',

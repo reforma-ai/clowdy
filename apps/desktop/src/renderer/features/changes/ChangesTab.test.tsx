@@ -713,6 +713,12 @@ const commitRows = [
 ];
 
 describe('comparison base', () => {
+    it('does not offer the worktree picker for the main checkout', async () => {
+        await start({ chat: 'c-1' });
+        await draw();
+        expect(button('Comparison base')).toBeNull();
+    });
+
     it('selects a worktree base and refreshes its facts', async () => {
         await start();
         await draw();

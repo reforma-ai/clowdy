@@ -238,7 +238,7 @@ export function createRoutes(context: RouteContext): Route[] {
         );
     /** The base of the place's pull request, when `GET .../git/pull-request` found one lately, for the reads that compare a place with its base: they never ask GitHub themselves. */
     const gitBaseOf = async (place: Place): Promise<BaseOptions> => {
-        if (place.workspace?.comparisonBase || (!place.workspace && place.folder.settings?.baseBranch)) return {};
+        if (place.workspace?.comparisonBase) return {};
         const base = await services.pullRequests.baseHint(place);
 
         return base === undefined ? {} : { base };
