@@ -108,7 +108,8 @@ function threadIntro(parent: PromptParent, threadEnabled: boolean): string {
 
 /**
  * What the agent of a workflow worker is told in place of the orchestrator's and a thread's instructions: who started it, that its final message is a value for a
- * program, and that nobody can answer it. Short on purpose: the assignment is the first message, and the worker has no skills to follow.
+ * program, and that nobody can answer it. Short on purpose: the assignment is the first message, and the worker has no skills to follow. A change of its words bumps
+ * `WORKER_PROTOCOL_VERSION` (`workflows/key.ts`), which every replay key folds in.
  */
 export function workerIntro({ name, index, structured }: PromptWorker): string {
     return [
