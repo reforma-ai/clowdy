@@ -5,7 +5,7 @@ import { getChat } from '../db/chats';
 import { listItems } from '../db/items';
 import { getProject } from '../db/projects';
 import { getRun, getRunWork, setRunWork } from '../db/runs';
-import { getWorkflowRun } from '../db/workflowRuns';
+import { getWorkflowCall, getWorkflowRun } from '../db/workflowRuns';
 import { requireChat } from '../domain/chats';
 import { workingFolder } from '../domain/places';
 import { requireProject } from '../domain/projects';
@@ -15,6 +15,7 @@ import { conflict, errorMessage, invalid } from '../errors';
 import { isFolder } from '../runs/driver';
 import { sendMessage } from '../runs/messages';
 import { lastTurnText, threadState } from '../runs/threads';
+import { cut } from '../runs/tool-kit';
 import { STOPPED_TO_SEND_REASON } from '../runs/transitions';
 
 import type { Chat, MessageSource, Run } from '@clowdy/protocol';
@@ -57,6 +58,10 @@ export function isTransientFailure(failureCode: string | undefined): boolean {
 const RESTART_NOTE =
     'An earlier attempt at this call was interrupted by a restart and may have changed files already. Look at the current state before you do anything again, and do not repeat what is done.';
 
+/** The same note for a call with a worktree of its own: the earlier attempt's worktree is not this one, so its changes are not here. */
+const RESTART_NOTE_WORKTREE =
+    'An earlier attempt at this call was interrupted by a restart. It worked in a worktree of its own, which this attempt does not have: what it did is not in your worktree, so start the work from the state you find here.';
+
 /**
  * What the worker's agent reads as its first message (spec section 5.1): the call's number, the restart note when an earlier attempt was cut off, the prompt itself,
  * and for a structured call the schema its value is checked against. The stream shows the prompt alone; the frame about what a worker is, and that nobody can answer
@@ -65,7 +70,7 @@ const RESTART_NOTE =
 export function workerPrompt(request: WorkerRequest, workflowName: string): string {
     return [
         `Workflow "${workflowName}", call #${request.index}.`,
-        request.afterRestart && RESTART_NOTE,
+        request.afterRestart && (request.isolation === 'worktree' ? RESTART_NOTE_WORKTREE : RESTART_NOTE),
         request.prompt,
         request.schema !== undefined &&
             `This call asks for a structured result. Submit it with the \`workflow_result\` tool as a JSON value that matches this JSON Schema, and end your turn once it is accepted:\n\n\`\`\`json\n${JSON.stringify(request.schema, null, 2)}\n\`\`\``,
@@ -96,16 +101,22 @@ export function spokenDuration(ms: number): string {
     return minutes > 0 ? `${minutes}m ${rest}s` : `${rest}s`;
 }
 
+/** The returned value as a notice carries it: cut at 16 KiB (not through a character), with the number of characters left out. */
+function clipResult(text: string): string {
+    if (text.length <= NOTICE_RESULT_CHARS) {
+        return text;
+    }
+
+    const kept = cut(text, NOTICE_RESULT_CHARS);
+
+    return `${kept}\n[... ${text.length - kept.length} more characters cut ...]`;
+}
+
 /** What the origin's agent reads when a run ends (spec section 4.3): the run's id and name, how it ended and after how long, its calls, then the value or the error. */
 export function noticeBody(notice: RunNotice): string {
     const { calls } = notice;
     const head = `Workflow "${notice.name}" (${notice.runId}) ${notice.state} after ${spokenDuration(notice.durationMs)}. Calls: ${calls.total} (${calls.live} live, ${calls.replayed} replayed, ${calls.failed} failed).`;
-    const result =
-        notice.result === undefined
-            ? undefined
-            : notice.result.length > NOTICE_RESULT_CHARS
-              ? `${notice.result.slice(0, NOTICE_RESULT_CHARS)}\n[... ${notice.result.length - NOTICE_RESULT_CHARS} more characters cut ...]`
-              : notice.result;
+    const result = notice.result === undefined ? undefined : clipResult(notice.result);
 
     return [
         head,
@@ -385,6 +396,15 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                 );
             }
 
+            // The worker's tool and system prompt follow the call's record, its first message and its checks follow the request: one answer to whether the call is structured.
+            const recorded = getWorkflowCall(store.db, request.runId, request.index)?.options;
+
+            if ((request.schema !== undefined) !== (recorded?.schema !== undefined)) {
+                throw invalid(
+                    `The record of call #${request.index} and its request disagree about a structured result, so its worker could not be given the right tool`
+                );
+            }
+
             const { engine, model, effort } = request.selection;
             const chat = threads.createThreadChat(
                 origin,
@@ -419,8 +439,12 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                 start: { cwd },
             });
 
-            // A call never falls back to another model: an agent that does not offer the one it was given fails the worker, and the script hears why.
-            if (model !== undefined) {
+            // A call that selects its agent (a role, an engine or a model) never falls back to another model: an agent that does not offer it fails the worker, and the script
+            // hears why. A model only inherited from the origin falls back as the origin's own turns do.
+            const explicit =
+                recorded?.role !== undefined || recorded?.engine !== undefined || recorded?.model !== undefined;
+
+            if (model !== undefined && explicit) {
                 setRunWork(store.db, runId, { strictModel: true });
             }
 
@@ -466,7 +490,16 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                     return { kind: 'cancelled', chatId };
                 }
 
-                const outcome = this.settle(request, chatId, runId, attempt);
+                let outcome: WorkerOutcome | undefined;
+
+                try {
+                    outcome = this.settle(request, chatId, runId, attempt);
+                } catch (error) {
+                    // Never rejects for a failed attempt (`WorkflowHost.execute`): a worker that cannot be read is stopped, not left running.
+                    this.stop(chatId, runId, 'The workflow could not read this worker');
+
+                    return { kind: 'failed', error: errorMessage(error), transient: false, chatId };
+                }
 
                 if (outcome) {
                     return outcome;
@@ -508,8 +541,15 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             return failed('The worker chat was removed before it finished');
         }
 
+        const state = threadState(run);
+
+        // The value was accepted: it is the answer, whatever happened to the worker after (a failure of its closing line, a Stop). Retrying would do the work twice.
+        if (attempt.value !== undefined && (state === 'failed' || state === 'stopped' || state === 'interrupted')) {
+            return { kind: 'succeeded', value: attempt.value, chatId };
+        }
+
         // A worker never asks: a card that waits for a person is waited for like work, and `callTimeoutMs` bounds it.
-        switch (threadState(run)) {
+        switch (state) {
             case 'new':
             case 'working':
             case 'asking':

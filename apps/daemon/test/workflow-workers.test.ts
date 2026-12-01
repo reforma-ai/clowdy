@@ -1,7 +1,7 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 
-import { getChat } from '../src/db/chats';
+import { getChat, upsertChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { insertWorkflowRun, upsertWorkflowCall } from '../src/db/workflowRuns';
 import { canNameBranch } from '../src/domain/workspaces';
@@ -535,6 +535,36 @@ describe('a structured call', () => {
         expect(engine.turns).toHaveLength(2);
     });
 
+    test('keeps the value it accepted when the worker fails on its closing line, and does not call that transient', async () => {
+        const { on, call, attempt } = await setup();
+
+        on('Count the files', async function* (turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            yield* turn.call('workflow_result', { value: { count: 5 } });
+            yield { type: 'error', message: 'Overloaded', retryable: false, code: 'overloaded' };
+        });
+
+        const { outcome, chats } = attempt(call('Count the files', { schema: SCHEMA }));
+
+        expect(await outcome).toEqual({ kind: 'succeeded', value: { count: 5 }, chatId: chats[0] });
+    });
+
+    test('fails without a worker when the call record and its request disagree about a schema', async () => {
+        const { call, attempt, engine, store } = await setup();
+        const turns = engine.turns.length;
+        const request = call('Count the files');
+        const chats = () => (store.db.query('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n;
+        const before = chats();
+
+        expect(await attempt({ ...request, schema: SCHEMA }).outcome).toEqual({
+            kind: 'failed',
+            error: `The record of call #${request.index} and its request disagree about a structured result, so its worker could not be given the right tool`,
+            transient: false,
+        });
+        expect(chats()).toBe(before);
+        expect(engine.turns).toHaveLength(turns);
+    });
+
     test('fails a value over 1 MiB at once', async () => {
         const { h, on, call, attempt, runOf, workers } = await setup();
 
@@ -588,17 +618,34 @@ describe('a failed worker', () => {
         expect(isTransientFailure(code)).toBe(transient);
     });
 
-    test('is given the model of its selection, and the agent may not fall back to another one', async () => {
+    test('is given the model its call selects, and the agent may not fall back to another one', async () => {
         const { engine, on, call, attempt } = await setup();
 
         on('Use the model', says('Done'));
         await attempt(
-            call('Use the model', { selection: { engine: 'fake', model: 'big', effort: 'high', mode: 'autopilot' } })
+            call(
+                'Use the model',
+                { selection: { engine: 'fake', model: 'big', effort: 'high', mode: 'autopilot' } },
+                { model: 'big', effort: 'high' }
+            )
         ).outcome;
 
         const turn = engine.turns.find(candidate => candidate.prompt.includes('Use the model'));
 
         expect(turn).toMatchObject({ model: 'big', effort: 'high', strictModel: true });
+    });
+
+    test('may fall back, as the origin does, when its model is only the one the origin has', async () => {
+        const { engine, on, call, attempt } = await setup();
+
+        on('Use the model', says('Done'));
+        await attempt(call('Use the model', { selection: { engine: 'fake', model: 'big', mode: 'autopilot' } }))
+            .outcome;
+
+        const turn = engine.turns.find(candidate => candidate.prompt.includes('Use the model'));
+
+        expect(turn?.model).toBe('big');
+        expect(turn?.strictModel).toBeUndefined();
     });
 });
 
@@ -714,6 +761,47 @@ describe('a worker is no thread', () => {
         expect(getChat(store.db, origin.id)?.queue ?? []).toEqual([]);
         expect(runOf(origin.id).status).toBe('succeeded');
         expect(h.daemon.services.threads.list(runOf(origin.id), true).threads).toEqual([]);
+    });
+
+    test('a chat marked as a worker tells its parent nothing even if its row names one', async () => {
+        const { h, engine, run, noticesTo, project, store } = await setup();
+        const rested = async (text: string) => {
+            const chat = h.ok('chat.create', { projectId: project.id }).chat as Chat;
+
+            h.ok('chat.send', { chatId: chat.id, text });
+            await waitFor(
+                () => h.run(getChat(store.db, chat.id)?.orchestratorRunId as string).status === 'succeeded',
+                text
+            );
+
+            return chat;
+        };
+        // Both parents have a turn behind them, so a notice would be delivered to them.
+        const parent = await rested('Parent of the marked chat');
+        const control = await rested('Parent of the plain thread');
+        const marked = { projectId: project.id, mode: 'autopilot' as const, createdAt: 1, updatedAt: 1 };
+
+        // Not a chat `createChat` would make (a worker is a root chat): the rows are written as a bad migration or a bug would leave them.
+        upsertChat(store.db, {
+            ...marked,
+            id: 'cht_worker',
+            title: 'Marked',
+            parentChatId: parent.id,
+            workflowRunId: run.id,
+            workflowCall: 90,
+        });
+        upsertChat(store.db, { ...marked, id: 'cht_thread', title: 'Plain', parentChatId: control.id });
+        h.ok('chat.send', { chatId: 'cht_worker', text: 'Do the marked work' });
+        h.ok('chat.send', { chatId: 'cht_thread', text: 'Do the plain work' });
+        await waitFor(
+            () => h.run(getChat(store.db, 'cht_thread')?.orchestratorRunId as string).status === 'succeeded',
+            'the thread to end'
+        );
+        await waitFor(() => noticesTo(control.id).length === 1, 'the thread to be told of');
+        await Bun.sleep(h.config.timings.noticeWindowMs + 100);
+
+        expect(engine.prompts.some(prompt => prompt.includes('Do the marked work'))).toBe(true);
+        expect(noticesTo(parent.id)).toEqual([]);
     });
 
     test('is in autopilot whatever its chat says, however it is switched', async () => {
@@ -861,6 +949,25 @@ describe('notify', () => {
         expect(getChat(h.store.db, origin.id)?.archivedAt).toBeDefined();
         expect(engine.turns).toHaveLength(turns);
     });
+
+    test('says retry when the origin cannot take the message now, and delivers it once it can', async () => {
+        const { h, workers, notice, origin, store, engine, workflowMessages } = await setup();
+        const turns = engine.turns.length;
+
+        // The origin's agent is not in this daemon (switched off, say): a message to it is refused, and a later one is not.
+        upsertChat(store.db, { ...origin, engine: 'nonesuch' });
+        const quiet = spyOn(console, 'error').mockImplementation(() => undefined);
+
+        expect(workers.notify(origin.id, notice())).toBe('retry');
+        quiet.mockRestore();
+        expect(workflowMessages(origin.id)).toEqual([]);
+        expect(engine.turns).toHaveLength(turns);
+
+        upsertChat(store.db, { ...origin, engine: 'fake' });
+        expect(workers.notify(origin.id, notice())).toBe('delivered');
+        await waitFor(() => engine.turns.length === turns + 1, 'the origin to take the message');
+        expect(h.run(origin.orchestratorRunId as string).id).toBe(origin.orchestratorRunId as string);
+    });
 });
 
 describe('the pieces', () => {
@@ -895,6 +1002,38 @@ describe('the pieces', () => {
             '1h 0m',
             '1h 30m',
         ]);
+    });
+
+    test('says to a worker with a worktree of its own that what the earlier attempt did is not there', () => {
+        const request = {
+            runId: 'wfr_1',
+            originChatId: 'cht_1',
+            folder: '/work',
+            index: 0,
+            attempt: 2,
+            title: 'a',
+            prompt: 'Edit it',
+            selection: { engine: 'fake', mode: 'autopilot' },
+            isolation: 'worktree',
+            afterRestart: true,
+        } satisfies WorkerRequest;
+
+        expect(workerPrompt(request, 'edit')).toContain('what it did is not in your worktree');
+        expect(workerPrompt(request, 'edit')).not.toContain('may have changed files already');
+    });
+
+    test('cuts a result of a notice at 16 KiB without splitting a character', () => {
+        const body = noticeBody({
+            runId: 'wfr_1',
+            name: NAME,
+            state: 'succeeded',
+            durationMs: 1000,
+            calls: { total: 1, live: 1, replayed: 0, failed: 0 },
+            result: `${'a'.repeat(16 * 1024 - 1)}😀 and more`,
+        });
+
+        expect(body.includes('[... 11 more characters cut ...]')).toBe(true);
+        expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(body)).toBe(false);
     });
 
     test('toolsFor offers workflow_result to a structured worker only, not to a chat the person made', async () => {
