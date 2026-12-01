@@ -217,19 +217,17 @@ export function RemoteMenu({
                                 }
                             />
                         ))}
-                        {facts.key.workspaceId && (
-                            <MenuItem
-                                id="change-base"
-                                icon={<Version aria-hidden="true" />}
-                                preserveLabel
-                                text="Change base"
-                                endAffix={
-                                    <Text variant="xs" color="secondary" truncate title={baseLabel}>
-                                        {baseLabel}
-                                    </Text>
-                                }
-                            />
-                        )}
+                        <MenuItem
+                            id="change-base"
+                            icon={<Version aria-hidden="true" />}
+                            preserveLabel
+                            text="Change base"
+                            endAffix={
+                                <Text variant="xs" color="secondary" truncate title={baseLabel}>
+                                    {baseLabel}
+                                </Text>
+                            }
+                        />
                         <MenuSeparator />
                         {update && (
                             <MenuItem id="update" icon={<Merge />} text={update.label} isDisabled={updateBlocked} />

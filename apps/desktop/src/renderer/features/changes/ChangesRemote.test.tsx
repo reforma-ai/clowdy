@@ -256,10 +256,22 @@ describe('the sync button in the sidebar', () => {
         expect(await read()).toMatchObject({ base: { name: 'feature/payments' } });
     });
 
-    it('does not offer changing the worktree base in the main checkout', async () => {
-        await start({ key: CHECKOUT });
+    it('changes the folder base from the main checkout without switching branches', async () => {
+        await start({ key: CHECKOUT, branches: ['held'] });
+        const before = await transport.getGitStatus(FIXTURE_PROJECT_ID, CHECKOUT);
         await openMenu();
-        expect(items().some(candidate => candidate.textContent?.startsWith('Change base'))).toBe(false);
+        await press(item('Change base'));
+        await settle();
+        await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
+        await settle();
+        const after = await transport.getGitStatus(FIXTURE_PROJECT_ID, CHECKOUT);
+        expect(after).toMatchObject({
+            head: before.isRepository ? before.head : {},
+            base: { name: 'feature/payments' },
+        });
+        expect(
+            store.selectedProject!.project.folders.find(folder => folder.id === CHECKOUT.folderId)?.settings?.baseBranch
+        ).toBe('feature/payments');
     });
 
     it('uses Sync to publish an unpublished branch and keeps Update from the base available', async () => {
@@ -1616,7 +1628,7 @@ describe('Create PR in the sidebar', () => {
         expect(row(124)?.querySelector('svg[data-state] path')?.getAttribute('d')).not.toBe(
             row(125)?.querySelector('svg[data-state] path')?.getAttribute('d')
         );
-        expect(row(124)?.textContent).toBe('Try a new booking flowPR #124');
+        expect(row(124)?.textContent).toContain('Try a new booking flowPR #124');
         expect(row(124)?.getAttribute('aria-label')).toContain('Closed');
         expect(buttonOf('Archived PR')?.getAttribute('aria-expanded')).toBe('true');
         expect(

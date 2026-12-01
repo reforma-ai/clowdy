@@ -1245,7 +1245,7 @@ describe('project.updateFolder', () => {
         expect(update(h, project.id, web.id, { baseBranch: 'b'.repeat(300) }).ok).toBe(true);
     });
 
-    test('a folder the project does not have is not found, even when another project has it, and the personal space is a conflict', async () => {
+    test('a folder the project does not have is not found, even when another project has it', async () => {
         const { h, project, web } = await twoFolders();
         const other = h.openRepo('other');
         const otherFolder = projectOf(h, other.id).folders[0];
@@ -1255,13 +1255,22 @@ describe('project.updateFolder', () => {
         expect(failure(update(h, project.id, 'fld_nope', settings)).code).toBe('not_found');
         expect(failure(update(h, 'prj_nope', web.id, settings)).code).toBe('not_found');
 
-        const { id, folders } = h.personal;
-
-        expect(failure(update(h, id, folders[0].id, settings)).code).toBe('conflict');
-        expect(failure(update(h, id, 'fld_nope', settings)).code).toBe('conflict');
-        expect(h.personal.folders).toEqual(folders);
         expect(projectOf(h, other.id).folders[0]).toEqual(otherFolder);
         expect(settingsOf(h, project.id, web.id)).toBeUndefined();
+    });
+
+    test('allows a personal space base branch but refuses other folder settings without changing it', async () => {
+        const h = await setup();
+        const { id, folders } = h.personal;
+        const folderId = folders[0].id;
+        h.ok('project.updateFolder', { projectId: id, folderId, settings: { baseBranch: 'main' } });
+        expect(settingsOf(h, id, folderId)).toEqual({ baseBranch: 'main' });
+        expect(failure(update(h, id, folderId, { baseBranch: 'next', setup: { files: [] } })).code).toBe('conflict');
+        expect(failure(update(h, id, folderId, { name: 'Other' })).code).toBe('conflict');
+        expect(failure(update(h, id, 'fld_nope', { baseBranch: 'next' })).code).toBe('not_found');
+        expect(settingsOf(h, id, folderId)).toEqual({ baseBranch: 'main' });
+        h.ok('project.updateFolder', { projectId: id, folderId, settings: { baseBranch: null } });
+        expect(settingsOf(h, id, folderId)).toBeUndefined();
     });
 
     test("settings stay through the other changes of a project: a rename, a reorder of folders, a removal and an addition of one, another folder's update, a reorder of projects, and a restart", async () => {

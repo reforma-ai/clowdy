@@ -49,18 +49,17 @@ export function ComparisonBasePicker({
     }, [root, facts]);
 
     const pick = async (baseBranch: string) => {
-        const { projectId, workspaceId } = facts.key;
-        if (!workspaceId || writing.current) return;
+        const { projectId, folderId, workspaceId } = facts.key;
+        if (writing.current) return;
         writing.current = true;
         setPending(true);
         setError(undefined);
         try {
-            const result = await root.command({
-                type: 'workspace.setComparisonBase',
-                projectId,
-                workspaceId,
-                baseBranch,
-            });
+            const result = await root.command(
+                workspaceId
+                    ? { type: 'workspace.setComparisonBase', projectId, workspaceId, baseBranch }
+                    : { type: 'project.updateFolder', projectId, folderId, settings: { baseBranch } }
+            );
             if (!result.ok) setError(result.error.message);
             else {
                 gitFactsOf(root.transport).refresh(facts.key);
