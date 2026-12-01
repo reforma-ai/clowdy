@@ -33,8 +33,8 @@ export const hasBranchFiles = (summary: BranchSummary | undefined): summary is B
     summary !== undefined && summary.baseState === 'ready' && summary.files > 0;
 
 /** The branch's totals as the signs `+104 −38` write them (a real minus sign, as the tool cards have it). */
-export const additionsWords = (summary: BranchSummary) => `+${summary.additions}`;
-export const deletionsWords = (summary: BranchSummary) => `−${summary.deletions}`;
+export const additionsWords = (summary: BranchSummary) => (summary.additions ? `+${summary.additions}` : '');
+export const deletionsWords = (summary: BranchSummary) => (summary.deletions ? `−${summary.deletions}` : '');
 
 /** `13 files`, `1 file`. */
 export const filesWords = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;

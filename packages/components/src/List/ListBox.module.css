@@ -341,7 +341,7 @@
 
     /* Flex items default min-width:auto — long values (clamp…) won’t shrink without this.
        Skip buttons and control clusters (icon-only size is min-width). */
-    .itemEnd > *:not(button):not(:has(button)) {
+    .itemEnd > *:not(button):not(:has(button)):not([data-file-diff-stat]) {
         min-width: 0;
         max-width: 100%;
         overflow: hidden;

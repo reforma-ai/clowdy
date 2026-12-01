@@ -33,12 +33,16 @@ const WORDS: SummaryWords = {
 function Counts({ additions, deletions }: { additions: string; deletions: string }) {
     return (
         <span className={styles.counts}>
-            <Text variant="xs" color="success">
-                {additions}
-            </Text>
-            <Text variant="xs" color="danger">
-                {deletions}
-            </Text>
+            {additions && (
+                <Text variant="xs" color="success">
+                    {additions}
+                </Text>
+            )}
+            {deletions && (
+                <Text variant="xs" color="danger">
+                    {deletions}
+                </Text>
+            )}
         </span>
     );
 }
@@ -89,7 +93,9 @@ function LastRunRow({ chat, lastRun }: { chat: Chat; lastRun: LastRunPlateData }
                     {filesWords(changes.fileCount)} <Counts {...totals} />
                 </>
             }
-            pressLabel={`Last run, ${filesWords(changes.fileCount)}, ${totals.additions} ${totals.deletions}`}
+            pressLabel={[`Last run, ${filesWords(changes.fileCount)}`, totals.additions, totals.deletions]
+                .filter(Boolean)
+                .join(' ')}
             onPress={() => {
                 if (openRunInChanges(root, project.id, place, chat.id, scope)) closeSummary();
             }}

@@ -533,7 +533,7 @@ describe('the Changes tab of a chat in a worktree', () => {
         expect(card('src/renamed.ts').textContent).toContain('Renamed from src/old-name.ts');
         expect(card('src/booking/price.ts').textContent).not.toContain('Renamed from');
         expect(card('src/gone.ts').textContent).toContain('−9');
-        expect(card('src/gone.ts').textContent).toContain('+0');
+        expect(card('src/gone.ts').textContent).not.toContain('+0');
     });
 
     it('sets a path right to left so it is cut at its start, in a run of its own that reads left to right, so dots and brackets stay and a name in an RTL script is not turned round', async () => {
