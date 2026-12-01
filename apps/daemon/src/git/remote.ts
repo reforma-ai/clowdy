@@ -144,8 +144,8 @@ interface Head {
  *
  * - fetch is `git fetch --no-recurse-submodules origin`: the submodules' own remotes are not asked (git does that by itself for a submodule whose commit moved, and a failure there ends the
  *   fetch with an error though `origin` was fetched);
- * - pull fetches, then takes what the upstream has with `git merge --no-edit @{upstream}`, for a branch whose upstream is the branch of its own name (`invalid` for one that tracks another): a fast-forward when the branch has nothing of its own, a merge commit when it has (`merged`), and `conflicts` when the merge stops on conflicts (the merge has started). No rebase, no reset. It merges itself, and does not call `git pull`, so the network is asked once;
- * - update fetches, then merges the place's base the same way (`git merge --no-edit <base ref>`), refused when HEAD is that base branch;
+ * - pull fetches, then takes what the upstream has with `git merge --no-edit --no-squash @{upstream}`, for a branch whose upstream is the branch of its own name (`invalid` for one that tracks another): a fast-forward when the branch has nothing of its own, a merge commit when it has (`merged`), and `conflicts` when the merge stops on conflicts (the merge has started). No rebase, no reset. It merges itself, and does not call `git pull`, so the network is asked once;
+ * - update fetches, then merges the place's base the same way (`git merge --no-edit --no-squash <base ref>`), refused when HEAD is that base branch;
  * - abort is `git merge --abort`, and only while a merge is in progress;
  * - push is `git push origin refs/heads/<branch>:refs/heads/<branch>` for a branch whose upstream is `origin/<branch>`, the branch of its own name, and `git push -u origin
  *   refs/heads/<branch>:refs/heads/<branch>` (publish) for any other: one that tracks nothing, one whose upstream is gone from origin and one that tracks a branch of another name
@@ -210,9 +210,13 @@ export class GitRemote {
             if (!apart) throw invalid(`${tracking.merge.replace(/^refs\/heads\//, '')} is no longer on origin`);
 
             if (apart.behind > 0) {
-                const stopped = await this.#merge(place, 'pull', '@{upstream}');
+                const stopped = await this.#merge(place, 'pull', '@{upstream}', ['--no-squash']);
 
                 if (stopped) return { state: 'conflicts', action: 'pull', conflicts: stopped.conflicts };
+
+                // A repository can leave a clean merge unfinished with --no-commit.
+                const unfinished = await this.#conflictCount(place);
+                if (unfinished !== undefined) return { state: 'conflicts', action: 'pull', conflicts: unfinished };
             }
 
             const upstream = await this.#upstream(place);
@@ -285,7 +289,13 @@ export class GitRemote {
             if (behind > 0) {
                 const env = await this.environment.of(place.path);
                 await this.#syncHead(place, repo, branch, before);
-                const stopped = await this.#merge(place, 'update', base.commit, ['-m', `Merge ${base.name}`], env);
+                const stopped = await this.#merge(
+                    place,
+                    'update',
+                    base.commit,
+                    ['--no-squash', '-m', `Merge ${base.name}`],
+                    env
+                );
 
                 if (stopped) return { state: 'conflicts', action: 'update', conflicts: stopped.conflicts };
 

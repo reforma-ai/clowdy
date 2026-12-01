@@ -947,6 +947,38 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             expect(left(path)).toEqual(['?? wip.txt']);
         });
 
+        test('pulls diverged history when the branch config requests squash', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            const { result } = await open(path, h);
+            const other = neighbour(origin);
+            const theirs = commitFile(other, 'theirs.txt');
+            git(other, 'push', '-q');
+            const mine = commitFile(path, 'mine.txt');
+            git(path, 'config', 'branch.main.mergeOptions', '--squash');
+
+            expect(await result('pull')).toMatchObject({ state: 'done', action: 'pull', pulled: 1, merged: true });
+            expect(git(path, 'rev-parse', 'HEAD^1')).toBe(mine);
+            expect(git(path, 'rev-parse', 'HEAD^2')).toBe(theirs);
+            expect(git(path, 'diff', '--cached', '--name-only')).toBe('');
+            expect(await result('pull')).toMatchObject({ state: 'done', action: 'pull', pulled: 0 });
+        });
+
+        test('reports an unfinished pull when the branch config requests no commit', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            const { result } = await open(path, h);
+            const other = neighbour(origin);
+            const theirs = commitFile(other, 'theirs.txt');
+            git(other, 'push', '-q');
+            const mine = commitFile(path, 'mine.txt');
+            git(path, 'config', 'branch.main.mergeOptions', '--no-commit');
+
+            expect(await result('pull')).toEqual({ state: 'conflicts', action: 'pull', conflicts: 0 });
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(mine);
+            expect(git(path, 'rev-parse', 'MERGE_HEAD')).toBe(theirs);
+        });
+
         test('stops a pull on a conflict, says so, and abort puts the branch back as it was', async () => {
             const h = await start();
             const { path, origin } = repository();
@@ -1223,6 +1255,44 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             expect(git(path, 'rev-parse', 'HEAD^2')).toBe(base);
             expect(existsSync(join(path, 'base.txt'))).toBe(true);
             expect(existsSync(join(path, 'feature.txt'))).toBe(true);
+        });
+
+        test('updates and settles on repeat when the branch config requests squash', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            const { result } = await open(path, h);
+            const other = neighbour(origin);
+
+            git(path, 'switch', '-q', '-c', 'feature');
+            git(path, 'config', 'branch.feature.mergeOptions', '--squash');
+            commitFile(path, 'feature.txt');
+            const base = commitFile(other, 'base.txt');
+            git(other, 'push', '-q');
+
+            expect(await result('update')).toMatchObject({ state: 'done', action: 'update', pulled: 1 });
+            expect(git(path, 'merge-base', '--is-ancestor', base, 'HEAD')).toBe('');
+            expect(git(path, 'diff', '--cached', '--name-only')).toBe('');
+            expect(await result('update')).toMatchObject({ state: 'done', action: 'update', pulled: 0 });
+        });
+
+        test('preserves staged changes when an update cannot merge them', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            const { failure } = await open(path, h);
+            const other = neighbour(origin);
+
+            git(path, 'switch', '-q', '-c', 'feature');
+            git(path, 'config', 'branch.feature.mergeOptions', '--squash');
+            const before = commitFile(path, 'feature.txt');
+            commitFile(other, 'base.txt');
+            git(other, 'push', '-q');
+            writeFileSync(join(path, 'staged.txt'), 'staged\n');
+            git(path, 'add', 'staged.txt');
+
+            expect(await failure('update', 409)).toMatchObject({ code: 'conflict' });
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
+            expect(git(path, 'show', ':staged.txt')).toBe('staged');
+            expect(git(path, 'diff', '--cached', '--name-only')).toBe('staged.txt');
         });
 
         test('keeps the configured merge policy when a base update could fast-forward', async () => {
@@ -1904,7 +1974,7 @@ withScripts('GitRemote', () => {
         const runs = readFileSync(log, 'utf8').trim().split('\n');
 
         expect(runs).toContain('fetch --no-recurse-submodules origin');
-        expect(runs).toContain('merge --no-edit @{upstream}');
+        expect(runs).toContain('merge --no-edit --no-squash @{upstream}');
         expect(runs).toContain('push --no-follow-tags --no-recurse-submodules origin refs/heads/main:refs/heads/main');
         // A branch that was never published is sent as a full ref too, never as `HEAD`, which is whatever is checked out when git runs.
         expect(runs).toContain(
