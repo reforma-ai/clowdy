@@ -301,6 +301,27 @@ withScripts('POST /v1/projects/:id/git/commit', () => {
         expect(left(path)).toEqual([' D gone.txt', ' M b.txt', '?? fresh.txt', 'A  c.txt', 'M  a.txt']);
     });
 
+    test('preserves partially staged content when a hook fails and commits the working version on retry', async () => {
+        const h = await start();
+        const path = repository();
+        const { commit } = await open(path, h);
+
+        put(path, { 'a.txt': 'a\nstaged\n', 'b.txt': 'b\nstaged\n' });
+        git(path, 'add', 'a.txt', 'b.txt');
+        put(path, { 'a.txt': 'a\nstaged\nunstaged\n' });
+        hook(path, 'pre-commit', 'exit 1');
+
+        expect((await commit(['a.txt'], 'Edit a')).status).toBe(409);
+        expect(git(path, 'show', ':a.txt')).toBe('a\nstaged');
+        expect(git(path, 'show', ':b.txt')).toBe('b\nstaged');
+        expect(readFileSync(join(path, 'a.txt'), 'utf8')).toBe('a\nstaged\nunstaged\n');
+
+        hook(path, 'pre-commit', 'exit 0');
+        expect((await commit(['a.txt'], 'Edit a')).status).toBe(200);
+        expect(git(path, 'show', 'HEAD:a.txt')).toBe('a\nstaged\nunstaged');
+        expect(git(path, 'show', ':b.txt')).toBe('b\nstaged');
+    });
+
     test('takes back what it staged in a repository with no commit yet', async () => {
         const h = await start();
         const path = makeRepo(tempDir('git-commit'));

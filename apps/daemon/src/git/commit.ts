@@ -136,8 +136,10 @@ export class GitWrites {
             ]);
 
             try {
-                // Nothing to add when every path is a removal that is staged already (`git rm`, the old side of `git mv`): the commit below takes it from there.
-                if (toAdd.length > 0) this.#check(await run(['add', '--', ...toAdd]));
+                // Preserve existing index entries until the commit succeeds. Git commits the working-tree version of each selected path, including paths already staged.
+                // A staged removal may no longer exist in the index or working tree; the commit takes it from HEAD.
+                const newlyStaged = toAdd.filter(path => !stagedBefore.has(path));
+                if (newlyStaged.length > 0) this.#check(await run(['add', '--', ...newlyStaged]));
 
                 this.#check(await run(['commit', '-m', message, '--', ...gitPaths]));
             } catch (error) {
