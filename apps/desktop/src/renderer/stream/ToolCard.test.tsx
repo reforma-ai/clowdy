@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { StreamLinksContext } from './StreamLinks';
 import { ToolCard } from './ToolCard';
 
 import type { StreamItemBody } from '@clowdy/protocol';
@@ -50,8 +51,32 @@ describe('ToolCard', () => {
     it('shows what the call does and the file it works on', async () => {
         await draw();
 
-        expect(header().textContent).toContain('Reading file');
-        expect(header().textContent).toContain('src/form.tsx');
+        expect(container.textContent).toContain('Reading file');
+        expect(container.textContent).toContain('src/form.tsx');
+        expect(container.querySelector('button')).toBeNull();
+        expect(container.textContent).not.toContain('export {}');
+    });
+
+    it('shows an ACP file title relative to its chat directory without a disclosure', async () => {
+        await act(async () =>
+            root.render(
+                <StreamLinksContext value={{ cwd: '/work/project' }}>
+                    <ToolCard call={call({ name: 'Bash', input: { title: "Read file '/work/project/src/a.ts'" } })} />
+                </StreamLinksContext>
+            )
+        );
+        expect(container.querySelector('code')?.textContent).toBe('src/a.ts');
+        expect(container.querySelector('button')).toBeNull();
+        expect(container.textContent).not.toContain('export {}');
+    });
+
+    it('keeps a file call without a path closed and exposes a failed call to keyboard focus', async () => {
+        await draw({ name: 'Read', input: { title: 'Read' }, state: 'running' });
+        expect(container.querySelector('button')).toBeNull();
+        await draw({ state: 'error', error: 'No such file' });
+        const trigger = container.querySelector<HTMLElement>('[tabindex="0"]');
+        expect(trigger?.textContent).toContain('Reading file');
+        expect(container.querySelector('button')).toBeNull();
     });
 
     it('shows only the description in the header and keeps the command in the details', async () => {
@@ -86,7 +111,7 @@ describe('ToolCard', () => {
     });
 
     it('keeps input and output away until the line is opened', async () => {
-        await draw();
+        await draw({ name: 'Bash', input: { command: 'cat file' } });
 
         expect(container.textContent).not.toContain('export {}');
 
@@ -98,7 +123,7 @@ describe('ToolCard', () => {
     });
 
     it('strikes the title through when the call failed, and shows the error once opened', async () => {
-        await draw({ state: 'error', error: 'No such file' });
+        await draw({ name: 'Bash', input: { command: 'cat file' }, state: 'error', error: 'No such file' });
 
         expect(header().innerHTML).toContain('line-through');
 
@@ -108,7 +133,7 @@ describe('ToolCard', () => {
     });
 
     it('shimmers the title while the call runs', async () => {
-        await draw({ state: 'running', output: undefined });
+        await draw({ name: 'Bash', input: { command: 'cat file' }, state: 'running', output: undefined });
 
         expect(header().innerHTML).toMatch(/shimmer/i);
     });

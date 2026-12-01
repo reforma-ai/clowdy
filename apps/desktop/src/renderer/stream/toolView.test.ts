@@ -1,6 +1,24 @@
 import { describe, expect, it } from 'vitest';
 
-import { classifyTool, describeTool } from './toolView';
+import { classifyTool, describeTool, relativeToolPath } from './toolView';
+
+describe('file paths in tool activity', () => {
+    it('shortens only paths within the working directory, including Windows paths', () => {
+        expect(relativeToolPath('/work/project/src/a.ts', '/work/project')).toBe('src/a.ts');
+        expect(relativeToolPath('/work/project-old/a.ts', '/work/project')).toBe('/work/project-old/a.ts');
+        expect(relativeToolPath('C:\\Work\\Project\\src\\a.ts', 'c:\\work\\project')).toBe('src/a.ts');
+    });
+
+    it('recognizes file operations in provider titles without treating a real command as a file read', () => {
+        const title = { title: "Read file '/work/project/a.ts'" };
+        expect(describeTool('Bash', title)).toMatchObject({ icon: 'file', target: '/work/project/a.ts' });
+        expect(classifyTool('Bash', title)).toEqual({ activity: 'read', target: '/work/project/a.ts' });
+        expect(describeTool('Bash', { ...title, command: 'cat a.ts' }).icon).toBe('terminal');
+        expect(describeTool('StrReplace', { path: 'a.ts' })).toMatchObject({ icon: 'edit', fileOperation: true });
+        expect(describeTool('Read', { title: 'Read b.ts' })).toMatchObject({ target: 'b.ts', fileOperation: true });
+        expect(describeTool('apply_patch', { patch: 'patch contents' }).fileOperation).toBeUndefined();
+    });
+});
 
 describe('describeTool', () => {
     it('reads a file by its path', () => {
@@ -8,6 +26,7 @@ describe('describeTool', () => {
             icon: 'file',
             verb: 'Reading file',
             target: 'src/booking/form.tsx',
+            fileOperation: true,
         });
         expect(describeTool('read_file', { path: 'a.ts' }).target).toBe('a.ts');
     });

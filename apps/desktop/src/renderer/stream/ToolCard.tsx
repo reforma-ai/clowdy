@@ -12,11 +12,20 @@ import { ChevronDown } from '@clowdy/icons/8';
 import { AttentionTriangle, Edit, Folder, Globe, Mcp, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
-import { useEffect, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 
 import { useRootStore } from '../stores';
+import { StreamLinksContext } from './StreamLinks';
 import styles from './ToolCard.module.css';
-import { commandOf, describeTool, firstString, isImageGenerationTool, isRecord, type ToolIcon } from './toolView';
+import {
+    commandOf,
+    describeTool,
+    firstString,
+    isImageGenerationTool,
+    isRecord,
+    relativeToolPath,
+    type ToolIcon,
+} from './toolView';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { ComponentType, CSSProperties, SVGProps } from 'react';
@@ -60,7 +69,17 @@ function Section({ label, text, danger }: { label: string; text: string; danger?
 }
 
 /** What the call is called: shimmering while it runs, struck through with the reason on hover when it failed. */
-function Title({ verb, state, reason }: { verb: string; state: ToolBody['state']; reason?: string }) {
+function Title({
+    verb,
+    state,
+    reason,
+    focusable,
+}: {
+    verb: string;
+    state: ToolBody['state'];
+    reason?: string;
+    focusable?: boolean;
+}) {
     if (!verb) return null;
 
     if (state === 'running')
@@ -73,7 +92,12 @@ function Title({ verb, state, reason }: { verb: string; state: ToolBody['state']
     if (state === 'error') {
         return (
             <Tooltip content={reason?.trim() || 'This action failed'} wrapTrigger>
-                <Text decoration="line-through" color="secondary" className={styles.label}>
+                <Text
+                    decoration="line-through"
+                    color="secondary"
+                    className={styles.label}
+                    tabIndex={focusable ? 0 : undefined}
+                >
                     {verb}
                 </Text>
             </Tooltip>
@@ -85,19 +109,22 @@ function Title({ verb, state, reason }: { verb: string; state: ToolBody['state']
 
 function Header({ call }: { call: ToolBody }) {
     const { state } = useCollapsible();
+    const { cwd } = use(StreamLinksContext);
     const view = describeTool(call.name, call.input, call.output, call);
     const Icon = TOOL_ICONS[view.icon];
-    const target = view.icon === 'terminal' && view.verb ? undefined : view.target;
+    const rawTarget = view.icon === 'terminal' && view.verb ? undefined : view.target;
+    const target = rawTarget && view.fileOperation ? relativeToolPath(rawTarget, cwd) : rawTarget;
+    const expandable = !view.fileOperation;
     const verb = view.verb || (view.icon === 'terminal' ? 'Running command' : '');
 
-    return (
-        <CollapsibleTrigger as="button" className={styles.header}>
+    const content = (
+        <>
             <span className={cn(styles.icon, call.state === 'error' && styles.failedIcon)} aria-hidden>
                 <Icon />
             </span>
             {(verb || target) && (
                 <span className={styles.headerText}>
-                    <Title verb={verb} state={call.state} reason={call.error} />
+                    <Title verb={verb} state={call.state} reason={call.error} focusable={!expandable} />
                     {target && <code className={styles.chip}>{target}</code>}
                 </span>
             )}
@@ -107,12 +134,21 @@ function Header({ call }: { call: ToolBody }) {
                     <span className={styles.removed}>{`−${view.diff.removed}`}</span>
                 </span>
             )}
-            <ChevronDown
-                className={cn('chevron', 'next', styles.chevron)}
-                aria-expanded={state.isExpanded}
-                aria-hidden
-            />
+            {expandable && (
+                <ChevronDown
+                    className={cn('chevron', 'next', styles.chevron)}
+                    aria-expanded={state.isExpanded}
+                    aria-hidden
+                />
+            )}
+        </>
+    );
+    return expandable ? (
+        <CollapsibleTrigger as="button" className={styles.header}>
+            {content}
         </CollapsibleTrigger>
+    ) : (
+        <div className={cn(styles.header, styles.staticHeader)}>{content}</div>
     );
 }
 
@@ -334,7 +370,7 @@ export function ToolCard({ call, item }: ToolCardProps) {
     if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
-    const { log, icon } = describeTool(call.name, call.input, call.output, call);
+    const { log, icon, fileOperation } = describeTool(call.name, call.input, call.output, call);
     const input = isRecord(call.input) ? call.input : undefined;
     const command = icon === 'terminal' ? commandOf(call.input) : undefined;
     const oldText = icon === 'edit' && input && input.old_string;
@@ -344,16 +380,18 @@ export function ToolCard({ call, item }: ToolCardProps) {
         <Collapsible className={styles.root} data-state={call.state}>
             <Header call={call} />
             {item && <ToolImages call={call} item={item} />}
-            <CollapsibleMotionContent className={styles.collapse}>
-                <div className={styles.content}>
-                    {typeof command === 'string' && <Section label="Command" text={payloadText(command)} />}
-                    {typeof oldText === 'string' && <Section label="Original text" text={payloadText(oldText)} />}
-                    {typeof newText === 'string' && <Section label="Requested text" text={payloadText(newText)} />}
-                    {!log && <Section label="Input" text={payloadText(call.input)} />}
-                    {hasOutput && <Section label={log ? 'Log' : 'Output'} text={payloadText(call.output)} />}
-                    {call.error && <Section label="Error" text={call.error} danger />}
-                </div>
-            </CollapsibleMotionContent>
+            {!fileOperation && (
+                <CollapsibleMotionContent className={styles.collapse}>
+                    <div className={styles.content}>
+                        {typeof command === 'string' && <Section label="Command" text={payloadText(command)} />}
+                        {typeof oldText === 'string' && <Section label="Original text" text={payloadText(oldText)} />}
+                        {typeof newText === 'string' && <Section label="Requested text" text={payloadText(newText)} />}
+                        {!log && <Section label="Input" text={payloadText(call.input)} />}
+                        {hasOutput && <Section label={log ? 'Log' : 'Output'} text={payloadText(call.output)} />}
+                        {call.error && <Section label="Error" text={call.error} danger />}
+                    </div>
+                </CollapsibleMotionContent>
+            )}
         </Collapsible>
     );
 }

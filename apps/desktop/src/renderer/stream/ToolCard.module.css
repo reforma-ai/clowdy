@@ -44,6 +44,11 @@
     color: var(--color-secondary-content);
 }
 
+.staticHeader {
+    cursor: default;
+    user-select: text;
+}
+
 .icon {
     display: inline-flex;
     flex-shrink: 0;

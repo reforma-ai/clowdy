@@ -9,6 +9,7 @@ export interface ToolView {
     diff?: { added: number; removed: number };
     /** What the call shows when opened is a log, which the card labels as one, and the input says nothing that the verb and the chip do not. */
     log?: true;
+    fileOperation?: true;
 }
 
 /** The name of the step the daemon runs, as a tool call of the chat's stream, to make the worktree a chat works in (`Prepare workspace`). Its output is git's own log. */
@@ -91,6 +92,39 @@ const MOVE_TOOLS = ['move', 'movefile', 'rename', 'renamefile'];
 
 const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+/** ACP sometimes supplies only a display title instead of structured arguments. */
+function titledFile(name: string, input: unknown): { operation: 'read' | 'edit' | 'write'; path: string } | undefined {
+    if (commandOf(input)) return undefined;
+    const title = firstString(input, ['title']);
+    const match = /^(Read|Edit|Write|StrReplace) file\s+(['"])(.+)\2$/i.exec(title?.trim() ?? '');
+    if (match) {
+        const operation = match[1].toLowerCase();
+        return { operation: operation === 'read' ? 'read' : operation === 'write' ? 'write' : 'edit', path: match[3] };
+    }
+
+    // Some ACP agents supply only a title such as `Read b.ts` with kind `read`.
+    // Require a path-like value and a matching file tool, never an arbitrary command title.
+    const plain = /^(Read|Edit|Write)\s+(.+)$/i.exec(title?.trim() ?? '');
+    if (!plain || !/[./\\]/.test(plain[2])) return undefined;
+    const operation = plain[1].toLowerCase();
+    const key = toolKey(name);
+    if (operation === 'read' && READ_TOOLS.includes(key)) return { operation, path: plain[2] };
+    if (operation === 'edit' && EDIT_TOOLS.includes(key)) return { operation, path: plain[2] };
+    if (operation === 'write' && WRITE_TOOLS.includes(key)) return { operation, path: plain[2] };
+    return undefined;
+}
+
+/** Shorten paths only when they are actually inside the chat's working directory. */
+export function relativeToolPath(path: string, cwd?: string): string {
+    if (!cwd) return path;
+    const target = path.replaceAll('\\', '/');
+    const root = cwd.replaceAll('\\', '/').replace(/\/+$/, '');
+    const windows = /^[a-z]:\//i.test(root);
+    const a = windows ? target.toLowerCase() : target;
+    const b = windows ? root.toLowerCase() : root;
+    return a.startsWith(`${b}/`) ? target.slice(root.length + 1) : path;
+}
+
 /** Names delivered by providers for image generation, including ACP's display title. */
 export const isImageGenerationTool = (name: string) =>
     ['imagegeneration', 'imagegen', 'imagegenimagegen'].includes(toolKey(name));
@@ -127,11 +161,34 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
 
     const key = toolKey(name);
 
-    if (READ_TOOLS.includes(key)) return { icon: 'file', verb: 'Reading file', target: firstString(input, PATH_KEYS) };
+    const titled = titledFile(name, input);
+    if (
+        titled &&
+        (COMMAND_TOOLS.includes(key) ||
+            READ_TOOLS.includes(key) ||
+            EDIT_TOOLS.includes(key) ||
+            WRITE_TOOLS.includes(key))
+    ) {
+        return {
+            icon: titled.operation === 'read' ? 'file' : 'edit',
+            verb:
+                titled.operation === 'read'
+                    ? 'Reading file'
+                    : titled.operation === 'write'
+                      ? 'Writing file'
+                      : 'Editing file',
+            target: titled.path,
+            fileOperation: true,
+        };
+    }
+
+    if (READ_TOOLS.includes(key))
+        return { icon: 'file', verb: 'Reading file', target: firstString(input, PATH_KEYS), fileOperation: true };
 
     if (EDIT_TOOLS.includes(key)) {
         return {
             icon: 'edit',
+            ...(key !== 'applypatch' && { fileOperation: true as const }),
             verb: 'Editing file',
             target: firstString(input, PATH_KEYS),
             diff: status && status.state !== 'done' ? undefined : diffStat(output),
@@ -141,6 +198,7 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
     if (WRITE_TOOLS.includes(key)) {
         return {
             icon: 'edit',
+            fileOperation: true,
             verb: 'Writing file',
             target: firstString(input, PATH_KEYS),
             diff: status && status.state !== 'done' ? undefined : diffStat(output),
@@ -202,6 +260,10 @@ export type ToolActivity = 'read' | 'list' | 'search' | 'edit' | 'command' | 'ot
  */
 export function classifyTool(name: string, input: unknown): { activity: ToolActivity; target?: string } {
     const key = toolKey(name);
+    const titled = titledFile(name, input);
+
+    if (titled && [...COMMAND_TOOLS, ...READ_TOOLS, ...EDIT_TOOLS, ...WRITE_TOOLS].includes(key))
+        return { activity: titled.operation === 'read' ? 'read' : 'edit', target: titled.path };
 
     if (READ_TOOLS.includes(key)) return { activity: 'read', target: firstString(input, PATH_KEYS) };
 

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { chatPlace } from '../sidePanel/currentPlace';
+import { chatPlace, placePath } from '../sidePanel/currentPlace';
 import { openChat, openRun } from './archiveChat';
 import { useSkillLookup } from './useSkillLookup';
 
@@ -23,6 +23,7 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
 
     return useMemo(
         (): ConversationLinks => ({
+            cwd: chat ? placePath(chatPlace(project.project.folders, chat)) : undefined,
             taskOfKey: (key: string) => project.taskOfKey(key),
             skillOfName,
             onOpenTask: (taskId: string) => ui.openTask(taskId),
