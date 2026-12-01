@@ -37,7 +37,7 @@
 }
 
 .metadata,
-.merged {
+.status {
     display: inline-flex;
     align-items: center;
 }
@@ -46,7 +46,7 @@
     gap: var(--spacing-6);
 }
 
-.merged {
+.status {
     gap: var(--spacing-2);
 }
 

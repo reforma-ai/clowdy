@@ -1,6 +1,7 @@
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { CircleCheck, CircleWarning, Merge, MergeCancel } from '@clowdy/icons/14';
+import { MergeCanceled, Merge as SmallMerge } from '@clowdy/icons/12';
+import { CircleCheck, CircleWarning, Merge } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
 import { openEffects } from '../openWith';
@@ -13,9 +14,7 @@ type ChipPullRequest = GitPullRequestSummary & { checks?: GitChecks };
 
 /** The merge mark of a pull request, in the colour of its state. */
 export function PullRequestMark({ pr }: { pr: GitPullRequestSummary }) {
-    const Mark = pr.state === 'closed' ? MergeCancel : Merge;
-
-    return <Mark className={styles.prMark} data-state={pr.state} aria-hidden="true" />;
+    return <Merge className={styles.prMark} data-state={pr.state} aria-hidden="true" />;
 }
 
 /** Whether a pull request has checks to count. */
@@ -53,6 +52,9 @@ export function pullRequestLabel(pr: ChipPullRequest): string {
 }
 
 export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; stale: boolean; onOpen?: () => void }) {
+    const finished = pr.state === 'merged' || pr.state === 'closed';
+    const FinishedIcon = pr.state === 'merged' ? SmallMerge : MergeCanceled;
+
     return (
         <GridListItem
             id={pr.url}
@@ -66,9 +68,9 @@ export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; st
                 onOpen?.();
             }}
             endAffix={
-                pr.state !== 'merged' || hasChecks(pr) ? (
+                !finished || hasChecks(pr) ? (
                     <span className={styles.indicators}>
-                        {pr.state !== 'merged' && <PullRequestMark pr={pr} />}
+                        {!finished && <PullRequestMark pr={pr} />}
                         {hasChecks(pr) && <PullRequestChecks pr={pr} />}
                     </span>
                 ) : undefined
@@ -80,10 +82,10 @@ export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; st
                 </Text>
                 <Text variant="xs" color="secondary" className={styles.metadata}>
                     {`PR #${pr.number}`}
-                    {pr.state === 'merged' && (
-                        <span className={styles.merged}>
-                            <Merge size={12} className={styles.prMark} data-state="merged" aria-hidden="true" />
-                            Merged
+                    {finished && (
+                        <span className={styles.status}>
+                            <FinishedIcon className={styles.prMark} data-state={pr.state} aria-hidden="true" />
+                            {PULL_REQUEST_STATE_LABEL[pr.state]}
                         </span>
                     )}
                 </Text>
