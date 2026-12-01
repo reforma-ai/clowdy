@@ -36,7 +36,7 @@ import {
     plainTextToDoc,
 } from './composerDoc';
 import { handleComposerKeyDown } from './composerKeymap';
-import { ComposerMention } from './composerMention';
+import { ComposerMention, isComposerMentionElement } from './composerMention';
 import {
     defaultRenderMention,
     defaultSerializeMention,
@@ -606,6 +606,19 @@ export function RichInput({
 
                     if (!mention || !text || !/@https?:\/\/\S/i.test(text)) {
                         return false;
+                    }
+
+                    // Keep structured chips and the surrounding rich text when a copied message also contains an @ URL.
+                    const html = event.clipboardData?.getData('text/html');
+                    if (html) {
+                        const pasted = new DOMParser().parseFromString(html, 'text/html');
+                        if (
+                            [...pasted.querySelectorAll('span[data-type="composerMention"]')].some(
+                                isComposerMentionElement
+                            )
+                        ) {
+                            return false;
+                        }
                     }
 
                     event.preventDefault();

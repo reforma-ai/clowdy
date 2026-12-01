@@ -5,8 +5,49 @@ import { ReactNodeViewRenderer } from '@tiptap/react';
 
 import { RichInputMentionNodeView } from './RichInputMentionNodeView';
 
+const MENTION_KINDS = new Set(['file', 'variable', 'layer', 'command', 'link', 'integration', 'task', 'doc', 'chat']);
+
+/** Reject malformed clipboard atoms so their visible text is preserved by the HTML parser. */
+export function isComposerMentionElement(element: Element): boolean {
+    if (element.getAttribute('data-type') !== 'composerMention' || !element.getAttribute('data-id')) return false;
+    const kind = element.getAttribute('data-kind') ?? 'file';
+    if (!MENTION_KINDS.has(kind)) return false;
+
+    const raw = element.getAttribute('data-payload');
+    if (raw == null) return !['task', 'chat', 'command', 'file', 'doc'].includes(kind);
+    try {
+        const data: unknown = JSON.parse(raw);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+        const field =
+            kind === 'task'
+                ? 'key'
+                : kind === 'chat'
+                  ? 'chatId'
+                  : kind === 'command'
+                    ? 'name'
+                    : kind === 'file' || kind === 'doc'
+                      ? 'path'
+                      : undefined;
+        return (
+            !field ||
+            (typeof (data as Record<string, unknown>)[field] === 'string' && !!(data as Record<string, string>)[field])
+        );
+    } catch {
+        return false;
+    }
+}
+
 export const ComposerMention = Mention.extend({
     name: 'composerMention',
+
+    parseHTML() {
+        return [
+            {
+                tag: 'span[data-type="composerMention"]',
+                getAttrs: element => (isComposerMentionElement(element) ? null : false),
+            },
+        ];
+    },
 
     addAttributes() {
         return {

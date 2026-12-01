@@ -2,6 +2,7 @@ import { cn } from '@clowdy/lib';
 import { type AnimateOptions, defaultRemarkPlugins, Streamdown } from 'streamdown';
 
 import styles from './Markdown.module.css';
+import { useCopyMessageSelection } from './markdown/ClipboardChip';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
 import './markdown/markdown.css';
 
@@ -34,6 +35,7 @@ export interface MarkdownProps {
 
 /** A message's text as Markdown, rendered into elements (never injected as HTML) by Streamdown, tuned for streaming. */
 export function Markdown({ text, streaming = false, fromPerson = false, question = false }: MarkdownProps) {
+    useCopyMessageSelection();
     return (
         <div className={cn(styles.text, fromPerson && styles.person)}>
             <Streamdown

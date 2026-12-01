@@ -3,6 +3,8 @@ import { CopyButton } from '@clowdy/components/CopyButton';
 import { Show } from '@clowdy/components/Show';
 import { getLanguageFromPath } from '@clowdy/lib';
 
+import { ClipboardChip } from '../ClipboardChip';
+import { chipLabelFromPath } from '../chipPath';
 import { parseCodeFenceInfo } from '../codeCitation';
 import { FileChip } from '../FileChip';
 import { sanitizeStreamdownProps } from '../sanitizeStreamdownProps';
@@ -32,7 +34,18 @@ export function StreamdownCodeBlock(props: ExtraProps) {
             <Show when={file}>
                 {cited => (
                     <div data-streamdown="code-block-header">
-                        <FileChip path={cited.path} lines={lines} />
+                        <ClipboardChip
+                            mention={{
+                                id: `file:${cited.path}`,
+                                label: chipLabelFromPath(cited.path),
+                                kind: 'file',
+                                trigger: '@',
+                                data: { path: cited.path },
+                            }}
+                            suffix={lines ? ` (${lines})` : undefined}
+                        >
+                            <FileChip path={cited.path} lines={lines} />
+                        </ClipboardChip>
                     </div>
                 )}
             </Show>
