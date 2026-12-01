@@ -1085,6 +1085,41 @@ describe('what a script may return', () => {
 });
 
 describe('errors', () => {
+    test.each([
+        [
+            'an error with a very long message',
+            "throw new Error('x'.repeat(5 * 1024 * 1024));",
+            /^x{2000}\.\.\. \(line 1\)$/,
+        ],
+        ['a thrown text', "throw 'y'.repeat(5 * 1024 * 1024);", /^The workflow threw "y{1999}\.\.\.$/],
+        [
+            'an error with a very long name',
+            "const e = new Error('m'); e.name = 'N'.repeat(5 * 1024 * 1024); throw e;",
+            /^N{2000}\.\.\. \(line 1\)$/,
+        ],
+    ])('cuts what the script threw at 2,000 characters: %s', async (_name, script, shape) => {
+        const error = await failure(new Host().run(script));
+
+        expect(error.message).toMatch(shape);
+        expect(error.message.length).toBeLessThan(2100);
+    });
+
+    test('refuses a limit larger than the sandbox allows, and a limit that is not a positive number', async () => {
+        const host = new Host();
+
+        for (const limits of [
+            { stackBytes: 8 * 1024 * 1024 },
+            { deadlineMs: 5000 },
+            { heapBytes: 2 ** 31 },
+            { deadlineMs: 0 },
+            { memoryBytes: Number.NaN },
+        ]) {
+            await expect(host.run('return 1;', { sandbox: limits })).rejects.toThrow(RangeError);
+        }
+
+        expect(await host.run('return 1;', { sandbox: { deadlineMs: 500, stackBytes: 128 * 1024 } })).toBe(1);
+    });
+
     test('names the line of the file for a script that throws', async () => {
         const source = `export const meta = {
     name: 'broken',

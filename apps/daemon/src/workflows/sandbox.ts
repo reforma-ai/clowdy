@@ -45,6 +45,9 @@ export const SANDBOX_LIMITS: Readonly<SandboxLimits> = {
 /** The longest `log()` message handed to the host, in characters (spec section 3.2). */
 const MAX_LOG_CHARS = 2000;
 
+/** The longest text of an error the script threw that goes into the error of the run: a script can throw a message as long as its heap. */
+const MAX_ERROR_CHARS = 2000;
+
 /** The name the script is given, so its errors read `workflow.js:12`. */
 const SCRIPT_FILE = 'workflow.js';
 
@@ -95,7 +98,7 @@ export interface ExecuteWorkflowInput {
     scheduler?: WorkflowScheduler;
     /** 0 for a run, 1 for a child workflow. A child cannot start another. */
     depth?: 0 | 1;
-    /** Smaller limits for tests. A run uses `SANDBOX_LIMITS`. */
+    /** Smaller limits for tests, each from 1 up to the sandbox's own: a larger one is refused. A run uses `SANDBOX_LIMITS`. */
     sandbox?: Partial<SandboxLimits>;
 }
 
@@ -194,6 +197,27 @@ export function sandboxStats(): { open: number; abandoned: number } {
     return { ...stats };
 }
 
+/** The limits a caller asked for: each one may be smaller than the sandbox allows and never larger, or a test could build an engine the checks do not hold for. */
+function narrow(limits: Readonly<SandboxLimits>, asked: Partial<SandboxLimits> = {}): SandboxLimits {
+    const narrowed = { ...limits };
+
+    for (const name of Object.keys(limits) as (keyof SandboxLimits)[]) {
+        const value = asked[name];
+
+        if (value === undefined) {
+            continue;
+        }
+
+        if (!Number.isFinite(value) || value < 1 || value > limits[name]) {
+            throw new RangeError(`The sandbox limit ${name} must be a number from 1 to ${limits[name]}`);
+        }
+
+        narrowed[name] = value;
+    }
+
+    return narrowed;
+}
+
 /** The script as an async function whose first line is the first line of the body, so QuickJS reports the file's line numbers. */
 export function wrapWorkflowBody(body: string): string {
     return `(async () => {${body}\n})`;
@@ -201,6 +225,10 @@ export function wrapWorkflowBody(body: string): string {
 
 function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+function clip(text: string, limit = MAX_ERROR_CHARS): string {
+    return text.length > limit ? `${text.slice(0, limit)}...` : text;
 }
 
 const TOO_DEEP = "The workflow nests code or calls deeper than the sandbox's stack allows (endless recursion?)";
@@ -799,13 +827,13 @@ class Execution {
         }
 
         if (typeof value !== 'object' || value === null) {
-            return new WorkflowRuntimeError(`The workflow threw ${JSON.stringify(value) ?? String(value)}`);
+            return new WorkflowRuntimeError(`The workflow threw ${clip(JSON.stringify(value) ?? String(value))}`);
         }
 
         const { name, message, stack } = value as { name?: unknown; message?: unknown; stack?: unknown };
 
         if (typeof message !== 'string') {
-            return new WorkflowRuntimeError(`The workflow threw ${JSON.stringify(value).slice(0, 200)}`);
+            return new WorkflowRuntimeError(`The workflow threw ${clip(JSON.stringify(value), 200)}`);
         }
 
         const line = lineOf(stack);
@@ -828,7 +856,7 @@ class Execution {
 
         const prefix = typeof name === 'string' && name !== 'Error' ? `${name}: ` : '';
 
-        return new WorkflowRuntimeError(`${prefix}${message}${line ? ` (line ${line})` : ''}`, line);
+        return new WorkflowRuntimeError(clip(`${prefix}${message}`) + (line ? ` (line ${line})` : ''), line);
     }
 
     private heapFull(): boolean {
@@ -1209,7 +1237,7 @@ export async function executeWorkflow(input: ExecuteWorkflowInput): Promise<Json
         throw new WorkflowCancelledError();
     }
 
-    const sandbox = { ...SANDBOX_LIMITS, ...input.sandbox };
+    const sandbox = narrow(SANDBOX_LIMITS, input.sandbox);
     const engine = await createEngine(sandbox.heapBytes);
 
     if (scheduler.failure) {
