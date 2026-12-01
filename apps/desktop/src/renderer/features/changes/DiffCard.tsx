@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
-import { DiffStat } from '@clowdy/components/DiffStat';
+import { FileDiffStat } from '@clowdy/components/DiffStat';
 import { MenuTrigger } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
@@ -11,7 +11,7 @@ import { Text } from '@clowdy/components/Text';
 import { DiffView } from '@clowdy/file-manager/react';
 import { ChevronDown, ChevronRight, More } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useId, useRef, useState } from 'react';
 
 import { useAddToChat } from '../chats/useAddToChat';
 import { PathMenu, placeTarget } from '../openWith';
@@ -94,6 +94,7 @@ export function DiffCard({
     file: GitChangedFile;
     eager?: boolean;
 }) {
+    const countsId = useId();
     const open = !model.isFolded(file);
     const viewed = model.isViewed(file);
     const [element, setElement] = useState<HTMLElement | null>(null);
@@ -154,6 +155,7 @@ export function DiffCard({
                 <>
                     <div
                         className={styles.header}
+                        data-diff-row
                         data-menu-open={moreOpen || contextMenu.isOpen || undefined}
                         {...contextMenu.areaProps}
                     >
@@ -164,6 +166,7 @@ export function DiffCard({
                             contentClassName={styles.toggleContent}
                             aria-expanded={open}
                             aria-label={`${open ? 'Fold' : 'Unfold'} ${file.path}`}
+                            aria-describedby={countsId}
                             onPress={() => model.toggleFolded(file)}
                         >
                             <Chevron className={styles.chevron} aria-hidden="true" />
@@ -198,7 +201,17 @@ export function DiffCard({
                             </Popover>
                         </MenuTrigger>
                         {file.additions !== undefined && file.deletions !== undefined && (
-                            <DiffStat added={file.additions} removed={file.deletions} className={styles.counts} />
+                            <FileDiffStat
+                                id={countsId}
+                                added={file.additions}
+                                removed={file.deletions}
+                                className={styles.counts}
+                            />
+                        )}
+                        {(file.additions === undefined || file.deletions === undefined) && (
+                            <span id={countsId} hidden>
+                                {file.binary ? 'Binary' : 'Line counts unavailable'}
+                            </span>
                         )}
                         <Separator orientation="vertical" spacing={0} className={styles.divider} aria-hidden="true" />
                         <Checkbox

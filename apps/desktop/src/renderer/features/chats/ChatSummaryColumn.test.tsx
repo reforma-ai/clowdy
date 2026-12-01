@@ -233,12 +233,12 @@ describe('the column', () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
         await vi.waitFor(() =>
             expect(
-                column()!.querySelector('[role="row"][aria-label="Open src/booking/price.ts in Changes"]')
+                column()!.querySelector('[role="row"][aria-label^="Open src/booking/price.ts in Changes"]')
             ).not.toBeNull()
         );
         await press(column()!.querySelector('[role="row"][aria-label="Show branch commits"]')!);
         expect(scroll).toHaveBeenCalledOnce();
-        await press(column()!.querySelector('[role="row"][aria-label="Open src/booking/price.ts in Changes"]')!);
+        await press(column()!.querySelector('[role="row"][aria-label^="Open src/booking/price.ts in Changes"]')!);
         expect(ui().sidePanelOpen).toBe(true);
         expect(ui().sidePanelTab).toBe('changes');
     });

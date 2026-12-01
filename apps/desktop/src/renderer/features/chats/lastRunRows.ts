@@ -1,3 +1,4 @@
+import { fileDiffStatLabel } from '@clowdy/components/DiffStat';
 import { isBusyRunStatus, turnScope } from '@clowdy/protocol';
 
 import { CHANGE_KIND_VIEW } from '../changes/gitSummary';
@@ -45,26 +46,18 @@ export function plateFilesOf(changes: GitChanges | undefined): RepositoryChanges
 export const plateTotals = (
     changes: Pick<RepositoryChanges, 'additions' | 'deletions'>
 ): { additions: string; deletions: string } => ({
-    additions: `+${changes.additions}`,
-    deletions: `−${changes.deletions}`,
+    additions: changes.additions ? `+${changes.additions}` : '',
+    deletions: changes.deletions ? `−${changes.deletions}` : '',
 });
-
-/** The lines of a file as the row writes them (`+101`, `−15`), none for a binary file and for one whose lines were not counted. */
-export function rowCounts(
-    file: Pick<GitChangedFile, 'additions' | 'deletions'>
-): { additions: string; deletions: string } | undefined {
-    return file.additions !== undefined && file.deletions !== undefined
-        ? { additions: `+${file.additions}`, deletions: `−${file.deletions}` }
-        : undefined;
-}
 
 /** What a screen reader hears of a row: how the file changed, its path and its lines. `Modified, apps/daemon/src/db.ts, 101 added, 15 removed`. */
 export function rowLabel(file: GitChangedFile): string {
     const parts = [CHANGE_KIND_VIEW[file.kind].label, file.path];
 
     if (file.additions !== undefined && file.deletions !== undefined)
-        parts.push(`${file.additions} added`, `${file.deletions} removed`);
+        parts.push(fileDiffStatLabel(file.additions, file.deletions));
     else if (file.binary) parts.push('binary');
+    else parts.push('line counts unavailable');
 
     return parts.join(', ');
 }

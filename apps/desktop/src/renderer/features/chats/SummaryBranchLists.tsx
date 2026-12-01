@@ -1,5 +1,5 @@
 import { Collapsible } from '@clowdy/components/Collapsible';
-import { DiffStat } from '@clowdy/components/DiffStat';
+import { FileDiffStat, fileDiffStatLabel } from '@clowdy/components/DiffStat';
 import { GridListItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
 import { Text } from '@clowdy/components/Text';
@@ -146,12 +146,13 @@ export function SummaryBranchLists({
                                         textValue={file.path}
                                         className={phase !== 'stable' ? motionStyles[phase] : undefined}
                                         data-summary-row-key={file.path}
+                                        data-diff-row
                                         isDisabled={phase === 'exit'}
-                                        aria-label={`Open ${file.path} in Changes`}
+                                        aria-label={`Open ${file.path} in Changes, ${file.additions !== undefined && file.deletions !== undefined ? fileDiffStatLabel(file.additions, file.deletions) : file.binary ? 'Binary' : 'Line counts unavailable'}`}
                                         icon={<ChangeKindGlyph kind={file.kind} variant="xs" labelled />}
                                         endAffix={
                                             file.additions !== undefined && file.deletions !== undefined ? (
-                                                <DiffStat added={file.additions} removed={file.deletions} />
+                                                <FileDiffStat added={file.additions} removed={file.deletions} />
                                             ) : (
                                                 <Text variant="xs" color="secondary">
                                                     {file.binary ? 'Binary' : '—'}
