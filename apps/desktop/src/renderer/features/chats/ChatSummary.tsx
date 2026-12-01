@@ -5,6 +5,7 @@ import { Summary } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { commandTooltip, hotkeys, useCommands, useHotkeyScope } from '../../hotkeys';
+import { isInPickerPopover } from '../../shared/PickerPopover';
 import styles from './ChatSummary.module.css';
 import { CHAT_SUMMARY_COMMAND, CHAT_SUMMARY_SCOPE, chatSummaryCommands } from './chatSummaryCommands';
 import { SummaryContext } from './SummaryBlocks';
@@ -110,6 +111,7 @@ export function ChatSummary({
                 spacing="xs"
                 width={360}
                 aria-label="Chat summary"
+                shouldCloseOnInteractOutside={element => !isInPickerPopover(element)}
             >
                 <div ref={popoverRef} className={styles.popover}>
                     <CloseSummaryContext value={() => setOpen(false)}>

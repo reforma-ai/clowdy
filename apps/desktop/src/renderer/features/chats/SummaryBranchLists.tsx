@@ -27,12 +27,10 @@ import type { RefObject } from 'react';
 export function SummaryBranchLists({
     git,
     commitsRef,
-    filesRef,
     changes,
 }: {
     git: SummaryGit;
     commitsRef: RefObject<HTMLDivElement | null>;
-    filesRef: RefObject<HTMLDivElement | null>;
     changes: Extract<GitChanges, { isRepository: true }> | null | undefined;
 }) {
     const root = useRootStore();
@@ -129,7 +127,7 @@ export function SummaryBranchLists({
                     {base.commits.length < base.ahead && <SummaryNote>Showing the most recent commits</SummaryNote>}
                 </SummaryGroup>
             </div>
-            <div ref={filesRef}>
+            <div>
                 <SummaryGroup title="Changed files" summary={changes ? `${changes.fileCount}` : undefined}>
                     {fileMotion.rows.length ? (
                         <Collapsible as="Fragment" defaultOpen>

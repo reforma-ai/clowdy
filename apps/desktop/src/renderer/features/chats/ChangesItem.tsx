@@ -30,7 +30,6 @@ export function ChangesItem({
     onPress,
     pressRef,
     after,
-    preserveLabel,
 }: {
     children: ReactNode;
     icon?: ReactNode;
@@ -40,7 +39,6 @@ export function ChangesItem({
     onPress?: () => void;
     pressRef?: RefObject<HTMLDivElement | null>;
     after?: ReactNode;
-    preserveLabel?: boolean;
 }) {
     const id = useId();
     const ownRef = useRef<HTMLDivElement>(null);
@@ -152,7 +150,6 @@ export function ChangesItem({
                     : onPress
             }
             className={!menu && !onPress ? styles.readOnly : undefined}
-            data-preserve-label={preserveLabel || undefined}
             onPointerEnter={event => {
                 if (event.pointerType === 'touch') return;
                 cancelClose();

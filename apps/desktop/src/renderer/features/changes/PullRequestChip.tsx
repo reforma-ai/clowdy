@@ -1,6 +1,7 @@
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { CircleCheck, CircleWarning, Merge, MergeCancel } from '@clowdy/icons/14';
+import { Github } from '@clowdy/icons/logo';
 
 import { openEffects } from '../openWith';
 import { PULL_REQUEST_STATE_LABEL } from './gitSummary';
@@ -51,7 +52,7 @@ export function pullRequestLabel(pr: ChipPullRequest): string {
     return `Open pull request ${pr.number} on GitHub: ${PULL_REQUEST_STATE_LABEL[pr.state]}, ${pr.title}${counts ? `, ${counts}` : ''}`;
 }
 
-export function PullRequestChip({ pr, stale }: { pr: ChipPullRequest; stale: boolean }) {
+export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; stale: boolean; onOpen?: () => void }) {
     return (
         <GridListItem
             id={pr.url}
@@ -59,9 +60,17 @@ export function PullRequestChip({ pr, stale }: { pr: ChipPullRequest; stale: boo
             className={styles.row}
             data-stale={stale || undefined}
             aria-label={pullRequestLabel(pr)}
-            icon={<PullRequestMark pr={pr} />}
-            onAction={() => openEffects.openUrl(pr.url)}
-            endAffix={hasChecks(pr) && <PullRequestChecks pr={pr} />}
+            icon={<Github size={14} aria-hidden="true" />}
+            onAction={() => {
+                openEffects.openUrl(pr.url);
+                onOpen?.();
+            }}
+            endAffix={
+                <span className={styles.indicators}>
+                    <PullRequestMark pr={pr} />
+                    {hasChecks(pr) && <PullRequestChecks pr={pr} />}
+                </span>
+            }
         >
             <Text slot="label" className={styles.copy}>
                 <Text variant="sm" weight="medium" truncate title={pr.title}>

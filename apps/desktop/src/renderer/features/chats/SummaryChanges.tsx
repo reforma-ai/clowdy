@@ -10,6 +10,7 @@ import { baseStateWords } from '../changes/listState';
 import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChanges';
 import { openChat } from './archiveChat';
 import { ChangesNote as SummaryNote, ChangesItem as SummaryRow, WorkspaceMenuOwner } from './ChangesItem';
+import { ComparisonBaseRow } from './ComparisonBaseRow';
 import { plateTotals } from './lastRunRows';
 import { SummaryPullRequests } from './SummaryBlocks';
 import styles from './SummaryBlocks.module.css';
@@ -105,14 +106,12 @@ export function SummaryChanges({
     git,
     lastRun,
     onCommits,
-    onFiles,
     branchChanges,
 }: {
     chat: Chat;
     git: SummaryGit;
     lastRun: LastRunPlateData | undefined;
     onCommits: () => void;
-    onFiles: () => void;
     branchChanges: Extract<GitChanges, { isRepository: true }> | null | undefined;
 }) {
     const state = summaryGitState(git);
@@ -129,24 +128,13 @@ export function SummaryChanges({
         const summary = changesSummary(state.status, facts.pr);
         const line = summary?.uncommittedLine;
         const branch = branchChanges ? summarize(branchChanges) : undefined;
-        const { base, upstream } = state.status;
+        const { base } = state.status;
         rows.push(
-            <SummaryRow
-                key="comparison-base"
-                detail={
-                    base.state === 'ready'
-                        ? base.name
-                        : base.state === 'no_base'
-                          ? base.name
-                              ? `${base.name} unavailable`
-                              : 'Unavailable'
-                          : base.state === 'no_merge_base'
-                            ? `${base.name}, no shared history`
-                            : 'Unavailable'
-                }
-            >
-                Comparison base
-            </SummaryRow>
+            <ComparisonBaseRow
+                key={`comparison-base-${chat.id}/${facts.key.folderId}/${facts.key.workspaceId ?? ''}`}
+                base={base}
+                facts={facts}
+            />
         );
         if (base.state === 'ready')
             rows.push(
@@ -154,35 +142,19 @@ export function SummaryChanges({
                     Compared with {base.name}
                 </SummaryRow>
             );
-        rows.push(
-            <SummaryRow
-                key="upstream"
-                detail={
-                    upstream
-                        ? upstream.gone
-                            ? 'Unavailable'
-                            : `${upstream.ahead} to push, ${upstream.behind} to pull`
-                        : 'None'
-                }
-            >
-                {upstream ? `Upstream ${upstream.name}` : 'Upstream'}
-            </SummaryRow>
-        );
 
         if (branch?.baseState === 'ready') {
             const ahead = state.status.base.state === 'ready' ? state.status.base.ahead : undefined;
             rows.push(
-                <SummaryRow key="commits" icon={<Commit />} pressLabel="Show branch commits" onPress={onCommits}>
-                    {ahead === undefined ? 'Commits unavailable' : `${ahead} ${ahead === 1 ? 'commit' : 'commits'}`}
-                </SummaryRow>,
                 <SummaryRow
-                    key="files"
-                    icon={<FilePlus />}
+                    key="commits"
+                    icon={<Commit />}
                     detail={<Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />}
-                    pressLabel="Show branch files"
-                    onPress={onFiles}
+                    pressLabel="Show branch commits"
+                    onPress={onCommits}
                 >
-                    {filesWords(branch.files)}
+                    {ahead === undefined ? 'Commits unavailable' : `${ahead} ${ahead === 1 ? 'commit' : 'commits'}`} (
+                    {filesWords(branch.files)})
                 </SummaryRow>
             );
         } else if (branchChanges === null) {
@@ -269,7 +241,13 @@ export function SummaryChanges({
                             </SummaryRow>
                         )}
                         <FolderRow git={git} pending={state.kind === 'pending'} />
-                        {state.kind === 'repository' && <BranchRow git={git} status={state.status} />}
+                        {state.kind === 'repository' && (
+                            <BranchRow
+                                key={`${chat.id}/${git.place.folder.id}/${git.place.workspace?.id ?? ''}`}
+                                git={git}
+                                status={state.status}
+                            />
+                        )}
                         {lastRun && <LastRunRow key={lastRun.scope} chat={chat} lastRun={lastRun} />}
                         {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}
                         <SummaryPullRequests git={git} />
