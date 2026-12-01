@@ -23,7 +23,9 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
-    padding: var(--spacing-xs) var(--spacing-8);
+    height: var(--spacing-24);
+    padding-inline: var(--spacing-8);
+    border: 1px solid transparent;
 }
 
 .list {
