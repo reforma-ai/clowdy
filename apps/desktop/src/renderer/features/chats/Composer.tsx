@@ -915,7 +915,7 @@ export function Composer({
                             triggers={triggers}
                             renderMention={MentionChip}
                             serializeMention={serializeMention}
-                            autoFocus={editMode !== undefined || !chat?.orchestratorRunId}
+                            autoFocus={!hidden && !draftLocked}
                             className={styles.field}
                             minHeight={minLines ? minLines * LINE_HEIGHT : undefined}
                             aria-label={editMode ? 'Edit message' : 'Message'}
