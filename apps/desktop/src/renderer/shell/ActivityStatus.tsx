@@ -57,7 +57,7 @@ function ActivityPopover() {
                                 if (!space?.entries.length) return null;
 
                                 return (
-                                    <MenuSection key={project.id} aria-label={project.name}>
+                                    <MenuSection key={project.id} aria-label={project.name} className={styles.space}>
                                         <MenuHeader className={styles.heading}>
                                             <ProjectIcon project={project} />
                                             <Text weight="medium" truncate>

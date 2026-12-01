@@ -16,6 +16,11 @@
     padding: var(--spacing-sm);
 }
 
+.space + .space {
+    border-top: 1px solid var(--color-secondary-muted);
+    padding-top: var(--spacing-xs);
+}
+
 .heading {
     display: flex;
     align-items: center;
