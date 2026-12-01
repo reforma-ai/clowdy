@@ -192,13 +192,11 @@ describe('the items of the menu', () => {
             'Open in Finder',
             'Open in Ghostty',
             'Open in GitHub',
-            'Open repository in browser',
         ]);
         expect(actions.map(action => action.group)).toEqual([
             'inside',
             'inside',
             'copy',
-            'outside',
             'outside',
             'outside',
             'outside',
@@ -266,8 +264,23 @@ describe('the items of the menu', () => {
             ['fileManager', true],
             ['terminalApp', true],
             ['github', false],
-            ['repository', false],
         ]);
+    });
+
+    it('keeps the hosted repository action available when the folder is missing', () => {
+        const done = effects();
+        const actions = openActions({
+            target: target('', 'directory'),
+            programs: {},
+            git: { remoteUrl: 'git@gitlab.example.com:team/sub/app.git' },
+            missing: true,
+            effects: done,
+        });
+        const action = actions.find(item => item.id === 'repository');
+
+        expect(action).toMatchObject({ isDisabled: false });
+        action!.run();
+        expect(done.openUrl).toHaveBeenCalledExactlyOnceWith('https://gitlab.example.com/team/sub/app');
     });
 
     it.each([

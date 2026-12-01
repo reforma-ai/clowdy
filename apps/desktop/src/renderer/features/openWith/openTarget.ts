@@ -227,7 +227,7 @@ export function openActions({
     if (link) add('outside', 'github', 'Open in GitHub', () => effects.openUrl(link), undefined, false);
 
     // The shared parser handles credentials and SSH conversion; reject ambiguous SCP-style results before opening them.
-    const repository = relative === '' && kind === 'directory' ? remoteLink(git?.remoteUrl)?.href : undefined;
+    const repository = !link && relative === '' && kind === 'directory' ? remoteLink(git?.remoteUrl)?.href : undefined;
 
     if (repository) {
         try {
