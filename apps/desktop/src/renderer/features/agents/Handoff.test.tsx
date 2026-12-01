@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { plainTextToDoc } from '@clowdy/components/RichInput';
+import { docMentions, plainTextToDoc } from '@clowdy/components/RichInput';
 import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -112,7 +112,10 @@ describe('handing a read-only chat off', () => {
         expect(container.textContent).toContain('What should we work on?');
         expect(container.textContent).toContain('Simplify booking');
         expect(draftText()).toContain('`chat:c-1`');
-        expect(draftText()).toMatch(/--through \S+.*--checkpoint [a-f0-9]{64}/);
+        expect(docMentions(draftOf(draftKey()))[0]?.data).toMatchObject({
+            through: expect.any(String),
+            checkpoint: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
         expect(filesOf(draftKey())).toEqual([]);
         expect(upload).not.toHaveBeenCalled();
         expect(command.mock.calls.some(([input]) => input.type === 'chat.send')).toBe(false);

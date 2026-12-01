@@ -15,7 +15,7 @@ import {
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
-import { Archive, ArrowUp, More, Search, Trash } from '@clowdy/icons/14';
+import { Archive, ArrowDown, ArrowUp, More, Search, Trash } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import { formatElapsed } from '../../shared';
@@ -311,7 +311,7 @@ function ArchivedEnd({
                             <MenuItem id="unarchive" icon={<Archive />} textValue="Unarchive">
                                 Unarchive
                             </MenuItem>
-                            <MenuItem id="download" text="Download" />
+                            <MenuItem id="download" icon={<ArrowDown />} text="Download" />
                             {onPromote && (
                                 <MenuItem id="promote" icon={<ArrowUp />} textValue="Move to root chats">
                                     Move to root chats

@@ -1,6 +1,12 @@
 import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
 import { Button } from '@clowdy/components/Button';
-import { type ComposerDoc, emptyComposerDoc, RichInput, type RichInputHandle } from '@clowdy/components/RichInput';
+import {
+    type ComposerDoc,
+    docMentions,
+    emptyComposerDoc,
+    RichInput,
+    type RichInputHandle,
+} from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { Clip } from '@clowdy/icons/14';
 import { type MouseEvent, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
@@ -24,6 +30,7 @@ import { perform } from './commands';
 import { useRegisterComposer } from './composerBridge';
 import {
     draftOf,
+    isDoc,
     messageOf,
     newChatDraftKey,
     quotedMessage,
@@ -124,11 +131,38 @@ export interface ComposerHandle {
  * `onSubmit`, whatever Settings > Chat says of a busy agent, and Escape stops editing. The words and the files stay in the box until the session
  * that opened it ends, so a refused edit is still all there.
  */
+function handoffsOf(doc: ComposerDoc): NonNullable<FirstMessage['handoffs']> {
+    return docMentions(doc).flatMap(mention => {
+        if (mention.kind !== 'chat' || !mention.data || typeof mention.data !== 'object') return [];
+        const { chatId, through, checkpoint } = mention.data as Record<string, unknown>;
+        return typeof chatId === 'string' && typeof through === 'string' && typeof checkpoint === 'string'
+            ? [{ chatId, through, checkpoint }]
+            : [];
+    });
+}
+
+function withReplyDoc(doc: ComposerDoc, quote?: string): ComposerDoc {
+    if (!quote) return doc;
+    const blocks = withQuoteLast(emptyComposerDoc(), quote).content ?? [];
+    return {
+        ...doc,
+        content: [
+            ...blocks.filter(block => block.type !== 'paragraph' || block.content?.length),
+            ...(doc.content ?? []),
+        ],
+    };
+}
+
 export interface EditMode {
     /** The key of the session's words and files (`editDraftKey`): `composerDrafts` and `composerFiles` keep both under it, apart from the chat's own. */
     draftKey: string;
     /** The edited message: its words and the ids of its files. Not called for an empty message, while a file is uploading or has failed, or while the agent works. */
-    onSubmit: (message: { text: string; attachmentIds: string[] }) => void;
+    onSubmit: (message: {
+        text: string;
+        attachmentIds: string[];
+        handoffs?: FirstMessage['handoffs'];
+        handoffDoc?: unknown;
+    }) => void;
     /** Escape: stop editing, with nothing sent. */
     onCancel: () => void;
     /** The edit is on its way: Send spins and takes no press. */
@@ -490,6 +524,7 @@ export function Composer({
     /** Sends the message; `mod` (Cmd/Ctrl+Enter) sends it the other way than Enter while the orchestrator works. */
     const send = async (from: ComposerDoc, mod = false) => {
         const message = messageOf(from, model.choice?.engine);
+        const handoffs = handoffsOf(from);
         const held = filesOf(key);
         if (chat && !editMode && existingState(key).pending) {
             await recoverExisting(key);
@@ -532,6 +567,7 @@ export function Composer({
                 }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
+                ...(handoffs.length && { handoffs, handoffDoc: withReplyDoc(from, reply?.text) }),
             };
             if (
                 !transitionExisting(key, {
@@ -604,6 +640,7 @@ export function Composer({
                 }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
+                ...(handoffs.length && { handoffs, handoffDoc: withReplyDoc(from, replied?.text) }),
             };
             const attachments = previous?.firstMessage
                 ? (previous.attachments ?? [])
@@ -750,12 +787,25 @@ export function Composer({
         editMode.onSubmit({
             text: message,
             attachmentIds: held.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
+            handoffs: handoffsOf(from),
+            handoffDoc: from,
         });
     };
 
     /** Edit on a queued message: it has left the queue, and its words go in front of the draft and its files back into the box, uploaded already. */
     const editQueued = (item: QueuedMessage) => {
-        edit(withTextFirst(draftOf(key), item.text));
+        const current = draftOf(key);
+        const restored =
+            isDoc(item.handoffDoc) && messageOf(item.handoffDoc, model.choice?.engine) === item.text
+                ? {
+                      ...item.handoffDoc,
+                      content: [
+                          ...(item.handoffDoc.content ?? []),
+                          ...(messageOf(current) ? (current.content ?? []) : []),
+                      ],
+                  }
+                : withTextFirst(current, item.text);
+        edit(restored);
 
         const files = (item.attachments ?? []).map(
             (attachment): DraftFile => ({

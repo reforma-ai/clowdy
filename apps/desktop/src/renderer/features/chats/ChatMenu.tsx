@@ -1,6 +1,6 @@
 import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { PopoverScroll } from '@clowdy/components/Popover';
-import { Archive, ArrowUp, EditPen, NewChat, Split, Trash } from '@clowdy/icons/14';
+import { Archive, ArrowDown, ArrowUp, EditPen, NewChat, Split, Trash } from '@clowdy/icons/14';
 
 export interface ChatMenuProps {
     /** Why the chat can be neither archived nor deleted now (its agents, or the agents of its threads, are working); absent when it can. */
@@ -51,7 +51,7 @@ export function ChatMenu({
             >
                 <MenuItem id="fork" icon={<Split />} text="Fork" isDisabled={!canFork} />
                 <MenuItem id="handoff" icon={<NewChat />} text="Hand off to a new chat" isDisabled={!canBranch} />
-                <MenuItem id="download" text="Download" />
+                <MenuItem id="download" icon={<ArrowDown />} text="Download" />
                 <MenuSeparator />
                 <MenuItem id="rename" icon={<EditPen />} textValue="Rename">
                     Rename

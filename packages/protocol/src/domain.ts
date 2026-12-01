@@ -419,6 +419,8 @@ export interface QueuedMessage {
     attachments?: Attachment[];
     /** What the agent is told: the text and, after a blank line, where the files are (as `chat.send` tells it). */
     content: string;
+    handoffs?: { chatId: string; through: string; checkpoint: string }[];
+    handoffDoc?: unknown;
     /** Set when another thread wrote it, or it reports threads that stopped (`text` is then a one-line summary): the stream's `user` item carries it. */
     from?: MessageSource;
     createdAt: number;
@@ -806,7 +808,14 @@ export const MAX_TOOL_IMAGE_BYTES = 4 * 1024 * 1024;
 
 export type StreamItemBody =
     /** `text` is what the person wrote, and may be empty when files are attached; the line that tells the agent where the files are is not part of it. */
-    | { kind: 'user'; text: string; attachments?: Attachment[]; from?: MessageSource }
+    | {
+          kind: 'user';
+          text: string;
+          attachments?: Attachment[];
+          from?: MessageSource;
+          handoffs?: { chatId: string; through: string; checkpoint: string }[];
+          handoffDoc?: unknown;
+      }
     | { kind: 'assistant'; text: string; done: boolean }
     /**
      * What the agent thought between its other steps, in its own words as it streams (`done` once it moved on to something else), and how long it took

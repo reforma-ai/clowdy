@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { emptyComposerDoc } from '@clowdy/components/RichInput';
+import { docMentions, emptyComposerDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -372,8 +372,10 @@ describe('a chat on a provider that cannot run', () => {
         expect(ui().pendingFiles).toEqual([]);
         const text = messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc);
         expect(text).toContain('`chat:c-1`');
-        expect(text).toContain('--through ');
-        expect(text).toContain('--checkpoint ');
+        expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
+            through: expect.any(String),
+            checkpoint: expect.any(String),
+        });
     });
 
     it('takes no files: no veil while files are dragged over, and a drop or a paste adds nothing', async () => {
@@ -1236,8 +1238,10 @@ describe('Fork in a chat', () => {
                 item => item.body.kind === 'assistant' && item.body.text === ANSWER
             )!;
             expect(handoffText()).toContain(`\`chat:${FIXTURE_FORK_CHAT_ID}\``);
-            expect(handoffText()).toContain(`--through ${selected.id}`);
-            expect(handoffText()).toContain('--checkpoint ');
+            expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
+                through: selected.id,
+                checkpoint: expect.any(String),
+            });
             expect(handoffText()).not.toContain('Add the weekend surcharge to the price.');
             expect(command).not.toHaveBeenCalled();
         });
@@ -1254,7 +1258,9 @@ describe('Fork in a chat', () => {
                     item.body.kind === 'assistant' &&
                     item.body.text === 'The weekend surcharge is in `src/booking/price.ts`.'
             )!;
-            expect(handoffText()).toContain(`--through ${selected.id}`);
+            expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
+                through: selected.id,
+            });
         });
 
         it('does not fork the chat: Fork stays the one that does', async () => {
@@ -1297,7 +1303,9 @@ describe('Fork in a chat', () => {
             expect(ui().pendingFiles).toEqual([]);
             const text = messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc);
             expect(text).toContain('`chat:c-2`');
-            expect(text).toContain(`--through ${data.items['r-orch-2'][5].id}`);
+            expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
+                through: data.items['r-orch-2'][5].id,
+            });
             // The daemon is asked for nothing: no chat exists until the first message of the page.
             expect(command).not.toHaveBeenCalled();
         });

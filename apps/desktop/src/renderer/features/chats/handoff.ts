@@ -21,11 +21,15 @@ export async function historyCheckpoint(items: readonly StreamItem[]): Promise<s
 }
 
 function withReference(draft: ComposerDoc, chat: Chat, anchor: string, checkpoint: string): ComposerDoc {
-    const instruction = `Use clowdy chat read, find or field to inspect only the portions needed. Pass both --through ${anchor} and --checkpoint ${checkpoint} on every command and every page. If history is unavailable or changed, stop and ask for a new handoff.`;
     const alreadyAdded = draft.content?.some(
         block =>
-            docMentions(block).some(mention => mention.kind === 'chat' && mention.id === `chat:${chat.id}`) &&
-            messageOf({ type: 'doc', content: [block] }) === `Continue the work from \`chat:${chat.id}\` ${instruction}`
+            docMentions(block).some(
+                mention =>
+                    mention.kind === 'chat' &&
+                    mention.id === `chat:${chat.id}` &&
+                    (mention.data as { through?: string; checkpoint?: string } | undefined)?.through === anchor &&
+                    (mention.data as { through?: string; checkpoint?: string } | undefined)?.checkpoint === checkpoint
+            ) && messageOf({ type: 'doc', content: [block] }) === `Continue the work from \`chat:${chat.id}\``
     );
     if (alreadyAdded) return draft;
     const next = structuredClone(draft);
@@ -40,9 +44,8 @@ function withReference(draft: ComposerDoc, chat: Chat, anchor: string, checkpoin
                 label: chat.title,
                 kind: 'chat',
                 trigger: '@',
-                data: { chatId: chat.id, title: chat.title },
+                data: { chatId: chat.id, title: chat.title, through: anchor, checkpoint },
             }),
-            { type: 'text', text: instruction },
         ],
     });
     next.content = blocks;

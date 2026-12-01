@@ -294,6 +294,11 @@ export const commandSchema = z.discriminatedUnion('type', [
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
         mode: queuedMode.optional(),
         editorContext: editorContext.optional(),
+        handoffs: z
+            .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
+            .max(20)
+            .optional(),
+        handoffDoc: z.unknown().optional(),
     }),
     /**
      * Takes a message out of the chat's queue. Its files are deleted with it, or, with `keepFiles`, go back to being uploaded and not sent, so a message box
@@ -345,6 +350,11 @@ export const commandSchema = z.discriminatedUnion('type', [
         itemId: z.string(),
         text: z.string(),
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+        handoffs: z
+            .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
+            .max(20)
+            .optional(),
+        handoffDoc: z.unknown().optional(),
     }),
 
     /* Tasks */

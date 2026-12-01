@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createHash } from 'node:crypto';
-import { plainTextToDoc } from '@clowdy/components/RichInput';
+import { docMentions, plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { MAX_ATTACHMENTS_PER_MESSAGE } from '@clowdy/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -86,8 +86,7 @@ describe('startHandoff', () => {
         const text = messageOf(doc);
         expect(text).toContain('Keep these words');
         expect(text).toContain('`chat:c-1`');
-        expect(text).toContain('--through i-2');
-        expect(text).toContain(`--checkpoint ${expectedCheckpoint(list)}`);
+        expect(docMentions(doc)[0]?.data).toMatchObject({ through: 'i-2', checkpoint: expectedCheckpoint(list) });
         expect(text).not.toContain('Earlier request');
         expect(doc.content?.flatMap(block => block.content ?? [])).toContainEqual(
             expect.objectContaining({
@@ -119,8 +118,10 @@ describe('startHandoff', () => {
         data.items['r-orch-1'] = list;
         expect(await handOff(chatOf('c-1'), { itemId: 'i-57', engine: 'codex' })).toBe(true);
         const text = messageOf(draftOf(key));
-        expect(text).toContain('--through i-57');
-        expect(text).toContain(`--checkpoint ${expectedCheckpoint(list.slice(0, 57))}`);
+        expect(docMentions(draftOf(key))[0]?.data).toMatchObject({
+            through: 'i-57',
+            checkpoint: expectedCheckpoint(list.slice(0, 57)),
+        });
         expect(text).not.toContain('Later secret');
         expect(ui().draftEngine).toBe('codex');
     });
