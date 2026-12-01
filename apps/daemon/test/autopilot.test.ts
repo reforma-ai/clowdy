@@ -2,11 +2,12 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
+import { insertWorkflowRun, updateWorkflowRun } from '../src/db/workflowRuns';
 import { createChat } from '../src/domain/chats';
 import { continueText, decideContinue, MAX_CONTINUES } from '../src/runs/autopilot';
 import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, untilAborted, waitFor } from './helpers';
 
-import type { Chat, TaskStatusCategory } from '@clowdy/protocol';
+import type { Chat, TaskStatusCategory, WorkflowRun, WorkflowRunState } from '@clowdy/protocol';
 import type { EngineEvent } from '../src/engine/types';
 import type { ContinueInput } from '../src/runs/autopilot';
 import type { Harness, Turn } from './helpers';
@@ -123,6 +124,31 @@ async function setup(script: (turn: Turn) => AsyncGenerator<EngineEvent>) {
 }
 
 const FIRST = 'REP-1';
+
+/** A run of a workflow that the chat `originChatId` started, in `state`. */
+function workflowRun(projectId: string, originChatId: string, state: WorkflowRunState): WorkflowRun {
+    return {
+        id: `wfr_${originChatId}`,
+        projectId,
+        originChatId,
+        name: 'review-change',
+        description: 'Review a change',
+        phases: [],
+        sourceHash: 'ab'.repeat(32),
+        state,
+        limits: {
+            maxConcurrentAgents: 8,
+            maxAgentCalls: 100,
+            runTimeoutMs: 1000,
+            callTimeoutMs: 1000,
+            maxRecoveries: 3,
+        },
+        folder: '/work',
+        recoveries: 0,
+        notice: 'pending',
+        createdAt: Date.now(),
+    };
+}
 
 describe('a stopped Autopilot orchestrator', () => {
     test('is continued again and again, up to the cap, and the stream shows who wrote the message', async () => {
@@ -300,4 +326,36 @@ describe('a stopped Autopilot orchestrator', () => {
         await waitFor(() => engine.turns.length > 2, 'the turns after the thread finished');
         await settle();
     });
+
+    test.each<WorkflowRunState>(['queued', 'running'])(
+        'waits while a workflow run it started is %s, with no worker started yet, as it waits for a thread',
+        async state => {
+            const { h, engine, project, chat, send, nudges, settle } = await setup(stopsWith([{ title: 'Build it' }]));
+            const made = chat();
+
+            insertWorkflowRun(h.store.db, workflowRun(project.id, made.id, state), 'return 1;');
+            send(made.id, 'Go');
+            await waitFor(() => engine.turns.length === 1, 'the first turn');
+            await settle();
+
+            expect(engine.turns).toHaveLength(1);
+            expect(nudges(made.id)).toEqual([]);
+        }
+    );
+
+    test.each<WorkflowRunState>(['succeeded', 'failed', 'cancelled', 'interrupted'])(
+        'is continued as usual when its workflow run is %s',
+        async state => {
+            const { h, engine, project, chat, send, nudges, settle } = await setup(stopsWith([{ title: 'Build it' }]));
+            const made = chat();
+
+            insertWorkflowRun(h.store.db, workflowRun(project.id, made.id, 'running'), 'return 1;');
+            updateWorkflowRun(h.store.db, { ...workflowRun(project.id, made.id, state), finishedAt: Date.now() });
+            send(made.id, 'Go');
+            await waitFor(() => engine.turns.length === 1 + MAX_CONTINUES, 'the nudges');
+            await settle();
+
+            expect(nudges(made.id)).toHaveLength(MAX_CONTINUES);
+        }
+    );
 });
