@@ -602,6 +602,7 @@ describe('a chat whose conversation outgrew the context window', () => {
 describe('a chat whose orchestrator waits for background work', () => {
     it('counts what is open above the message box, shows no live line at the end of the stream, and leaves the message box to use', async () => {
         await start();
+        ui().openSidePanelTab('changes');
         await draw('c-5');
 
         // The commands are folded under one line that counts them. Opened, each has a row, and only the first can be stopped alone: the other is counted.
@@ -708,6 +709,7 @@ describe('a thread', () => {
 
     it('has no parent in its path on a top-level chat and folds its active threads by default', async () => {
         await start();
+        ui().openSidePanelTab('changes');
         await draw('c-6');
 
         expect(path()?.textContent).toBe('Ship the checkout');
@@ -2234,6 +2236,7 @@ describe('a chat whose orchestrator waits for an answer', () => {
 
     it('answers the run with the option that was picked, and gives the message box back', async () => {
         await start(undefined, data => data.chatTaskLinks.push({ chatId: 'c-3', taskId: 't-20' }));
+        ui().openSidePanelTab('changes');
         await draw('c-3');
 
         const command = vi.spyOn(store, 'command');
