@@ -42,7 +42,7 @@ import { SkillsService } from './skills/service';
 import { Store } from './store';
 import { TerminalService } from './terminals/service';
 import { validateValue } from './workflows/schema';
-import { WorkflowService } from './workflows/service';
+import { type Delay, WorkflowService } from './workflows/service';
 import { WorkflowWorkers } from './workflows/workers';
 
 import type { DaemonInfo } from '@clowdy/protocol';
@@ -83,6 +83,8 @@ export interface DaemonOptions {
     /** The system assertion is supplied by the entry point; test daemons do not change host sleep. */
     sleepBlocker?: SleepBlocker;
     heartbeatMs?: number;
+    /** Replaces the wait between the attempts of a workflow call and between the tries of a notice; tests use it to retry at once. */
+    workflowDelay?: Delay;
     /** Called once the daemon has stopped because a client asked (`POST /v1/shutdown`); the entry point exits the process here. */
     onShutdown?: () => void;
 }
@@ -166,7 +168,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             { store, config, runs, driver, queue, attachments, agents, threads, autopilot },
             { validate: validateValue }
         );
-        const workflows = new WorkflowService({ store, host: workers, config });
+        const workflows = new WorkflowService({ store, host: workers, config, delay: options.workflowDelay });
         const providers =
             options.providers ??
             new ProvidersService({
