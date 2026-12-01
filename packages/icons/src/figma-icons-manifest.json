@@ -732,6 +732,18 @@
                     "fingerprint": "c1872a65d4b2bc5dc25221dcfdbb3db49d609cf18bc9f283132f9f31bdd6e325",
                     "name": "info",
                     "sourceHash": "77f61f478d4035ca4d0f5296c313276fe23f7bd367ecf1ca2c3082b386dea261"
+                },
+                "16832:132244": {
+                    "file": "merge.svg",
+                    "fingerprint": "0ab6c80aa8a2ca21278e7802d863a6c1dc21962c0ea00d789f218b884a9931f5",
+                    "name": "merge",
+                    "sourceHash": "a933922511b87b294a1c1be8a55f99b3a79589cf265a1554f45c8b1d46123378"
+                },
+                "16833:132247": {
+                    "file": "merge-canceled.svg",
+                    "fingerprint": "79485895b17e1e33ed11b101a7b2ce5d697893a5d95e192efd4aff5bd32b46cf",
+                    "name": "merge-canceled",
+                    "sourceHash": "eb02003d359aa5433f71411f331766f921937ce4ffd2ef757feabb0cee7553b7"
                 }
             },
             "nodeId": "5398:46775"
