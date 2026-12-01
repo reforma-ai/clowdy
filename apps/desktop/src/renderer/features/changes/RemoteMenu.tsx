@@ -3,7 +3,7 @@ import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
-import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Merge, MergeInto, Refresh } from '@clowdy/icons/14';
+import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Merge, MergeInto, Refresh, Version } from '@clowdy/icons/14';
 import { useId, useRef, useState } from 'react';
 
 import { useNow } from '../../shared/useNow';
@@ -220,6 +220,7 @@ export function RemoteMenu({
                         {facts.key.workspaceId && (
                             <MenuItem
                                 id="change-base"
+                                icon={<Version aria-hidden="true" />}
                                 preserveLabel
                                 text="Change base"
                                 endAffix={
