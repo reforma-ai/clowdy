@@ -1,13 +1,14 @@
 @reference '@clowdy/styles/rulesets';
 
 .standalone {
-    @ruleset typography-text-sm;
+    composes: row from './Activity.module.css';
+    @ruleset typography-text-md;
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
     padding-inline: var(--spacing-sm);
     color: var(--color-secondary-muted-text);
-    font-weight: 500;
+    line-height: var(--spacing-20);
 }
 
 .row {

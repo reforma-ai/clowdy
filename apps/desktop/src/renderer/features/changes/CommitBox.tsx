@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
-import { DiffStat } from '@clowdy/components/DiffStat';
+import { FileDiffStat } from '@clowdy/components/DiffStat';
 import { For } from '@clowdy/components/For';
 import { GridList, GridListItem, Menu, MenuItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
@@ -12,7 +12,7 @@ import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { AiStar, Refresh, Undo } from '@clowdy/icons/14';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
-import { type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useState } from 'react';
+import { type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useState } from 'react';
 
 import { useAgents, useProjectUi, useRootStore } from '../../stores';
 import { appendTextIntoComposer } from '../chats/composerBridge';
@@ -106,9 +106,11 @@ function CommitFileRow({
     draft: CommitDraft;
     mergeGroup?: 'conflicts' | 'staged';
 }) {
+    const countsId = useId();
     return (
         <GridListItem
             id={file.path}
+            data-diff-row
             textValue={file.path}
             isDisabled={draft.writing}
             icon={
@@ -118,13 +120,16 @@ function CommitFileRow({
                         isSelected={draft.isTicked(file.path)}
                         isDisabled={draft.writing}
                         aria-label={file.path}
+                        aria-describedby={
+                            file.additions !== undefined && file.deletions !== undefined ? countsId : undefined
+                        }
                         onChange={on => draft.setTicked(file.path, on)}
                     />
                 ) : undefined
             }
             endAffix={
                 file.additions !== undefined && file.deletions !== undefined ? (
-                    <DiffStat added={file.additions} removed={file.deletions} className={styles.counts} />
+                    <FileDiffStat id={countsId} added={file.additions} removed={file.deletions} />
                 ) : undefined
             }
         >

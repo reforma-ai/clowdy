@@ -1,4 +1,5 @@
 import { Collapsible, CollapsibleTrigger } from '@clowdy/components/Collapsible';
+import { FileDiffStat } from '@clowdy/components/DiffStat';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 
@@ -10,7 +11,7 @@ import { chatPlace, isPlaceReady } from '../sidePanel/currentPlace';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
 import { FILE_REFERENCE_DRAG_TYPE, fileReferences } from './fileReferences';
 import styles from './LastRunPlate.module.css';
-import { isLastRunCurrent, lastRunScope, plateFilesOf, plateTotals, rowCounts, rowLabel } from './lastRunRows';
+import { isLastRunCurrent, lastRunScope, plateFilesOf, plateTotals, rowLabel } from './lastRunRows';
 import { useLastRunChanges } from './useLastRunChanges';
 
 import type { Chat, GitChangedFile, GitScope, Run, StreamItem } from '@clowdy/protocol';
@@ -41,11 +42,11 @@ function PathLabel({ path }: { path: string }) {
  */
 function Row({ file }: { file: GitChangedFile }) {
     const kind = CHANGE_KIND_VIEW[file.kind];
-    const counts = rowCounts(file);
 
     return (
         <GridListItem
             id={file.path}
+            data-diff-row
             data-reference-path={file.path}
             ref={node => {
                 if (node) node.draggable = true;
@@ -57,15 +58,8 @@ function Row({ file }: { file: GitChangedFile }) {
                 </Text>
             }
             endAffix={
-                counts ? (
-                    <span className={styles.counts} aria-hidden>
-                        <Text variant="xs" color="success">
-                            {counts.additions}
-                        </Text>
-                        <Text variant="xs" color="danger">
-                            {counts.deletions}
-                        </Text>
-                    </span>
+                file.additions !== undefined && file.deletions !== undefined ? (
+                    <FileDiffStat added={file.additions} removed={file.deletions} />
                 ) : undefined
             }
         >
@@ -100,12 +94,16 @@ function RunPlate({
                                             {filesWords(changes.fileCount)}
                                         </Text>
                                         <span className={styles.counts}>
-                                            <Text variant="xs" color="success">
-                                                {totals.additions}
-                                            </Text>
-                                            <Text variant="xs" color="danger">
-                                                {totals.deletions}
-                                            </Text>
+                                            {totals.additions && (
+                                                <Text variant="xs" color="success">
+                                                    {totals.additions}
+                                                </Text>
+                                            )}
+                                            {totals.deletions && (
+                                                <Text variant="xs" color="danger">
+                                                    {totals.deletions}
+                                                </Text>
+                                            )}
                                         </span>
                                     </>
                                 }

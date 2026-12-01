@@ -12,7 +12,6 @@ import {
 import { OverlayTriggerStateContext, Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { Broom, Robot2 } from '@clowdy/icons/14';
-import { Notifications } from '@clowdy/icons/16';
 import { use, useState } from 'react';
 
 import { AgentMark } from '../features/agents/AgentMark';
@@ -172,7 +171,7 @@ export function ActivityStatus() {
                 aria-label={`Agent activity: ${label}`}
                 icon={
                     ready && activity.total === 0 && activity.unreadTotal > 0 ? (
-                        <Notifications />
+                        <StatusDot className={styles.unreadDot} />
                     ) : (
                         <StatusDot status={ready && activity.total > 0 ? 'running' : undefined} />
                     )

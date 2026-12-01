@@ -119,7 +119,10 @@ describe('agent activity in the title band', () => {
         await act(async () => root.render(<ActivityStatus />));
         await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
         const action = document.querySelector<HTMLButtonElement>('button[aria-label="Mark Finished completion seen"]')!;
-        await act(async () => action.click());
+        await act(async () => {
+            action.click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+        });
         expect(state.store.activity.markSeen).toHaveBeenCalledWith('one', 'done', 10);
         expect(state.store.activity.open).not.toHaveBeenCalled();
         expect(document.querySelector('[role="menu"]')).not.toBeNull();

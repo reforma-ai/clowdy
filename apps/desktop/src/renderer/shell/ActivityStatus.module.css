@@ -2,6 +2,10 @@
     margin-inline-start: var(--spacing-sm);
 }
 
+.badge .unreadDot {
+    background-color: var(--color-primary);
+}
+
 .popover {
     width: 19rem;
     max-width: calc(100vw - var(--spacing-16));

@@ -51,7 +51,12 @@ export interface WorkedProps {
 /** The work of a finished turn behind one line; the answer it led to stays outside. A run of tool calls is folded the same way (`ToolGroup`). */
 export function Worked({ label, icon, children, open, onOpenChange, ruled }: WorkedProps) {
     return (
-        <Collapsible className={styles.worked} defaultOpen={false} open={open} onOpenChange={onOpenChange}>
+        <Collapsible
+            className={cn(styles.worked, ruled && styles.activity)}
+            defaultOpen={false}
+            open={open}
+            onOpenChange={onOpenChange}
+        >
             <WorkedTrigger label={label} icon={icon} />
             <WorkedPanel ruled={ruled}>{children}</WorkedPanel>
         </Collapsible>
