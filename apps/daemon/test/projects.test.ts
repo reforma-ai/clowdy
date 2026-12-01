@@ -107,11 +107,17 @@ test('the root snapshot includes a compact view of work in every space', async (
         expect.objectContaining({
             projectId: project.id,
             title: 'Hold the line',
+            engine: 'fake',
             orchestratorRunId: expect.any(String),
         }),
     ]);
     expect(runs).toEqual([
-        expect.objectContaining({ id: chats?.[0].orchestratorRunId, status: 'running', projectId: project.id }),
+        expect.objectContaining({
+            id: chats?.[0].orchestratorRunId,
+            status: 'running',
+            projectId: project.id,
+            engine: 'fake',
+        }),
     ]);
     expect(snapshot.activity?.chats).toContainEqual(
         expect.objectContaining({ id: personalChat.id, projectId: h.personal.id, title: 'Personal work' })

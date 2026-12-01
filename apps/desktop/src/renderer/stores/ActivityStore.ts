@@ -13,6 +13,7 @@ export interface ActivityEntry {
     runId?: string;
     title: string;
     kind: 'chat' | 'subagent';
+    engine?: string;
 }
 
 export interface SpaceActivity {
@@ -133,7 +134,14 @@ export class ActivityStore {
             const space = byProject.get(chat.projectId);
             if (!run || !space) continue;
             if (!isTerminalRunStatus(run.status)) markAncestors(chat, false);
-            if (working(run)) space.entries.push({ id: run.id, chatId: chat.id, title: chat.title, kind: 'chat' });
+            if (working(run))
+                space.entries.push({
+                    id: run.id,
+                    chatId: chat.id,
+                    title: chat.title,
+                    kind: 'chat',
+                    engine: chat.engine ?? run.engine,
+                });
         }
         for (const run of this.runs.values()) {
             if (run.parentRunId === undefined || run.archivedAt !== undefined) continue;

@@ -45,7 +45,7 @@ function activitySnapshot(store: Store): ActivitySnapshot {
             SELECT c.parent_chat_id FROM chats c JOIN visible v ON v.id = c.id
             WHERE c.parent_chat_id IS NOT NULL
         )
-        SELECT id, project_id AS projectId, title, orchestrator_run_id AS orchestratorRunId,
+        SELECT id, project_id AS projectId, title, engine, orchestrator_run_id AS orchestratorRunId,
                parent_chat_id AS parentChatId, archived_at AS archivedAt
         FROM chats WHERE id IN (SELECT id FROM visible)
     `)
@@ -53,7 +53,7 @@ function activitySnapshot(store: Store): ActivitySnapshot {
     const runs = store.db
         .query(`
         SELECT id, project_id AS projectId, root_run_id AS rootRunId, parent_run_id AS parentRunId,
-               chat_id AS chatId, name, summary, status, awaiting_user AS awaitingUser,
+               chat_id AS chatId, name, summary, engine, status, awaiting_user AS awaitingUser,
                archived_at AS archivedAt, finished_at AS finishedAt
         FROM runs WHERE archived_at IS NULL AND (
             id IN (SELECT orchestrator_run_id FROM chats WHERE archived_at IS NULL)

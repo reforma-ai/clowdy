@@ -63,6 +63,48 @@ function rootWith(chats: Chat[], runs: Run[]): RootStore {
 const activityOf = (root: RootStore) => root.activity.spaces.find(space => space.projectId === projectId)!;
 
 describe('Activity across spaces', () => {
+    it('keeps the chat provider or its run provider for active chats in an unopened space', async () => {
+        const first = { ...chat('chat-provider-first', 'provider-first'), engine: 'claude' };
+        const second = chat('chat-provider-second', 'provider-second');
+        const root = rootWith([first, second], [run('provider-first', 'running'), run('provider-second', 'running')]);
+
+        await root.load();
+        expect(root.projectState(projectId)).toBeUndefined();
+        expect(activityOf(root).entries.map(entry => [entry.chatId, entry.engine])).toEqual([
+            ['chat-provider-first', 'claude'],
+            ['chat-provider-second', 'codex'],
+        ]);
+        root.dispose();
+    });
+
+    it('accepts older snapshots without providers and updates the provider on later events', async () => {
+        const active = run('provider-event', 'running');
+        const target = chat('chat-provider-event', active.id);
+        const data = createFixtureData();
+        data.chats = [target];
+        data.runs = [active];
+        const base = new FixtureTransport({ data });
+        const root = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    for (const chat of snapshot.activity!.chats) delete chat.engine;
+                    for (const run of snapshot.activity!.runs) delete run.engine;
+                    return snapshot;
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+
+        await root.load();
+        expect(activityOf(root).entries[0].engine).toBeUndefined();
+        root.handleEvent(event({ type: 'run.upserted', run: active }));
+        expect(activityOf(root).entries[0].engine).toBe('codex');
+        root.handleEvent(event({ type: 'chat.upserted', chat: { ...target, engine: 'custom-agent' } }));
+        expect(activityOf(root).entries[0].engine).toBe('custom-agent');
+        root.dispose();
+    });
+
     it('counts a waiting parent and two working children while another chat has an unread completion', async () => {
         const parent = run('parent', 'waiting_background');
         const first = run('first', 'running', {

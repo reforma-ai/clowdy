@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
                     working: true,
                     unread: true,
                     entries: [
-                        { id: 'a', chatId: 'chat-one', title: 'Spaces', kind: 'chat' },
+                        { id: 'a', chatId: 'chat-one', title: 'Spaces', kind: 'chat', engine: 'codex' },
                         { id: 'b', chatId: 'chat-one', runId: 'run-two', title: 'Research', kind: 'subagent' },
                     ],
                 },
@@ -72,6 +72,8 @@ describe('agent activity in the title band', () => {
     it('groups active chats and subagents by Space and opens the selected agent', async () => {
         await act(async () => root.render(<ActivityStatus />));
         const badge = container.querySelector<HTMLButtonElement>('button[aria-label="Agent activity: 3 agents"]')!;
+        expect([badge.dataset.tone, badge.dataset.shape]).toEqual(['success', 'pill']);
+        expect(badge.querySelector('[data-live]')).not.toBeNull();
 
         await act(async () => badge.click());
 
@@ -80,10 +82,16 @@ describe('agent activity in the title band', () => {
         expect(sections[0].textContent).toContain('SpacesChat');
         expect(sections[0].textContent).toContain('ResearchSubagent');
         expect(sections[1].textContent).toContain('LayoutChat');
+        expect(sections[0].querySelector('[data-provider="codex"]')).not.toBeNull();
 
         const research = [...sections[0].querySelectorAll('button')].find(button =>
             button.textContent?.includes('Research')
         )!;
+        const layout = [...sections[1].querySelectorAll('button')].find(button =>
+            button.textContent?.includes('Layout')
+        )!;
+        expect(research.querySelector('svg')).not.toBeNull();
+        expect(layout.querySelector('svg')).not.toBeNull();
         await act(async () => research.click());
         expect(state.store.activity.open).toHaveBeenCalledWith('one', 'chat-one', 'run-two');
     });

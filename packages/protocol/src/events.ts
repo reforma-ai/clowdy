@@ -105,7 +105,7 @@ export interface RootSnapshot {
 
 export type ActivityChat = Pick<
     Chat,
-    'id' | 'projectId' | 'title' | 'orchestratorRunId' | 'parentChatId' | 'archivedAt'
+    'id' | 'projectId' | 'title' | 'engine' | 'orchestratorRunId' | 'parentChatId' | 'archivedAt'
 >;
 export type ActivityRun = Pick<
     Run,
@@ -120,7 +120,8 @@ export type ActivityRun = Pick<
     | 'awaitingUser'
     | 'archivedAt'
     | 'finishedAt'
->;
+> &
+    Partial<Pick<Run, 'engine'>>;
 export interface ActivitySnapshot {
     chats: ActivityChat[];
     runs: ActivityRun[];

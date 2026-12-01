@@ -1,8 +1,11 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { OverlayTriggerStateContext, Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import { Robot2 } from '@clowdy/icons/14';
 import { use } from 'react';
 
+import { AgentMark } from '../features/agents/AgentMark';
 import { ProjectIcon } from '../shared/ProjectIcon';
 import { StatusDot } from '../shared/StatusDot';
 import { useRootStore } from '../stores';
@@ -43,7 +46,7 @@ function ActivityPopover() {
                                             <li key={entry.id}>
                                                 <Button
                                                     variant="filling"
-                                                    size="sm"
+                                                    size="xs"
                                                     className={styles.entry}
                                                     contentClassName={styles.entryContent}
                                                     onPress={() => {
@@ -51,7 +54,16 @@ function ActivityPopover() {
                                                         activity.open(project.id, entry.chatId, entry.runId);
                                                     }}
                                                 >
-                                                    <span className={styles.entryTitle}>{entry.title}</span>
+                                                    <span className={styles.entryMain}>
+                                                        <span className={styles.entryIcon} aria-hidden>
+                                                            {entry.kind === 'subagent' ? (
+                                                                <Robot2 />
+                                                            ) : (
+                                                                <AgentMark engine={entry.engine} />
+                                                            )}
+                                                        </span>
+                                                        <span className={styles.entryTitle}>{entry.title}</span>
+                                                    </span>
                                                     <Text color="secondary" variant="xs">
                                                         {entry.kind === 'subagent' ? 'Subagent' : 'Chat'}
                                                     </Text>
@@ -82,10 +94,17 @@ export function ActivityStatus() {
 
     return (
         <PopoverTrigger>
-            <Button variant="filling" size="sm" className={styles.badge} aria-label={`Agent activity: ${label}`}>
-                <StatusDot tone={ready && activity.total > 0 ? 'success' : 'neutral'} />
+            <Chip
+                shape="pill"
+                size="sm"
+                tone={ready ? 'success' : 'neutral'}
+                className={styles.badge}
+                aria-label={`Agent activity: ${label}`}
+                icon={<StatusDot status={ready ? 'running' : undefined} />}
+                onPress={() => {}}
+            >
                 {label}
-            </Button>
+            </Chip>
             <ActivityPopover />
         </PopoverTrigger>
     );

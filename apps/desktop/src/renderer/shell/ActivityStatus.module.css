@@ -11,8 +11,8 @@
 .panel {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
-    padding: var(--spacing-lg);
+    gap: var(--spacing-md);
+    padding: var(--spacing-sm);
 }
 
 .space {
@@ -23,18 +23,20 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
-    padding-inline: var(--spacing-sm);
+    padding: var(--spacing-xs) var(--spacing-8);
 }
 
 .list {
     display: flex;
     flex-direction: column;
     list-style: none;
-    margin: var(--spacing-xs) 0 0;
+    margin: 0;
     padding: 0;
 }
 
 .entry {
+    --clowdy-button-padding-inline: var(--spacing-8);
+
     width: 100%;
 }
 
@@ -42,6 +44,18 @@
     width: 100%;
     justify-content: space-between;
     gap: var(--spacing-md);
+}
+
+.entryMain {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.entryIcon {
+    display: inline-flex;
+    flex-shrink: 0;
 }
 
 .entryTitle {
