@@ -89,6 +89,8 @@ export interface GitReadOptions extends GitOptions {
     maxBytes?: number;
     /** Treat warnings on standard error as an unverifiable read, even if Git reports success. */
     rejectStderr?: boolean;
+    /** Include a safe classification of a failed read for user-facing diagnostics. */
+    diagnose?: boolean;
     /** Text written to git's standard input, which is then closed (`hash-object --stdin`, `cat-file --batch-check`). */
     input?: string;
     /** Variables added to the read's environment, over the ones every read sets (`GIT_INDEX_FILE`, for a tree made in an index of its own). */
@@ -96,7 +98,9 @@ export interface GitReadOptions extends GitOptions {
 }
 
 /** What a read of git came to: its stdout, or why there is none (`failed`: git ran and said no, as it does outside a repository; `unavailable`: it could not be run, did not answer in time or printed too much). */
-export type GitRead = { ok: true; stdout: string } | { ok: false; reason: 'failed' | 'unavailable' };
+export type GitRead =
+    | { ok: true; stdout: string }
+    | { ok: false; reason: 'failed' | 'unavailable'; detail?: 'failed' | 'timeout' | 'output_limit' | 'unavailable' };
 
 const withConfig = (args: string[], parsed: boolean | undefined) =>
     parsed ? [...PARSED_OUTPUT_CONFIG, ...args] : args;
@@ -131,8 +135,11 @@ export async function gitRead(cwd: string, args: string[], options: GitReadOptio
     } catch (error) {
         // A process that ran and exited with a code is git's own answer; one that did not start, was killed for the time or for the size is not.
         const { code, killed } = error as { code?: unknown; killed?: boolean };
+        const reason = typeof code === 'number' && !killed ? 'failed' : 'unavailable';
+        if (!options.diagnose) return { ok: false, reason };
+        const detail = code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output_limit' : killed ? 'timeout' : reason;
 
-        return { ok: false, reason: typeof code === 'number' && !killed ? 'failed' : 'unavailable' };
+        return { ok: false, reason, detail };
     }
 }
 

@@ -204,6 +204,34 @@ describe('gitRead options', () => {
         expect(await gitRead(repo, ['hash-object', '--stdin'], { input: big })).toMatchObject({ ok: true });
     });
 
+    test('classifies failed reads without including command output', async () => {
+        const repo = makeRepo(tempDir('git-changes'));
+
+        expect(await gitRead(repo, ['show', 'HEAD:README.md'], { maxBytes: 3, diagnose: true })).toEqual({
+            ok: false,
+            reason: 'unavailable',
+            detail: 'output_limit',
+        });
+        expect(await gitRead(repo, ['show', 'HEAD:missing'], { diagnose: true })).toEqual({
+            ok: false,
+            reason: 'failed',
+            detail: 'failed',
+        });
+    });
+
+    onPosix('classifies a timed out read without including command output', async () => {
+        const repo = makeRepo(tempDir('git-changes'));
+        const bin = tempDir('git-changes-bin');
+        writeFileSync(join(bin, 'git'), '#!/bin/sh\nexec /bin/sleep 10\n');
+        chmodSync(join(bin, 'git'), 0o755);
+
+        expect(await gitRead(repo, ['status'], { env: { PATH: bin }, timeoutMs: 100, diagnose: true })).toEqual({
+            ok: false,
+            reason: 'unavailable',
+            detail: 'timeout',
+        });
+    });
+
     test("tells git to print what it prints to anyone, whatever the repository's configuration says, when the output is parsed", async () => {
         const repo = makeRepo(tempDir('git-changes'));
 
@@ -739,6 +767,29 @@ describe('the base', () => {
 });
 
 describe('placeChanges', () => {
+    onPosix('reports a failed Git diff without exposing its output', async () => {
+        const repo = makeRepo(tempDir('git-changes'));
+        const bin = tempDir('git-changes-bin');
+        const real = Bun.which('git');
+        if (!real) throw new Error('git is not on the PATH');
+        writeFileSync(
+            join(bin, 'git'),
+            `#!/bin/sh\nfor arg in "$@"; do\n  if [ "$arg" = diff ]; then echo 'secret-output' >&2; exit 1; fi\ndone\nexec '${real}' "$@"\n`
+        );
+        chmodSync(join(bin, 'git'), 0o755);
+        const path = process.env.PATH;
+        process.env.PATH = `${bin}:${path}`;
+        try {
+            const error = await failure(placeChanges(placeAt(repo), 'uncommitted'));
+            expect(error.code).toBe('unavailable');
+            expect(error.message).toMatch(/Git.*changes/i);
+            expect(error.message).not.toContain('secret-output');
+            expect((await placeStatus(placeAt(repo)).catch(() => undefined))?.isRepository).toBe(true);
+        } finally {
+            process.env.PATH = path;
+        }
+    });
+
     test('lists what the branch committed against its merge base, with the numbers of each file, and nothing that is not committed', async () => {
         const { path, base } = work();
         const answer = await changes(placeAt(path), 'branch');
