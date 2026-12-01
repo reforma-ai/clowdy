@@ -1,8 +1,11 @@
 import { Button } from '@clowdy/components/Button';
+import { Menu, MenuItem } from '@clowdy/components/List';
+import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { Github } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { runInAction } from 'mobx';
+import { useId } from 'react';
 
 import { TransportError } from '../../daemon/transport';
 import { useRootStore } from '../../stores';
@@ -17,6 +20,7 @@ import type { PlaceFacts } from './gitFacts';
 
 /** Creates a described PR for the published branch, and refreshes the place after the request. */
 export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
+    const comparisonId = useId();
     const { transport } = useRootStore();
     const remote = useRemoteActions(facts);
     const status = facts.status.value;
@@ -58,7 +62,29 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     }
 
     const gitHubLink = gitHubPullRequestLink(status, facts.repo);
-    const browserButton = gitHubLink && facts.github?.gitHubCreate === true && facts.pullRequest.settled && (
+    const browserAvailable = !!gitHubLink && facts.github?.gitHubCreate === true && facts.pullRequest.settled;
+    const browserDisabled =
+        remote.busy ||
+        facts.creatingPullRequest ||
+        facts.status.stale ||
+        facts.status.loading ||
+        facts.pullRequest.stale ||
+        facts.pullRequest.loading;
+    const openBrowser = () => {
+        if (
+            gitHubLink &&
+            !remote.busy &&
+            !facts.creatingPullRequest &&
+            !facts.status.stale &&
+            !facts.status.loading &&
+            !facts.pullRequest.stale &&
+            !facts.pullRequest.loading &&
+            facts.github?.gitHubCreate === true &&
+            gitHubPullRequestLink(facts.status.value, facts.repo) === gitHubLink
+        )
+            openEffects.openUrl(gitHubLink);
+    };
+    const browserButton = browserAvailable && (
         <Button
             variant="bordered"
             color="secondary"
@@ -67,27 +93,8 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             aria-label="Create pull request on GitHub"
             tooltip="Open GitHub to create a pull request"
             tooltipPlacement="bottom"
-            isDisabled={
-                remote.busy ||
-                facts.creatingPullRequest ||
-                facts.status.stale ||
-                facts.status.loading ||
-                facts.pullRequest.stale ||
-                facts.pullRequest.loading
-            }
-            onPress={() => {
-                if (
-                    !remote.busy &&
-                    !facts.creatingPullRequest &&
-                    !facts.status.stale &&
-                    !facts.status.loading &&
-                    !facts.pullRequest.stale &&
-                    !facts.pullRequest.loading &&
-                    facts.github?.gitHubCreate === true &&
-                    gitHubPullRequestLink(facts.status.value, facts.repo) === gitHubLink
-                )
-                    openEffects.openUrl(gitHubLink);
-            }}
+            isDisabled={browserDisabled}
+            onPress={openBrowser}
         >
             <Text truncate>Create PR on GitHub</Text>
         </Button>
@@ -148,27 +155,49 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         }
     };
 
+    const label = facts.creatingPullRequest ? 'Creating PR' : 'Generate PR';
+    const content = (
+        <>
+            {!facts.creatingPullRequest && <Github size={14} aria-hidden="true" />}
+            <Text truncate>{label}</Text>
+            {!facts.creatingPullRequest && ahead > 0 && <CommitCountBadge direction="up" count={ahead} />}
+        </>
+    );
+    const main = {
+        variant: 'bordered' as const,
+        color: 'secondary' as const,
+        size: 'sm' as const,
+        isPending: facts.creatingPullRequest,
+        isDisabled: (remote.busy || facts.status.stale || facts.status.loading) && !facts.creatingPullRequest,
+        'aria-label': 'Generate PR',
+        'aria-describedby': comparison ? comparisonId : undefined,
+        tooltip: 'AI writes the title and description, then creates the pull request',
+        tooltipPlacement: 'bottom' as const,
+        onPress: () => void create(),
+    };
+
     return (
         <>
-            {browserButton}
-            <Button
-                variant="bordered"
-                color="secondary"
-                size="sm"
-                className={styles.button}
-                truncate
-                isPending={facts.creatingPullRequest}
-                isDisabled={(remote.busy || facts.status.stale || facts.status.loading) && !facts.creatingPullRequest}
-                aria-label="Create PR"
-                aria-description={comparison}
-                tooltip={comparison ?? 'Create a pull request'}
-                tooltipPlacement="bottom"
-                onPress={() => void create()}
+            {comparison && (
+                <span id={comparisonId} hidden>
+                    {comparison}
+                </span>
+            )}
+            <SplitButton
+                {...main}
+                fullWidth
+                showMenu={browserAvailable}
+                isMenuDisabled={browserDisabled}
+                menuLabel="More pull request actions"
+                menuWidth={220}
+                menu={
+                    <Menu aria-label="Pull request actions" size="sm" onAction={openBrowser}>
+                        <MenuItem id="browser" text="Create PR on GitHub" />
+                    </Menu>
+                }
             >
-                {!facts.creatingPullRequest && <Github size={14} aria-hidden="true" />}
-                <Text truncate>{facts.creatingPullRequest ? 'Creating PR' : 'Create PR'}</Text>
-                {!facts.creatingPullRequest && ahead > 0 && <CommitCountBadge direction="up" count={ahead} />}
-            </Button>
+                {content}
+            </SplitButton>
             {facts.pullRequestFailure && (
                 <div role="alert">
                     <Text variant="xs">{facts.pullRequestFailure.message}</Text>
