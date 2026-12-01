@@ -13,8 +13,11 @@ import {
 import { basename, dirname, join } from 'node:path';
 
 import { getChat } from '../src/db/chats';
+import { upsertRun } from '../src/db/runs';
+import { getWorkflowRun } from '../src/db/workflowRuns';
 import { chatsOfWorkspace, insertWorkspace, listWorkspacesOfProject } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
+import { saveWorkflowCall, saveWorkflowRun } from '../src/domain/workflowRuns';
 import { isBeingRemoved } from '../src/domain/workspaceRemoval';
 import { exclusive, pathKey } from '../src/domain/workspaces';
 import {
@@ -1173,6 +1176,125 @@ describe('explicit worktree disposition', () => {
             }
         }
     );
+
+    describe('a chat that started a workflow', () => {
+        /** A live workflow of the chat with one worker that is still working, as a run in the middle of a call leaves it. */
+        const workflowOf = (h: Harness, project: Project, chat: Chat) => {
+            h.store.tx(() => {
+                saveWorkflowRun(
+                    h.store,
+                    {
+                        id: 'wfr_1',
+                        projectId: project.id,
+                        originChatId: chat.id,
+                        name: 'review-change',
+                        description: 'Review',
+                        phases: [],
+                        sourceHash: 'ab'.repeat(32),
+                        state: 'running',
+                        limits: {
+                            maxConcurrentAgents: 8,
+                            maxAgentCalls: 100,
+                            runTimeoutMs: 1000,
+                            callTimeoutMs: 1000,
+                            maxRecoveries: 3,
+                        },
+                        folder: '/work',
+                        recoveries: 0,
+                        notice: 'pending',
+                        createdAt: Date.now(),
+                    },
+                    'return null;'
+                );
+                saveWorkflowCall(h.store, 'wfr_1', {
+                    index: 0,
+                    key: 'k',
+                    prompt: 'p',
+                    options: { onRestart: 'rerun' },
+                    state: 'running',
+                    attempts: 1,
+                    chats: [],
+                    createdAt: Date.now(),
+                });
+            });
+
+            const worker = createChat(h.store, {
+                projectId: project.id,
+                title: 'worker',
+                parentChatId: chat.id,
+                workflowRunId: 'wfr_1',
+                workflowCall: 0,
+            });
+
+            upsertRun(h.store.db, {
+                id: 'run_worker',
+                projectId: project.id,
+                rootRunId: 'run_worker',
+                chatId: worker.id,
+                role: 'orchestrator',
+                name: 'Worker',
+                summary: '',
+                status: 'running',
+                engine: 'fake',
+                createdAt: Date.now(),
+            });
+
+            return worker;
+        };
+
+        test.each(['archive', 'delete'] as const)(
+            '%s stops its workflow and its worker, and removes the worktree',
+            async disposition => {
+                const { h, project, start, remove, chatOf } = await setup();
+                const chat = await start();
+                const { path } = chat.workspace!;
+
+                const worker = workflowOf(h, project, chat);
+
+                expect(await remove(path, { chatDisposition: disposition })).toMatchObject({ ok: true });
+                expect(existsSync(path)).toBe(false);
+
+                if (disposition === 'archive') {
+                    expect(h.run('run_worker').status).toBe('cancelled');
+                    expect(getWorkflowRun(h.store.db, 'wfr_1')).toMatchObject({ state: 'cancelled' });
+                    expect(chatOf(chat.id).archivedAt).toBeDefined();
+                } else {
+                    expect(getWorkflowRun(h.store.db, 'wfr_1')).toBeUndefined();
+                    expect(getChat(h.store.db, worker.id)).toBeUndefined();
+                    expect(getChat(h.store.db, chat.id)).toBeUndefined();
+                }
+            }
+        );
+
+        test('is refused with the workflow still running while a thread that is not a worker is working', async () => {
+            const { h, project, start, remove } = await setup();
+            const chat = await start();
+            const { path } = chat.workspace!;
+            const thread = createChat(h.store, { projectId: project.id, title: 'Reader', parentChatId: chat.id });
+
+            workflowOf(h, project, chat);
+            upsertRun(h.store.db, {
+                id: 'run_reader',
+                projectId: project.id,
+                rootRunId: 'run_reader',
+                chatId: thread.id,
+                role: 'orchestrator',
+                name: 'Reader',
+                summary: '',
+                status: 'running',
+                engine: 'fake',
+                createdAt: Date.now(),
+            });
+
+            expect(await remove(path, { chatDisposition: 'archive' })).toMatchObject({
+                ok: false,
+                error: { code: 'conflict' },
+            });
+            expect(existsSync(path)).toBe(true);
+            expect(getWorkflowRun(h.store.db, 'wfr_1')).toMatchObject({ state: 'running' });
+            expect(h.run('run_worker').status).toBe('running');
+        });
+    });
 
     test('delete includes archived-only linked chats', async () => {
         const { h, store, start, remove } = await setup();
