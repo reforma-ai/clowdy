@@ -532,7 +532,27 @@ export class PullRequests {
 
         if (!repo) return this.#answer(cwd, { isRepository: true, access: 'no_remote' });
         const remoteState = remoteAccess(repo);
-        if (remoteState) return this.#answer(cwd, { isRepository: true, repo, access: remoteState });
+        if (remoteState) {
+            // `origin` may push somewhere other than it fetches, or to multiple destinations.
+            // Offer creation only when all effective push URLs name this same GitLab.com project.
+            const push =
+                remoteState === 'unsupported'
+                    ? await gitRead(cwd, ['remote', 'get-url', '--push', '--all', 'origin'])
+                    : undefined;
+            const addresses = push?.ok && push.stdout.endsWith('\n') ? push.stdout.slice(0, -1).split('\n') : [];
+            const same =
+                addresses.length > 0 &&
+                addresses.every(address => {
+                    const target = parseRemote(address);
+                    return target?.host === repo.host && target.owner === repo.owner && target.name === repo.name;
+                });
+            return this.#answer(cwd, {
+                isRepository: true,
+                repo,
+                access: remoteState,
+                ...(same && { gitLabCreate: true as const }),
+            });
+        }
 
         // A detached HEAD and a branch with no commit have no branch to look up: `gh` is not asked.
         if (branch === undefined || commit === undefined)

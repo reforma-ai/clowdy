@@ -46,7 +46,7 @@ export const filesWords = (count: number) => `${count} ${count === 1 ? 'file' : 
 export function accessHint(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
     if (!repo) return undefined;
 
-    if (access === 'unsupported') return 'GitLab merge requests are not supported yet';
+    if (access === 'unsupported') return 'GitLab merge request status is unavailable';
     if (access === 'unknown_host') return 'Pull requests unavailable for this host';
 
     if (access === 'no_gh')
@@ -62,7 +62,7 @@ export function accessHint(access: GitHubAccess | undefined, repo: GitHubRepo | 
 export function accessHintTitle(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
     if (!repo) return undefined;
 
-    if (access === 'unsupported') return 'GitLab merge requests are not supported yet';
+    if (access === 'unsupported') return 'GitLab merge request status is unavailable';
     if (access === 'unknown_host') return 'The hosting provider could not be identified from this remote';
 
     if (access === 'no_gh')

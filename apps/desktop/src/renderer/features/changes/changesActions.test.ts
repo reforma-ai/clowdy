@@ -7,6 +7,7 @@ import {
     commitLabel,
     commitTarget,
     githubBaseName,
+    gitLabMergeRequestLink,
     isFetchFirst,
     lastFetchedWords,
     RUNNING_WORDS,
@@ -508,6 +509,35 @@ describe('canCreatePullRequest', () => {
         expect(canCreatePullRequest(status({ origin: false }))).toBe(false);
         expect(canCreatePullRequest(status({ head: { kind: 'detached', commit: 'a'.repeat(40) } }, null))).toBe(false);
         expect(canCreatePullRequest(status({ head: { kind: 'unborn', name: 'feature' } }, null))).toBe(false);
+    });
+});
+
+describe('GitLab merge request link', () => {
+    const repo = { host: 'gitlab.com', owner: 'group/subgroup', name: 'project' };
+
+    it('opens the published source branch in a nested project without choosing a target', () => {
+        const head = { kind: 'branch', name: 'feature/a+b&c', commit: 'a'.repeat(40) } as const;
+        expect(
+            gitLabMergeRequestLink(status({ head, base: { state: 'no_base' } }, { name: 'origin/feature/a+b&c' }), repo)
+        ).toBe(
+            'https://gitlab.com/group/subgroup/project/-/merge_requests/new?merge_request%5Bsource_branch%5D=feature%2Fa%2Bb%26c'
+        );
+    });
+
+    it.each([
+        ['unpublished', status({}, null)],
+        ['gone', status({}, { gone: true })],
+        ['unpushed', status({}, { ahead: 1 })],
+        ['renamed upstream', status({}, { name: 'origin/main' })],
+        ['detached', status({ head: { kind: 'detached', commit: 'a'.repeat(40) } }, null)],
+        ['unborn', status({ head: { kind: 'unborn', name: 'feature' } }, null)],
+        ['no origin', status({ origin: false })],
+    ])('does not offer creation for %s', (_label, value) => {
+        expect(gitLabMergeRequestLink(value, repo)).toBeUndefined();
+    });
+
+    it('does not guess whether another host runs GitLab', () => {
+        expect(gitLabMergeRequestLink(status(), { ...repo, host: 'git.example.com' })).toBeUndefined();
     });
 });
 

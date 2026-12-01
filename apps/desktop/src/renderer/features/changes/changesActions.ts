@@ -1,5 +1,6 @@
 import type {
     GitBase,
+    GitHubRepo,
     GitRemoteResult,
     GitStatus,
     GitSyncProgress,
@@ -338,6 +339,22 @@ export function canCreatePullRequest(status: GitStatus | undefined): boolean {
     const tracking = trackingOf(status);
 
     return tracking.kind === 'published' && tracking.upstream.ahead === 0;
+}
+
+/** GitLab chooses the target; only offer its form for a branch published under its own name. */
+export function gitLabMergeRequestLink(
+    status: GitStatus | undefined,
+    repo: GitHubRepo | undefined
+): string | undefined {
+    if (repo?.host !== 'gitlab.com' || status?.isRepository !== true || !status.origin || status.head.kind !== 'branch')
+        return undefined;
+
+    const tracking = trackingOf(status);
+    if (tracking.kind !== 'published' || tracking.upstream.ahead !== 0) return undefined;
+
+    const project = [...repo.owner.split('/'), repo.name].map(encodeURIComponent).join('/');
+    const query = new URLSearchParams({ 'merge_request[source_branch]': status.head.name });
+    return `https://gitlab.com/${project}/-/merge_requests/new?${query}`;
 }
 
 /** What a commit goes to: the branch checked out (`detached HEAD` for none), and whether it is the branch the work is compared with, which is where a commit goes straight to the base. */
