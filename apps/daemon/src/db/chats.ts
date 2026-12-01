@@ -189,22 +189,6 @@ export function listChatDescendants(db: Database, chatId: string): { chat: Chat;
     return rows.map(({ tree_depth: depth, ...row }) => ({ chat: toChat(row), depth }));
 }
 
-/**
- * The workers of the workflow runs the given chats started: the chats marked with one of their runs (`Chat.workflowRunId`), oldest first. A worker is a root chat, not a
- * thread, so `listChatDescendants` does not reach it.
- */
-export function listWorkflowWorkers(db: Database, originChatIds: readonly string[]): Chat[] {
-    return (
-        db
-            .query(`
-        ${SELECT_CHAT}
-        WHERE chats.workflow_run_id IN (SELECT id FROM workflow_runs WHERE origin_chat_id IN (SELECT value FROM json_each(?)))
-        ORDER BY chats.created_at, chats.id
-    `)
-            .all(JSON.stringify(originChatIds)) as ChatRow[]
-    ).map(toChat);
-}
-
 export function listChatTaskLinks(db: Database, projectId: string): ChatTaskLink[] {
     return db
         .query(`

@@ -159,12 +159,12 @@ export class ThreadNotices {
 
     /* --------------------------------- Sources -------------------------------- */
 
-    /** A turn of a chat's orchestrator ended with something to tell (the driver says when it has); only a thread's tells its parent. */
+    /** A turn of a chat's orchestrator ended with something to tell (the driver says when it has); only a thread's tells its parent, and a workflow worker's does not. */
     private turnEnded(run: Run, text: string | undefined): void {
         const thread = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
         const background = run.status === 'waiting_background' ? (run.background ?? []).map(item => item.title) : [];
 
-        if (!thread?.parentChatId) {
+        if (!thread?.parentChatId || thread.workflowRunId !== undefined) {
             return;
         }
 
@@ -188,7 +188,8 @@ export class ThreadNotices {
 
         const thread = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
 
-        if (!thread?.parentChatId) {
+        // A workflow worker is a thread of the chat that started the run, which hears of it once, when the run ends, and not from its workers.
+        if (!thread?.parentChatId || thread.workflowRunId !== undefined) {
             return;
         }
 

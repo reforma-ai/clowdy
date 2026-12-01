@@ -1124,36 +1124,6 @@ describe('visibleChats and archivedChats, with threads', () => {
 
         expect(archivedChats(list).map(candidate => candidate.id)).toEqual(['alone', 'chat-1']);
     });
-
-    it('never lists a workflow worker, in use or put away, and keeps the chats around it', () => {
-        const worker = (id: string, rest: Partial<Chat> = {}): Chat => ({
-            ...chat(id),
-            workflowRunId: 'wfr_1',
-            workflowCall: 0,
-            ...rest,
-        });
-        const list = [
-            chats[0],
-            worker('w-1'),
-            chats[1],
-            worker('w-2', { archivedAt: 9 }),
-            { ...chats[2], archivedAt: 4 },
-        ];
-
-        expect(visibleChats(list).map(candidate => candidate.id)).toEqual(['chat-1', 'chat-2']);
-        expect(visibleChats(list, ['chat-2', 'chat-1']).map(candidate => candidate.id)).toEqual(['chat-2', 'chat-1']);
-        expect(archivedChats(list).map(candidate => candidate.id)).toEqual(['chat-3']);
-        // The rows of the list start from the roots, so a worker has none of its own.
-        expect(
-            agentRows({
-                roots: visibleChats(list),
-                threadsOf: () => [],
-                runs: new Map(),
-                expanded: new Set(),
-                showFinished: true,
-            }).map(row => row.id)
-        ).toEqual(['chat-1', 'chat-2']);
-    });
 });
 
 describe('ancestorRuns and busySubagents', () => {

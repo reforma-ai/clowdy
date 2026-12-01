@@ -343,8 +343,7 @@ export function agentRows({
 
 /**
  * Roots in their manual order. Chats outside that order go above it, newest first.
- * A thread whose parent is missing or archived stands here too, so it is not lost. A workflow worker (`workflowRunId`) is never listed: it is
- * a chat of its run, not of the person.
+ * A thread whose parent is missing or archived stands here too, so it is not lost.
  */
 export function visibleChats(chatList: readonly Chat[], order: readonly ChatId[] = []): Chat[] {
     const rank = new Map(order.map((id, index) => [id, index]));
@@ -352,10 +351,7 @@ export function visibleChats(chatList: readonly Chat[], order: readonly ChatId[]
 
     return chatList
         .filter(
-            chat =>
-                chat.archivedAt === undefined &&
-                chat.workflowRunId === undefined &&
-                (chat.parentChatId === undefined || !inUse.has(chat.parentChatId))
+            chat => chat.archivedAt === undefined && (chat.parentChatId === undefined || !inUse.has(chat.parentChatId))
         )
         .sort((a, b) => (rank.get(a.id) ?? -1) - (rank.get(b.id) ?? -1) || b.createdAt - a.createdAt);
 }
@@ -432,7 +428,7 @@ export function chatFolder(
 
 /**
  * The chats the archive lists, the one put away last first. A thread put away with its parent is part of the parent's cascade and has no entry of
- * its own; one put away alone, while its parent is in use, has one. A workflow worker has none.
+ * its own; one put away alone, while its parent is in use, has one.
  */
 export function archivedChats(chatList: readonly Chat[]): (Chat & { archivedAt: number })[] {
     const archived = new Set(chatList.filter(chat => chat.archivedAt !== undefined).map(chat => chat.id));
@@ -440,9 +436,7 @@ export function archivedChats(chatList: readonly Chat[]): (Chat & { archivedAt: 
     return chatList
         .filter(
             (chat): chat is Chat & { archivedAt: number } =>
-                chat.archivedAt !== undefined &&
-                chat.workflowRunId === undefined &&
-                (chat.parentChatId === undefined || !archived.has(chat.parentChatId))
+                chat.archivedAt !== undefined && (chat.parentChatId === undefined || !archived.has(chat.parentChatId))
         )
         .sort((a, b) => b.archivedAt - a.archivedAt);
 }

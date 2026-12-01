@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 
-import { deleteChatAndRuns, getChat, listWorkflowWorkers, upsertChat } from '../src/db/chats';
+import { deleteChatAndRuns, getChat, upsertChat } from '../src/db/chats';
 import { openDatabase } from '../src/db/connection';
 import {
     appendWorkflowLog,
@@ -428,38 +428,6 @@ describe('workflow rows', () => {
         expect(getChat(db, 'cht_w')).toMatchObject({ workflowRunId: 'wfr_1', workflowCall: 0 });
         db.close();
     });
-
-    test('the workers of the runs a set of chats started are found through the runs, oldest first, and only those', () => {
-        const db = openDatabase(join(tempDir(), 'clowdy.db'));
-
-        seed(db);
-        insertWorkflowRun(db, aRun({ id: 'wfr_1', originChatId: 'cht_1' }), SOURCE);
-        insertWorkflowRun(db, aRun({ id: 'wfr_2', originChatId: 'cht_2' }), SOURCE);
-
-        const worker = (id: string, workflowRunId: string, createdAt: number) =>
-            upsertChat(db, {
-                id,
-                projectId: 'prj_1',
-                title: id,
-                mode: 'autopilot',
-                workflowRunId,
-                workflowCall: 0,
-                createdAt,
-                updatedAt: createdAt,
-            });
-
-        worker('cht_w2', 'wfr_1', 20);
-        worker('cht_w1', 'wfr_1', 10);
-        worker('cht_w3', 'wfr_2', 30);
-
-        const ids = (chatIds: string[]) => listWorkflowWorkers(db, chatIds).map(chat => chat.id);
-
-        expect(ids(['cht_1'])).toEqual(['cht_w1', 'cht_w2']);
-        expect(ids(['cht_1', 'cht_2'])).toEqual(['cht_w1', 'cht_w2', 'cht_w3']);
-        expect(ids(['cht_3'])).toEqual([]);
-        expect(ids([])).toEqual([]);
-        db.close();
-    });
 });
 
 describe('workflow runs in the daemon', () => {
@@ -541,7 +509,7 @@ describe('workflow runs in the daemon', () => {
         expect(() => h.store.tx(() => saveWorkflowCall(h.store, 'wfr_missing', aCall(0)))).toThrow('wfr_missing');
     });
 
-    test('a worker chat is made with its run and call, root and in autopilot, and its chat.upserted carries both', async () => {
+    test('a worker chat is made as a thread of the chat that started the run, with its run and call, in autopilot, and its chat.upserted carries all three', async () => {
         const { h, project, chat } = await setup();
 
         h.store.tx(() => saveWorkflowRun(h.store, aRun({ projectId: project.id, originChatId: chat.id }), SOURCE));
@@ -550,27 +518,33 @@ describe('workflow runs in the daemon', () => {
         const worker = createChat(h.store, {
             projectId: project.id,
             title: 'review:a',
+            parentChatId: chat.id,
             workflowRunId: 'wfr_1',
             workflowCall: 0,
         });
 
-        expect(worker).toMatchObject({ mode: 'autopilot', workflowRunId: 'wfr_1', workflowCall: 0 });
-        expect(worker).not.toHaveProperty('parentChatId');
+        expect(worker).toMatchObject({
+            mode: 'autopilot',
+            parentChatId: chat.id,
+            workflowRunId: 'wfr_1',
+            workflowCall: 0,
+        });
 
         const upserted = eventsOf(h, cursor).find(event => event.data.type === 'chat.upserted');
 
         expect(upserted?.data).toMatchObject({
             type: 'chat.upserted',
-            chat: { id: worker.id, workflowRunId: 'wfr_1', workflowCall: 0 },
+            chat: { id: worker.id, parentChatId: chat.id, workflowRunId: 'wfr_1', workflowCall: 0 },
         });
-        // The snapshot lists it as any other chat: the client is the one that leaves workers out of the Agents list.
+        // The snapshot lists it as any other thread.
         expect(projectSnapshot(h.store, project.id).chats.find(candidate => candidate.id === worker.id)).toMatchObject({
+            parentChatId: chat.id,
             workflowRunId: 'wfr_1',
             workflowCall: 0,
         });
     });
 
-    test('a worker chat is refused without its call, as a thread, for a run of another project, or with a call that is not a number from 0', async () => {
+    test('a worker chat is refused without its call, for a run of another project, or with a call that is not a number from 0', async () => {
         const { h, project, chat } = await setup();
         const other = h.openRepo('other');
 
@@ -580,7 +554,6 @@ describe('workflow runs in the daemon', () => {
 
         expect(make({ workflowRunId: 'wfr_1' })).toThrow('together');
         expect(make({ workflowCall: 0 })).toThrow('together');
-        expect(make({ workflowRunId: 'wfr_1', workflowCall: 0, parentChatId: chat.id })).toThrow('no thread');
         expect(make({ workflowRunId: 'wfr_1', workflowCall: -1 })).toThrow('from 0');
         expect(make({ workflowRunId: 'wfr_1', workflowCall: 1.5 })).toThrow('from 0');
         expect(make({ workflowRunId: 'wfr_missing', workflowCall: 0 })).toThrow('wfr_missing');

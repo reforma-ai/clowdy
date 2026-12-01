@@ -67,6 +67,7 @@ import type { AttachmentRecord } from '../db/attachments';
 import type { RunProcess } from '../db/runs';
 import type { ApprovalRequest, EngineRegistry } from '../engine/types';
 import type { Store } from '../store';
+import type { WorkerResults } from './worker-tools';
 
 const CANCEL_REASON = 'Cancelled by user';
 
@@ -117,6 +118,8 @@ export class RunService {
     readonly limits: EngineLimits;
     /** Called after the commit in which a chat's orchestrator changed status, with the run as it is now. */
     onOrchestratorStatus: (run: Run) => void = () => undefined;
+    /** Takes what a workflow worker submits with `workflow_result` (`worker-tools.ts`); set by `WorkflowWorkers`, which owns the calls the workers answer. Absent where no workflow host is built. */
+    workerResults?: WorkerResults;
     /** Starts a new turn after a durable question is answered. */
     onDurableAnswer: (runId: string) => void = () => undefined;
     /**
