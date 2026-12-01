@@ -28,7 +28,7 @@ function repoAt(host: string, path: string): GitHubRepo | undefined {
  * The repository a git remote's address names, as `host/owner/name`, or nothing for an address that is not that (a path on the disk, a bare name, a path of fewer
  * than two parts). The forms are `https://[user[:token]@]host[:port]/owner/repo[.git]` (and `http`), `ssh://[user@]host[:port]/owner/repo[.git]` (and `git`), and the
  * short ssh form `[user@]host:owner/repo[.git]`. Nothing but the host, the owner and the name is kept: a credential in the address, or a port of ssh, goes no further than
- * this function, so none can reach a log, an answer, an error or a key. Web ports are kept, except GitLab.com's standard port, which names the same service.
+ * this function, so none can reach a log, an answer, an error or a key. Web ports are kept, except the standard ports of GitHub.com and GitLab.com.
  */
 export function parseRemote(address: string): GitHubRepo | undefined {
     const text = address.trim();
@@ -53,7 +53,7 @@ export function parseRemote(address: string): GitHubRepo | undefined {
 
         const port = hostAndPort[2];
         const defaultPort =
-            repo?.host === 'gitlab.com' &&
+            (repo?.host === 'gitlab.com' || hostAndPort[1]!.toLowerCase() === 'github.com') &&
             ((scheme === 'https' && port === '443') || (scheme === 'http' && port === '80'));
 
         return repo && web && port !== undefined && !defaultPort ? { ...repo, host: `${repo.host}:${port}` } : repo;
@@ -63,6 +63,22 @@ export function parseRemote(address: string): GitHubRepo | undefined {
     const short = /^(?:[^@/:]+@)?([^@/:]{2,}):(?!\/)(.+)$/.exec(text);
 
     return short ? repoAt(short[1]!, short[2]!) : undefined;
+}
+
+/** Whether an effective remote address names a documented GitHub.com service. */
+export function isGitHubComRemote(address: string): boolean {
+    if (parseRemote(address)?.host !== 'github.com') return false;
+    const text = address.trim();
+    const url = /^([a-z][a-z0-9+.-]*):\/\/([^/]*)\//i.exec(text);
+    if (!url) return /^(?:[^@/:]+@)?github\.com:/i.test(text);
+
+    const scheme = url[1]!.toLowerCase();
+    const authority = url[2]!.slice(url[2]!.lastIndexOf('@') + 1).toLowerCase();
+    if (scheme === 'https') return authority === 'github.com' || authority === 'github.com:443';
+    if (scheme === 'http') return authority === 'github.com' || authority === 'github.com:80';
+    if (scheme === 'ssh' || scheme === 'git+ssh' || scheme === 'ssh+git')
+        return authority === 'github.com' || authority === 'github.com:22' || authority === 'ssh.github.com:443';
+    return false;
 }
 
 /** GitLab.com is known; other nested paths cannot be used as GitHub owner/repository pairs. */

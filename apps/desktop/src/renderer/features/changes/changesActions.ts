@@ -357,6 +357,17 @@ export function gitLabMergeRequestLink(
     return `https://gitlab.com/${project}/-/merge_requests/new?${query}`;
 }
 
+/** GitHub chooses the base; the branch must be published on this repository under its own name. */
+export function gitHubPullRequestLink(status: GitStatus | undefined, repo: GitHubRepo | undefined): string | undefined {
+    if (repo?.host !== 'github.com' || status?.isRepository !== true || !status.origin || status.head.kind !== 'branch')
+        return undefined;
+
+    const tracking = trackingOf(status);
+    if (tracking.kind !== 'published' || tracking.upstream.ahead !== 0) return undefined;
+
+    return `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/compare/${encodeURIComponent(status.head.name)}?quick_pull=1`;
+}
+
 /** What a commit goes to: the branch checked out (`detached HEAD` for none), and whether it is the branch the work is compared with, which is where a commit goes straight to the base. */
 export interface CommitTarget {
     name: string;

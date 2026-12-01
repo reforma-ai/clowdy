@@ -49,6 +49,8 @@ describe('parseRemote', () => {
     test("keeps the port of a web address, which is the server's, and drops the port of ssh", () => {
         expect(parseRemote('https://ghe.example.com:8443/acme/app.git')).toEqual(repo('ghe.example.com:8443'));
         expect(parseRemote('https://gitlab.com:443/group/app.git')).toEqual(repo('gitlab.com', 'group', 'app'));
+        expect(parseRemote('https://github.com:443/acme/app.git')).toEqual(repo('github.com'));
+        expect(parseRemote('http://github.com:80/acme/app.git')).toEqual(repo('github.com'));
         expect(parseRemote('http://gitlab.com:80/group/app.git')).toEqual(repo('gitlab.com', 'group', 'app'));
         expect(parseRemote('http://gitlab.com:443/group/app.git')).toEqual(repo('gitlab.com:443', 'group', 'app'));
         expect(parseRemote('https://ghe.example.com:443/acme/app.git')).toEqual(repo('ghe.example.com:443'));
@@ -477,6 +479,7 @@ withStandIn('PullRequests', () => {
                 isRepository: true,
                 access: 'no_gh',
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                gitHubCreate: true,
             });
             expect(gh.calls()).toEqual([]);
         });
@@ -596,6 +599,37 @@ withStandIn('PullRequests', () => {
             });
         });
 
+        test('offers GitHub browser creation only when all origin push destinations match the fetch repository', async () => {
+            const { path, place } = repoOn('https://user:secret@github.com/acme/app.git');
+            gh.signOut();
+            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'git@github.com:acme/app.git');
+            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'https://github.com:443/acme/app.git');
+            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'ssh://git@ssh.github.com:443/acme/app.git');
+            expect(await pullRequests.read(place)).toEqual({
+                isRepository: true,
+                access: 'not_signed_in',
+                repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                gitHubCreate: true,
+            });
+            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'git@github.com:acme/other.git');
+            expect(await pullRequests.read(place)).toEqual({
+                isRepository: true,
+                access: 'not_signed_in',
+                repo: { host: 'github.com', owner: 'acme', name: 'app' },
+            });
+        });
+
+        test('does not identify a custom SSH port or a web URL at the SSH host as GitHub.com', async () => {
+            const customFetch = repoOn('ssh://git@github.com:2222/acme/app.git');
+            const customPush = repoOn('https://github.com/acme/app.git');
+            const webSshHost = repoOn('https://ssh.github.com/acme/app.git');
+            git(customPush.path, 'remote', 'set-url', '--push', 'origin', 'ssh://git@github.com:2222/acme/app.git');
+            gh.signOut();
+            expect(await pullRequests.read(customFetch.place)).not.toHaveProperty('gitHubCreate');
+            expect(await pullRequests.read(customPush.place)).not.toHaveProperty('gitHubCreate');
+            expect(await pullRequests.read(webSshHost.place)).not.toHaveProperty('gitHubCreate');
+        });
+
         test('does not offer GitLab creation when origin pushes to another host', async () => {
             const { path, place } = repoOn('https://gitlab.com/group/app.git');
             git(path, 'remote', 'set-url', '--push', 'origin', 'git@git.example.com:group/app.git');
@@ -681,6 +715,7 @@ withStandIn('PullRequests', () => {
                 isRepository: true,
                 access: 'not_signed_in',
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                gitHubCreate: true,
             });
             expect(gh.calls().filter(call => call[0] === 'auth')).toHaveLength(1);
 
@@ -791,6 +826,7 @@ withStandIn('PullRequests', () => {
                 isRepository: true,
                 access: 'ready',
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                gitHubCreate: true,
                 pullRequest: {
                     number: 7,
                     title: 'Add the weekend rate',
@@ -876,6 +912,7 @@ withStandIn('PullRequests', () => {
                 isRepository: true,
                 access: 'ready',
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                gitHubCreate: true,
             });
         });
 
@@ -893,6 +930,7 @@ withStandIn('PullRequests', () => {
                 isRepository: true,
                 access: 'ready',
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                gitHubCreate: true,
             });
         });
 
@@ -1248,6 +1286,7 @@ withStandIn('PullRequests', () => {
                 isRepository: true,
                 access: 'ready',
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                gitHubCreate: true,
             });
             expect(gh.calls()).toEqual([]);
         });
@@ -1263,6 +1302,7 @@ withStandIn('PullRequests', () => {
                 isRepository: true,
                 access: 'ready',
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                gitHubCreate: true,
             });
             expect(gh.calls()).toEqual([]);
         });
@@ -2128,7 +2168,12 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
             await json<GitPullRequestInfo>(
                 await h.fetch(`/v1/projects/${second.id}/git/pull-request?folderId=${second.folders[0].id}`)
             )
-        ).toEqual({ isRepository: true, access: 'no_gh', repo: { host: 'github.com', owner: 'acme', name: 'app' } });
+        ).toEqual({
+            isRepository: true,
+            access: 'no_gh',
+            repo: { host: 'github.com', owner: 'acme', name: 'app' },
+            gitHubCreate: true,
+        });
 
         // The routes of the local git answer on this machine all the same.
         expect((await h.fetch(`/v1/projects/${second.id}/git/status?folderId=${second.folders[0].id}`)).status).toBe(
@@ -2200,6 +2245,7 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
             isRepository: true,
             access: 'ready',
             repo: { host: 'github.com', owner: 'acme', name: 'app' },
+            gitHubCreate: true,
         });
         expect(await baseOf()).toMatchObject({ name: 'main', ahead: 3 });
         expect(await json(await h.fetch(`${base}/file${query}&scope=all&path=dev.txt`))).toMatchObject({

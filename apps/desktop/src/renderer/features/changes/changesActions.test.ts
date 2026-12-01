@@ -6,6 +6,7 @@ import {
     commitBlock,
     commitLabel,
     commitTarget,
+    gitHubPullRequestLink,
     githubBaseName,
     gitLabMergeRequestLink,
     isFetchFirst,
@@ -538,6 +539,32 @@ describe('GitLab merge request link', () => {
 
     it('does not guess whether another host runs GitLab', () => {
         expect(gitLabMergeRequestLink(status(), { ...repo, host: 'git.example.com' })).toBeUndefined();
+    });
+});
+
+describe('GitHub pull request link', () => {
+    const repo = { host: 'github.com', owner: 'acme', name: 'app' };
+
+    it('opens the published branch without specifying a base', () => {
+        const head = { kind: 'branch', name: 'feature/a+b&c', commit: 'a'.repeat(40) } as const;
+        expect(
+            gitHubPullRequestLink(status({ head, base: { state: 'no_base' } }, { name: 'origin/feature/a+b&c' }), repo)
+        ).toBe('https://github.com/acme/app/compare/feature%2Fa%2Bb%26c?quick_pull=1');
+    });
+
+    it.each([
+        ['unpublished', status({}, null)],
+        ['gone', status({}, { gone: true })],
+        ['unpushed', status({}, { ahead: 1 })],
+        ['renamed', status({}, { name: 'origin/main' })],
+        ['foreign', status({}, { name: 'upstream/feature' })],
+        ['detached', status({ head: { kind: 'detached', commit: 'a'.repeat(40) } }, null)],
+    ])('does not offer creation for %s', (_label, value) => {
+        expect(gitHubPullRequestLink(value, repo)).toBeUndefined();
+    });
+
+    it('does not guess that an enterprise host is GitHub.com', () => {
+        expect(gitHubPullRequestLink(status(), { ...repo, host: 'git.example.com' })).toBeUndefined();
     });
 });
 

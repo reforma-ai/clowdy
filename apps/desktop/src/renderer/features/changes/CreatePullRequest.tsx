@@ -9,7 +9,7 @@ import { useRootStore } from '../../stores';
 import { openEffects } from '../openWith';
 import { CommitCountBadge } from './CommitCountBadge';
 import styles from './CreatePullRequest.module.css';
-import { canCreatePullRequest, commitsWords, gitLabMergeRequestLink } from './changesActions';
+import { canCreatePullRequest, commitsWords, gitHubPullRequestLink, gitLabMergeRequestLink } from './changesActions';
 import { gitFactsOf, placeRef } from './gitFacts';
 import { useRemoteActions } from './useRemoteActions';
 
@@ -57,6 +57,42 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         );
     }
 
+    const gitHubLink = gitHubPullRequestLink(status, facts.repo);
+    const browserButton = gitHubLink && facts.github?.gitHubCreate === true && facts.pullRequest.settled && (
+        <Button
+            variant="bordered"
+            color="secondary"
+            size="sm"
+            className={styles.button}
+            aria-label="Create pull request on GitHub"
+            tooltip="Open GitHub to create a pull request"
+            tooltipPlacement="bottom"
+            isDisabled={
+                remote.busy ||
+                facts.creatingPullRequest ||
+                facts.status.stale ||
+                facts.status.loading ||
+                facts.pullRequest.stale ||
+                facts.pullRequest.loading
+            }
+            onPress={() => {
+                if (
+                    !remote.busy &&
+                    !facts.creatingPullRequest &&
+                    !facts.status.stale &&
+                    !facts.status.loading &&
+                    !facts.pullRequest.stale &&
+                    !facts.pullRequest.loading &&
+                    facts.github?.gitHubCreate === true &&
+                    gitHubPullRequestLink(facts.status.value, facts.repo) === gitHubLink
+                )
+                    openEffects.openUrl(gitHubLink);
+            }}
+        >
+            <Text truncate>Create PR on GitHub</Text>
+        </Button>
+    );
+
     if (
         status?.isRepository !== true ||
         status.head.kind !== 'branch' ||
@@ -65,7 +101,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         facts.access !== 'ready' ||
         !canCreatePullRequest(status)
     ) {
-        return null;
+        return browserButton || null;
     }
 
     const { name: branch, commit } = status.head;
@@ -114,6 +150,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
 
     return (
         <>
+            {browserButton}
             <Button
                 variant="bordered"
                 color="secondary"
