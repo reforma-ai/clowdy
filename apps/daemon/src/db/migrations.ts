@@ -656,4 +656,32 @@ export const MIGRATIONS: Migration[] = [
             }
         },
     },
+    {
+        version: 38,
+        up(db) {
+            // References only: bytes remain in the attachments directory.
+            db.run('ALTER TABLE runs ADD COLUMN next_attachments TEXT');
+        },
+    },
+    {
+        version: 39,
+        up(db) {
+            db.run('ALTER TABLE workspaces ADD COLUMN comparison_base TEXT');
+        },
+    },
+    {
+        version: 40,
+        up(db) {
+            db.run(`
+                CREATE TABLE task_locations (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    chat_id TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    pr_url TEXT
+                );
+                CREATE INDEX task_locations_task ON task_locations(task_id);
+            `);
+        },
+    },
 ];

@@ -58,6 +58,38 @@ const press = async (element: Element) =>
     });
 
 describe('delegation settings', () => {
+    it('saves an adjusted thread limit alongside the chosen roles', async () => {
+        const input = container.querySelector<HTMLInputElement>('input[aria-label="Active threads"]')!;
+        expect(input.value).toBe('30');
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowUp', bubbles: true }));
+        });
+        await vi.waitFor(async () =>
+            expect(await transport.getRootSnapshot()).toMatchObject({
+                threadLimits: { maxActiveThreads: 31 },
+                delegation: { research: { kind: 'model', engine: 'retired-provider', model: 'old-model' } },
+            })
+        );
+    });
+
+    it('restores a thread limit when saving fails', async () => {
+        vi.spyOn(store, 'command').mockResolvedValue({
+            ok: false,
+            requestId: 'unsent',
+            error: { code: 'unavailable', message: 'Offline' },
+        });
+        const input = container.querySelector<HTMLInputElement>('input[aria-label="Active threads"]')!;
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowUp', bubbles: true }));
+        });
+        await vi.waitFor(() => expect(input.value).toBe('30'));
+        expect((await transport.getRootSnapshot()).threadLimits?.maxActiveThreads).toBe(30);
+    });
+
     it('opens the list directly, persists a model and effort, then inherits', async () => {
         const trigger = container.querySelector('[aria-label^="Code selection:"]')!;
         await press(trigger);

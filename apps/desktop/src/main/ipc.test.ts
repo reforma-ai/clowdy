@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { BrowserWindow, dialog } from 'electron';
 import { describe, expect, test, vi } from 'vitest';
 
@@ -135,6 +138,35 @@ describe('the folder dialog', () => {
 
     test('refuses a page of another origin', async () => {
         await expect(chooser()(callFrom({ url: 'https://example.com/' }))).rejects.toThrow('Untrusted sender');
+    });
+});
+
+describe('the Markdown save dialog', () => {
+    test('saves the selected bytes, leaves files alone on cancel, and propagates write errors', async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'clowdy-save-'));
+        try {
+            const path = join(dir, 'chat.md');
+            const showSaveDialog = vi
+                .fn()
+                .mockResolvedValueOnce({ canceled: false, filePath: path })
+                .mockResolvedValueOnce({ canceled: true })
+                .mockResolvedValueOnce({ canceled: false, filePath: dir });
+            Object.assign(BrowserWindow, { fromWebContents: () => null });
+            Object.assign(dialog, { showSaveDialog });
+            const save = register().handlers.get(IPC_CHANNELS.saveMarkdown)!;
+            const event = callFrom({ url: `${TRUSTED}/` });
+            expect(await save(event, 'chat.md', 'Hello 世界\n')).toBe(true);
+            expect(await readFile(path, 'utf8')).toBe('Hello 世界\n');
+            expect(await save(event, 'chat.md', 'Different')).toBe(false);
+            expect(await readFile(path, 'utf8')).toBe('Hello 世界\n');
+            await expect(save(event, 'chat.md', 'Different')).rejects.toThrow();
+            await expect(save(callFrom({ url: 'https://example.com/' }), 'chat.md', 'text')).rejects.toThrow(
+                'Untrusted sender'
+            );
+            await expect(save(event, '../chat.md', 'text')).rejects.toThrow('Invalid Markdown file');
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
     });
 });
 

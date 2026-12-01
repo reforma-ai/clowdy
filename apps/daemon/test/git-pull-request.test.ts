@@ -2196,6 +2196,7 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
 
         const { project } = h.ok('project.add', { folders: [path] });
         const folderId = project.folders[0].id as string;
+        h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch: 'main' } });
         const base = `/v1/projects/${project.id}/git`;
         const query = `?folderId=${folderId}`;
         const baseOf = async () =>

@@ -9,21 +9,44 @@ import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/8';
-import { AttentionTriangle, Edit, Folder, Globe, Mcp, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
+import {
+    AttentionTriangle,
+    Block,
+    Book,
+    Edit,
+    Folder,
+    Globe,
+    Mcp,
+    Oclock,
+    Page,
+    Search,
+    Terminal,
+    Tool,
+    Version,
+} from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
-import { useEffect, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 
 import { useRootStore } from '../stores';
+import { StreamLinksContext } from './StreamLinks';
 import styles from './ToolCard.module.css';
-import { commandOf, describeTool, firstString, isImageGenerationTool, isRecord, type ToolIcon } from './toolView';
+import {
+    commandOf,
+    describeTool,
+    firstString,
+    isImageGenerationTool,
+    isRecord,
+    relativeToolPath,
+    type ToolIcon,
+} from './toolView';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { ComponentType, CSSProperties, SVGProps } from 'react';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
-const ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
+export const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
     file: Page,
     search: Search,
     edit: Edit,
@@ -33,6 +56,9 @@ const ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
     terminal: Terminal,
     tool: Tool,
     workspace: Version,
+    clock: Oclock,
+    skill: Book,
+    stop: Block,
 };
 
 /** Beyond this a payload is cut: a stream should stay light, and nobody reads past it in a card. */
@@ -59,8 +85,18 @@ function Section({ label, text, danger }: { label: string; text: string; danger?
     );
 }
 
-/** What the call is called: shimmering while it runs, struck through with the reason on hover when it failed. */
-function Title({ verb, state, reason }: { verb: string; state: ToolBody['state']; reason?: string }) {
+/** What the call is called: shimmering while it runs, with the reason on hover when it failed. */
+function Title({
+    verb,
+    state,
+    reason,
+    focusable,
+}: {
+    verb: string;
+    state: ToolBody['state'];
+    reason?: string;
+    focusable?: boolean;
+}) {
     if (!verb) return null;
 
     if (state === 'running')
@@ -73,7 +109,7 @@ function Title({ verb, state, reason }: { verb: string; state: ToolBody['state']
     if (state === 'error') {
         return (
             <Tooltip content={reason?.trim() || 'This action failed'} wrapTrigger>
-                <Text decoration="line-through" color="secondary" className={styles.label}>
+                <Text className={styles.label} tabIndex={focusable ? 0 : undefined}>
                     {verb}
                 </Text>
             </Tooltip>
@@ -85,19 +121,22 @@ function Title({ verb, state, reason }: { verb: string; state: ToolBody['state']
 
 function Header({ call }: { call: ToolBody }) {
     const { state } = useCollapsible();
+    const { cwd } = use(StreamLinksContext);
     const view = describeTool(call.name, call.input, call.output, call);
-    const Icon = ICONS[view.icon];
-    const target = view.icon === 'terminal' && view.verb ? undefined : view.target;
+    const Icon = TOOL_ICONS[view.icon];
+    const rawTarget = view.icon === 'terminal' && view.verb ? undefined : view.target;
+    const target = rawTarget && view.fileOperation ? relativeToolPath(rawTarget, cwd) : rawTarget;
+    const expandable = !view.fileOperation;
     const verb = view.verb || (view.icon === 'terminal' ? 'Running command' : '');
 
-    return (
-        <CollapsibleTrigger as="button" className={styles.header}>
-            <span className={cn(styles.icon, call.state === 'error' && styles.failedIcon)} aria-hidden>
+    const content = (
+        <>
+            <span className={styles.icon} aria-hidden>
                 <Icon />
             </span>
             {(verb || target) && (
                 <span className={styles.headerText}>
-                    <Title verb={verb} state={call.state} reason={call.error} />
+                    <Title verb={verb} state={call.state} reason={call.error} focusable={!expandable} />
                     {target && <code className={styles.chip}>{target}</code>}
                 </span>
             )}
@@ -107,12 +146,21 @@ function Header({ call }: { call: ToolBody }) {
                     <span className={styles.removed}>{`−${view.diff.removed}`}</span>
                 </span>
             )}
-            <ChevronDown
-                className={cn('chevron', 'next', styles.chevron)}
-                aria-expanded={state.isExpanded}
-                aria-hidden
-            />
+            {expandable && (
+                <ChevronDown
+                    className={cn('chevron', 'next', styles.chevron)}
+                    aria-expanded={state.isExpanded}
+                    aria-hidden
+                />
+            )}
+        </>
+    );
+    return expandable ? (
+        <CollapsibleTrigger as="button" className={styles.header}>
+            {content}
         </CollapsibleTrigger>
+    ) : (
+        <div className={cn(styles.header, styles.staticHeader)}>{content}</div>
     );
 }
 
@@ -124,16 +172,18 @@ export interface ToolCardProps {
 type ImageResult = { id: string; mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' };
 
 /** Only bytes returned by the authenticated daemon route become an image source. */
-function ToolImage({
+export function ToolImage({
     image,
     item,
     index,
     thumbnail = false,
+    viewed = false,
 }: {
     image: ImageResult;
     item: StreamItem;
     index: number;
     thumbnail?: boolean;
+    viewed?: boolean;
 }) {
     const { transport } = useRootStore();
     const [src, setSrc] = useState<string>();
@@ -204,13 +254,13 @@ function ToolImage({
 
     if (thumbnail)
         return (
-            <Lightbox src={src} alt={`Generated image ${index + 1}`}>
+            <Lightbox src={src} alt={`${viewed ? 'Viewed' : 'Generated'} image ${index + 1}`}>
                 {open => (
                     <button
                         type="button"
                         className={styles.thumbnail}
                         onClick={open}
-                        aria-label={`View generated image ${index + 1}`}
+                        aria-label={`View ${viewed ? 'viewed' : 'generated'} image ${index + 1}`}
                     >
                         <img src={src} alt="" onError={() => setFailed(true)} />
                     </button>
@@ -324,34 +374,52 @@ export function ToolImages({ call, item }: { call: ToolBody; item: StreamItem })
     );
 }
 
-/**
- * One tool call as a line of the turn: its icon and what it does, joined to the next call by a thin rule. Opening it
- * shows the input and output. Every tool looks the same for now; a tool that deserves its own view gets one later.
- */
+/** One tool call as a line of the turn, with details available on opening. */
 export function ToolCard({ call, item }: ToolCardProps) {
     if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
-    const { log, icon } = describeTool(call.name, call.input, call.output, call);
+    const { log, icon, fileOperation, compactInput } = describeTool(call.name, call.input, call.output, call);
     const input = isRecord(call.input) ? call.input : undefined;
     const command = icon === 'terminal' ? commandOf(call.input) : undefined;
+    const commandOutput = command !== undefined && hasOutput ? payloadText(call.output) : '';
+    const commandError = call.error && !commandOutput.includes(call.error) ? payloadText(call.error) : '';
     const oldText = icon === 'edit' && input && input.old_string;
     const newText = icon === 'edit' && input && (input.new_string ?? input.content);
+    const args = icon === 'skill' ? firstString(input, ['args', 'arguments']) : undefined;
 
     return (
         <Collapsible className={styles.root} data-state={call.state}>
             <Header call={call} />
             {item && <ToolImages call={call} item={item} />}
-            <CollapsibleMotionContent className={styles.collapse}>
-                <div className={styles.content}>
-                    {typeof command === 'string' && <Section label="Command" text={payloadText(command)} />}
-                    {typeof oldText === 'string' && <Section label="Original text" text={payloadText(oldText)} />}
-                    {typeof newText === 'string' && <Section label="Requested text" text={payloadText(newText)} />}
-                    {!log && <Section label="Input" text={payloadText(call.input)} />}
-                    {hasOutput && <Section label={log ? 'Log' : 'Output'} text={payloadText(call.output)} />}
-                    {call.error && <Section label="Error" text={call.error} danger />}
-                </div>
-            </CollapsibleMotionContent>
+            {!fileOperation && (
+                <CollapsibleMotionContent className={styles.collapse}>
+                    <div className={styles.content}>
+                        {command !== undefined ? (
+                            <pre className={styles.pre}>
+                                {`$ ${payloadText(command)}`}
+                                {commandOutput && `\n\n${commandOutput}`}
+                                {commandError && `\n\n${commandError}`}
+                            </pre>
+                        ) : (
+                            <>
+                                {typeof oldText === 'string' && (
+                                    <Section label="Original text" text={payloadText(oldText)} />
+                                )}
+                                {typeof newText === 'string' && (
+                                    <Section label="Requested text" text={payloadText(newText)} />
+                                )}
+                                {args && <Section label="Arguments" text={payloadText(args)} />}
+                                {!log && !compactInput && <Section label="Input" text={payloadText(call.input)} />}
+                                {hasOutput && (
+                                    <Section label={log ? 'Log' : 'Output'} text={payloadText(call.output)} />
+                                )}
+                                {call.error && <Section label="Error" text={call.error} danger />}
+                            </>
+                        )}
+                    </div>
+                </CollapsibleMotionContent>
+            )}
         </Collapsible>
     );
 }

@@ -32,6 +32,8 @@ export interface Rig {
 export interface RigOptions {
     /** The protocol the agent is set to and the fake agent that speaks it: `v1` (the default) or `v2`. `args` may name another program to set to it. */
     protocol?: AgentProtocol;
+    /** Exercise the MCP elicitation forwarding used by providers that support it. */
+    elicitation?: boolean;
     /** Variables the fake agent starts with (its own knobs). */
     agentEnv?: Record<string, string>;
     /** The daemon's environment, from which the agent's is built. */
@@ -79,6 +81,7 @@ export function rig(options: RigOptions = {}): Rig {
             agent: {
                 ...found.agent,
                 ...(options.protocol && { protocol: options.protocol }),
+                ...(options.elicitation && { elicitation: true }),
                 ...(options.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
                 ...(options.sessionMeta && { sessionMeta: options.sessionMeta }),
                 ...(options.clientMeta && { clientMeta: options.clientMeta }),

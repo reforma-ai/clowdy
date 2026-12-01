@@ -41,7 +41,7 @@ import type { ReactNode } from 'react';
  * start (where the chat works, read only), the line the new-chat page drew with controls that change; the composer adds the mode at the end of that line, so a chat
  * that can be written to always has the line, and a read only one has it only when the caller has `controls`.
  *
- * With the side panel shut and room beside the chat, the summary stands as a column to the right of the conversation (`useSummaryColumn`, `ChatSummaryColumn`) and the header button toggles it. The
+ * With the side panel shut, the summary stands as a column to the right of the conversation (`useSummaryColumn`, `ChatSummaryColumn`) and the header button toggles it. The
  * conversation stays where it is in the tree whether the column is there or not, so showing it rebuilds nothing: the draft in the box and the stream's place are kept.
  *
  * The page reads the stream's items only while the run rests (its question, the failure to compact, the edited message by id), so a streamed chunk draws the
@@ -51,7 +51,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const project = useProjectState();
     const ui = useProjectUi();
     const scrollMemory = useMemo(() => chatScrollMemory(ui, chat.id), [ui, chat.id]);
-    const links = useStreamLinks();
+    const links = useStreamLinks(chat);
     // A fork says where it came from. The source opens from there while it is listed: one in the archive is named only, since opening it would bring it back.
     const source = chat.forkedFrom && project.chats.get(chat.forkedFrom.chatId);
     const origin = chat.forkedFrom && {
@@ -62,8 +62,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const { fork, forking } = useFork(chat);
     const composer = useRef<ComposerHandle>(null);
     const streamView = useRef<StreamViewHandle>(null);
-    const page = useRef<HTMLDivElement>(null);
-    const summaryRoom = useSummaryColumn(page);
+    const summaryRoom = useSummaryColumn();
     const summaryColumn = summaryRoom && summaryColumnPreferences.enabled;
     const stream = useChatStream(chat);
     const run = chat.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
@@ -137,7 +136,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const ownAnswer = useOwnAnswer(chat, run, asked?.questionId);
 
     return (
-        <div ref={page} className={styles.page}>
+        <div className={styles.page}>
             <ChatDropZone
                 disabled={!writable}
                 onFiles={files => composer.current?.addFiles(files)}

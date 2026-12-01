@@ -322,7 +322,7 @@ describe('tasks', () => {
         const { runId, chatId } = h.ok('task.start', { taskId: task.id });
         const detail = (await (await h.fetch(`/v1/tasks/${task.id}/detail`)).json()) as TaskDetail;
 
-        // Starting a task opens its own chat next to the one that discussed it, and the run moves the task, so the task is read as it is now.
+        // Starting a task opens its own chat next to the one that discussed it.
         expect(detail).toEqual({
             taskId: task.id,
             task: getTask(h.store.db, task.id)!,

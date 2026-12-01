@@ -264,11 +264,13 @@ describe('the process guard', () => {
         harnesses.push(h);
 
         const project = h.openRepo();
-        const runs = ['A', 'B', 'C'].map(
-            title =>
-                h.ok('task.start', { taskId: h.ok('task.create', { projectId: project.id, title }).task.id })
-                    .runId as string
-        );
+        const runs = ['A', 'B', 'C'].map(title => {
+            const { runId, chatId } = h.ok('task.start', {
+                taskId: h.ok('task.create', { projectId: project.id, title }).task.id,
+            });
+            h.ok('chat.setMode', { chatId, mode: 'default' });
+            return runId as string;
+        });
 
         await waitFor(() => runs.every(id => h.run(id).status === 'succeeded'), 'every run to finish');
         expect(engine.turns).toHaveLength(3);

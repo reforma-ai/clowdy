@@ -27,6 +27,49 @@ export class RunStream {
     #pending: Array<{ item: StreamItem } | { fromSeq: number }> = [];
     /** Counts the fetches: only the latest one's answer is taken, so an earlier fetch that answers late does not bring back what it saw. */
     #fetches = 0;
+    readonly #entrances = observable.set<string>([], { deep: false });
+    #rewrittenSeq: number | undefined;
+    #firstEntrance = false;
+    #entranceWatchers = 0;
+
+    /** Live user messages waiting to be shown once. Fetched history never enters this set. */
+    get entranceIds(): readonly string[] {
+        return [...this.#entrances];
+    }
+
+    consumeEntrances(ids: readonly string[]): void {
+        for (const id of ids) this.#entrances.delete(id);
+    }
+
+    /** A first send creates its run before a stream can observe the event. */
+    markFirstEntrance(): void {
+        this.#firstEntrance = true;
+        this.#markFirstEntrance();
+    }
+
+    clearEntrances(): void {
+        this.#entrances.clear();
+        this.#firstEntrance = false;
+    }
+
+    /** Only a visible conversation receives live entrance markers. */
+    watchEntrances(): () => void {
+        this.#entranceWatchers++;
+        return () => {
+            this.#entranceWatchers--;
+            if (this.#entranceWatchers === 0) {
+                this.clearEntrances();
+            }
+        };
+    }
+
+    #markFirstEntrance(): void {
+        if (!this.#firstEntrance || this.status !== 'ready') return;
+        const first = this.items.find(item => item.body.kind === 'user');
+        if (!first) return;
+        this.#entrances.add(first.id);
+        this.#firstEntrance = false;
+    }
 
     constructor(
         readonly runId: RunId,
@@ -79,6 +122,7 @@ export class RunStream {
                     .splice(0)
                     .forEach(change => ('item' in change ? this.#put(change.item) : this.#cut(change.fromSeq)));
                 this.status = 'ready';
+                this.#markFirstEntrance();
                 this.error = '';
             });
         } catch (error) {
@@ -93,12 +137,25 @@ export class RunStream {
 
     /** A live item: inserted at its place, or replacing the earlier version of the same item. */
     upsert(item: StreamItem): void {
+        if (
+            this.#entranceWatchers > 0 &&
+            (this.status === 'loading' || this.status === 'ready') &&
+            item.body.kind === 'user'
+        ) {
+            if (item.seq === this.#rewrittenSeq) this.#rewrittenSeq = undefined;
+            else if (!this.#byId.has(item.id)) this.#entrances.add(item.id);
+        }
         if (this.status === 'loading') this.#pending.push({ item });
         else if (this.status === 'ready') this.#put(item);
     }
 
     /** The daemon dropped every item from `fromSeq` on: they go, the rest stays. The next item may take `fromSeq` under a new id. */
     truncate(fromSeq: number): void {
+        this.#rewrittenSeq = fromSeq;
+        for (const id of this.#entrances) {
+            const item = this.#byId.get(id);
+            if (item && item.seq >= fromSeq) this.#entrances.delete(id);
+        }
         if (this.status === 'loading') this.#pending.push({ fromSeq });
         else if (this.status === 'ready') this.#cut(fromSeq);
     }

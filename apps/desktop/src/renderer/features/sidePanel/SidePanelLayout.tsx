@@ -1,6 +1,6 @@
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
 import { cn } from '@clowdy/lib';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { browserStorage } from '../../stores/storage';
 import {
@@ -24,6 +24,10 @@ import type { ReactNode } from 'react';
 export function SidePanelLayout({ children }: { children: ReactNode }) {
     const { open } = useSidePanel();
     const panel = usePanelRef();
+    const initiallyOpen = useRef(open);
+    useEffect(() => {
+        initiallyOpen.current = false;
+    }, []);
 
     return (
         <ResizablePanelGroup
@@ -43,7 +47,7 @@ export function SidePanelLayout({ children }: { children: ReactNode }) {
                 {children}
             </ResizablePanel>
 
-            {open && <SideColumn panel={panel} />}
+            {open && <SideColumn panel={panel} animateOnMount={!initiallyOpen.current} />}
         </ResizablePanelGroup>
     );
 }
@@ -53,7 +57,7 @@ export function SidePanelLayout({ children }: { children: ReactNode }) {
  * Each opening has an id of its own, because the panel library keeps the last layout of every set of ids, in percentages, and would bring it back in place
  * of the stored width, which is a different size when the window was resized while the panel was shut.
  */
-function SideColumn({ panel }: { panel: ReturnType<typeof usePanelRef> }) {
+function SideColumn({ panel, animateOnMount }: { panel: ReturnType<typeof usePanelRef>; animateOnMount: boolean }) {
     const [width] = useState(() => readSidePanelWidth(browserStorage()));
     const id = useId();
     const { expanded, tabHasTree } = useSidePanel();
@@ -75,7 +79,7 @@ function SideColumn({ panel }: { panel: ReturnType<typeof usePanelRef> }) {
                 minSize={minSize}
                 groupResizeBehavior="preserve-pixel-size"
             >
-                <SidePanel />
+                <SidePanel expanded={expanded} animateOnMount={animateOnMount} />
             </ResizablePanel>
         </>
     );

@@ -504,6 +504,20 @@ describe('the side panel of the window', () => {
         expect(panel()).toBeNull();
     });
 
+    it('removes the panel immediately on close', async () => {
+        act(() => ui().toggleSidePanel());
+        await draw(
+            <Layout>
+                <p>The page</p>
+            </Layout>
+        );
+        expect(panel()).not.toBeNull();
+
+        act(() => ui().toggleSidePanel());
+        expect(panel()).toBeNull();
+        expect(container.textContent).toContain('The page');
+    });
+
     it('is open for the project it was opened in, and not for another', async () => {
         await draw(
             <Layout>

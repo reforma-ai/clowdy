@@ -198,6 +198,69 @@ describe('the sync button in the sidebar', () => {
     const branch = 'clowdy/ab12cd34';
     const read = () => transport.getGitStatus(FIXTURE_PROJECT_ID, place);
 
+    it('changes the comparison to a branch held elsewhere without switching the worktree', async () => {
+        await start({ branches: ['held', 'remote'] });
+        const switchBranch = vi.spyOn(transport, 'switchGitBranch');
+        await openMenu();
+        await press(item('Change base'));
+        await settle();
+        const held = document.querySelector<HTMLElement>('[role="option"][data-key="feature/payments"]')!;
+        expect(held.getAttribute('aria-disabled')).not.toBe('true');
+        await press(held);
+        await settle();
+        await settle();
+        expect(await read()).toMatchObject({
+            head: { kind: 'branch', name: branch },
+            base: { name: 'feature/payments' },
+        });
+        expect(switchBranch).not.toHaveBeenCalled();
+    });
+
+    it('offers a searchable remote ref even when a local branch has the same name', async () => {
+        await start({ branches: ['remote'] });
+        await openMenu();
+        await press(item('Change base'));
+        await settle();
+        const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'origin/main');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        const remote = document.querySelector<HTMLElement>('[role="option"][data-key="origin/main"]')!;
+        expect(remote).not.toBeNull();
+        await press(remote);
+        await settle();
+        expect(await read()).toMatchObject({ head: { kind: 'branch', name: branch }, base: { name: 'origin/main' } });
+    });
+
+    it('keeps the picker open after a failed base update and can retry', async () => {
+        await start({ branches: ['held'] });
+        const command = vi.spyOn(store, 'command');
+        command.mockResolvedValueOnce({
+            ok: false,
+            requestId: 'failure',
+            error: { code: 'unavailable', message: 'Could not save' },
+        });
+        await openMenu();
+        await press(item('Change base'));
+        await settle();
+        const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
+        expect(document.activeElement).toBe(input);
+        await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
+        await settle();
+        expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not save');
+        expect(await read()).toMatchObject({ base: { name: 'origin/main' } });
+        await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
+        await settle();
+        expect(await read()).toMatchObject({ base: { name: 'feature/payments' } });
+    });
+
+    it('does not offer changing the worktree base in the main checkout', async () => {
+        await start({ key: CHECKOUT });
+        await openMenu();
+        expect(items().some(candidate => candidate.textContent?.startsWith('Change base'))).toBe(false);
+    });
+
     it('uses Sync to publish an unpublished branch and keeps Update from the base available', async () => {
         await start();
         const sync = vi.spyOn(transport, 'syncGit');
@@ -210,6 +273,7 @@ describe('the sync button in the sidebar', () => {
             'Fetch origin',
             'Pull origin',
             'Push origin',
+            'Change baseorigin/main',
             updateLabel,
             ...mergeLabels,
         ]);
@@ -504,6 +568,7 @@ describe('the sync button in the sidebar', () => {
             'Fetch origin',
             'Pull origin',
             'Push origin',
+            'Change baseorigin/main',
             updateLabel,
             ...mergeLabels,
         ]);
@@ -511,6 +576,7 @@ describe('the sync button in the sidebar', () => {
             true,
             true,
             true,
+            false,
             true,
             false,
             false,

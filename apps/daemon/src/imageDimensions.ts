@@ -4,7 +4,7 @@ const MAX_SIDE = 8192;
 const MAX_PIXELS = 40_000_000;
 
 /** Read dimensions before asking the renderer to decode untrusted image data. */
-export function safeImageDimensions(bytes: Uint8Array, mime: ToolImageMime): boolean {
+export function safeImageDimensions(bytes: Uint8Array, mime: ToolImageMime, maxSide = MAX_SIDE): boolean {
     const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let width = 0;
     let height = 0;
@@ -54,5 +54,5 @@ export function safeImageDimensions(bytes: Uint8Array, mime: ToolImageMime): boo
             height = b.readUInt16LE(28) & 0x3fff;
         }
     }
-    return width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS;
+    return width > 0 && height > 0 && width <= maxSide && height <= maxSide && width * height <= MAX_PIXELS;
 }

@@ -113,6 +113,8 @@ beforeEach(async () => {
     store = new RootStore(new FixtureTransport({ data }));
     await store.load();
     await store.refreshAgents();
+    // With the side panel open, the summary button opens its popover at any window width.
+    store.ui.forProject(store.selectedProject!.id).openSidePanelTab('files');
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -203,9 +205,9 @@ describe('the status blocks of a chat', () => {
 
         expect(work.getAttribute('data-variant')).toBeNull();
         expect(tasks.getAttribute('data-variant')).toBeNull();
-        expect([...work.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label'))).toEqual([
-            'Agents',
-        ]);
+        expect(
+            [...work.querySelectorAll('[role="group"][aria-label]')].map(group => group.getAttribute('aria-label'))
+        ).toEqual(['Agents']);
         expect(tasks.textContent).toContain('Tasks');
         expect(container.querySelector(BLOCKS.agents)!.getAttribute('data-variant')).toBe('composer');
         expect(container.querySelector(BLOCKS.tasks)!.getAttribute('data-variant')).toBe('composer');
@@ -279,7 +281,7 @@ describe('the summary popover', () => {
     it('shuts when a row in it opens a sub-agent run', async () => {
         await open();
 
-        const row = popover()!.querySelector<HTMLElement>(`${IN_POPOVER.agents} button[aria-label^="Open "]`);
+        const row = popover()!.querySelector<HTMLElement>(`${IN_POPOVER.agents} [role="row"][aria-label^="Open "]`);
 
         expect(row).not.toBeNull();
 

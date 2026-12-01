@@ -2,6 +2,9 @@
     width: auto;
     margin: var(--spacing-2) var(--spacing-xs);
     --clowdy-listbox-item-padding-inline: var(--spacing-md);
+    /* A 24px action fits inside the 30px row without changing its height on hover. */
+    --clowdy-listbox-item-padding: calc((var(--spacing-30) - var(--spacing-24)) / 2)
+        var(--clowdy-listbox-item-padding-inline);
 }
 
 .status {

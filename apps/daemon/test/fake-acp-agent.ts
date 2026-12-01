@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import { agent, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
@@ -39,6 +40,7 @@ import { agent, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@a
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 import type { McpServer, SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 
@@ -195,6 +197,7 @@ const app = agent({ name: 'fake-acp-agent' })
             agentInfo: { name: 'fake-acp-agent', version: '1.0.0' },
             agentCapabilities: {
                 loadSession: resumeMode === 'load',
+                ...(process.env.FAKE_ACP_IMAGES === '1' && { promptCapabilities: { image: true } }),
                 sessionCapabilities: {
                     ...(resumeMode === 'resume' && { resume: {} }),
                     ...(process.env.FAKE_ACP_SYSTEM_PROMPT !== '0' && { systemPrompt: {} }),
@@ -347,6 +350,11 @@ const app = agent({ name: 'fake-acp-agent' })
             }
         };
         const text = params.prompt.map(block => (block.type === 'text' ? block.text : '')).join('\n');
+        if (process.env.FAKE_ACP_IMAGE_LOG)
+            appendFileSync(
+                process.env.FAKE_ACP_IMAGE_LOG,
+                `${JSON.stringify(params.prompt.map(block => (block.type === 'image' ? `${block.type}:${block.mimeType}:${createHash('sha256').update(Buffer.from(block.data, 'base64')).digest('hex')}` : block.type)))}\n`
+            );
         let usage: { inputTokens: number; outputTokens: number; totalTokens: number } | undefined;
         let calls = 0;
         let echoed = false;
@@ -452,7 +460,21 @@ const app = agent({ name: 'fake-acp-agent' })
 
                         const toolCallId = `c${session.count}-${++calls}`;
                         const input = json.length > 0 ? JSON.parse(json.join(' ')) : {};
-                        const mcp = new Client({ name: 'fake-agent', version: '1' });
+                        const mcp = new Client(
+                            { name: 'fake-agent', version: '1' },
+                            process.env.FAKE_ACP_ELICIT === '1'
+                                ? { capabilities: { elicitation: { form: {} } } }
+                                : undefined
+                        );
+                        if (process.env.FAKE_ACP_ELICIT === '1') {
+                            mcp.setRequestHandler(ElicitRequestSchema, async request => {
+                                const { _meta: _, ...answer } = await client.request(
+                                    methods.client.elicitation.create,
+                                    { sessionId, ...request.params } as never
+                                );
+                                return answer;
+                            });
+                        }
 
                         await send({
                             sessionUpdate: 'tool_call',
@@ -471,6 +493,11 @@ const app = agent({ name: 'fake-acp-agent' })
                         );
 
                         const result = await mcp.callTool({ name: tool, arguments: input });
+                        if (process.env.FAKE_ACP_TOOL_IMAGE_LOG)
+                            appendFileSync(
+                                process.env.FAKE_ACP_TOOL_IMAGE_LOG,
+                                `${JSON.stringify((result.content as { type: string; data?: string }[]).map(block => (block.type === 'image' && block.data ? `image:${createHash('sha256').update(Buffer.from(block.data, 'base64')).digest('hex')}` : block.type)))}\n`
+                            );
                         const content = result.content as { type: string; text?: string }[];
 
                         await mcp.close();

@@ -175,7 +175,8 @@ describe('ChatPage', () => {
     });
 
     it('says what the summary switch does in a line with no period after it', () => {
-        const line = "Show the chat's folder, branch, changes and pull requests in a column when there is room";
+        const line =
+            "Show the chat's folder, branch, changes and pull requests beside the chat when the side panel is closed";
 
         expect(container.textContent).toContain(line);
         expect(container.textContent).not.toContain(`${line}.`);

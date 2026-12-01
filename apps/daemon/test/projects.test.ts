@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { openDatabase } from '../src/db/connection';
 import { getPersonalProject, listProjects, projectCounts } from '../src/db/projects';
+import { createChat } from '../src/domain/chats';
 import { ensurePersonalProject } from '../src/domain/projects';
 import { projectSnapshot, rootSnapshot } from '../src/domain/snapshots';
 import { systemPrompt } from '../src/runs/prompts';
@@ -89,11 +90,65 @@ async function busyProject(name: string) {
     const project = h.openRepo(name);
     const { task } = h.ok('task.create', { projectId: project.id, title: 'Hold the line' });
 
-    h.ok('task.start', { taskId: task.id });
+    const { chatId } = h.ok('task.start', { taskId: task.id });
+    h.ok('chat.setMode', { chatId, mode: 'default' });
     await waitFor(() => gate.isStarted(task.key), 'the agent to start');
 
     return { h, gate, project, task };
 }
+
+test('the root snapshot includes a compact view of work in every space', async () => {
+    const { h, project } = await busyProject('activity');
+    const { chat: personalChat } = h.ok('chat.create', { projectId: h.personal.id, title: 'Personal work' });
+    const snapshot = (await (await h.fetch('/v1/snapshot')).json()) as ReturnType<typeof rootSnapshot>;
+    const chats = snapshot.activity?.chats.filter(chat => chat.projectId === project.id);
+    const runs = snapshot.activity?.runs.filter(run => run.projectId === project.id);
+
+    expect(chats).toEqual([
+        expect.objectContaining({
+            projectId: project.id,
+            title: 'Hold the line',
+            engine: 'fake',
+            orchestratorRunId: expect.any(String),
+        }),
+    ]);
+    expect(runs).toEqual([
+        expect.objectContaining({
+            id: chats?.[0].orchestratorRunId,
+            status: 'running',
+            projectId: project.id,
+            engine: 'fake',
+        }),
+    ]);
+    expect(snapshot.activity?.chats).toContainEqual(
+        expect.objectContaining({ id: personalChat.id, projectId: h.personal.id, title: 'Personal work' })
+    );
+    expect(runs?.[0]).not.toHaveProperty('sessionId');
+    expect(chats?.[0]).not.toHaveProperty('queue');
+});
+
+test('the activity snapshot keeps an archived ancestor of a visible thread', async () => {
+    const h = await setup();
+    const project = h.openRepo('activity-ancestors');
+    const parent = createChat(h.store, { projectId: project.id, title: 'Parent' });
+    const middle = createChat(h.store, { projectId: project.id, title: 'Middle', parentChatId: parent.id });
+    const child = createChat(h.store, { projectId: project.id, title: 'Child', parentChatId: middle.id });
+    const unrelated = createChat(h.store, { projectId: project.id, title: 'Archived' });
+    h.ok('chat.setArchived', { chatId: middle.id, archived: true });
+    h.ok('chat.setArchived', { chatId: child.id, archived: false });
+    h.ok('chat.setArchived', { chatId: unrelated.id, archived: true });
+
+    const snapshot = (await (await h.fetch('/v1/snapshot')).json()) as ReturnType<typeof rootSnapshot>;
+    const chats = snapshot.activity!.chats.filter(chat => chat.projectId === project.id);
+    expect(chats).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({ id: parent.id }),
+            expect.objectContaining({ id: middle.id, parentChatId: parent.id, archivedAt: expect.any(Number) }),
+            expect.objectContaining({ id: child.id, parentChatId: middle.id }),
+        ])
+    );
+    expect(chats.map(chat => chat.id)).not.toContain(unrelated.id);
+});
 
 describe('the personal space', () => {
     test('a fresh daemon has exactly one personal project, first, in a repository of its own', async () => {

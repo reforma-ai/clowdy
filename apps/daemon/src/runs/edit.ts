@@ -17,6 +17,8 @@ import type { Services } from '../commands/context';
 export interface EditInput {
     text: string;
     attachmentIds?: readonly string[];
+    handoffs?: Extract<import('@clowdy/protocol').Command, { type: 'chat.edit' }>['handoffs'];
+    handoffDoc?: unknown;
 }
 
 /** What an edit is made of, once the refusals that need no agent are behind it. */
@@ -199,6 +201,8 @@ export async function prepareEdit(
             const sent = sendMessage(services, source.id, {
                 text: input.text,
                 attachmentIds: input.attachmentIds,
+                handoffs: input.handoffs,
+                handoffDoc: input.handoffDoc,
                 fresh: sessionId === undefined,
             });
 

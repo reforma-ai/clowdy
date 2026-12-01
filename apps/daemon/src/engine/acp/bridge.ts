@@ -3,6 +3,8 @@ import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { errorMessage } from '../../errors';
+import { deferredAnswer, resultFiles } from '../tool-result';
+import { promptImages } from './prompt-images';
 
 import type { McpServerStdio } from '@agentclientprotocol/sdk/unstable';
 import type { ToolDefinition } from '../types';
@@ -20,7 +22,12 @@ const MCP_ENTRY = fileURLToPath(new URL(`./mcp-stdio${extname(fileURLToPath(impo
 interface Registration {
     tools: Map<string, ToolDefinition>;
     signal: AbortSignal;
+    imageCapable: boolean;
+    deferred: Map<string, { result: unknown; expires: number; timer: ReturnType<typeof setTimeout> }>;
 }
+
+const DEFERRED_TTL_MS = 5 * 60 * 1000;
+const MAX_DEFERRED = 16;
 
 /** What the model reads of a tool's result: strings as they are, no result as "ok", anything else as JSON. */
 function resultText(result: unknown): string {
@@ -43,6 +50,9 @@ export interface BridgeAccess {
     server?: McpServerStdio;
     /** Absent when the session has no shell command. */
     cli?: CliAccess;
+    setImageCapability(supported: boolean): void;
+    /** Keep a question result in memory for a single MCP exchange; no image bytes are stored. */
+    deferResult(result: unknown): string | undefined;
     dispose(): void;
 }
 
@@ -73,12 +83,42 @@ export class ToolBridge {
         const url = `http://127.0.0.1:${this.listener().port}`;
         const ended = new AbortController();
 
-        this.registrations.set(token, {
+        const registration: Registration = {
             tools: new Map(tools.map(tool => [tool.name, tool])),
             signal: AbortSignal.any([signal, ended.signal]),
-        });
+            imageCapable: false,
+            deferred: new Map(),
+        };
+        const clearDeferred = () => {
+            for (const item of registration.deferred.values()) clearTimeout(item.timer);
+            registration.deferred.clear();
+        };
+        registration.signal.addEventListener('abort', clearDeferred, { once: true });
+        this.registrations.set(token, registration);
 
         return {
+            setImageCapability: supported => {
+                const registration = this.registrations.get(token);
+                if (registration) registration.imageCapable = supported;
+            },
+            deferResult: result => {
+                const registration = this.registrations.get(token);
+                if (!registration?.imageCapable || resultFiles(result).length === 0 || registration.signal.aborted)
+                    return undefined;
+                const now = Date.now();
+                for (const [id, item] of registration.deferred) {
+                    if (item.expires <= now) {
+                        clearTimeout(item.timer);
+                        registration.deferred.delete(id);
+                    }
+                }
+                if (registration.deferred.size >= MAX_DEFERRED) return undefined;
+                const ticket = randomBytes(32).toString('hex');
+                const timer = setTimeout(() => registration.deferred.delete(ticket), DEFERRED_TTL_MS);
+                timer.unref();
+                registration.deferred.set(ticket, { result, expires: now + DEFERRED_TTL_MS, timer });
+                return deferredAnswer(ticket, resultText(result), token);
+            },
             ...(tools.some(tool => !tool.cli) && {
                 server: {
                     name: BRIDGE_SERVER_NAME,
@@ -95,6 +135,7 @@ export class ToolBridge {
             // The end of the session also ends the calls it still has running.
             dispose: () => {
                 ended.abort();
+                clearDeferred();
                 this.registrations.delete(token);
             },
         };
@@ -103,6 +144,10 @@ export class ToolBridge {
     stop(): void {
         void this.server?.stop(true);
         this.server = undefined;
+        for (const registration of this.registrations.values()) {
+            for (const item of registration.deferred.values()) clearTimeout(item.timer);
+            registration.deferred.clear();
+        }
         this.registrations.clear();
     }
 
@@ -141,6 +186,21 @@ export class ToolBridge {
             return Response.json({ tools: [...registration.tools.values()].filter(tool => tool.cli).map(cliEntry) });
         }
 
+        if (pathname === '/question-result' && request.method === 'POST') {
+            const body = (await request.json().catch(() => undefined)) as { ticket?: unknown } | undefined;
+            const ticket = typeof body?.ticket === 'string' ? body.ticket : '';
+            const deferred = registration.deferred.get(ticket);
+            registration.deferred.delete(ticket);
+            if (deferred) clearTimeout(deferred.timer);
+            if (!deferred || deferred.expires <= Date.now() || registration.signal.aborted) {
+                return new Response('question result unavailable', { status: 404 });
+            }
+            const text = resultText(deferred.result);
+            const content = await promptImages(text, resultFiles(deferred.result), registration.imageCapable);
+            if (registration.signal.aborted || request.signal.aborted) return new Response(null, { status: 499 });
+            return Response.json({ content });
+        }
+
         if (pathname !== '/call' || request.method !== 'POST') {
             return new Response('not found', { status: 404 });
         }
@@ -166,7 +226,10 @@ export class ToolBridge {
                 AbortSignal.any([registration.signal, request.signal])
             );
 
-            return Response.json({ isError: false, text: resultText(result) });
+            const text = resultText(result);
+            const blocks = await promptImages(text, resultFiles(result), registration.imageCapable);
+            if (registration.signal.aborted || request.signal.aborted) return new Response(null, { status: 499 });
+            return Response.json({ isError: false, text, ...(blocks.length > 1 && { content: blocks }) });
         } catch (error) {
             return Response.json({ isError: true, text: errorMessage(error) });
         }

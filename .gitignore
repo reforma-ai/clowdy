@@ -43,3 +43,6 @@ yarn-error.log*
 
 /BACKLOG.md
 /BACKLOG-*.md
+
+# Daemon failed-file journal (per checkout)
+/apps/daemon/.daemon-test-reruns/

@@ -1,0 +1,179 @@
+import { Lightbox } from '@clowdy/components/Lightbox';
+import { Gallery } from '@clowdy/icons/14';
+import { use, useCallback, useEffect, useMemo, useState } from 'react';
+
+import { useRootStore } from '../stores';
+import { ImageAttachmentsContext, StreamLinksContext } from './StreamLinks';
+import { firstString } from './toolView';
+import styles from './ViewedImages.module.css';
+import { Worked } from './Worked';
+
+import type { Attachment, StreamItem } from '@clowdy/protocol';
+
+type Preview = { src: string; name?: string; currentFile: boolean };
+type Source =
+    | { key: string; runId: string; itemId: string; imageId: string; mime: string }
+    | { key: string; file?: Attachment; path?: string; mime: string };
+
+/** A loader stays mounted as other images arrive, so an open group does not collapse or reload. */
+function PreviewLoader({
+    sourceJson,
+    onChange,
+}: {
+    sourceJson: string;
+    onChange: (key: string, value?: Preview) => void;
+}) {
+    const { attachmentBlob, imagePathBlob } = use(StreamLinksContext);
+    const { transport } = useRootStore();
+    useEffect(() => {
+        let disposed = false;
+        let url: string | undefined;
+        let decoder: HTMLImageElement | undefined;
+        const source = JSON.parse(sourceJson) as Source;
+        const request =
+            'imageId' in source
+                ? () => transport.getToolImage(source.runId, source.itemId, source.imageId)
+                : source.file && attachmentBlob
+                  ? () => attachmentBlob(source.file!)
+                  : source.path && imagePathBlob
+                    ? () => imagePathBlob(source.path!)
+                    : undefined;
+        if (request && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(source.mime)) {
+            void request().then(
+                blob => {
+                    if (
+                        disposed ||
+                        !blob.size ||
+                        ('imageId' in source && (blob.type !== source.mime || blob.size > 4 * 1024 * 1024))
+                    )
+                        return;
+                    url = URL.createObjectURL(new Blob([blob], { type: source.mime }));
+                    decoder = new Image();
+                    decoder.onload = () => {
+                        if (!disposed && url)
+                            onChange(sourceJson, {
+                                src: url,
+                                name: 'file' in source ? source.file?.name : undefined,
+                                currentFile: !('imageId' in source),
+                            });
+                    };
+                    decoder.onerror = () => {
+                        if (url) URL.revokeObjectURL(url);
+                        url = undefined;
+                    };
+                    decoder.src = url;
+                },
+                () => {}
+            );
+        }
+        return () => {
+            disposed = true;
+            if (decoder) {
+                decoder.onload = null;
+                decoder.onerror = null;
+            }
+            if (url) URL.revokeObjectURL(url);
+            onChange(sourceJson);
+        };
+    }, [sourceJson, attachmentBlob, imagePathBlob, transport, onChange]);
+    return null;
+}
+
+/** A path identifies an attachment only when both its id and name match the message. */
+export function ViewedImages({ items }: { items: StreamItem[] }) {
+    const attachments = use(ImageAttachmentsContext);
+    const sources = useMemo(() => {
+        const result: Source[] = [];
+        for (const item of items) {
+            if (item.body.kind !== 'tool') continue;
+            if (item.body.images?.length) {
+                item.body.images.forEach((image, index) =>
+                    result.push({
+                        key: `${item.id}-${index}`,
+                        runId: item.runId,
+                        itemId: item.id,
+                        imageId: image.id,
+                        mime: image.mimeType,
+                    })
+                );
+                continue;
+            }
+            if (item.body.state !== 'done') continue;
+            const path = firstString(item.body.input, ['path', 'file_path', 'file', 'filePath']);
+            const parts = path?.split(/[\\/]/);
+            const file = attachments.find(
+                candidate =>
+                    parts?.at(-3) === 'attachments' && parts.at(-2) === candidate.id && parts.at(-1) === candidate.name
+            );
+            const extension = path?.match(/\.(png|jpe?g|gif|webp)$/i)?.[1].toLowerCase();
+            const supportedFile =
+                file && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mediaType);
+            const mime = supportedFile
+                ? file.mediaType
+                : extension === 'jpg' || extension === 'jpeg'
+                  ? 'image/jpeg'
+                  : `image/${extension}`;
+            if (supportedFile || extension)
+                result.push({ key: item.id, file: supportedFile ? file : undefined, path, mime });
+        }
+        return result.map(source => JSON.stringify(source));
+    }, [items, attachments]);
+    const [resolved, setResolved] = useState<Record<string, Preview>>({});
+    const onChange = useCallback((key: string, value?: Preview) => {
+        setResolved(current => {
+            if (!value && !current[key]) return current;
+            const next = { ...current };
+            if (value) next[key] = value;
+            else delete next[key];
+            return next;
+        });
+    }, []);
+
+    const count = items.reduce(
+        (sum, item) => sum + (item.body.kind === 'tool' ? Math.max(1, item.body.images?.length ?? 0) : 0),
+        0
+    );
+    const calls = items.flatMap(item => (item.body.kind === 'tool' ? [item.body] : []));
+    const running = calls.some(call => call.state === 'running');
+    const failed = calls.filter(call => call.state === 'error').length;
+    const label = `${running ? 'Viewing' : 'Viewed'} ${count === 1 ? 'image' : `${count} images`}${failed ? `, ${failed} failed` : ''}`;
+    const previews = sources.flatMap(key => (resolved[key] ? [{ key, ...resolved[key] }] : []));
+
+    return (
+        <>
+            {sources.map(source => (
+                <PreviewLoader key={source} sourceJson={source} onChange={onChange} />
+            ))}
+            {previews.length ? (
+                <Worked label={label} icon={<Gallery aria-hidden />} ruled>
+                    <div className={styles.row}>
+                        {previews.map(preview => (
+                            <Lightbox key={preview.key} src={preview.src} alt={preview.name ?? 'Viewed image'}>
+                                {open => (
+                                    <button
+                                        type="button"
+                                        className={styles.thumbnail}
+                                        onClick={open}
+                                        aria-label={`View ${preview.name ?? 'viewed image'}`}
+                                        title={
+                                            preview.currentFile
+                                                ? 'Current file, which may have changed since it was viewed'
+                                                : undefined
+                                        }
+                                    >
+                                        <img src={preview.src} alt="" onError={() => onChange(preview.key)} />
+                                    </button>
+                                )}
+                            </Lightbox>
+                        ))}
+                    </div>
+                </Worked>
+            ) : (
+                <div className={styles.standalone}>
+                    <Gallery aria-hidden />
+                    {label}
+                </div>
+            )}
+        </>
+    );
+}

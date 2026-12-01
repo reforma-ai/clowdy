@@ -11,6 +11,7 @@ import { z } from 'zod';
 
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { executeCommandAsync, waitsForAgent } from '../commands';
+import { readThreadLimits } from '../db/appSettings';
 import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
@@ -23,10 +24,11 @@ import { projectsInfo, requireProject } from '../domain/projects';
 import { projectSnapshot, rootSnapshot, taskDetail, taskDetailByKey } from '../domain/snapshots';
 import { archivedTasksPage } from '../domain/taskArchive';
 import { taskCommentsPage } from '../domain/taskComments';
+import { taskDetailWithLocations } from '../domain/taskLocationState';
 import { DEFAULT_LIMIT } from '../domain/taskQuery';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
 import { projectWorktrees } from '../domain/worktrees';
-import { CommandError, invalid, notFound, unavailable } from '../errors';
+import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
 import { projectFolderGit } from '../git/state';
@@ -238,6 +240,7 @@ export function createRoutes(context: RouteContext): Route[] {
         );
     /** The base of the place's pull request, when `GET .../git/pull-request` found one lately, for the reads that compare a place with its base: they never ask GitHub themselves. */
     const gitBaseOf = async (place: Place): Promise<BaseOptions> => {
+        if (place.workspace?.comparisonBase) return {};
         const base = await services.pullRequests.baseHint(place);
 
         return base === undefined ? {} : { base };
@@ -297,7 +300,15 @@ export function createRoutes(context: RouteContext): Route[] {
                 return json({ ok: true });
             },
         },
-        { method: 'GET', pattern: /^\/v1\/snapshot$/, handle: () => json(rootSnapshot(store)) },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/snapshot$/,
+            handle: () =>
+                json({
+                    ...rootSnapshot(store),
+                    threadLimits: readThreadLimits(store.db, services.config),
+                }),
+        },
         // `info` is not a project id (they all start with `prj_`), and the pattern is exact, so no route below can take it for one.
         {
             method: 'GET',
@@ -457,13 +468,14 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/tasks\/([^/]+)\/detail$/,
-            handle: (_request, _url, [id]) => json(taskDetail(store, id)),
+            handle: async (_request, _url, [id]) => json(await taskDetailWithLocations(store, taskDetail(store, id))),
         },
         // The same answer by a task's key within a project; the key segment is escaped by the client like any other.
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/tasks\/([^/]+)\/detail$/,
-            handle: (_request, _url, [id, key]) => json(taskDetailByKey(store, id, key)),
+            handle: async (_request, _url, [id, key]) =>
+                json(await taskDetailWithLocations(store, taskDetailByKey(store, id, key))),
         },
         {
             method: 'GET',
@@ -759,7 +771,24 @@ export function createRoutes(context: RouteContext): Route[] {
                             action === 'push'
                                 ? await remote.push(place, body.expectedHead)
                                 : action === 'update'
-                                  ? await remote.update(place, () => gitBaseOf(place), body.syncBase === true)
+                                  ? await remote.update(
+                                        place,
+                                        async () => {
+                                            const latest = resolvePlace(
+                                                store,
+                                                requireProject(store, id),
+                                                body.folderId,
+                                                body.workspaceId
+                                            );
+                                            if (
+                                                latest.workspace?.comparisonBase !== place.workspace?.comparisonBase ||
+                                                latest.folder.settings?.baseBranch !== place.folder.settings?.baseBranch
+                                            )
+                                                throw conflict('The comparison base changed; refresh and try again');
+                                            return gitBaseOf(latest);
+                                        },
+                                        body.syncBase === true
+                                    )
                                   : await remote[action as Exclude<GitRemoteAction, 'push'>](place)
                         );
                     } finally {

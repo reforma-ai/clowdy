@@ -1,5 +1,5 @@
 import { isPicture } from '../../shared/pictures';
-import { docOfMessage, dropDraft, saveDraft } from './composerDrafts';
+import { docOfMessage, dropDraft, isDoc, messageOf, saveDraft } from './composerDrafts';
 import { type DraftFile, filesOf, patchFile, releaseFiles, setFiles, takeFiles } from './composerFiles';
 
 import type { Attachment } from '@clowdy/protocol';
@@ -8,6 +8,7 @@ import type { Attachment } from '@clowdy/protocol';
 export interface EditedMessage {
     text: string;
     attachments?: readonly Attachment[];
+    handoffDoc?: unknown;
 }
 
 /**
@@ -19,10 +20,16 @@ export interface EditedMessage {
 export function beginEditSession(
     key: string,
     message: EditedMessage,
-    attachmentBlob?: (attachment: Attachment) => Promise<Blob>
+    attachmentBlob?: (attachment: Attachment) => Promise<Blob>,
+    engine?: string
 ): void {
     releaseFiles(takeFiles(key));
-    saveDraft(key, docOfMessage(message.text));
+    saveDraft(
+        key,
+        isDoc(message.handoffDoc) && messageOf(message.handoffDoc, engine) === message.text
+            ? message.handoffDoc
+            : docOfMessage(message.text)
+    );
 
     const files = (message.attachments ?? []).map(
         (attachment): DraftFile => ({

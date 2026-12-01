@@ -21,6 +21,20 @@
     white-space: nowrap;
 }
 
+.pullRequestDetail {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    max-width: 100%;
+    min-width: 0;
+}
+
+.pullRequestTitle {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 /* The context reading's bar, under its row: in the width of the row's text. */
 .context {
     display: flex;

@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
-import { thoughtLabel } from './reasoning';
+import { splitThought, thoughtLabel } from './reasoning';
+
+describe('splitThought', () => {
+    it('extracts a heading and preserves the following reasoning and headings', () => {
+        expect(splitThought('**Checking tests**\n\nDetails\n\n**Next step**')).toEqual({
+            title: 'Checking tests',
+            body: 'Details\n\n**Next step**',
+        });
+        expect(splitThought('**Checking tests**')).toEqual({ title: 'Checking tests', body: '' });
+    });
+
+    it('leaves incomplete headings and inline bold text intact', () => {
+        expect(splitThought('**Checking')).toEqual({ body: '**Checking' });
+        expect(splitThought('**Checking** the tests')).toEqual({ body: '**Checking** the tests' });
+        expect(splitThought('Text\n\n**Heading**')).toEqual({ body: 'Text\n\n**Heading**' });
+    });
+});
 
 describe('thoughtLabel', () => {
     it('says it is thinking while the thought goes on, whatever time it has', () => {

@@ -525,18 +525,21 @@ describe('task.start', () => {
             event.data.type === 'task.upserted' && event.data.task.id === taskId ? [event.data.task.statusId] : []
         );
 
-    it('moves a task that waits to In progress when its run starts, and to Review when the run finishes: To do, and Backlog too', async () => {
+    it('keeps waiting task statuses when a run starts and finishes', async () => {
         const { send, task, events } = await connected();
 
-        await send({ type: 'task.start', taskId: 't-27' });
-        await send({ type: 'task.start', taskId: 't-28' });
+        const before = [(await task('t-27')).statusId, (await task('t-28')).statusId];
+        expect(before).toEqual(['todo', 'backlog']);
+        expect(await send({ type: 'task.start', taskId: 't-27' })).toMatchObject({ ok: true });
+        expect(await send({ type: 'task.start', taskId: 't-28' })).toMatchObject({ ok: true });
 
-        expect([(await task('t-27')).statusId, (await task('t-28')).statusId]).toEqual(['active', 'active']);
+        expect([(await task('t-27')).statusId, (await task('t-28')).statusId]).toEqual(before);
 
         await vi.advanceTimersByTimeAsync(3000);
 
-        expect([(await task('t-27')).statusId, (await task('t-28')).statusId]).toEqual(['review', 'review']);
-        expect(statusesOf(events, 't-27')).toEqual(['active', 'review']);
+        expect([(await task('t-27')).statusId, (await task('t-28')).statusId]).toEqual(before);
+        expect(statusesOf(events, 't-27')).toEqual([]);
+        expect(statusesOf(events, 't-28')).toEqual([]);
     });
 
     it('leaves a task that is not waiting where it is when the run starts: in review, done or canceled', async () => {
@@ -564,19 +567,20 @@ describe('task.start', () => {
         expect(await task('t-22')).toMatchObject({ statusId: 'done', closedAt });
     });
 
-    it('leaves a task that is in progress there when the run starts, and moves it to Review when the run finishes', async () => {
+    it('keeps a task in progress when the run starts and finishes', async () => {
         const { send, task, events } = await connected();
 
         expect((await task('t-25')).statusId).toBe('active');
 
         // An agent works on it already, so the second run is forced.
-        await send({ type: 'task.start', taskId: 't-25', force: true });
+        expect(await send({ type: 'task.start', taskId: 't-25', force: true })).toMatchObject({ ok: true });
 
         expect(statusesOf(events, 't-25')).toEqual([]);
 
         await vi.advanceTimersByTimeAsync(3000);
 
-        expect(statusesOf(events, 't-25')).toEqual(['review']);
+        expect(statusesOf(events, 't-25')).toEqual([]);
+        expect((await task('t-25')).statusId).toBe('active');
     });
 
     it('does not move a task to Review that someone took out of In progress while the run worked', async () => {
@@ -1079,4 +1083,40 @@ describe('task comments', () => {
         expect(rest.comments.map(comment => comment.id).slice(0, 2)).toEqual(['cmt_A002', 'cmt_A003']);
         expect(rest.comments.at(-1)?.body).toBe('Later');
     });
+});
+
+it('keeps task locations independent in the fixture', async () => {
+    const { send, snapshot, task } = await connected();
+    const chat = (await snapshot()).chats[0];
+    const first = await send<{ location: { id: string } }>({
+        type: 'task.location.add',
+        taskId: 't-34',
+        chatId: chat.id,
+        path: '/first',
+        prUrl: 'https://example.com/pr/1',
+    });
+    const second = await send<{ location: { id: string } }>({
+        type: 'task.location.add',
+        taskId: 't-34',
+        chatId: chat.id,
+        path: '/second',
+    });
+    if (!first.ok || !second.ok) throw new Error('Could not create fixture locations');
+    await send({ type: 'task.location.update', taskId: 't-34', locationId: first.data.location.id, path: '/moved' });
+    expect((await task('t-34')).locations).toMatchObject([
+        { path: '/moved', prUrl: 'https://example.com/pr/1' },
+        { path: '/second' },
+    ]);
+    expect(
+        refusal(
+            await send({
+                type: 'task.location.update',
+                taskId: 't-34',
+                locationId: second.data.location.id,
+                prUrl: 'javascript:alert(1)',
+            })
+        )?.code
+    ).toBe('invalid');
+    await send({ type: 'task.location.remove', taskId: 't-34', locationId: first.data.location.id });
+    expect((await task('t-34')).locations).toMatchObject([{ path: '/second' }]);
 });

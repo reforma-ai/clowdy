@@ -60,6 +60,7 @@ const desktop: DesktopBridge = {
     },
     setThemeSource: theme => ipcRenderer.invoke(IPC_CHANNELS.setThemeSource, theme),
     chooseDirectories: () => ipcRenderer.invoke(IPC_CHANNELS.chooseDirectories),
+    saveMarkdown: (filename, content) => ipcRenderer.invoke(IPC_CHANNELS.saveMarkdown, filename, content),
     remote,
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {

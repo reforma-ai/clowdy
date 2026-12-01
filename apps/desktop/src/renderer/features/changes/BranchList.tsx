@@ -129,10 +129,11 @@ export function BranchList({
                     color="secondary"
                     fullWidth
                     className={styles.reveal}
+                    contentClassName={styles.revealContent}
                     onPress={() => setShowUnavailable(true)}
                 >
-                    Show unavailable branches
                     <ChevronDown aria-hidden="true" />
+                    Show unavailable branches
                 </Button>
             )}
             <SwitchReasons model={model} />

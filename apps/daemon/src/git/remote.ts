@@ -289,6 +289,9 @@ export class GitRemote {
             if (behind > 0) {
                 const env = await this.environment.of(place.path);
                 await this.#syncHead(place, repo, branch, before);
+                const latestBase = await mergeBaseOf(place, await baseOptions());
+                if (latestBase.state !== 'ready' || latestBase.name !== base.name || latestBase.commit !== base.commit)
+                    throw conflict('The comparison base changed; refresh and try again');
                 const stopped = await this.#merge(
                     place,
                     'update',

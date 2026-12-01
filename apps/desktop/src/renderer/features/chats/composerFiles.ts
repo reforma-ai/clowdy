@@ -44,7 +44,7 @@ const changed = () => {
     listeners.forEach(listener => listener());
 };
 
-function subscribe(listener: () => void): () => void {
+export function subscribeDraftFiles(listener: () => void): () => void {
     listeners.add(listener);
 
     return () => void listeners.delete(listener);
@@ -153,11 +153,11 @@ export function releaseFiles(files: readonly DraftFile[]): void {
 }
 
 export function useDraftFiles(key: string): readonly DraftFile[] {
-    return useSyncExternalStore(subscribe, () => filesOf(key));
+    return useSyncExternalStore(subscribeDraftFiles, () => filesOf(key));
 }
 
 export function useDraftFilesRevision() {
-    return useSyncExternalStore(subscribe, () => revision);
+    return useSyncExternalStore(subscribeDraftFiles, () => revision);
 }
 
 export function draftFileOf(file: File): DraftFile {

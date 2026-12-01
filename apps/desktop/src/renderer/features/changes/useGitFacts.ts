@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useRootStore } from '../../stores';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
@@ -38,6 +38,16 @@ export function useGitFacts(projectId: ProjectId | undefined, place: Place | und
 
         return release;
     }, [store, facts]);
+
+    // A shared chat or the folder settings can change the selected comparison in another window.
+    const comparisonBase =
+        place?.workspace?.comparisonBase ?? (!place?.workspace ? place?.folder.settings?.baseBranch : undefined);
+    const previous = useRef({ facts, comparisonBase });
+    useEffect(() => {
+        if (facts && previous.current.facts === facts && previous.current.comparisonBase !== comparisonBase)
+            store.refresh(facts.key);
+        previous.current = { facts, comparisonBase };
+    }, [store, facts, comparisonBase]);
 
     return facts;
 }

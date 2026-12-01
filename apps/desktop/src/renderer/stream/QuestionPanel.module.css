@@ -128,5 +128,6 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-inline: var(--spacing-sm);
+    margin-inline: var(--spacing-sm);
+    margin-bottom: var(--spacing-sm);
 }

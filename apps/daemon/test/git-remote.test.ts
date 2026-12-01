@@ -1210,7 +1210,8 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             git(other, 'commit', '-q', '-m', 'Squash feature');
             const base = git(other, 'rev-parse', 'HEAD');
             git(other, 'push', '-q', 'origin', 'next');
-            const { result } = await open(path, h);
+            const { project, folderId, result } = await open(path, h);
+            h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch: 'main' } });
 
             expect(await result('update', { syncBase: true })).toMatchObject({
                 state: 'done',
@@ -1861,6 +1862,23 @@ withScripts('GitRemote', () => {
             remote: new GitRemote({ store: h.store, environment: isolated(), ...options }),
         };
     }
+
+    test('refuses an update if its comparison changes before the merge', async () => {
+        const { path, origin, place, remote: action } = await remote();
+        git(path, 'switch', '-q', '-c', 'feature');
+        const before = git(path, 'rev-parse', 'HEAD');
+        const other = neighbour(origin);
+        commitFile(other, 'new-base.txt');
+        git(other, 'push', '-q');
+        git(origin, 'update-ref', 'refs/heads/other', before);
+        let reads = 0;
+        await expect(
+            action.update(place, async () => ({ base: ++reads === 1 ? 'origin/main' : 'origin/other' }))
+        ).rejects.toMatchObject({ code: 'conflict' });
+        expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
+        expect(existsSync(join(path, 'new-base.txt'))).toBe(false);
+        action.stop();
+    });
 
     test('stops a push that takes longer than its limit, as unavailable, and a daemon that stops ends one that is running', async () => {
         const { h, path, place, remote: slow } = await remote({ timeoutMs: 500 });

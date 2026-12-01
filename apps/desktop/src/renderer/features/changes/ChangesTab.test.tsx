@@ -80,6 +80,9 @@ vi.mock('./ChangesSidebar', async importOriginal => ({
     ...(await importOriginal<typeof import('./ChangesSidebar')>()),
     ChangesSidebar: observer((await importOriginal<typeof import('./ChangesSidebar')>()).ChangesSidebar),
 }));
+vi.mock('./RemoteMenu', async importOriginal => ({
+    RemoteMenu: observer((await importOriginal<typeof import('./RemoteMenu')>()).RemoteMenu),
+}));
 vi.mock('./CommitBox', async importOriginal => ({
     CommitBox: observer((await importOriginal<typeof import('./CommitBox')>()).CommitBox),
 }));
@@ -711,6 +714,37 @@ const commitRows = [
     expect.stringMatching(/^Charge a weekend surcharge(?:\d{1,2} Nov(?: 2026)?, )?\d{2}:\d{2} \(b744444\)$/),
     expect.stringMatching(/^Price a booking by the day(?:\d{1,2} Nov(?: 2026)?, )?\d{2}:\d{2} \(a155555\)$/),
 ];
+
+describe('comparison base', () => {
+    it('changes the worktree base from the source control menu and refreshes its displayed value', async () => {
+        await start();
+        await draw();
+        expect(button('Comparison base')).toBeNull();
+        const menuButton = button('More source control actions');
+        await press(menuButton);
+        await press(document.querySelector('[role="menuitem"][data-key="change-base"]')!);
+        await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="origin/dev"]')).toBeTruthy());
+        await press(document.querySelector('[role="option"][data-key="origin/dev"]')!);
+        await vi.waitFor(() =>
+            expect(store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace?.comparisonBase).toBe(
+                'origin/dev'
+            )
+        );
+        await vi.waitFor(() =>
+            expect(
+                gitFactsOf(transport).of({
+                    projectId: FIXTURE_PROJECT_ID,
+                    folderId: 'fld_car_rental',
+                    workspaceId: 'wks_ab12cd34',
+                }).base
+            ).toMatchObject({ name: 'origin/dev' })
+        );
+        await press(menuButton);
+        expect(document.querySelector('[role="menuitem"][data-key="change-base"]')?.textContent).toContain(
+            'origin/dev'
+        );
+    });
+});
 
 describe('the scope', () => {
     it('has the entries of the scope menu: all changes, the branch, what is not committed and each commit of the branch, newest first', async () => {

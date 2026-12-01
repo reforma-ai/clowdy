@@ -34,7 +34,7 @@ export function QuestionCard({ question, itemId, at, onAnswer }: QuestionCardPro
 
     return (
         <div className={styles.question}>
-            <AssistantMessage itemId={itemId} text={text} at={at} />
+            <AssistantMessage itemId={itemId} text={text} at={at} question />
             {answer !== undefined ? (
                 <UserBubble text={answer} attachments={attachments} at={at} />
             ) : state ? (

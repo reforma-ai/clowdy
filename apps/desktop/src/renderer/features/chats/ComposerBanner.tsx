@@ -1,15 +1,16 @@
 import { Button } from '@clowdy/components/Button';
 import { CollapsibleMotionContent } from '@clowdy/components/Collapsible';
-import { GridList } from '@clowdy/components/List';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { use, useState } from 'react';
+import { use, useCallback, useId, useRef, useState } from 'react';
 import { Focusable } from 'react-aria-components';
 
 import styles from './ComposerBanner.module.css';
+import motionStyles from './SummaryListMotion.module.css';
 import { ComposerBannerVariantContext } from './summaryContext';
 
 import type { ButtonProps } from '@clowdy/components/Button';
@@ -39,15 +40,17 @@ export function ComposerBannerList({
     onAction,
     children,
     onDragStart,
+    listRef,
 }: {
     label: string;
     onAction: (id: string) => void;
     children: ReactNode;
     onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
+    listRef?: React.RefObject<HTMLDivElement | null>;
 }) {
     const variant = use(ComposerBannerVariantContext);
     const list = (
-        <div onDragStartCapture={onDragStart}>
+        <div ref={listRef} onDragStartCapture={onDragStart}>
             <GridList aria-label={label} size="sm" className={styles.list} onAction={key => onAction(String(key))}>
                 {children}
             </GridList>
@@ -93,6 +96,7 @@ export interface ComposerBannerStatusProps {
     onPress?: () => void;
     /** What a screen reader hears for the pressable row. */
     pressLabel?: string;
+    motion?: { key: string; phase: 'enter' | 'exit' | 'stable' };
 }
 
 /** One row of the plate: an icon, a line of text, and a button at its end. */
@@ -108,8 +112,63 @@ export function ComposerBannerStatus({
     isActionPending,
     onPress,
     pressLabel,
+    motion,
 }: ComposerBannerStatusProps) {
     const [tooltipOpen, setTooltipOpen] = useState(false);
+    const id = useId();
+    const variant = use(ComposerBannerVariantContext);
+    const rowRef = useRef<HTMLDivElement | null>(null);
+    const focusRow = useCallback(() => setTooltipOpen(true), []);
+    const blurRow = useCallback(() => setTooltipOpen(false), []);
+    const attachRow = useCallback(
+        (row: HTMLDivElement | null) => {
+            rowRef.current?.removeEventListener('focus', focusRow);
+            rowRef.current?.removeEventListener('blur', blurRow);
+            rowRef.current = row;
+            row?.addEventListener('focus', focusRow);
+            row?.addEventListener('blur', blurRow);
+            if (detailTooltip) row?.setAttribute('aria-description', detailTooltip);
+            else row?.removeAttribute('aria-description');
+        },
+        [focusRow, blurRow, detailTooltip]
+    );
+    if (variant === 'popover') {
+        return (
+            <GridListItem
+                id={id}
+                textValue={pressLabel ?? String(children)}
+                aria-label={pressLabel}
+                aria-description={detailTooltip}
+                ref={attachRow}
+                className={motion && motion.phase !== 'stable' ? motionStyles[motion.phase] : undefined}
+                data-summary-row-key={motion?.key}
+                isDisabled={motion?.phase === 'exit'}
+                icon={icon}
+                onAction={onPress}
+                endAffix={
+                    <span className={styles.details}>
+                        {detail && detailTooltip ? (
+                            <TooltipTrigger isOpen={tooltipOpen} onOpenChange={setTooltipOpen}>
+                                <Focusable>
+                                    <span className={styles.detail} role="img" aria-label={detailTooltip} tabIndex={-1}>
+                                        <Text variant="xs">{detail}</Text>
+                                    </span>
+                                </Focusable>
+                                <TooltipContent>{detailTooltip}</TooltipContent>
+                            </TooltipTrigger>
+                        ) : detail ? (
+                            <Text variant="xs">{detail}</Text>
+                        ) : null}
+                        {progress && <Text variant="xs">{progress}</Text>}
+                    </span>
+                }
+            >
+                <Text slot="label" variant="xs" truncate>
+                    {children}
+                </Text>
+            </GridListItem>
+        );
+    }
     const message = (
         <>
             {icon && (
@@ -122,11 +181,20 @@ export function ComposerBannerStatus({
             </Text>
             {(detail || progress) && (
                 <span className={styles.details}>
-                    {detail && (
+                    {detail && detailTooltip ? (
+                        <TooltipTrigger isOpen={tooltipOpen} onOpenChange={setTooltipOpen}>
+                            <Focusable>
+                                <span className={styles.detail} role="img" aria-label={detailTooltip} tabIndex={-1}>
+                                    <Text variant="xs">{detail}</Text>
+                                </span>
+                            </Focusable>
+                            <TooltipContent>{detailTooltip}</TooltipContent>
+                        </TooltipTrigger>
+                    ) : detail ? (
                         <Text variant="xs" className={styles.detail}>
                             {detail}
                         </Text>
-                    )}
+                    ) : null}
                     {progress && (
                         <Text variant="xs" className={styles.progress}>
                             {progress}
@@ -144,25 +212,17 @@ export function ComposerBannerStatus({
             data-has-action={action ? true : undefined}
         >
             {onPress ? (
-                <TooltipTrigger
-                    isOpen={!!detailTooltip && tooltipOpen}
-                    isDisabled={!detailTooltip}
-                    onOpenChange={setTooltipOpen}
+                <button
+                    type="button"
+                    className={styles.press}
+                    aria-label={pressLabel}
+                    aria-description={detailTooltip}
+                    onClick={onPress}
+                    onFocus={() => setTooltipOpen(true)}
+                    onBlur={() => setTooltipOpen(false)}
                 >
-                    <Focusable>
-                        <button
-                            type="button"
-                            className={styles.press}
-                            aria-label={pressLabel}
-                            onClick={onPress}
-                            onFocus={() => setTooltipOpen(true)}
-                            onBlur={() => setTooltipOpen(false)}
-                        >
-                            {message}
-                        </button>
-                    </Focusable>
-                    {detailTooltip && <TooltipContent>{detailTooltip}</TooltipContent>}
-                </TooltipTrigger>
+                    {message}
+                </button>
             ) : (
                 message
             )}

@@ -38,14 +38,14 @@ import {
 } from '../db/runs';
 import { getTask } from '../db/tasks';
 import { appendItem, updateItem } from '../domain/items';
-import { categoryOf, linkRunTask, moveTask, requireTask } from '../domain/tasks';
+import { categoryOf, linkRunTask, requireTask } from '../domain/tasks';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { EngineLimits } from './limits';
 import { killSurvivor, mayBeSameProcess, signalProcess } from './processes';
 import { QUEUE_REASON, Scheduler } from './scheduler';
-import { canTransition, NEEDS_REASON, STOPPED_TO_SEND_REASON } from './transitions';
+import { canTransition, NEEDS_REASON } from './transitions';
 
 import type {
     ApprovalDecision,
@@ -93,6 +93,7 @@ export interface NewRun {
     cwd?: string;
     /** What the run's first turn is told. */
     nextPrompt?: string;
+    nextAttachments?: string[];
     /** Tasks the run executes. Unfinished dependencies of these tasks block the run. */
     assigned?: Task[];
 }
@@ -236,7 +237,11 @@ export class RunService {
             };
 
             upsertRun(this.store.db, run);
-            setRunWork(this.store.db, id, { cwd: input.cwd, nextPrompt: input.nextPrompt });
+            setRunWork(this.store.db, id, {
+                cwd: input.cwd,
+                nextPrompt: input.nextPrompt,
+                nextAttachments: input.nextAttachments,
+            });
             this.store.emit(project.id, { type: 'run.upserted', run });
 
             for (const task of assigned) {
@@ -297,7 +302,7 @@ export class RunService {
 
     /* ------------------------------ Status machine ----------------------------- */
 
-    /** The only place a run's status changes: validates the transition, stamps times, syncs tasks, publishes. */
+    /** The only place a run's status changes: validates the transition, stamps times and publishes. */
     setStatus(runId: string, status: RunStatus, options: StatusOptions = {}): Run {
         return this.store.tx(() => {
             const run = this.require(runId);
@@ -341,7 +346,6 @@ export class RunService {
 
             if (isTerminalRunStatus(status)) {
                 next.finishedAt = now;
-                delete next.activeSince;
                 // A run that ended has nothing open: its session is gone, and so is what it had running in the background and what it asked the person.
                 delete next.background;
                 delete next.awaitingUser;
@@ -358,6 +362,7 @@ export class RunService {
                     next.failureCode = options.failureCode;
                 }
             } else if (isTerminalRunStatus(run.status)) {
+                delete next.activeSince;
                 delete next.finishedAt;
                 delete next.result;
                 delete next.error;
@@ -366,7 +371,6 @@ export class RunService {
 
             upsertRun(this.store.db, next);
             this.store.emit(run.projectId, { type: 'run.upserted', run: next });
-            this.syncTasks(run.status, next);
 
             if (run.origin !== 'native' && (run.status === 'running' || status === 'queued')) {
                 this.store.afterCommit(() => this.scheduler.tick());
@@ -382,42 +386,19 @@ export class RunService {
     }
 
     /** Puts a finished or waiting run back in the queue for its next turn, with the message that starts it (none continues the conversation). */
-    resume(runId: string, prompt?: string): Run {
+    resume(runId: string, prompt?: string, attachmentIds?: string[]): Run {
         return this.store.tx(() => {
             const run = this.require(runId);
             if (run.chatId) assertChatAvailable(this.store, run.chatId);
             const { cwd } = getRunWork(this.store.db, runId);
             if (cwd !== undefined) assertWorkspaceAvailable(this.store, cwd);
-            setRunWork(this.store.db, runId, { nextPrompt: prompt ?? null });
+            setRunWork(this.store.db, runId, {
+                nextPrompt: prompt ?? null,
+                nextAttachments: attachmentIds?.length ? attachmentIds : null,
+            });
 
             return this.setStatus(runId, 'queued');
         });
-    }
-
-    /**
-     * Task columns follow the work: started runs move tasks to active, a finished run to review, a dead one back to todo. A run that only rests between a
-     * turn stopped to send a message and the turn that sends it (`STOPPED_TO_SEND_REASON`) is not dead: its task stays where it is.
-     */
-    private syncTasks(previous: RunStatus, run: Run): void {
-        const assigned = linksOfRun(this.store.db, run.id).filter(link => link.relation === 'assigned');
-
-        for (const link of assigned) {
-            const task = requireTask(this.store, link.taskId);
-            const category = categoryOf(this.store, task);
-
-            if (run.status === 'running' && previous !== 'running' && (category === 'todo' || category === 'backlog')) {
-                moveTask(this.store, task.id, 'active');
-            } else if (run.status === 'succeeded' && category === 'active') {
-                moveTask(this.store, task.id, 'review');
-            } else if (
-                ['failed', 'cancelled', 'interrupted'].includes(run.status) &&
-                category === 'active' &&
-                run.statusReason !== STOPPED_TO_SEND_REASON &&
-                this.activeRunsOfTask(task.id, run.id).length === 0
-            ) {
-                moveTask(this.store, task.id, 'todo');
-            }
-        }
     }
 
     /** Active runs assigned to the task (a chat started from it), optionally leaving one out. */
@@ -1282,7 +1263,7 @@ export class RunService {
 
                 return sessionId ? { ...rest, sessionId } : rest;
             });
-            setRunWork(this.store.db, runId, { nextPrompt: null, lostBackground: null });
+            setRunWork(this.store.db, runId, { nextPrompt: null, nextAttachments: null, lostBackground: null });
         });
     }
 

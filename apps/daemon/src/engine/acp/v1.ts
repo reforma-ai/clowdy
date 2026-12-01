@@ -17,6 +17,7 @@ import {
 } from './conversation';
 import { classifyThrown, failureEvent, processEnded } from './failure';
 import { UpdateMapper } from './mapper';
+import { promptImages } from './prompt-images';
 import { PromptSuggestionWindow } from './promptSuggestions';
 
 import type {
@@ -28,6 +29,7 @@ import type {
     SessionConfigOption,
     SessionUpdate,
 } from '@agentclientprotocol/sdk/unstable';
+import type { AgentFile } from '../../attachments/message';
 import type { EngineEvent, EngineFork } from '../types';
 import type { SelectOption, SteerRequest, SteerResponse } from './conversation';
 import type { LayerHost, ProtocolLayer } from './layer';
@@ -96,6 +98,7 @@ export class V1Layer implements ProtocolLayer {
     private sessionId?: string;
     /** What the agent said in `initialize` about taking a steer; unknown until it has answered. */
     private steerable?: boolean;
+    private imageCapable = false;
     /**
      * The agent said in `initialize` that it names sessions (`sessionCapabilities.title`) and this session is new: it takes a title from the client, and
      * may send one. A session that continues is named already.
@@ -115,7 +118,7 @@ export class V1Layer implements ProtocolLayer {
     }
 
     /** Hands `text` to the turn in flight, through the steering extension; any answer but `injected` leaves the message to the runtime. */
-    async steer(text: string): Promise<boolean> {
+    async steer(text: string, files: AgentFile[] = []): Promise<boolean> {
         const { host, connection, sessionId } = this;
 
         if (!this.steerable || !connection || !sessionId || host.signal.aborted) {
@@ -123,9 +126,14 @@ export class V1Layer implements ProtocolLayer {
         }
 
         try {
+            const prompt = await promptImages(text, files, this.imageCapable);
+            if (!host.promptRunning() || host.signal.aborted) return false;
             return await steerByExtension(
                 () =>
-                    connection.agent.request<SteerResponse, SteerRequest>(STEER_METHOD, steerRequest(sessionId, text)),
+                    connection.agent.request<SteerResponse, SteerRequest>(
+                        STEER_METHOD,
+                        steerRequest(sessionId, text, prompt)
+                    ),
                 { running: () => host.promptRunning(), aborted: () => host.signal.aborted }
             );
         } catch (error) {
@@ -231,6 +239,8 @@ export class V1Layer implements ProtocolLayer {
             }
 
             const capabilities = init.agentCapabilities ?? {};
+            this.imageCapable = capabilities.promptCapabilities?.image === true;
+            host.setImageCapability(this.imageCapable);
 
             this.steerable = advertisesSteering(init);
 
@@ -350,10 +360,16 @@ export class V1Layer implements ProtocolLayer {
             });
 
             prompting = true;
+            const prompt: ContentBlock[] = await promptImages(
+                `${preface}${options.prompt}`,
+                options.files ?? [],
+                this.imageCapable
+            );
+            if (signal.aborted) return;
             void connection.agent
                 .request(methods.agent.session.prompt, {
                     sessionId: id,
-                    prompt: [{ type: 'text', text: `${preface}${options.prompt}` } satisfies ContentBlock],
+                    prompt,
                 })
                 .then(
                     response => channel.push({ kind: 'stop', response }),

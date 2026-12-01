@@ -1,3 +1,4 @@
+import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import { observer } from 'mobx-react-lite';
@@ -8,9 +9,22 @@ import { ModelPicker } from '../chats/ModelPicker';
 import { useModelChoice } from '../chats/useModelChoice';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 
-import type { DelegationSettings } from '@clowdy/protocol';
+import type { DelegationSettings, RootSnapshot } from '@clowdy/protocol';
 
 const ROLES = ['default', 'research', 'code', 'review'] as const;
+const LIMITS = [
+    {
+        key: 'maxActiveThreads',
+        title: 'Active threads',
+        description: 'Threads at work that one chat can start at once',
+    },
+    {
+        key: 'maxThreads',
+        title: 'Total threads',
+        description: 'Threads one chat can start, including finished threads',
+    },
+    { key: 'maxThreadDepth', title: 'Thread depth', description: 'Levels of nesting, including the original chat' },
+] as const;
 const LABELS = { default: 'Default', research: 'Research', code: 'Code', review: 'Review' };
 const DESCRIPTIONS = {
     default: 'Threads without a role and roles that use the default',
@@ -24,6 +38,9 @@ export const DelegationPage = observer(function DelegationPage() {
     const { status } = useAgents();
     const models = useModelChoice({ chat: undefined, made: undefined, run: undefined });
     const [settings, setSettings] = useState<DelegationSettings>();
+    const [limits, setLimits] = useState<RootSnapshot['threadLimits']>();
+    const [savingLimits, setSavingLimits] = useState<Set<string>>(new Set());
+    const savingLimitsRef = useRef(new Set<string>());
     const current = useRef<DelegationSettings | undefined>(undefined);
     const confirmed = useRef<DelegationSettings>({});
     const pending = useRef<Promise<void>>(Promise.resolve());
@@ -34,6 +51,7 @@ export const DelegationPage = observer(function DelegationPage() {
             .getRootSnapshot()
             .then(snapshot => {
                 if (live) {
+                    setLimits(snapshot.threadLimits);
                     current.current = snapshot.delegation ?? {};
                     confirmed.current = current.current;
                     setSettings(current.current);
@@ -74,8 +92,27 @@ export const DelegationPage = observer(function DelegationPage() {
             });
     }
 
+    async function saveLimit(key: keyof NonNullable<RootSnapshot['threadLimits']>, value: number) {
+        if (!Number.isSafeInteger(value) || value < 1 || savingLimitsRef.current.has(key)) return;
+        savingLimitsRef.current.add(key);
+        setSavingLimits(new Set(savingLimitsRef.current));
+        const result = await root.command({ type: 'settings.setThreadLimit', key, value });
+        if (result.ok) {
+            setLimits(previous => previous && { ...previous, [key]: value });
+        } else {
+            toast.error({ message: result.error.message });
+            const snapshot = await root.transport.getRootSnapshot().catch(() => undefined);
+            if (snapshot?.threadLimits) {
+                const confirmed = snapshot.threadLimits[key];
+                setLimits(previous => previous && { ...previous, [key]: confirmed });
+            }
+        }
+        savingLimitsRef.current.delete(key);
+        setSavingLimits(new Set(savingLimitsRef.current));
+    }
+
     return (
-        <SettingsLayout.Page description="Choose agents for new threads">
+        <SettingsLayout.Page description="Choose agents and limits for delegation">
             <SettingsLayout.Section title="Native subagents">
                 <SettingsLayout.Card>
                     <SharedAgentSwitch
@@ -83,6 +120,30 @@ export const DelegationPage = observer(function DelegationPage() {
                         title="Enable native subagents"
                         description="Allow supported agents to start subagents within a run"
                     />
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title="Thread limits">
+                <SettingsLayout.Card divided>
+                    {LIMITS.map(({ key, title, description }) => (
+                        <SettingsLayout.Row
+                            key={key}
+                            title={title}
+                            description={description}
+                            footer={savingLimits.has(key) ? 'Saving…' : undefined}
+                        >
+                            <Input
+                                type="number"
+                                size="sm"
+                                hug
+                                minValue={1}
+                                maxValue={Number.MAX_SAFE_INTEGER}
+                                aria-label={title}
+                                isDisabled={!limits || savingLimits.has(key)}
+                                value={limits?.[key] ?? Number.NaN}
+                                onChange={value => void saveLimit(key, value)}
+                            />
+                        </SettingsLayout.Row>
+                    ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Thread roles">

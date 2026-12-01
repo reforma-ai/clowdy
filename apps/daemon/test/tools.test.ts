@@ -8,6 +8,7 @@ import { upsertRun } from '../src/db/runs';
 import { getTask, upsertTask } from '../src/db/tasks';
 import { insertWorkspace } from '../src/db/workspaces';
 import { appendItem } from '../src/domain/items';
+import { projectSnapshot } from '../src/domain/snapshots';
 import { taskCommentsPage } from '../src/domain/taskComments';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { AgentRegistry } from '../src/engine/acp/registry';
@@ -97,6 +98,10 @@ describe('the tool vocabulary', () => {
             'task_get',
             'task_list',
             'task_comments',
+            'task_location_add',
+            'task_location_update',
+            'task_location_remove',
+            'task_link',
             'task_create',
             'task_update',
             'task_comment',
@@ -104,6 +109,10 @@ describe('the tool vocabulary', () => {
             'task_unarchive',
             ...threads,
             'chat_read',
+            'chat_find',
+            'chat_field',
+            'chat_search',
+            'chat_tell',
         ]);
 
         const asking = await setup(undefined, {}, 'default');
@@ -112,6 +121,10 @@ describe('the tool vocabulary', () => {
             'task_get',
             'task_list',
             'task_comments',
+            'task_location_add',
+            'task_location_update',
+            'task_location_remove',
+            'task_link',
             'task_create',
             'task_update',
             'task_comment',
@@ -119,6 +132,10 @@ describe('the tool vocabulary', () => {
             'task_unarchive',
             ...threads,
             'chat_read',
+            'chat_find',
+            'chat_field',
+            'chat_search',
+            'chat_tell',
             'ask_user',
         ]);
 
@@ -142,6 +159,10 @@ describe('the tool vocabulary', () => {
             'task_get',
             'task_list',
             'task_comments',
+            'task_location_add',
+            'task_location_update',
+            'task_location_remove',
+            'task_link',
             'task_create',
             'task_update',
             'task_comment',
@@ -157,6 +178,10 @@ describe('the tool vocabulary', () => {
             'thread_log',
             'thread_list',
             'chat_read',
+            'chat_find',
+            'chat_field',
+            'chat_search',
+            'chat_tell',
         ];
 
         expect(shell()).toEqual([...taskTools, ...chatTools]);
@@ -235,7 +260,7 @@ describe('the tool vocabulary', () => {
             blocks: [{ key: 'REP-2', title: 'Build', status: 'To do' }],
         });
 
-        // The run of a chat started from the task shows up under activeRuns, and its start moves the task to In progress.
+        // The run of a chat started from the task shows up under activeRuns without changing its status.
         const started = h.ok('task.start', { taskId: first.id });
 
         await waitFor(() => h.run(started.runId).status === 'running', "the task's chat to start");
@@ -253,6 +278,7 @@ describe('the tool vocabulary', () => {
         upsertRun(h.store.db, working);
 
         // Filters
+        await exec(orchestrator, 'task_update', { taskId: first.key, status: 'active' });
         expect(
             (await exec(orchestrator, 'task_list', { query: 'BUILD' })).tasks.map((item: { key: string }) => item.key)
         ).toEqual(['REP-2']);
@@ -316,6 +342,33 @@ describe('the tool vocabulary', () => {
         expect((await exec(orchestrator, 'task_list', { mine: true, all: true, limit: 1 })).total).toBe(31);
         await expect(exec(orchestrator, 'task_list', { updatedSince: 'last week' })).rejects.toThrow(/is not a time/);
         await expect(exec(orchestrator, 'task_list', { limit: 500 })).rejects.toThrow(/Invalid input for task_list/);
+    });
+
+    test('concurrent agents can declare places without replacing one another', async () => {
+        const { chat, orchestrator, exec, task } = await setup();
+        const made = await task('Places');
+        const [first, second] = await Promise.all([
+            exec(orchestrator, 'task_location_add', { taskId: made.key, chatId: chat.id, path: '/one' }),
+            exec(orchestrator, 'task_location_add', { taskId: made.key, chatId: chat.id, path: '/two' }),
+        ]);
+        expect((await exec(orchestrator, 'task_get', { taskId: made.key })).task.locations).toEqual([
+            first.location,
+            second.location,
+        ]);
+    });
+
+    test('agents cannot change locations of a task in another space', async () => {
+        const { h, orchestrator, exec, chat } = await setup();
+        const foreign = h.openRepo('foreign');
+        const other = h.ok('task.create', { projectId: foreign.id, title: 'Other' }).task;
+        await expect(
+            exec(orchestrator, 'task_location_add', {
+                taskId: other.id,
+                chatId: chat.id,
+                path: '/work',
+            })
+        ).rejects.toThrow();
+        expect(getTask(h.store.db, other.id)?.locations).toBeUndefined();
     });
 
     test('task_list rows leave the description out; task_get has it whole', async () => {
@@ -593,6 +646,42 @@ describe('the tool vocabulary', () => {
         );
         expect((await exec(orchestrator, 'task_list', { query: 'Loop', all: true })).total).toBe(0);
         expect((await exec(orchestrator, 'task_get', { taskId: other.key })).task.dependsOn).toEqual([]);
+    });
+
+    test('links an existing task to the current chat without changing its status or assigning the run', async () => {
+        const { h, project, chat, orchestrator, exec } = await setup();
+        const existing = h.ok('task.create', { projectId: project.id, title: 'Existing' }).task;
+        const before = projectSnapshot(h.store, project.id).cursor;
+
+        await exec(orchestrator, 'task_link', { taskId: existing.key });
+        await exec(orchestrator, 'task_link', { taskId: existing.key });
+        const snapshot = projectSnapshot(h.store, project.id);
+        expect(snapshot.chatTaskLinks).toContainEqual({ chatId: chat.id, taskId: existing.id });
+        expect(snapshot.chatTaskLinks.filter(link => link.taskId === existing.id)).toHaveLength(1);
+        expect(snapshot.runTaskLinks.filter(link => link.taskId === existing.id)).toEqual([]);
+        expect(snapshot.tasks.find(task => task.id === existing.id)?.statusId).toBe(existing.statusId);
+        expect(h.events(before).map(event => event.data)).toEqual([
+            { type: 'link.chatTask', link: { chatId: chat.id, taskId: existing.id }, present: true },
+        ]);
+    });
+
+    test('refuses to link archived tasks or tasks from another space', async () => {
+        const { h, project, orchestrator, exec } = await setup();
+        const archived = h.ok('task.create', { projectId: project.id, title: 'Archived' }).task;
+        await exec(orchestrator, 'task_archive', { taskId: [archived.key], cancel: true });
+        const other = h.openRepo('other');
+        const foreign = h.ok('task.create', { projectId: other.id, title: 'Foreign' }).task;
+        await expect(exec(orchestrator, 'task_link', { taskId: archived.id })).rejects.toThrow();
+        await expect(exec(orchestrator, 'task_link', { taskId: foreign.id })).rejects.toThrow();
+        expect(projectSnapshot(h.store, project.id).chatTaskLinks).toEqual([]);
+    });
+
+    test('does not link a canceled task that would be hidden in the chat', async () => {
+        const { h, project, orchestrator, exec } = await setup();
+        const canceled = h.ok('task.create', { projectId: project.id, title: 'Canceled' }).task;
+        await exec(orchestrator, 'task_update', { taskId: canceled.key, status: 'canceled' });
+        await expect(exec(orchestrator, 'task_link', { taskId: canceled.key })).rejects.toThrow(/canceled/);
+        expect(projectSnapshot(h.store, project.id).chatTaskLinks).toEqual([]);
     });
 
     test('a task created by an orchestrator is linked to its chat and to the run that created it', async () => {

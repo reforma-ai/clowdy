@@ -63,6 +63,10 @@
     pointer-events: none;
 }
 
+.actionControls {
+    gap: var(--spacing-xs);
+}
+
 .rowAction {
     pointer-events: auto;
 }
@@ -90,6 +94,7 @@
     flex-shrink: 0;
     width: var(--spacing-24);
     height: var(--spacing-24);
+    pointer-events: auto;
 }
 
 .archiveStatus > [data-tone] {
@@ -119,10 +124,6 @@
     }
 }
 
-.archivable:is(:hover, :focus-within, [data-hovered], [data-open]) .archiveStatus {
-    display: none;
-}
-
 /* A row's activity dot keeps the idle position; the place or PR is available beside the actions. */
 .chatRow:not(:is(:hover, :focus-within, [data-hovered], [data-open])) .pullRequests[data-hover-only] {
     display: none;
@@ -133,9 +134,12 @@
 }
 
 /* A thread below a chat: one level in from the row it belongs to, per level. A sub-agent stands like a thread does. */
-.chatRow:not([data-depth='0']),
-.agentRow {
-    padding-inline-start: calc(var(--clowdy-listbox-item-padding-inline) + var(--depth) * var(--spacing-20));
+.chatRow,
+.agentRow,
+.empty,
+.linkedThread {
+    /* Center the 24px fold control over the 14px icon, 3px from the row's inset at each depth. */
+    padding-inline-start: calc(var(--spacing-8) + var(--depth, 0) * var(--spacing-20));
 }
 
 /*

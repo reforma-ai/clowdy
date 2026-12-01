@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
 import { ReasoningLine } from './ReasoningLine';
-import { ToolCard } from './ToolCard';
-import { summarizeTools } from './toolGroups';
+import { TOOL_ICONS, ToolCard } from './ToolCard';
+import { summarizeTools, toolGroupIcon } from './toolGroups';
 import { Worked } from './Worked';
 import { WorkingLine } from './WorkingLine';
 
@@ -23,10 +23,11 @@ export function ToolGroup({ items, live = false }: ToolGroupProps) {
     const [open, setOpen] = useState(false);
     const calls = items.flatMap(item => (item.body.kind === 'tool' ? [item.body] : []));
     const running = live && !open ? calls.findLast(call => call.state === 'running') : undefined;
+    const Icon = TOOL_ICONS[toolGroupIcon(calls)];
 
     return (
         <>
-            <Worked label={summarizeTools(calls)} open={open} onOpenChange={setOpen} ruled>
+            <Worked label={summarizeTools(calls)} icon={<Icon aria-hidden />} open={open} onOpenChange={setOpen} ruled>
                 {items.map(item => {
                     if (item.body.kind === 'tool') return <ToolCard key={item.id} call={item.body} item={item} />;
 

@@ -1,7 +1,7 @@
 import { STOPPED_TOOL } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { summarizeTools } from './toolGroups';
+import { summarizeTools, toolGroupIcon } from './toolGroups';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
@@ -18,6 +18,25 @@ const call = (name: string, input: unknown = {}, rest: Partial<ToolBody> = {}): 
 });
 const run = (command = 'ls') => call('Bash', { command });
 const read = (path: string) => call('Read', { file_path: path });
+
+describe('tool group icon', () => {
+    it('uses the terminal icon for commands from different agents', () => {
+        expect(toolGroupIcon([run(), call('exec_command', { command: 'pwd' })])).toBe('terminal');
+    });
+
+    it('uses the file icon for a group of file reads', () => {
+        expect(toolGroupIcon([read('a'), read('b')])).toBe('file');
+    });
+
+    it('uses the general icon for mixed work, including a running call', () => {
+        expect(toolGroupIcon([run(), call('Read', { path: 'a' }, { state: 'running' })])).toBe('tool');
+    });
+
+    it('distinguishes different tools that share a generic MCP icon', () => {
+        expect(toolGroupIcon([call('mcp__one__read'), call('mcp__one__write')])).toBe('tool');
+        expect(toolGroupIcon([call('mcp__one__read'), call('mcp__one__read')])).toBe('mcp');
+    });
+});
 
 describe('summarizeTools', () => {
     it('counts the commands a run ran', () => {

@@ -353,6 +353,20 @@ describe('the panel of an archived task', () => {
         expect(buttonNamed('Send', comments)).toBeUndefined();
     });
 
+    it('shows declared locations on an archived task', async () => {
+        const data = createFixtureData();
+        const task = data.tasks.find(item => item.id === 't-38')!;
+        task.locations = [
+            { id: 'old', taskId: task.id, chatId: 'missing', path: '/gone', prUrl: 'https://example.com/pr/2' },
+        ];
+        await mountScreen({ data, prepare: window => window.openTask(task.id) });
+        await wait(20);
+        await draw();
+        const section = sectionOf('CAR-38', 'Work locations');
+        expect(section.textContent).toContain('Checkout unavailable');
+        expect(section.querySelector('a')?.getAttribute('href')).toBe('https://example.com/pr/2');
+    });
+
     it('lists the files and folders it points at, which open, with no way to add or remove one', async () => {
         const data = createFixtureData();
 

@@ -101,16 +101,22 @@ function PullRequestMenu({ pr, done }: { pr: SummaryPullRequest; done: () => voi
     );
 }
 
-/** One pull request, the Changes tab's data in a row of the summary: the state mark, the title, its number and its checks. A press opens it on GitHub; the menu has the copy of its link. */
+/** A pull request's number, title, state and checks, with a menu for its link. */
 function PullRequestRow({ pr }: { pr: SummaryPullRequest }) {
     const state = PULL_REQUEST_STATE_LABEL[pr.state];
 
     return (
         <ChangesItem
-            icon={<PullRequestMark pr={pr} />}
+            icon={<Github size={14} aria-hidden="true" />}
+            preserveLabel
             detail={
-                <span className={styles.counts}>
-                    {`PR #${pr.number}`}
+                <span className={styles.pullRequestDetail}>
+                    {pr.title && (
+                        <span className={styles.pullRequestTitle} title={pr.title}>
+                            {pr.title}
+                        </span>
+                    )}
+                    <PullRequestMark pr={pr} />
                     {hasChecks(pr) && <PullRequestChecks pr={pr} />}
                 </span>
             }
@@ -120,9 +126,7 @@ function PullRequestRow({ pr }: { pr: SummaryPullRequest }) {
                 render: ({ done }) => <PullRequestMenu pr={pr} done={done} />,
             }}
         >
-            <span title={pr.title} className={pr.stale ? styles.stale : undefined}>
-                {pr.title || `PR #${pr.number}`}
-            </span>
+            <span className={pr.stale ? styles.stale : undefined}>{`#${pr.number}`}</span>
         </ChangesItem>
     );
 }

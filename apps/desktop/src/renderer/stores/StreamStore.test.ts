@@ -60,6 +60,45 @@ describe('StreamStore', () => {
         expect(texts(stream.items)).toEqual(['a', 'b', 'c']);
     });
 
+    it('marks live user messages once, but not fetched or rewritten history', async () => {
+        const user = (seq: number, id = `u${seq}`): StreamItem => ({
+            ...item(seq, ''),
+            id,
+            body: { kind: 'user', text: id },
+        });
+        let fetched = [user(1), user(2)];
+        const store = new StreamStore({ getItems: async () => fetched } as unknown as Transport);
+        const stream = store.of('r1');
+        const release = stream.watchEntrances();
+        await stream.load();
+        expect(stream.entranceIds).toEqual([]);
+
+        store.applyItem(user(3));
+        expect(stream.entranceIds).toEqual(['u3']);
+        stream.consumeEntrances(['u3']);
+        store.applyTruncation('r1', 2);
+        store.applyItem(user(2, 'replacement'));
+        expect(stream.entranceIds).toEqual([]);
+        fetched = [user(1), user(2, 'replacement'), user(3, 'resynced')];
+        await stream.reload();
+        expect(stream.entranceIds).toEqual([]);
+        release();
+        store.applyItem(user(4));
+        expect(stream.entranceIds).toEqual([]);
+    });
+
+    it('marks the first sent message when the stream loads after the send', async () => {
+        const first: StreamItem = { ...item(0, ''), id: 'first', body: { kind: 'user', text: 'Hello' } };
+        const store = new StreamStore({ getItems: async () => [first] } as unknown as Transport);
+        const stream = store.of('r1');
+        stream.markFirstEntrance();
+        expect(stream.entranceIds).toEqual([]);
+        await stream.load();
+        expect(stream.entranceIds).toEqual(['first']);
+        stream.consumeEntrances(['first']);
+        expect(stream.entranceIds).toEqual([]);
+    });
+
     it('updates an item in place when a live upsert has its id, and appends a new one at its seq', async () => {
         const store = new StreamStore({
             getItems: async () => [item(1, 'a'), item(2, 'partial', false)],

@@ -44,6 +44,11 @@
     color: var(--color-secondary-content);
 }
 
+.staticHeader {
+    cursor: default;
+    user-select: text;
+}
+
 .icon {
     display: inline-flex;
     flex-shrink: 0;
@@ -53,8 +58,8 @@
     color: var(--color-secondary-muted-text);
 }
 
-.failedIcon {
-    opacity: 0.4;
+.root[data-state='error'] > .header {
+    opacity: 0.5;
 }
 
 /* The title gets the available width first. Keep both pieces inside the space left by the icon and the trailing controls. */

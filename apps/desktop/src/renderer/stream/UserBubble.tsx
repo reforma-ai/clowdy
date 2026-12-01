@@ -1,6 +1,6 @@
 import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
 import { Show } from '@clowdy/components/Show';
-import { use } from 'react';
+import { use, useEffect, useState } from 'react';
 
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
@@ -21,6 +21,8 @@ const COLLAPSE_MIN_CHARS = 500;
 const COLLAPSED_LINES = 16;
 
 export interface UserBubbleProps {
+    /** Animate a newly appended message once, not when returning to an existing one. */
+    animateEntry?: boolean;
     text: string;
     /** Files the message carries, shown above the text. */
     attachments?: readonly Attachment[];
@@ -36,7 +38,11 @@ export interface UserBubbleProps {
  * What the person wrote: a tinted bubble on the right, with a row of actions and the time under it when it is given one. The text is Markdown, as the message box writes it; files, tasks and skills it mentions are chips.
  * The root is marked `data-message`: a selection is quoted by `SelectionReply` only when it lies inside one such element.
  */
-export function UserBubble({ text, attachments, at, actions, turn }: UserBubbleProps) {
+export function UserBubble({ text, attachments, at, actions, turn, animateEntry = false }: UserBubbleProps) {
+    const [entering, setEntering] = useState(animateEntry);
+    useEffect(() => {
+        if (animateEntry) setEntering(true);
+    }, [animateEntry]);
     const { taskOfKey, skillOfName } = use(StreamLinksContext);
     const previews = useAttachmentPreviews(attachments);
     const body = <Markdown text={personMarkdown(text, { taskOfKey, skillOfName })} fromPerson />;
@@ -45,7 +51,7 @@ export function UserBubble({ text, attachments, at, actions, turn }: UserBubbleP
     const row = useSwipeReply<HTMLDivElement>({ enabled: swipes, onReply: () => actions?.onReply?.(text) });
 
     return (
-        <div ref={row} className={styles.row} data-turn={turn} data-message="">
+        <div ref={row} className={styles.row} data-entering={entering || undefined} data-turn={turn} data-message="">
             {/* Before the row of actions, which stays the last child of the message (see `MessageActions`). */}
             <Show when={swipes}>
                 <SwipeHint />

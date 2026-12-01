@@ -114,7 +114,7 @@ export function ChatPage() {
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Show the summary beside the chat"
-                        description="Show the chat's folder, branch, changes and pull requests in a column when there is room"
+                        description="Show the chat's folder, branch, changes and pull requests beside the chat when the side panel is closed"
                     >
                         <Switch
                             size="sm"
