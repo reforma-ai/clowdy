@@ -1,10 +1,11 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 
 import { getChat, listChats } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { getWorkflowRun } from '../src/db/workflowRuns';
+import { ToolBridge } from '../src/engine/acp/bridge';
 import { toolsFor } from '../src/runs/tools';
 import { defaultSystemSkillsSource } from '../src/skills/materialize';
 import {
@@ -14,6 +15,7 @@ import {
     ScriptEngine,
     scriptEngines,
     startHarness,
+    tempDir,
     toolDeps,
     waitFor,
 } from './helpers';
@@ -26,7 +28,10 @@ afterAll(cleanTempDirs);
 
 const harnesses: Harness[] = [];
 
+const bridges: ToolBridge[] = [];
+
 afterEach(async () => {
+    bridges.splice(0).forEach(bridge => bridge.stop());
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
 });
 
@@ -888,5 +893,479 @@ return [one, two, three];`
                 { index: 1, state: 'succeeded' },
             ],
         });
+    });
+    test('a worker that was waiting for a place when the daemon died is not started again by the restart: the run starts its call again once', async () => {
+        // One place for the daemon's agents, and the origin's own turn holds it: the call's worker waits `queued`.
+        const { h, startOrigin, on, workers, runOf, stateOf, project } = await setup({
+            engineCaps: { claude: 6, codex: 4, fake: 1 },
+        });
+        const stay = latch();
+        const started: Record<string, Answer> = {};
+        const ONE = script('waiting-worker', "return await agent('Orphan job');");
+
+        on('Orphan job', says('never started'));
+
+        const origin = await startOrigin(
+            async function* (turn) {
+                yield { type: 'session', sessionId: 's' };
+                started.run = yield* use(turn, 'workflow_run', { script: ONE });
+                await stay.wait(turn.signal);
+                yield { type: 'done', result: 'Waited' };
+            },
+            { rests: false }
+        );
+
+        await waitFor(() => started.run && workers().length === 1, 'the worker to be made');
+
+        const runId = (started.run as any).value.runId as string;
+
+        expect(runOf(workers()[0].id).status).toBe('queued');
+        expect(stateOf(runId)).toBe('running');
+
+        // What a crash leaves: the database as it is now, with the worker's run waiting and the call running. The first daemon is left alone.
+        const crashed = join(tempDir(), 'crashed');
+
+        mkdirSync(crashed, { recursive: true });
+        h.store.db.exec(`VACUUM INTO '${join(crashed, 'clowdy.db')}'`);
+
+        const next = makeEngine();
+        const again = await restartHarness(
+            h,
+            { engines: scriptEngines(next.engine), workflowDelay: async () => undefined },
+            { dataDir: crashed }
+        );
+
+        harnesses.push(again);
+        next.on('Orphan job', says('started once'));
+
+        const view = bind(again, project.id);
+
+        await waitFor(() => view.stateOf(runId) === 'succeeded', 'the run to continue and succeed', 8000);
+        // Let anything else that was going to start do so.
+        await Bun.sleep(150);
+
+        expect(await resultOf(view.exec, origin.id, runId)).toBe('"started once"');
+
+        const prompts = next.engine.prompts.filter(prompt => prompt.includes('Orphan job'));
+
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]).toContain('interrupted by a restart');
+        // The first attempt's chat is kept as history, ended; the second is the one that answered.
+        expect(view.workers().map(chat => chat.workflowCall)).toEqual([0, 0]);
+        expect(
+            view
+                .workers()
+                .map(chat => view.runOf(chat.id).status)
+                .sort()
+        ).toEqual(['cancelled', 'succeeded']);
+        stay.release();
+    });
+    test('is the shell command clowdy workflow: validate, run from a heredoc, status, history, list and stop, with the exit codes of every clowdy command', async () => {
+        const { h, project, startOrigin, on, runOf, chatOf, notices, stateOf } = await setup();
+        const stay = latch();
+        const GREET = script(
+            'greet',
+            `const greetings = await pipeline(args.names, name => agent(\`Greet \${name}\`, { label: \`greet \${name}\` }));
+return { greetings, count: greetings.length };`
+        );
+
+        on('Greet', async function* (turn) {
+            const name = /Greet (\w+)/.exec(turn.options.prompt)?.[1];
+
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            yield { type: 'text', delta: `hello ${name}`, done: true };
+            yield { type: 'done', result: `hello ${name}` };
+        });
+
+        // The origin's turn is going on, with its real tools on a real bridge, and the shim the daemon wrote first on the shell's PATH.
+        const origin = await startOrigin(
+            async function* (turn) {
+                yield { type: 'session', sessionId: 's' };
+                await stay.wait(turn.signal);
+                yield { type: 'done', result: 'Waited' };
+            },
+            { rests: false }
+        );
+        const { runs } = h.daemon.services;
+        const run = runOf(origin.id);
+        const bridge = new ToolBridge();
+
+        bridges.push(bridge);
+
+        const access = bridge.register(
+            toolsFor(toolDeps(h.daemon.services), run, runs.modeOf(run)),
+            new AbortController().signal
+        );
+        const env: Record<string, string> = {
+            PATH: `${join(h.config.dataDir, 'bin')}${delimiter}${process.env.PATH}`,
+            HOME: process.env.HOME as string,
+            CLOWDY_CLI_URL: access.cli?.url as string,
+            CLOWDY_CLI_AUTH: access.cli?.auth as string,
+        };
+        const shell = async (command: string) => {
+            const child = Bun.spawn(['sh', '-c', command], {
+                cwd: project.path,
+                env,
+                stdin: 'ignore',
+                stdout: 'pipe',
+                stderr: 'pipe',
+            });
+            const [stdout, stderr, code] = await Promise.all([
+                new Response(child.stdout).text(),
+                new Response(child.stderr).text(),
+                child.exited,
+            ]);
+
+            return { stdout, stderr, code };
+        };
+        const json = async (command: string) => {
+            const ran = await shell(command);
+
+            expect({ command, code: ran.code, stderr: ran.stderr }).toEqual({ command, code: 0, stderr: '' });
+
+            return JSON.parse(ran.stdout);
+        };
+
+        // The overview and the help teach the commands.
+        const overview = await shell('clowdy');
+
+        expect(overview.code).toBe(0);
+        for (const command of ['validate', 'run', 'status', 'history', 'list', 'stop']) {
+            expect(overview.stdout).toContain(`workflow ${command}`);
+        }
+
+        expect(overview.stdout).toContain('clowdy workflow run --script-file -');
+
+        const help = await shell('clowdy workflow run --help');
+
+        expect(help.code).toBe(0);
+        expect(help.stdout).toContain('--script-path <text>');
+        expect(help.stdout).toContain('--script-file - with a heredoc');
+        expect(help.stdout).toContain('--args <text>');
+        expect(help.stdout).toContain('never poll clowdy workflow status in a loop');
+        expect(help.stdout).toContain('clowdy:workflows');
+
+        // Validate: a good script, and one whose body does not parse, whose line is named.
+        expect(await json(`clowdy workflow validate --script-file - <<'EOF'\n${GREET}EOF`)).toMatchObject({
+            ok: true,
+            name: 'greet',
+            errors: [],
+        });
+
+        const bad = await json(
+            `clowdy workflow validate --script-file - <<'EOF'\n${script('broken', 'const x = ;')}EOF`
+        );
+
+        expect(bad).toMatchObject({ ok: false, errors: [{ line: 3 }] });
+
+        // Run from a heredoc, with args as JSON text.
+        const started = await json(
+            `clowdy workflow run --script-file - --args '{"names":["Ada","Linus"]}' <<'EOF'\n${GREET}EOF`
+        );
+        const runId = started.runId as string;
+
+        expect(runId).toMatch(/^wfr_/);
+        expect(started.note).toContain('one message');
+        await waitFor(() => stateOf(runId) === 'succeeded', 'the run to succeed');
+
+        const status = await json(`clowdy workflow status ${runId}`);
+
+        expect(status).toMatchObject({
+            runId,
+            state: 'succeeded',
+            calls: { total: 2, succeeded: 2 },
+            result: { text: '{"greetings":["hello Ada","hello Linus"],"count":2}' },
+        });
+
+        const page = await json(`clowdy workflow history ${runId} --limit 1`);
+
+        expect(page).toMatchObject({
+            total: 2,
+            nextCursor: '0',
+            calls: [{ index: 0, label: 'greet Ada', preview: 'hello Ada' }],
+        });
+        expect(await json(`clowdy workflow history ${runId} --cursor ${page.nextCursor}`)).toMatchObject({
+            calls: [{ index: 1, label: 'greet Linus' }],
+        });
+        expect(await json(`clowdy workflow history ${runId} --call 1`)).toMatchObject({
+            index: 1,
+            prompt: { text: 'Greet Linus' },
+            result: { text: 'hello Linus' },
+        });
+        expect(await json('clowdy workflow list')).toMatchObject({
+            total: 1,
+            runs: [{ runId, name: 'greet', state: 'succeeded' }],
+        });
+        expect(await json('clowdy workflow list --all --limit 5')).toMatchObject({ total: 1 });
+        expect(await json(`clowdy workflow stop ${runId}`)).toMatchObject({ state: 'succeeded', changed: false });
+        expect(await json(`clowdy workflow status ${runId} --json`)).toMatchObject({
+            ok: true,
+            result: { state: 'succeeded' },
+        });
+
+        // The same script kept in the project runs by name.
+        mkdirSync(join(project.path, '.clowdy', 'workflows'), { recursive: true });
+        writeFileSync(join(project.path, '.clowdy', 'workflows', 'greet.js'), GREET);
+
+        const byName = await json(`clowdy workflow run --name greet --args '{"names":["Grace"]}'`);
+
+        await waitFor(() => stateOf(byName.runId) === 'succeeded', 'the named run to succeed');
+        expect(await json(`clowdy workflow status ${byName.runId}`)).toMatchObject({
+            result: { text: '{"greetings":["hello Grace"],"count":1}' },
+        });
+
+        // A refusal exits 1 with the daemon's message, a command line it cannot understand 2.
+        const noJson = await shell(`clowdy workflow run --name greet --args '{"names":'`);
+
+        expect(noJson.code).toBe(1);
+        expect(noJson.stderr).toContain('args is not valid JSON');
+
+        const neither = await shell('clowdy workflow run');
+
+        expect(neither.code).toBe(1);
+        expect(neither.stderr).toContain('exactly one of script, scriptPath and name');
+
+        const missing = await shell('clowdy workflow status wfr_NOTTHERE');
+
+        expect(missing.code).toBe(1);
+        expect(missing.stderr).toContain('does not exist');
+        expect((await shell('clowdy workflow status')).code).toBe(2);
+        expect((await shell('clowdy workflow history wfr_X --limit many')).code).toBe(2);
+
+        // The two runs ended while the origin was busy: each message waited, and each starts a turn once the turn that held them is over.
+        expect(chatOf(origin.id).queue).toHaveLength(2);
+        stay.release();
+        await waitFor(
+            () =>
+                notices(origin.id).length === 2 &&
+                (chatOf(origin.id).queue ?? []).length === 0 &&
+                runOf(origin.id).status === 'succeeded',
+            'the origin to hear that both runs ended'
+        );
+    });
+    test("lets a chat of the origin's thread tree read and stop a run, and no other chat", async () => {
+        const { startOrigin, on, exec, runOf, chatOf, stateOf, workers, h } = await setup();
+        const hold = latch();
+        const stay = latch();
+        const seen: Record<string, Answer> = {};
+        const ONE = script('guarded', "return await agent('Guarded job');");
+
+        on('Guarded job', held(hold));
+        on('Look at the run', says('Looked'));
+
+        // The origin starts a run and a thread of its own, and goes on.
+        const origin = await startOrigin(
+            async function* (turn) {
+                yield { type: 'session', sessionId: 's' };
+                seen.run = yield* use(turn, 'workflow_run', { script: ONE });
+                seen.thread = yield* use(turn, 'thread_spawn', { prompt: 'Look at the run', title: 'Reader' });
+                await stay.wait(turn.signal);
+                yield { type: 'done', result: 'Waited' };
+            },
+            { rests: false }
+        );
+
+        await waitFor(() => seen.thread, 'the thread to be started');
+
+        const runId = (seen.run as any).value.runId as string;
+        const reader = (seen.thread as any).value.threadId as string;
+
+        await waitFor(() => workers().length === 1 && runOf(workers()[0].id).status === 'running', 'the worker to run');
+
+        // A stranger: a chat of the same project that started nothing here.
+        const { chat: stranger } = h.ok('chat.create', { projectId: chatOf(origin.id).projectId }) as { chat: Chat };
+
+        h.ok('chat.send', { chatId: stranger.id, text: 'Hello there' });
+        await waitFor(
+            () => chatOf(stranger.id).orchestratorRunId && runOf(stranger.id).status === 'succeeded',
+            'the stranger to rest'
+        );
+
+        for (const [name, input] of [
+            ['workflow_status', { run: runId }],
+            ['workflow_history', { run: runId }],
+            ['workflow_stop', { run: runId }],
+        ] as const) {
+            const refusal = await exec(stranger.id, name, input).catch((error: Error) => error.message);
+
+            expect({ name, refusal }).toEqual({
+                name,
+                refusal: `Workflow run ${runId} was not started by a chat of your thread tree. workflow_list shows your runs.`,
+            });
+        }
+
+        expect(stateOf(runId)).toBe('running');
+        // The stranger's own list is empty; with `all` it sees the project's runs, as compact rows.
+        expect(await exec(stranger.id, 'workflow_list', {})).toMatchObject({ total: 0, runs: [] });
+        expect(await exec(stranger.id, 'workflow_list', { all: true })).toMatchObject({
+            total: 1,
+            runs: [{ runId, state: 'running' }],
+        });
+
+        // The origin's thread is in its tree: it reads the run and stops it.
+        await waitFor(() => runOf(reader).status === 'succeeded', 'the thread to rest');
+        expect(await exec(reader, 'workflow_status', { run: runId })).toMatchObject({ runId, state: 'running' });
+        expect(await exec(reader, 'workflow_stop', { run: runId })).toMatchObject({
+            state: 'cancelled',
+            changed: true,
+        });
+        expect(stateOf(runId)).toBe('cancelled');
+        stay.release();
+        hold.release();
+        await waitFor(() => runOf(origin.id).status === 'succeeded', 'the origin to rest');
+    });
+
+    test('refuses to start a run in a chat that cannot start threads, with a script that is wrong, or from a turn that is over, and says so', async () => {
+        const deep = await setup({ maxThreadDepth: 1 });
+        const seen: Record<string, Answer> = {};
+
+        await deep.startOrigin(async function* (turn) {
+            yield { type: 'session', sessionId: 's' };
+            seen.deep = yield* use(turn, 'workflow_run', { script: script('too-deep', 'return 1;') });
+            yield { type: 'done', result: 'Tried' };
+        });
+
+        expect(seen.deep).toMatchObject({ ok: false });
+        expect((seen.deep as any).error).toContain('this chat is level 1: it cannot start the workers of a workflow');
+
+        const { startOrigin, exec } = await setup();
+        const wrong: Record<string, Answer> = {};
+
+        const origin = await startOrigin(async function* (turn) {
+            yield { type: 'session', sessionId: 's' };
+            wrong.syntax = yield* use(turn, 'workflow_run', { script: script('wrong', 'const a = 1;\nconst b = ;') });
+            wrong.noMeta = yield* use(turn, 'workflow_run', { script: 'return 1;' });
+            wrong.args = yield* use(turn, 'workflow_run', { script: TWO_STAGES, args: '[1,' });
+            wrong.none = yield* use(turn, 'workflow_run', {});
+            wrong.resume = yield* use(turn, 'workflow_run', { resume: 'wfr_NOTTHERE' });
+            yield { type: 'done', result: 'Tried' };
+        });
+
+        expect((wrong.syntax as any).error).toMatch(/\(line 4\)/);
+        expect((wrong.noMeta as any).error).toContain('export const meta');
+        expect((wrong.args as any).error).toContain('args is not valid JSON');
+        expect((wrong.none as any).error).toContain('exactly one of script, scriptPath and name');
+        expect((wrong.resume as any).error).toContain('does not exist');
+
+        // A turn that is over cannot start work: the tool is there, and refuses.
+        const late = await exec(origin.id, 'workflow_run', { script: script('late', 'return 1;') }).catch(
+            (error: Error) => error.message
+        );
+
+        expect(late).toContain('cannot start a workflow');
+        expect(await exec(origin.id, 'workflow_list', {})).toMatchObject({ total: 0 });
+    });
+
+    test('resumes a failed run: the calls that finished are replayed, the one that failed runs live, and the new run says where it came from', async () => {
+        const { h, startOrigin, on, exec, workers, stateOf, notices, runOf, engine } = await setup();
+        const BUILD = script(
+            'build',
+            "const ground = await agent('Prepare the ground', { label: 'ground' });\nconst house = await agent(`Build the house on ${ground}`, { label: 'house' });\nreturn { ground, house };"
+        );
+        const started: Record<string, Answer> = {};
+        let builds = 0;
+
+        on('Prepare the ground', says('level ground'));
+        on('Build the house', async function* (turn) {
+            if (++builds === 1) {
+                yield { type: 'session', sessionId: 's' };
+                yield { type: 'error', message: 'The roof fell in' };
+
+                return;
+            }
+
+            yield* says('a house')(turn);
+        });
+
+        const origin = await startOrigin(async function* (turn) {
+            yield { type: 'session', sessionId: 's' };
+            started.first = yield* use(turn, 'workflow_run', { script: BUILD });
+            yield { type: 'done', result: 'Started' };
+        });
+        const firstId = (started.first as any).value.runId as string;
+
+        await waitFor(() => stateOf(firstId) === 'failed', 'the first run to fail');
+        await waitFor(
+            () => notices(origin.id).length === 1 && runOf(origin.id).status === 'succeeded',
+            'the origin to be told'
+        );
+        expect((notices(origin.id)[0] as any).text).toContain('failed');
+        expect((notices(origin.id)[0] as any).text).toContain('The roof fell in');
+        expect(await exec(origin.id, 'workflow_status', { run: firstId })).toMatchObject({
+            state: 'failed',
+            error: expect.stringContaining('The roof fell in'),
+            calls: { succeeded: 1, failed: 1 },
+        });
+
+        // Resume it from a new turn of the origin: the call that finished is not run again.
+        const again: Record<string, Answer> = {};
+
+        on('Resume the build', async function* (turn) {
+            yield { type: 'session', sessionId: 's2' };
+            again.run = yield* use(turn, 'workflow_run', { resume: firstId });
+            yield { type: 'done', result: 'Resumed' };
+        });
+        h.ok('chat.send', { chatId: origin.id, text: 'Resume the build' });
+        await waitFor(() => again.run, 'the origin to resume the run');
+
+        const secondId = (again.run as any).value.runId as string;
+
+        expect(again.run.ok).toBe(true);
+        expect(secondId).not.toBe(firstId);
+        await waitFor(() => stateOf(secondId) === 'succeeded', 'the resumed run to succeed');
+
+        expect(await resultOf(exec, origin.id, secondId)).toBe('{"ground":"level ground","house":"a house"}');
+        expect(await exec(origin.id, 'workflow_status', { run: secondId })).toMatchObject({
+            state: 'succeeded',
+            resumedFrom: firstId,
+            calls: { total: 2, succeeded: 2, replayed: 1, live: 1 },
+        });
+        expect(await exec(origin.id, 'workflow_history', { run: secondId })).toMatchObject({
+            calls: [
+                { index: 0, replayed: true, state: 'succeeded' },
+                { index: 1, replayed: false, state: 'succeeded' },
+            ],
+        });
+        // The ground was prepared once for both runs, and the house was built twice: a failure and then a success.
+        expect(engine.prompts.filter(prompt => prompt.includes('Prepare the ground'))).toHaveLength(1);
+        expect(engine.prompts.filter(prompt => prompt.includes('Build the house'))).toHaveLength(2);
+        expect(workers().map(chat => chat.workflowCall)).toEqual([0, 1, 1]);
+        // A run that is not over is not resumed.
+        const stayed = await exec(origin.id, 'workflow_list', {});
+
+        expect(stayed.runs.map((run: any) => run.state)).toEqual(['succeeded', 'failed']);
+    });
+
+    test('teaches a script the tools accept: the example of the workflows skill validates and runs', async () => {
+        const text = readFileSync(join(defaultSystemSkillsSource(), 'skills', 'workflows', 'SKILL.md'), 'utf8');
+        const blocks = [...text.matchAll(/```js\n([\s\S]*?)```/g)].map(match => match[1]);
+        const example = blocks.filter(block => block.includes('await')).sort((a, b) => b.length - a.length)[0];
+
+        expect(example).toBeDefined();
+
+        const { startOrigin, on, exec, stateOf } = await setup();
+        const seen: Record<string, Answer> = {};
+        const args = '{"areas":["api","ui"]}';
+
+        // The reviewer submits a schema-shaped value, and the checker answers in words.
+        on('Review api', submits([{ bugs: [] }]));
+        on('Review ui', submits([{ bugs: ['The button does nothing'] }]));
+        on('Check these claims about ui', says('Confirmed: it does nothing'));
+
+        const origin = await startOrigin(async function* (turn) {
+            yield { type: 'session', sessionId: 's' };
+            seen.valid = yield* use(turn, 'workflow_validate', { script: example, args });
+            seen.run = yield* use(turn, 'workflow_run', { script: example, args });
+            yield { type: 'done', result: 'Started' };
+        });
+
+        expect(seen.valid).toMatchObject({ ok: true, value: { ok: true, name: 'review-areas', errors: [] } });
+
+        const runId = (seen.run as any).value.runId as string;
+
+        await waitFor(() => stateOf(runId) === 'succeeded', 'the example to succeed');
+        expect(await resultOf(exec, origin.id, runId)).toBe(
+            '[{"area":"api","verdict":"no bugs"},{"area":"ui","verdict":"Confirmed: it does nothing"}]'
+        );
     });
 });

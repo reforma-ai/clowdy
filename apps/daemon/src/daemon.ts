@@ -41,6 +41,7 @@ import { toolsFor } from './runs/tools';
 import { SkillsService } from './skills/service';
 import { Store } from './store';
 import { TerminalService } from './terminals/service';
+import { recoverWorkflows } from './workflows';
 import { validateValue } from './workflows/schema';
 import { type Delay, WorkflowService } from './workflows/service';
 import { WorkflowWorkers } from './workflows/workers';
@@ -266,9 +267,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Before the watchers, so the personal space is watched like any project.
         ensurePersonalProject(store, config);
         skills.watchFolders(listProjects(store.db));
-        // After `runs.recover()`, which interrupted the workers that were running and settled the origin chats' own runs (a notice goes into a chat by the state of its run);
-        // before `queue.resumePending()`, so a notice that waits for a chat is delivered with the rest of its queue.
-        workflows.recover();
+        // Between `runs.recover()` and `driver.resumeWaiting()`, and before the queues resume: see `recoverWorkflows` for why that order.
+        recoverWorkflows({ store, runs, queue, workflows });
         driver.resumeWaiting();
         queue.resumePending();
         server = startServer({
