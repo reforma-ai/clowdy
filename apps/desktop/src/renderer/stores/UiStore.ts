@@ -404,7 +404,7 @@ export class ProjectUi {
         );
     }
 
-    markCompletionSeen(run: Run): void {
+    markCompletionSeen(run: Pick<Run, 'id' | 'status' | 'finishedAt'>): void {
         if (run.finishedAt !== undefined && this.hasUnreadCompletion(run)) {
             this.#seenChatCompletions.set(run.id, run.finishedAt);
         }

@@ -165,12 +165,77 @@ describe('Activity across spaces', () => {
             ['parent', 'chat'],
             ['first', 'subagent'],
             ['second', 'subagent'],
+            ['finished', 'chat'],
         ]);
         expect(root.activity.total).toBe(3);
-        root.ui.forProject(projectId).markCompletionSeen(finished);
-        expect(activityOf(root).unread).toBe(false);
+        expect(root.activity.unreadTotal).toBe(1);
+        root.activity.markSeen(projectId, finished.id, 10);
+        expect([activityOf(root).unread, root.activity.total, root.activity.unreadTotal]).toEqual([false, 3, 0]);
+        root.handleEvent(event({ type: 'run.upserted', run: { ...finished, finishedAt: 20 } }));
+        root.activity.markSeen(projectId, finished.id, 10);
+        expect([activityOf(root).unread, root.activity.unreadTotal]).toEqual([true, 1]);
         root.dispose();
     });
+    it('places active and unread descendants under inactive ancestors without counting the ancestors', async () => {
+        const parent = run('hier-parent', 'failed');
+        const child = run('hier-child', 'running');
+        const done = run('hier-done', 'succeeded', { finishedAt: 10 });
+        const middle = run('hier-middle', 'blocked', {
+            rootRunId: child.id,
+            parentRunId: child.id,
+            chatId: undefined,
+            role: 'executor',
+        });
+        const worker = run('hier-worker', 'running', {
+            rootRunId: child.id,
+            parentRunId: middle.id,
+            chatId: undefined,
+            role: 'executor',
+        });
+        const root = rootWith(
+            [
+                chat('chat-hier-parent', parent.id),
+                chat('chat-hier-child', child.id, 'chat-hier-parent'),
+                chat('chat-hier-done', done.id, 'chat-hier-parent'),
+            ],
+            [parent, child, done, middle, worker]
+        );
+        await root.load();
+        expect(activityOf(root).entries.map(entry => [entry.id, entry.depth, !!entry.context, !!entry.unread])).toEqual(
+            [
+                ['hier-parent', 0, true, false],
+                ['hier-child', 1, false, false],
+                ['hier-middle', 2, true, false],
+                ['hier-worker', 3, false, false],
+                ['hier-done', 1, false, true],
+            ]
+        );
+        expect([root.activity.total, root.activity.unreadTotal, root.projectState(projectId)]).toEqual([
+            2,
+            1,
+            undefined,
+        ]);
+        root.handleEvent(event({ type: 'run.upserted', run: { ...middle, status: 'succeeded', finishedAt: 11 } }));
+        expect(activityOf(root).entries.find(entry => entry.id === worker.id)?.depth).toBe(2);
+        root.dispose();
+    });
+
+    it('keeps a cyclic chat hierarchy finite and retains its active entries', async () => {
+        const first = run('cycle-first', 'running');
+        const second = run('cycle-second', 'running');
+        const root = rootWith(
+            [
+                chat('chat-cycle-first', first.id, 'chat-cycle-second'),
+                chat('chat-cycle-second', second.id, 'chat-cycle-first'),
+            ],
+            [first, second]
+        );
+        await root.load();
+        expect(activityOf(root).entries.map(entry => entry.id)).toEqual(['cycle-first', 'cycle-second']);
+        expect(root.activity.total).toBe(2);
+        root.dispose();
+    });
+
     it('updates an unopened space when a draft or attachment hides and restores its chat completion', async () => {
         const finished = run('draft-finished', 'succeeded', { finishedAt: 10 });
         const target = chat('chat-draft-finished', finished.id);

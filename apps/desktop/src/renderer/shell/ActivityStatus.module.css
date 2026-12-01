@@ -21,3 +21,18 @@
     padding: 0 var(--spacing-lg);
     color: var(--color-text);
 }
+
+.end {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.row {
+    padding-inline-end: var(--spacing-lg);
+}
+
+.row:focus-within [data-show='item-hover'] {
+    opacity: 1;
+    pointer-events: auto;
+}

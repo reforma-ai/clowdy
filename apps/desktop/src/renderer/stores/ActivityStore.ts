@@ -15,6 +15,10 @@ export interface ActivityEntry {
     title: string;
     kind: 'chat' | 'subagent';
     engine?: string;
+    unread?: boolean;
+    finishedAt?: number;
+    context?: boolean;
+    depth?: number;
 }
 
 export interface SpaceActivity {
@@ -177,15 +181,117 @@ export class ActivityStore {
                 !draft &&
                 !busyBelow.has(chat.id) &&
                 this.context.projectUi(chat.projectId).hasUnreadCompletion(run)
-            )
+            ) {
                 space.unread = true;
+                space.entries.push({
+                    id: run.id,
+                    chatId: chat.id,
+                    title: chat.title,
+                    kind: 'chat',
+                    engine:
+                        chat.engine ??
+                        this.context.projectState(chat.projectId)?.chats.get(chat.id)?.engine ??
+                        run.engine,
+                    unread: true,
+                    finishedAt: run.finishedAt,
+                });
+            }
         }
-        for (const space of spaces) space.working = space.entries.length > 0;
+        for (const space of spaces) {
+            space.working = space.entries.some(entry => !entry.unread);
+            const selected = new Map(space.entries.map(entry => [entry.id, entry]));
+            const nodes = new Map<string, { entry: ActivityEntry; parent?: string }>();
+            for (const chat of chats) {
+                if (chat.projectId !== space.projectId) continue;
+                const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
+                const id = run?.id ?? `chat:${chat.id}`;
+                nodes.set(`chat:${chat.id}`, {
+                    entry: selected.get(id) ?? {
+                        id,
+                        chatId: chat.id,
+                        title: chat.title,
+                        kind: 'chat',
+                        engine: chat.engine ?? run?.engine,
+                        context: true,
+                    },
+                    parent: chat.parentChatId ? `chat:${chat.parentChatId}` : undefined,
+                });
+            }
+            for (const run of this.runs.values()) {
+                if (
+                    !run.parentRunId ||
+                    run.projectId !== space.projectId ||
+                    run.archivedAt !== undefined ||
+                    isTerminalRunStatus(run.status)
+                )
+                    continue;
+                const chat = byRoot.get(run.rootRunId);
+                if (!chat) continue;
+                nodes.set(`run:${run.id}`, {
+                    entry: selected.get(run.id) ?? {
+                        id: run.id,
+                        chatId: chat.id,
+                        runId: run.id,
+                        title: run.summary || run.name,
+                        kind: 'subagent',
+                        context: true,
+                    },
+                    parent: run.parentRunId === run.rootRunId ? `chat:${chat.id}` : `run:${run.parentRunId}`,
+                });
+            }
+            for (const [key, node] of nodes) {
+                if (key.startsWith('run:') && node.parent && !nodes.has(node.parent)) {
+                    node.parent = `chat:${node.entry.chatId}`;
+                }
+            }
+            const included = new Set<string>();
+            for (const [key, node] of nodes) {
+                if (node.entry.context) continue;
+                let current: string | undefined = key;
+                const visited = new Set<string>();
+                while (current && nodes.has(current) && !visited.has(current)) {
+                    visited.add(current);
+                    included.add(current);
+                    current = nodes.get(current)?.parent;
+                }
+            }
+            const ordered: ActivityEntry[] = [];
+            const emitted = new Set<string>();
+            const emit = (key: string, depth: number) => {
+                if (emitted.has(key)) return;
+                emitted.add(key);
+                const node = nodes.get(key)!;
+                ordered.push({ ...node.entry, depth });
+                for (const [child, candidate] of nodes) {
+                    if (included.has(child) && candidate.parent === key) emit(child, depth + 1);
+                }
+            };
+            for (const key of included) {
+                const parent = nodes.get(key)?.parent;
+                if (!parent || !included.has(parent)) emit(key, 0);
+            }
+            for (const key of included) emit(key, 0);
+            space.entries = ordered;
+        }
         return spaces;
     }
 
     get total(): number {
-        return this.spaces.reduce((total, space) => total + space.entries.length, 0);
+        return this.spaces.reduce(
+            (total, space) => total + space.entries.filter(entry => !entry.unread && !entry.context).length,
+            0
+        );
+    }
+
+    get unreadTotal(): number {
+        return this.spaces.reduce((total, space) => total + space.entries.filter(entry => entry.unread).length, 0);
+    }
+
+    markSeen(projectId: ProjectId, runId: string, finishedAt: number | undefined): void {
+        const run = this.runs.get(runId);
+        if (run?.projectId === projectId && finishedAt !== undefined && run.finishedAt === finishedAt) {
+            this.context.projectUi(projectId).markCompletionSeen(run);
+        }
     }
 
     open(projectId: ProjectId, chatId: string, runId?: string): void {
