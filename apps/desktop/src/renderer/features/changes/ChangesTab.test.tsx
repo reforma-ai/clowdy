@@ -571,7 +571,7 @@ describe('the Changes tab of a chat in a worktree', () => {
             vi.mocked(kindOnDisk).mockResolvedValue('file');
         });
 
-        it('opens from the More button of a card with what the other menus of a path have, and copies the path from it', async () => {
+        it('opens the card path menu and copies the path from it', async () => {
             const write = vi.fn().mockResolvedValue(undefined);
 
             vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
@@ -580,7 +580,7 @@ describe('the Changes tab of a chat in a worktree', () => {
 
             expect(container.querySelector('button[aria-label^="Copy the path of"]')).toBeNull();
 
-            await press(button('More for src/booking/price.ts'));
+            await rightClick(header('src/booking/price.ts'));
             await settle();
 
             expect(items()).toEqual(['Open in Files', 'Copy path', 'Copy relative path', 'Open in…']);
@@ -597,7 +597,7 @@ describe('the Changes tab of a chat in a worktree', () => {
             vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
             await start();
             await draw();
-            await press(button('More for src/booking/price.ts'));
+            await rightClick(header('src/booking/price.ts'));
             await settle();
             await press(item('Copy relative path'));
 
@@ -666,12 +666,16 @@ describe('the Changes tab of a chat in a worktree', () => {
             expect(items()).toEqual(['Open in Files', 'Copy path', 'Copy relative path', 'Open in…']);
         });
 
-        it('marks the header while its menu is open, so the button stays on show', async () => {
+        it.each(['ContextMenu', 'F10'])('opens the path menu with %s on a focused header', async key => {
             await start();
             await draw();
-            await press(button('More for src/booking/price.ts'));
-
-            expect(header('src/booking/price.ts').hasAttribute('data-menu-open')).toBe(true);
+            const fold = header('src/booking/price.ts').querySelector('button')!;
+            await act(async () => {
+                fold.focus();
+                fold.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: key === 'F10', bubbles: true }));
+            });
+            await settle();
+            expect(items()).toEqual(['Open in Files', 'Copy path', 'Copy relative path', 'Open in…']);
         });
     });
 
