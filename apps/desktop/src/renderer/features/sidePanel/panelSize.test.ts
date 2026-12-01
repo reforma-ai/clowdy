@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { currentPanelSize, panelIconState, panelSizeOptions } from './panelSize';
+import { currentPanelSize, panelIconState } from './panelSize';
 
 describe('currentPanelSize', () => {
     it('is hide while the panel is shut, whatever size it comes back in', () => {
@@ -11,25 +11,6 @@ describe('currentPanelSize', () => {
     it("is wide when the open panel is in the chat's place, and half when it is beside the chat", () => {
         expect(currentPanelSize({ open: true, expanded: true })).toBe('wide');
         expect(currentPanelSize({ open: true, expanded: false })).toBe('half');
-    });
-});
-
-describe('panelSizeOptions', () => {
-    it('lists wide, half and hide, all of them to choose', () => {
-        expect(panelSizeOptions(null)).toEqual([{ size: 'wide' }, { size: 'half' }, { size: 'hide' }]);
-    });
-
-    it('keeps half, with the reason it cannot be chosen, for a tab that is always wide and for a window too narrow', () => {
-        expect(panelSizeOptions('tab')).toEqual([
-            { size: 'wide' },
-            { size: 'half', unavailable: 'This tab is always wide' },
-            { size: 'hide' },
-        ]);
-        expect(panelSizeOptions('window')).toEqual([
-            { size: 'wide' },
-            { size: 'half', unavailable: 'The window is too narrow for this tab beside the chat' },
-            { size: 'hide' },
-        ]);
     });
 });
 

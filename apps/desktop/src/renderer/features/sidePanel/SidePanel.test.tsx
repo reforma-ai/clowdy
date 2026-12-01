@@ -13,9 +13,7 @@ import {
     withFixtureWorkspace,
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
-import { defineCommand } from '../../hotkeys';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { SIDE_PANEL_COMMAND, SIDE_PANEL_KEYS } from './commands';
 import { SidePanelLayout } from './SidePanelLayout';
 import { SidePanelRail } from './SidePanelRail';
 
@@ -143,291 +141,42 @@ afterEach(() => {
 });
 
 describe('the corner at the top of the rail', () => {
-    // The icon is one, drawn for the state the panel is in.
-    const icon = () => expandButton()?.querySelector('svg')?.getAttribute('data-state');
-    const pressed = () => expandButton()?.getAttribute('aria-pressed');
-    // The menu is in the overlay layer of the page, outside the container.
-    const sizes = () => document.querySelector('[role="group"][aria-label="Side panel size"]');
-    const sizeButtons = () => [...(sizes()?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
-    const size = (name: string) => sizeButtons().find(button => button.textContent?.startsWith(name))!;
-    const current = () =>
-        sizeButtons()
-            .filter(button => button.getAttribute('aria-pressed') === 'true')
-            .map(button => button.textContent);
-    const pause = (ms: number) =>
-        act(async () => {
-            await new Promise(resolve => setTimeout(resolve, ms));
-        });
+    it('toggles visibility and keeps the chosen width', async () => {
+        await draw(<Frame />);
+        const corner = () => expandButton()!;
+        expect(corner().getAttribute('aria-pressed')).toBe('false');
+        await press(corner());
+        expect(panel()).not.toBeNull();
+        expect(corner().getAttribute('aria-pressed')).toBe('true');
+        expect(document.querySelector('[aria-label="Side panel size"]')).toBeNull();
 
-    it('opens a menu of the sizes with a press, and a choice sets the panel to that size and shuts the menu', async () => {
-        await draw(
-            <>
-                <Layout>
-                    <p>The page</p>
-                </Layout>
-                <Rail />
-            </>
-        );
-
-        expect(sizes()).toBeNull();
-        expect(pressed()).toBe('false');
-        expect(icon()).toBe('none');
-
-        await press(expandButton()!);
-
-        expect(sizeButtons().map(button => button.textContent)).toEqual(['Wide', 'Half', 'Hide']);
-        expect(current()).toEqual(['Hide']);
-
-        await press(size('Half'));
-
-        expect(sizes()).toBeNull();
-        expect([ui().sidePanelOpen, ui().sidePanelExpanded]).toEqual([true, false]);
-        expect(panel()?.hasAttribute('data-expanded')).toBe(false);
-        expect(pressed()).toBe('true');
-        expect(icon()).toBe('small');
-
-        await press(expandButton()!);
-        expect(current()).toEqual(['Half']);
-
-        await press(size('Wide'));
-
-        expect(ui().sidePanelExpanded).toBe(true);
+        const edgeButton = container.querySelector<HTMLButtonElement>('button[aria-label="Expand side panel"]')!;
+        await press(edgeButton);
         expect(panel()?.hasAttribute('data-expanded')).toBe(true);
-        expect(pressed()).toBe('true');
-        expect(icon()).toBe('large');
-        // The edge between the page and the panel lies under the expanded panel.
-        expect(container.querySelector<HTMLElement>('[role="separator"]')?.className).toMatch(/edgeCovered/);
-
-        await press(expandButton()!);
-        expect(current()).toEqual(['Wide']);
-
-        await press(size('Hide'));
-
-        expect([ui().sidePanelOpen, ui().sidePanelExpanded]).toEqual([false, true]);
+        await press(corner());
         expect(panel()).toBeNull();
-        expect(pressed()).toBe('false');
-        expect(icon()).toBe('none');
+        await press(corner());
+        expect(panel()?.hasAttribute('data-expanded')).toBe(true);
+        await press(container.querySelector<HTMLButtonElement>('button[aria-label="Use half width"]')!);
+        expect(panel()?.hasAttribute('data-expanded')).toBe(false);
     });
 
-    it('keeps Info beside the chat when selected from a wide tab and offers no wide size', async () => {
+    it('offers width changes only when both sizes are available', async () => {
         await draw(<Frame />);
         await press(tab('Files')!);
-        await press(expandButton()!);
-        await press(size('Wide'));
-        expect(panel()?.hasAttribute('data-expanded')).toBe(true);
-
+        const sizeButton = () =>
+            container.querySelector('button[aria-label="Expand side panel"], button[aria-label="Use half width"]');
+        expect(sizeButton()).not.toBeNull();
         await press(tab('Info')!);
-        await settle();
-        expect(panel()?.hasAttribute('data-expanded')).toBe(false);
-        expect(tab('Info')?.getAttribute('aria-current')).toBe('page');
-        await press(expandButton()!);
-        expect(sizeButtons().map(button => button.textContent)).toEqual(['Half', 'Hide']);
-        await press(size('Hide'));
-        expect(panel()).toBeNull();
-        await press(tab('Info')!);
-        expect(panel()?.hasAttribute('data-expanded')).toBe(false);
-    });
-
-    const reachButton = () =>
-        act(async () => {
-            expandButton()!.blur();
-            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-            expandButton()!.focus();
-        });
-    const tooltip = () => document.querySelector('[role="tooltip"]');
-
-    it('names the button on its own, and the key that toggles the panel once that command can run', async () => {
-        await draw(
-            <>
-                <Layout>
-                    <p>The page</p>
-                </Layout>
-                <Rail />
-            </>
-        );
-        await reachButton();
-
-        expect(tooltip()?.textContent).toBe('Side panel');
-        expect(tooltip()?.querySelector('[data-hotkey]')).toBeNull();
-
-        const remove = defineCommand({
-            id: SIDE_PANEL_COMMAND,
-            title: 'Toggle side panel',
-            group: 'General',
-            keys: SIDE_PANEL_KEYS,
-            scope: 'app',
-            handler: () => undefined,
-        });
-
-        try {
-            await settle();
-            await reachButton();
-
-            expect(tooltip()?.textContent).toMatch(/^Use .+ to toggle the panel$/);
-            expect(tooltip()?.querySelector('[data-hotkey]')).not.toBeNull();
-
-            await press(expandButton()!);
-
-            expect(sizes()).not.toBeNull();
-            expect(document.querySelector('[role="tooltip"]')).toBeNull();
-        } finally {
-            remove();
-        }
-    });
-
-    it('titles the menu as the side panel, and tells the key that toggles the panel only while there is one', async () => {
-        await draw(
-            <>
-                <Layout>
-                    <p>The page</p>
-                </Layout>
-                <Rail />
-            </>
-        );
-        await press(expandButton()!);
-
-        const menu = () => sizes()?.parentElement?.textContent;
-
-        expect(menu()).toMatch(/^Side panel/);
-        expect(menu()).not.toContain('to toggle the panel');
-
-        const remove = defineCommand({
-            id: SIDE_PANEL_COMMAND,
-            title: 'Toggle side panel',
-            group: 'General',
-            keys: SIDE_PANEL_KEYS,
-            scope: 'app',
-            handler: () => undefined,
-        });
-
-        try {
-            await settle();
-
-            expect(menu()).toMatch(/^Side panelUse .+ to toggle the panelWide/);
-        } finally {
-            remove();
-        }
-    });
-
-    it('shows a panel that was shut while expanded as hidden, and brings it back in the size that is chosen', async () => {
-        act(() => ui().toggleSidePanel());
-        await draw(
-            <>
-                <Layout>
-                    <p>The page</p>
-                </Layout>
-                <Rail />
-            </>
-        );
-
-        act(() => ui().toggleSidePanelExpanded());
-        act(() => ui().toggleSidePanel());
-        await settle();
-
-        expect(panel()).toBeNull();
-        expect(icon()).toBe('none');
-
-        await press(expandButton()!);
-        expect(current()).toEqual(['Hide']);
-
-        await press(size('Half'));
-
-        expect(panel()?.hasAttribute('data-expanded')).toBe(false);
-        expect(icon()).toBe('small');
-    });
-
-    it('keeps Half in the menu, grey and saying why, where the panel cannot be beside the chat: the Tasks tab, and a window too narrow for Files', async () => {
-        act(() => ui().showSidePanelTab('tasks'));
-        await draw(
-            <>
-                <Layout>
-                    <p>The page</p>
-                </Layout>
-                <Rail />
-            </>
-        );
-
-        await press(expandButton()!);
-
-        expect(sizeButtons().map(button => button.textContent)).toEqual(['Wide', 'Half', 'Hide']);
-        expect(size('Half').disabled).toBe(true);
-        // A disabled button gets no pointer, so a focusable stand-in carries the tooltip that says why.
-        expect(size('Half').parentElement?.getAttribute('aria-label')).toBe('Half');
-
-        await press(size('Wide'));
-
-        expect(panel()?.hasAttribute('data-expanded')).toBe(true);
-        expect(icon()).toBe('large');
-
-        await press(expandButton()!);
-        expect(current()).toEqual(['Wide']);
-
-        await press(size('Hide'));
-
-        expect([ui().sidePanelOpen, ui().sidePanelExpanded]).toEqual([false, false]);
-        expect(panel()).toBeNull();
-
+        expect(sizeButton()).toBeNull();
+        await press(tab('Tasks')!);
+        expect(sizeButton()).toBeNull();
         act(() => {
             ui().showSidePanelTab('files');
             store.ui.setWindowFitsHalf(false);
         });
         await settle();
-        await press(expandButton()!);
-
-        expect(sizeButtons().map(button => button.textContent)).toEqual(['Wide', 'Half', 'Hide']);
-        expect(size('Half').disabled).toBe(true);
-    });
-
-    it('shuts the menu with Escape, and the button is its trigger again', async () => {
-        await draw(
-            <>
-                <Layout>
-                    <p>The page</p>
-                </Layout>
-                <Rail />
-            </>
-        );
-
-        await press(expandButton()!);
-        expect(sizes()).not.toBeNull();
-        expect(expandButton()?.getAttribute('aria-expanded')).toBe('true');
-
-        await act(async () => {
-            (document.activeElement ?? sizes())?.dispatchEvent(
-                new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
-            );
-        });
-        await pause(100);
-
-        expect(sizes()).toBeNull();
-        expect(expandButton()?.getAttribute('aria-expanded')).toBe('false');
-        expect(ui().sidePanelOpen).toBe(false);
-    });
-
-    it('does not open the menu when the pointer rests on the button: only a press does', async () => {
-        await draw(
-            <>
-                <Layout>
-                    <p>The page</p>
-                </Layout>
-                <Rail />
-            </>
-        );
-
-        const button = expandButton()!;
-
-        await act(async () => {
-            button.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
-        });
-        await pause(400);
-
-        expect(sizes()).toBeNull();
-        expect(button.getAttribute('aria-expanded')).toBe('false');
-
-        await press(button);
-
-        expect(sizes()).not.toBeNull();
-        expect(button.getAttribute('aria-expanded')).toBe('true');
+        expect(sizeButton()).toBeNull();
     });
 
     it('is the first item of the rail, and the rail keeps its top empty when there is no project, with no button there', async () => {
