@@ -13,13 +13,26 @@ const MAX_ERRORS = 20;
 type SchemaObject = { [key: string]: JsonValue };
 
 const TYPE_NAMES: ReadonlySet<string> = new Set(['string', 'number', 'integer', 'boolean', 'null', 'object', 'array']);
-const ANNOTATIONS: ReadonlySet<string> = new Set(['title', 'description', 'default', 'examples']);
+// Annotations say something about a schema and change nothing about what it accepts: they are checked for their kind and otherwise ignored.
+const ANNOTATIONS: ReadonlySet<string> = new Set([
+    'title',
+    'description',
+    'default',
+    'examples',
+    '$comment',
+    '$schema',
+    '$id',
+    'deprecated',
+    'readOnly',
+    'writeOnly',
+]);
 const COUNT_KEYWORDS = ['minLength', 'maxLength', 'minItems', 'maxItems', 'minProperties', 'maxProperties'] as const;
-const LIMIT_KEYWORDS = ['minimum', 'maximum'] as const;
+const LIMIT_KEYWORDS = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum'] as const;
 const KEYWORDS: ReadonlySet<string> = new Set([
     ...ANNOTATIONS,
     ...COUNT_KEYWORDS,
     ...LIMIT_KEYWORDS,
+    'multipleOf',
     'type',
     'nullable',
     'properties',
@@ -185,15 +198,34 @@ function checkKeyword(keyword: string, setting: JsonValue, path: string): void {
             return;
         case 'minimum':
         case 'maximum':
+        case 'exclusiveMinimum':
+        case 'exclusiveMaximum':
             if (typeof setting !== 'number' || !Number.isFinite(setting)) {
                 throw new TypeError(`${path} must be a finite number`);
             }
 
             return;
+        case 'multipleOf':
+            if (typeof setting !== 'number' || !Number.isFinite(setting) || setting <= 0) {
+                throw new TypeError(`${path} must be a finite number above 0`);
+            }
+
+            return;
         case 'title':
         case 'description':
+        case '$comment':
+        case '$schema':
+        case '$id':
             if (typeof setting !== 'string') {
                 throw new TypeError(`${path} must be a string`);
+            }
+
+            return;
+        case 'deprecated':
+        case 'readOnly':
+        case 'writeOnly':
+            if (typeof setting !== 'boolean') {
+                throw new TypeError(`${path} must be true or false`);
             }
 
             return;
@@ -343,6 +375,21 @@ export function validateValue(schema: JsonSchema, value: JsonValue): string[] {
 
             if (typeof rule.maximum === 'number' && found > rule.maximum) {
                 fail(path, `${found} is above the maximum of ${rule.maximum}`);
+            }
+
+            if (typeof rule.exclusiveMinimum === 'number' && found <= rule.exclusiveMinimum) {
+                fail(path, `${found} is not above ${rule.exclusiveMinimum}`);
+            }
+
+            if (typeof rule.exclusiveMaximum === 'number' && found >= rule.exclusiveMaximum) {
+                fail(path, `${found} is not below ${rule.exclusiveMaximum}`);
+            }
+
+            // A multiple is a value that divides by the step into a whole number, in floating point and with no tolerance: 6 is a multiple of 0.5, and
+            // 0.3 is not a multiple of 0.1 (0.3 / 0.1 is 2.9999999999999996). A step such as 0.1 asks for what a binary number cannot give: write
+            // the schema in whole units (cents, not euros) when it matters.
+            if (typeof rule.multipleOf === 'number' && !Number.isInteger(found / rule.multipleOf)) {
+                fail(path, `${found} is not a multiple of ${rule.multipleOf}`);
             }
         } else if (typeof found === 'string') {
             const length = lengthOf(found);

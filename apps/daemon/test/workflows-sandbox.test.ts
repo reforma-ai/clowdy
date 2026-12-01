@@ -308,11 +308,11 @@ describe('the script and its globals', () => {
         ]);
     });
 
-    test('refuses a prompt that is not text, an unknown option and agentType, by name, without using a number', async () => {
+    test('refuses a prompt that is not text, an unknown option and agentType, by name, and still numbers the call', async () => {
         const host = new Host();
         const result = await host.run(`
             const errors = [];
-            for (const call of [() => agent(5), () => agent('x', { bogus: 1 }), () => agent('x', { agentType: 'general-purpose' }), () => agent('x', { label: 'a', title: 'b' }), () => agent('x', { schema: { pattern: 'x' } })]) {
+            for (const call of [() => agent(5), () => agent('x', { bogus: 1 }), () => agent('x', { agentType: 'general-purpose' }), () => agent('x', { label: 'a', title: 'b' }), () => agent('x', { schema: { pattern: 'x' } }), () => agent('x', { onRestart() {} })]) {
                 try { await call(); } catch (error) { errors.push(error.message); }
             }
             await agent('valid');
@@ -325,9 +325,45 @@ describe('the script and its globals', () => {
             expect.stringContaining('use role'),
             expect.stringContaining('label and title'),
             expect.stringContaining('agent options.schema.pattern is not supported'),
+            expect.stringContaining('the agent options.onRestart is a function'),
         ]);
-        // A call that never reached the host used no number: the first valid call is call 0.
-        expect(host.calls.map(call => [call.index, call.prompt])).toEqual([[0, 'valid']]);
+        // Each refused call was a call: it took a number and never reached the host, so the first valid call is call 6.
+        expect(host.calls.map(call => [call.index, call.prompt])).toEqual([[6, 'valid']]);
+    });
+
+    test('counts a call that is refused against maxAgentCalls, and fails the run past it', async () => {
+        const host = new Host();
+        const error = await failure(
+            host.run(
+                `
+                for (let i = 0; i < 4; i += 1) {
+                    try { await agent('x', { bogus: i }); } catch (caught) { log('refused ' + i + ': ' + caught.message.slice(0, 20)); }
+                }
+                return 'swallowed';
+            `,
+                { limits: { maxConcurrentAgents: 8, maxAgentCalls: 3 } }
+            )
+        );
+
+        expect(error.message).toBe('The workflow started more than the 3 agent calls a run may make');
+        expect(host.logs).toHaveLength(3);
+        expect(host.calls).toEqual([]);
+    });
+
+    test('numbers a call that is refused before the valid ones that follow it', async () => {
+        const host = new Host();
+
+        await host.run(`
+            await agent('first');
+            try { await agent('second', { schema: { format: 'date' } }); } catch (error) {}
+            await agent('third');
+            return budget().agentCalls;
+        `);
+
+        expect(host.calls.map(call => [call.index, call.prompt])).toEqual([
+            [0, 'first'],
+            [2, 'third'],
+        ]);
     });
 
     test('lets the script see a failed call as a rejection, and fails the run when it does not catch it', async () => {

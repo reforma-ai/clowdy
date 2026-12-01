@@ -549,9 +549,16 @@ const RUNTIME_SOURCE = `
     };
 
     const agent = async (prompt, options) => {
-        if (typeof prompt !== 'string') throw new TypeError('agent() takes the prompt as a string');
+        // What is wrong with the arguments is told to the host, not thrown here: a call that fails is still a call, and is numbered and counted.
+        let problem = '';
+        let optionsText = '';
+        if (typeof prompt !== 'string') {
+            problem = 'agent() takes the prompt as a string';
+        } else if (options !== undefined && options !== null) {
+            try { optionsText = toText(options, 'the agent options'); } catch (error) { problem = error.message; }
+        }
         // The host numbers the call here, before the first await: the order of invocation is the order of the numbers.
-        return parse(await host.agent(prompt, options === undefined || options === null ? '' : toText(options, 'the agent options')));
+        return parse(await host.agent(typeof prompt === 'string' ? prompt : '', optionsText, problem));
     };
     const workflow = async (reference, childArgs) => {
         return parse(await host.workflow(toText(reference, 'the workflow reference'), toText(childArgs, 'the workflow arguments')));
@@ -934,7 +941,7 @@ class Execution {
             return undefined;
         });
         define('budget', () => vm.newString(JSON.stringify(this.scheduler.budget())));
-        define('agent', (prompt, options) => this.startAgent(read(prompt), read(options)));
+        define('agent', (prompt, options, problem) => this.startAgent(read(prompt), read(options), read(problem)));
         define('workflow', (reference, args) => this.startWorkflow(read(reference), read(args)));
     }
 
@@ -974,23 +981,12 @@ class Execution {
         return call.deferred.handle;
     }
 
-    private startAgent(prompt: string, optionsText: string): QuickJSHandle {
+    private startAgent(prompt: string, optionsText: string, problem: string): QuickJSHandle {
         if (this.stopReason) {
             return this.rejectedPromise(this.stopReason.message);
         }
 
-        let options: AgentOptions;
-
-        try {
-            options = parseAgentOptions(optionsText === '' ? undefined : JSON.parse(optionsText));
-        } catch (error) {
-            return this.rejectedPromise(messageOf(error));
-        }
-
-        if (options.phase === undefined && this.phaseTitle !== null) {
-            options.phase = this.phaseTitle;
-        }
-
+        // Every invocation is numbered and counted, a call that is refused as well as one that goes to the host.
         const index = this.scheduler.next();
         const limit = this.scheduler.limits.maxAgentCalls;
 
@@ -1002,6 +998,22 @@ class Execution {
             this.scheduler.fail(error);
 
             return this.rejectedPromise(error.message);
+        }
+
+        let options: AgentOptions;
+
+        try {
+            if (problem !== '') {
+                throw new TypeError(problem);
+            }
+
+            options = parseAgentOptions(optionsText === '' ? undefined : JSON.parse(optionsText));
+        } catch (error) {
+            return this.rejectedPromise(messageOf(error));
+        }
+
+        if (options.phase === undefined && this.phaseTitle !== null) {
+            options.phase = this.phaseTitle;
         }
 
         return this.launch(signal =>
