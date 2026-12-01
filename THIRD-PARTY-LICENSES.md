@@ -152,7 +152,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-305 packages from the production dependencies of the desktop app and the daemon, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+303 packages from the production dependencies of the desktop app and the daemon, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -171,7 +171,6 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@codemirror/search` | 6.7.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/search |
 | `@codemirror/state` | 6.7.6 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/state |
 | `@codemirror/streamparser` | 6.0.0 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/streamparser |
-| `@codemirror/theme-one-dark` | 6.1.3 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/theme-one-dark |
 | `@codemirror/view` | 6.43.15 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/view |
 | `@dnd-kit/abstract` | 0.5.3 | MIT | Copyright (c) 2021, Claudéric Demers | https://github.com/clauderic/dnd-kit |
 | `@dnd-kit/collision` | 0.5.3 | MIT | Copyright (c) 2021, Claudéric Demers | https://github.com/clauderic/dnd-kit |
@@ -185,6 +184,8 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@internationalized/date` | 3.12.4 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum/tree/main/packages/@internationalized/date |
 | `@internationalized/number` | 3.6.9 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum |
 | `@internationalized/string` | 3.2.10 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum |
+| `@jitl/quickjs-ffi-types` | 0.32.0 | MIT | Copyright (c) Jake Teton-Landis † | https://github.com/justjake/quickjs-emscripten |
+| `@jitl/quickjs-singlefile-cjs-release-sync` | 0.32.0 | MIT | Copyright (c) 2017-2021 Fabrice Bellard<br>Copyright (c) 2017-2021 Charlie Gordon | https://github.com/justjake/quickjs-emscripten |
 | `@juggle/resize-observer` | 3.4.0 | Apache-2.0 | Copyright 2019 JUGGLE LTD | https://github.com/juggle/resize-observer |
 | `@lezer/common` | 1.5.5 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/common |
 | `@lezer/css` | 1.3.9 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/css |
@@ -255,8 +256,6 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@types/unist` | 2.0.11 | MIT | Copyright (c) Microsoft Corporation. | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | `@types/unist` | 3.0.3 | MIT | Copyright (c) Microsoft Corporation. | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | `@types/use-sync-external-store` | 0.0.6 | MIT | Copyright (c) Microsoft Corporation. | https://github.com/DefinitelyTyped/DefinitelyTyped |
-| `@uiw/codemirror-extensions-basic-setup` | 4.25.12 | MIT | Copyright (c) kenny wong † | https://github.com/uiwjs/react-codemirror |
-| `@uiw/react-codemirror` | 4.25.12 | MIT | Copyright (c) kenny wong † | https://github.com/uiwjs/react-codemirror |
 | `@ungap/structured-clone` | 1.4.0 | ISC | Copyright (c) 2021, Andrea Giammarchi, @WebReflection | https://github.com/ungap/structured-clone |
 | `@xterm/addon-fit` | 0.11.0 | MIT | Copyright (c) 2019, The xterm.js authors (https://github.com/xtermjs/xterm.js) | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-fit |
 | `@xterm/addon-serialize` | 0.14.0 | MIT | Copyright (c) The xterm.js authors † | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-serialize |
@@ -265,7 +264,6 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@xterm/addon-webgl` | 0.19.0 | MIT | Copyright (c) 2018, The xterm.js authors (https://github.com/xtermjs/xterm.js) | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-webgl |
 | `@xterm/headless` | 6.0.0 | MIT | Copyright (c) the @xterm/headless authors † | https://github.com/xtermjs/xterm.js |
 | `@xterm/xterm` | 6.0.0 | MIT | Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)<br>Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)<br>Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/) | https://github.com/xtermjs/xterm.js |
-| `anser` | 2.3.5 | MIT | Copyright (c) 2012-25 Ionică Bizău \<bizauionica@gmail.com\> (https://ionicabizau.net) | https://github.com/IonicaBizau/anser |
 | `argparse` | 2.0.1 | Python-2.0 | Copyright (c) 1991 - 1995, Stichting Mathematisch Centrum Amsterdam,<br>The Netherlands.  All rights reserved. | https://github.com/nodeca/argparse |
 | `aria-hidden` | 1.2.6 | MIT | Copyright (c) 2017 Anton Korzunov | https://github.com/theKashey/aria-hidden |
 | `bail` | 2.0.2 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/bail |
@@ -280,7 +278,6 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `chroma-js` | 3.3.0 | (BSD-3-Clause AND Apache-2.0) | Copyright (c) 2011-2025, Gregor Aisch<br>All rights reserved. | https://github.com/gka/chroma.js |
 | `client-only` | 0.0.1 | MIT | Copyright (c) the client-only authors † | https://reactjs.org/ |
 | `clsx` | 2.1.1 | MIT | Copyright (c) Luke Edwards \<luke.edwards05@gmail.com\> (lukeed.com) | https://github.com/lukeed/clsx |
-| `codemirror` | 6.0.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/basic-setup |
 | `comma-separated-tokens` | 2.0.3 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/comma-separated-tokens |
 | `crelt` | 1.0.7 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\> | https://code.haverbeke.berlin/marijn/crelt |
 | `debug` | 4.4.3 | MIT | Copyright (c) 2014-2017 TJ Holowaychuk \<tj@vision-media.ca\><br>Copyright (c) 2018-2021 Josh Junon | https://github.com/debug-js/debug |
@@ -403,6 +400,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `prosemirror-tables` | 1.8.5 | MIT | Copyright (C) 2015-2016 by Marijn Haverbeke \<marijnh@gmail.com\> and others | https://github.com/ProseMirror/prosemirror-tables |
 | `prosemirror-transform` | 1.12.5 | MIT | Copyright (C) 2015-2017 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/prosemirror/prosemirror-transform |
 | `prosemirror-view` | 1.42.9 | MIT | Copyright (C) 2015-2017 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/prosemirror/prosemirror-view |
+| `quickjs-emscripten-core` | 0.32.0 | MIT | Copyright (c) Jake Teton-Landis † | https://github.com/justjake/quickjs-emscripten |
 | `react` | 19.3.1 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | https://github.com/react/react |
 | `react-arborist` | 3.16.0 | MIT | Copyright (c) the react-arborist authors † | https://github.com/jameskerr/react-arborist |
 | `react-aria` | 3.53.1 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum |
@@ -1447,6 +1445,32 @@ licenses; we recommend you read them, as their terms may differ from the
 terms above.
 ```
 
+### MIT (@jitl/quickjs-ffi-types, quickjs-emscripten-core)
+
+```text
+The MIT License
+
+quickjs-emscripten copyright (c) 2019-2024 Jake Teton-Landis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### MIT (marked)
 
 ```text
@@ -1556,6 +1580,56 @@ Files located in the node_modules and vendor directories are externally
 maintained libraries used by this software which have their own
 licenses; we recommend you read them, as their terms may differ from the
 terms above.
+```
+
+### MIT (@jitl/quickjs-singlefile-cjs-release-sync)
+
+```text
+quickjs-emscripten:
+The MIT License
+
+quickjs-emscripten copyright (c) 2019-2024 Jake Teton-Landis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+quickjs:
+QuickJS Javascript Engine
+
+[The copyright notice of each package is in the table above]
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ### Python-2.0
