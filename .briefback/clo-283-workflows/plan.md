@@ -39,7 +39,7 @@ Spec: [spec.md](spec.md). Research: [research/format.md](research/format.md), [r
 Stages that run side by side agree on these; a stage that must change one tells the orchestrator first.
 
 - `apps/daemon/src/workflows/types.ts` and `host.ts` (written with this plan): `JsonValue`, `JsonSchema`, `WorkflowMeta`, `AgentOptions`, `WorkflowLimits`, states, `WorkflowHost`, `WorkerRequest`, `WorkerOutcome`, `RunNotice`.
-- Tables (migration 38, Stage 2): `workflow_runs`, `workflow_calls`, `workflow_logs`, columns `chats.workflow_run_id` and `chats.workflow_call`. Protocol (Stage 2): `WorkflowRun`, `WorkflowCall`, `Chat.workflowRunId?`, `Chat.workflowCall?`, `MessageSource` kind `workflow`, events `workflow.run.upserted` and `workflow.call.upserted`, id prefix `wfr`.
+- Tables (migration 41, Stage 2; written as 38 and renumbered when `next` took 38 to 40): `workflow_runs`, `workflow_calls`, `workflow_logs`, columns `chats.workflow_run_id` and `chats.workflow_call`. Protocol (Stage 2): `WorkflowRun`, `WorkflowCall`, `Chat.workflowRunId?`, `Chat.workflowCall?`, `MessageSource` kind `workflow`, events `workflow.run.upserted` and `workflow.call.upserted`, id prefix `wfr`.
 - Script engine (Stage 1) exports: `parseWorkflow(source)` → `{ meta, body }` or throws `WorkflowSourceError { line, message }`; `resolveSource(input, root)`; `parseAgentOptions(value)` → `AgentOptions`; `assertSchema(schema, path)`, `validateValue(schema, value)` → `string[]` of errors; `callKey(input)` (no previous key); `executeWorkflow({ body, args, limits, signal, capabilities })` where `capabilities` are `agent(prompt, options, signal)`, `workflow(ref, args, context)`, `log(message)`, `phase(title)` and the call numbering is done by the caller of `agent` in invocation order.
 
 ## Stage 1 — Script engine
@@ -48,13 +48,13 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **This stage:** the pure part of the feature, with no database and no chats, so it can be tested alone. It reads a script without running it (literal `meta`), resolves `script`, `scriptPath` and `name` against a folder, checks agent options and the schema subset, computes the replay key, and runs the body in QuickJS with the globals of spec 3.2, the determinism rules and the limits. It encodes decisions on the format, the sandbox and the key.
 
-- [ ] Complete
-  - [ ] `meta` is parsed as a literal with line-numbered errors; the body keeps its line numbers
-  - [ ] `scriptPath` and `name` are confined to the folder; size and encoding limits hold
-  - [ ] The schema subset is checked and values are validated against it
-  - [ ] `agent`, `pipeline`, `parallel`, `phase`, `log`, `args`, `budget`, `workflow` behave as the spec says, with bounded concurrency in invocation order
-  - [ ] `Date`, `Math.random`, `eval`, `Function`, `import()`, `require`, `process`, `fetch` are unavailable; a spin loop, a memory bomb and a deep recursion fail the run, not the daemon
-  - [ ] The two QuickJS packages are added, `THIRD-PARTY-LICENSES.md` regenerated with `./clowdy licenses`, and the daemon bundle still builds and runs the sandbox
+- [x] Complete
+  - [x] `meta` is parsed as a literal with line-numbered errors; the body keeps its line numbers
+  - [x] `scriptPath` and `name` are confined to the folder; size and encoding limits hold
+  - [x] The schema subset is checked and values are validated against it
+  - [x] `agent`, `pipeline`, `parallel`, `phase`, `log`, `args`, `budget`, `workflow` behave as the spec says, with bounded concurrency in invocation order
+  - [x] `Date`, `Math.random`, `eval`, `Function`, `import()`, `require`, `process`, `fetch` are unavailable; a spin loop, a memory bomb and a deep recursion fail the run, not the daemon
+  - [x] The two QuickJS packages are added, `THIRD-PARTY-LICENSES.md` regenerated with `./clowdy licenses`, and the daemon bundle still builds and runs the sandbox
 
 **Files**
 
@@ -68,7 +68,7 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **Done when:** a script with `pipeline`, `parallel`, nested `workflow()` and a structured call runs against fake capabilities, returns the same value on a second run with the same answers, and every sandbox escape in spec check 8 is refused.
 **Verify:** `cd apps/daemon && bun test --timeout 20000 test/workflows-*.test.ts && bun run typecheck && bun run lint`; `bun run bundle` and run the bundled daemon far enough to execute a trivial script.
-**Commits:** None yet.
+**Commits:** `eacfca87` merge of the engine (`f6e03a45`, `b6a6276b`, `5f5c2dd0` and the sandbox work), `2a2f6f2e` review fixes, `c02dca14` follow-ups. checked: `bun test` of `workflows-{source,schema,key,sandbox}` (exit 0), daemon typecheck and lint (exit 0), an independent review by a separate thread (`review-script-engine.md`). not checked: Windows, a script that runs hostile code for minutes.
 
 ## Stage 2 — Persistence and protocol
 
@@ -76,16 +76,16 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **This stage:** the records and the types the other stages share. Runs, calls and log lines live in SQLite, written in the same transaction as the state change; chats get two write-once columns that mark a worker; the protocol carries the new types, events and read routes; the client is kept compiling and the sidebar does not list workers. It encodes the persistence decision (spec 6.1) and the worker marking (5.1).
 
-- [ ] Complete
-  - [ ] Migration 38 creates the three tables and the two chat columns; a run and its calls are removed with the origin chat
-  - [ ] `db/workflowRuns.ts` reads and writes runs, calls and log lines with the row mapping conventions of the other `db/*.ts`
-  - [ ] Protocol: types, events (`workflow.run.upserted`, `workflow.call.upserted`), `Chat.workflowRunId` and `workflowCall`, `MessageSource` kind `workflow`, id prefix `wfr`, routes `GET /v1/projects/:id/workflow-runs` and `GET /v1/workflow-runs/:id` (run, calls, log)
-  - [ ] The renderer compiles and shows a `workflow` message source as one plain line; workers are shown in the Agents list like any thread (no special case)
-  - [ ] Deleting a chat deletes the workers of its runs
+- [x] Complete
+  - [x] Migration 41 (first written as 38) creates the three tables and the two chat columns; a run and its calls are removed with the origin chat
+  - [x] `db/workflowRuns.ts` reads and writes runs, calls and log lines with the row mapping conventions of the other `db/*.ts`
+  - [x] Protocol: types, events (`workflow.run.upserted`, `workflow.call.upserted`), `Chat.workflowRunId` and `workflowCall`, `MessageSource` kind `workflow`, id prefix `wfr`, routes `GET /v1/projects/:id/workflow-runs` and `GET /v1/workflow-runs/:id` (run, calls, log)
+  - [x] The renderer compiles and shows a `workflow` message source as one plain line; workers are shown in the Agents list like any thread (no special case)
+  - [x] Deleting a chat deletes the workers of its runs
 
 **Files**
 
-- `apps/daemon/src/db/migrations.ts` — `MIGRATIONS`: version 38
+- `apps/daemon/src/db/migrations.ts` — `MIGRATIONS`: version 41 (first written as 38)
 - `apps/daemon/src/db/workflowRuns.ts` — create: rows and CRUD; it cannot live in `db/runs.ts`, which is the agent-run table
 - `apps/daemon/src/db/chats.ts` — `ChatRow`, `toChat`, `upsertChat`: the write-once columns, left out of `ON CONFLICT UPDATE` as `parent_chat_id` is
 - `apps/daemon/src/ids.ts` — `IdPrefix`: `wfr`
@@ -97,7 +97,7 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **Done when:** a run with calls written through `db/workflowRuns.ts` survives reopening the database, comes back through both routes, a deleted origin chat takes its runs and workers with it, and the desktop typechecks and its tests pass.
 **Verify:** `cd apps/daemon && bun test --timeout 20000 test/workflow-store.test.ts test/storage.test.ts && bun run typecheck && cd ../.. && bun run typecheck && bun run test`
-**Commits:** None yet.
+**Commits:** `71b9b6b6` merge of persistence and protocol. checked: `workflow-store` and `storage` tests, protocol typecheck, a chat deleted with its runs. not checked: a database of the user with many runs.
 
 ## Stage 3 — Workflow service
 
@@ -105,14 +105,14 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **This stage:** the heart of the feature. `WorkflowService` starts a run from a source, evaluates the script in the sandbox, turns each `agent()` call into a recorded call that the host carries out, replays recorded successes, retries transient failures, bounds concurrency, cancels, recovers after a restart, resumes a finished run and reports the end to the origin. It knows nothing about chats: everything outside goes through `WorkflowHost`. Tests drive it with a scripted host.
 
-- [ ] Complete
-  - [ ] Start, state transitions, `maxActiveRuns`, `maxConcurrentAgents`, `maxAgentCalls`, `runTimeoutMs`, `callTimeoutMs`
-  - [ ] Calls are keyed, matched to stored rows by identity or given the next index, written before dispatch and settled in one transaction with their state
-  - [ ] Replay by identity (key and occurrence) after a restart, stored index kept; replay-while-nothing-ran-live on resume
-  - [ ] Transient retry twice with 5 s and 20 s backoff, count stored; `onRestart: 'fail'`; the restart note
-  - [ ] Cancel: records first, aborts workers, rejects pending calls, wins races with completions
-  - [ ] Recovery on start up to `maxRecoveries`, then `interrupted`; the origin is told once, `retry` and `abandoned` handled
-  - [ ] Config fields and their environment variables
+- [x] Complete
+  - [x] Start, state transitions, `maxActiveRuns`, `maxConcurrentAgents`, `maxAgentCalls`, `runTimeoutMs`, `callTimeoutMs`
+  - [x] Calls are keyed, matched to stored rows by identity or given the next index, written before dispatch and settled in one transaction with their state
+  - [x] Replay by identity (key and occurrence) after a restart, stored index kept; replay-while-nothing-ran-live on resume
+  - [x] Transient retry twice with 5 s and 20 s backoff, count stored; `onRestart: 'fail'`; the restart note
+  - [x] Cancel: records first, aborts workers, rejects pending calls, wins races with completions
+  - [x] Recovery on start up to `maxRecoveries`, then `interrupted`; the origin is told once, `retry` and `abandoned` handled
+  - [x] Config fields and their environment variables
 
 **Files**
 
@@ -123,7 +123,7 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **Done when:** against a scripted host, the checks of spec section 10 numbered 1, 2, 4, 5, 6 and 7 pass, including a restart in the middle of a fan-out that replays the finished calls and runs only the rest.
 **Verify:** `cd apps/daemon && bun test --timeout 20000 test/workflow-service.test.ts test/config.test.ts && bun run typecheck && bun run lint`
-**Commits:** None yet.
+**Commits:** `b4151cce` merge of the service, `6f20b856` review fixes, `464a7f49` a start overtaken by a shutdown. checked: `workflow-service.test.ts` (66 tests, among them a crash after every persisted change), typecheck and lint (exit 0), an independent review. not checked: runs of days.
 
 ## Stage 4 — Workers on chats
 
@@ -131,14 +131,14 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **This stage:** the `WorkflowHost` over real chats and runs. A call becomes a worker thread of the origin chat in autopilot with the origin's agent, model and effort or the call's own, in the origin's folder or a worktree of its own; it is told it is a worker; its final answer or its submitted value is the result; it never wakes the origin; the end of a run is delivered to the origin as a message. It implements spec section 5 and the notice of 4.3.
 
-- [ ] Complete
-  - [ ] `select` resolves role, engine, model and effort as `ThreadService.spawn` does and refuses an unknown agent
-  - [ ] `execute` makes the worker chat (a thread of the origin, marked, autopilot), sends the framed prompt, awaits its run through `Store.subscribe`, and stops it when the signal aborts
-  - [ ] Text result from the run's result or `lastTurnText`; a worker with background work open is not finished; empty text fails
-  - [ ] `workflow_result` is a tool only on chats of structured calls; invalid values are answered with the validation error, the third fails; a turn that ends without a value is told once
-  - [ ] Failure classification: the run's failure code decides `transient`
-  - [ ] The worker's system prompt is the worker frame, not `thread`; autopilot nudges, thread notices and branch naming ignore workers
-  - [ ] `notify` sends the origin one message with source `workflow` through `sendMessage`; an archived or deleted origin is `abandoned`
+- [x] Complete
+  - [x] `select` resolves role, engine, model and effort as `ThreadService.spawn` does and refuses an unknown agent
+  - [x] `execute` makes the worker chat (a thread of the origin, marked, autopilot), sends the framed prompt, awaits its run through `Store.subscribe`, and stops it when the signal aborts
+  - [x] Text result from the run's result or `lastTurnText`; a worker with background work open is not finished; empty text fails
+  - [x] `workflow_result` is a tool only on chats of structured calls; invalid values are answered with the validation error, the third fails; a turn that ends without a value is told once
+  - [x] Failure classification: the run's failure code decides `transient`
+  - [x] The worker's system prompt is the worker frame, not `thread`; autopilot nudges, thread notices and branch naming ignore workers
+  - [x] `notify` sends the origin one message with source `workflow` through `sendMessage`; an archived or deleted origin is `abandoned`
 
 **Files**
 
@@ -151,7 +151,7 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **Done when:** with the scripted engine, `execute` returns the text of a worker, a validated structured value after one repair, a `failed` outcome with `transient` set from the failure code, and `cancelled` after an abort that also leaves the worker's run cancelled; the origin chat gets no thread notice from any worker.
 **Verify:** `cd apps/daemon && bun test --timeout 20000 test/workflow-workers.test.ts test/threads.test.ts test/autopilot.test.ts test/tools.test.ts && bun run typecheck && bun run lint`
-**Commits:** None yet.
+**Commits:** `092f08eb` merge of the workers, `f05444ce` review fixes. checked: `workflow-workers.test.ts`, typecheck, lint, an independent review. not checked: Codex and Cursor workers.
 
 ## Stage 5 — Tools, command and wiring
 
@@ -159,12 +159,12 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **This stage:** connects the service to the daemon and to agents. `WorkflowService` is created in `daemon.ts` with the workers host, recovers after `runs.recover()`, and stops with the daemon. The orchestrator gets `workflow_validate`, `workflow_run`, `workflow_status`, `workflow_history`, `workflow_list` and `workflow_stop`, which are also the `clowdy workflow …` commands; a first `workflows` skill folder teaches those commands so the vocabulary checks stay true.
 
-- [ ] Complete
-  - [ ] `daemon.ts` wiring order: after `ThreadService`, recovery between `runs.recover()` and `driver.resumeWaiting()`, stop before the driver
-  - [ ] The six tools with the bounded outputs of spec 9; large fields cut with a note
-  - [ ] `ToolDeps.workflows`, `toolsFor`, `EXAMPLES` for the CLI, the pinned tool lists in tests
-  - [ ] `skills/workflows/SKILL.md` (commands and a minimal example), `scripts/validate.ts` and `test/skills-vocabulary.test.ts` know the `workflow` group
-  - [ ] The routes of Stage 2 serve live data
+- [x] Complete
+  - [x] `daemon.ts` wiring order: after `ThreadService`, recovery between `runs.recover()` and `driver.resumeWaiting()`, stop before the driver
+  - [x] The six tools with the bounded outputs of spec 9; large fields cut with a note
+  - [x] `ToolDeps.workflows`, `toolsFor`, `EXAMPLES` for the CLI, the pinned tool lists in tests
+  - [x] `skills/workflows/SKILL.md` (commands and a minimal example), `scripts/validate.ts` and `test/skills-vocabulary.test.ts` know the `workflow` group
+  - [x] The routes of Stage 2 serve live data
 
 **Files**
 
@@ -179,7 +179,7 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **Done when:** an orchestrator driven by `ScriptEngine` validates, runs, inspects and stops a two-stage workflow through the tools, and the same through `clowdy workflow run --script-file -`; a harness restart in the middle continues the run.
 **Verify:** `cd apps/daemon && bun test --timeout 20000 test/workflows-e2e.test.ts test/tools.test.ts test/cli.test.ts test/skills-vocabulary.test.ts && bun run typecheck && bun run lint && cd ../../packages/system-skills && bun run test`
-**Commits:** None yet.
+**Commits:** `9ef40d9e` merge of the tools and the wiring (`0f38c3a7`, `b6a85ebb`, `a8e2aa9e`, `d98fbf66`, `c964f6fd`, `d603f28b`, `383ffb1a`). checked: `workflows-e2e`, `tools`, `cli`, `skills-vocabulary`, `bundle` tests (exit 0), the whole daemon suite by the thread (3609 pass, 0 fail). not checked: Windows, the Linux server package.
 
 ## Stage 6 — Skills
 
@@ -187,11 +187,11 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **This stage:** teaches agents. The `workflows` skill gets the authoring reference (format, options, schemas, determinism, patterns, how to write a script that survives a restart and a script that is idempotent where it must be) and the run reference (validate, start, inspect, stop, resume, limits). The `orchestrate` skill gets a short section and a reference that tell the orchestrator when a workflow is the right tool, from [research/when.md](research/when.md).
 
-- [ ] Complete
-  - [ ] `workflows/SKILL.md` first 5,000 tokens hold the rules; `references/authoring.md`, `references/patterns.md`, `references/runs.md`
-  - [ ] `orchestrate/SKILL.md`: one routing row and the loop's Work step name the choice; `orchestrate/references/workflows.md` holds the decision rules, cost warning and shapes; the cross-skill spans are marked
-  - [ ] `orchestrate/references/threads.md` and `plan-and-sizing.md` point to it where threads are compared with other options
-  - [ ] The validator, vocabulary test and README pass
+- [x] Complete
+  - [x] `workflows/SKILL.md` first 5,000 tokens hold the rules; `references/authoring.md`, `references/patterns.md`, `references/runs.md`
+  - [x] `orchestrate/SKILL.md`: one routing row and the loop's Work step name the choice; `orchestrate/references/workflows.md` holds the decision rules, cost warning and shapes; the cross-skill spans are marked
+  - [x] `orchestrate/references/threads.md` and `plan-and-sizing.md` point to it where threads are compared with other options
+  - [x] The validator, vocabulary test and README pass
 
 **Files**
 
@@ -201,7 +201,7 @@ Stages that run side by side agree on these; a stage that must change one tells 
 
 **Done when:** an agent given only the `workflows` skill writes a script that `workflow_validate` accepts, and the orchestrate skill's decision rules choose a workflow for the six shapes in `research/when.md` and not for the five it lists as wrong.
 **Verify:** `cd packages/system-skills && bun run test && bun run lint && bun run typecheck && cd ../../apps/daemon && bun test --timeout 20000 test/skills-vocabulary.test.ts`; a fresh agent writes a script from the skill alone and `clowdy workflow validate` accepts it.
-**Commits:** None yet.
+**Commits:** `3bd15c56` merge of the skills (`2c17551d`, `722af5f3`, `9ecd3846`). checked: `packages/system-skills` test, lint and typecheck, `skills-vocabulary`, `skills-api`, `workflows-skill` (exit 0); two fresh writers and eleven decision requests answered as intended. not checked: the fresh-writer check after the resume fix, a real orchestrator choosing a workflow unprompted.
 
 ## Stage 7 — Verification and records
 

@@ -393,11 +393,11 @@ describe('migrations', () => {
         db.close();
     });
 
-    test('version 38 adds the workflow tables and the worker columns to an older database, and its chats stay as they were', () => {
+    test('version 41 adds the workflow tables and the worker columns to an older database, and its chats stay as they were', () => {
         const path = join(tempDir(), 'clowdy.db');
         const before = openDatabase(
             path,
-            MIGRATIONS.filter(migration => migration.version < 38)
+            MIGRATIONS.filter(migration => migration.version < 41)
         );
 
         expect(tables(before)).not.toContain('workflow_runs');
@@ -414,7 +414,7 @@ describe('migrations', () => {
             (db.query(`PRAGMA table_info(${name})`).all() as { name: string }[]).map(column => column.name);
 
         expect(version(db)).toBe(MIGRATIONS.length);
-        expect(MIGRATIONS.find(migration => migration.version === 38)).toBeDefined();
+        expect(MIGRATIONS.find(migration => migration.version === 41)).toBeDefined();
         expect(tables(db)).toEqual(expect.arrayContaining(['workflow_calls', 'workflow_logs', 'workflow_runs']));
         expect(columns('chats')).toEqual(expect.arrayContaining(['workflow_run_id', 'workflow_call']));
         // A chat of an older database is no worker, and reads as it did.
