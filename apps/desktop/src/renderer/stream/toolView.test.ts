@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import { classifyTool, describeTool, relativeToolPath } from './toolView';
 
+describe('waiting tools', () => {
+    it('uses a clock for agent waits and blocking Claude task output', () => {
+        expect(describeTool('Wait', { id: 'agent-1' }).icon).toBe('clock');
+        expect(describeTool('wait_agent', { id: 'agent-1' }).icon).toBe('clock');
+        expect(describeTool('TaskOutput', { task_id: 'task-1', block: true }).icon).toBe('clock');
+        expect(describeTool('TaskOutput', { task_id: 'task-1', block: false }).icon).toBe('tool');
+        expect(describeTool('mcp__server__wait', {}).icon).toBe('mcp');
+    });
+});
+
 describe('file paths in tool activity', () => {
     it('shortens only paths within the working directory, including Windows paths', () => {
         expect(relativeToolPath('/work/project/src/a.ts', '/work/project')).toBe('src/a.ts');

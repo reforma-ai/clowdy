@@ -1,4 +1,14 @@
-export type ToolIcon = 'file' | 'search' | 'edit' | 'terminal' | 'tool' | 'workspace' | 'web' | 'folder' | 'mcp';
+export type ToolIcon =
+    | 'file'
+    | 'search'
+    | 'edit'
+    | 'terminal'
+    | 'tool'
+    | 'workspace'
+    | 'web'
+    | 'folder'
+    | 'mcp'
+    | 'clock';
 
 export interface ToolView {
     icon: ToolIcon;
@@ -248,7 +258,10 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
     const mcp = /^mcp(?:__|[/. :])/i.test(name);
     const verb = humanize(name) || 'Tool';
 
-    return { icon: mcp ? 'mcp' : 'tool', verb: mcp ? verb.replace(/^Mcp\b/, 'MCP') : verb, target };
+    const waiting =
+        ['wait', 'waitagent'].includes(key) || (key === 'taskoutput' && (!isRecord(input) || input.block !== false));
+
+    return { icon: waiting ? 'clock' : mcp ? 'mcp' : 'tool', verb: mcp ? verb.replace(/^Mcp\b/, 'MCP') : verb, target };
 }
 
 /** What a tool call does, in the terms a summary of many calls needs (`summarizeTools`). */

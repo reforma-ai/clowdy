@@ -9,7 +9,19 @@ import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/8';
-import { AttentionTriangle, Edit, Folder, Globe, Mcp, Page, Search, Terminal, Tool, Version } from '@clowdy/icons/14';
+import {
+    AttentionTriangle,
+    Edit,
+    Folder,
+    Globe,
+    Mcp,
+    Oclock,
+    Page,
+    Search,
+    Terminal,
+    Tool,
+    Version,
+} from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
 import { use, useEffect, useState } from 'react';
@@ -42,6 +54,7 @@ export const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>
     terminal: Terminal,
     tool: Tool,
     workspace: Version,
+    clock: Oclock,
 };
 
 /** Beyond this a payload is cut: a stream should stay light, and nobody reads past it in a card. */
