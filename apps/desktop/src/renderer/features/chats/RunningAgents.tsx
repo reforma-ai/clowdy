@@ -14,7 +14,13 @@ import { useNow } from '../../shared/useNow';
 import { useProjectState, useProjectUi, useRootStore, useRunStream } from '../../stores';
 import { ChatIcon } from '../agents/ChatIcon';
 import { openChat } from './archiveChat';
-import { ComposerBanner, ComposerBannerHeader, ComposerBannerRows, ComposerBannerStatus } from './ComposerBanner';
+import {
+    ComposerBanner,
+    ComposerBannerHeader,
+    ComposerBannerList,
+    ComposerBannerRows,
+    ComposerBannerStatus,
+} from './ComposerBanner';
 import { isRunActive } from './chatRun';
 import { perform } from './commands';
 import styles from './RunningAgents.module.css';
@@ -30,6 +36,7 @@ import {
 import { SummaryGroup, SummaryStack } from './SummaryRow';
 import { ComposerBannerVariantContext, useCloseSummary } from './summaryContext';
 import { useStopRun } from './useStopRun';
+import { useSummaryListMotion } from './useSummaryListMotion';
 
 import type { BackgroundItem, Chat, ChatId, Run, RunId } from '@clowdy/protocol';
 
@@ -126,7 +133,15 @@ function summaryStatus(run: Run | undefined, progress: string) {
     return { label, detail: label, progress };
 }
 
-function AgentRow({ run, now }: { run: Run; now: number }) {
+function AgentRow({
+    run,
+    now,
+    motion,
+}: {
+    run: Run;
+    now: number;
+    motion?: { key: string; phase: 'enter' | 'exit' | 'stable' };
+}) {
     const ui = useProjectUi();
     const closeSummary = useCloseSummary();
     const summary = use(ComposerBannerVariantContext) === 'popover';
@@ -154,6 +169,7 @@ function AgentRow({ run, now }: { run: Run; now: number }) {
 
     return (
         <ComposerBannerStatus
+            motion={motion}
             icon={<Robot2 />}
             detail={detail}
             detailTooltip={completedDetail || undefined}
@@ -187,7 +203,17 @@ function threadStatus(run: Run): string | undefined {
     }
 }
 
-function ThreadRow({ chat, run, now }: { chat: Chat; run: Run | undefined; now: number }) {
+function ThreadRow({
+    chat,
+    run,
+    now,
+    motion,
+}: {
+    chat: Chat;
+    run: Run | undefined;
+    now: number;
+    motion?: { key: string; phase: 'enter' | 'exit' | 'stable' };
+}) {
     const closeSummary = useCloseSummary();
     const root = useRootStore();
     const project = useProjectState();
@@ -210,6 +236,7 @@ function ThreadRow({ chat, run, now }: { chat: Chat; run: Run | undefined; now: 
 
     return (
         <ComposerBannerStatus
+            motion={motion}
             // The thread's own mark, the provider's, as the chat list draws it; the strip says its state in words.
             icon={<ChatIcon chat={chat} run={run} showStatus={false} />}
             progress={badge ? badge.progress : progress}
@@ -322,6 +349,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
     const variant = use(ComposerBannerVariantContext);
     const { rows, orchestrator, background } = workInProgress(project, chat);
     const summary = summaryWork(project, chat);
+    const summaryMotion = useSummaryListMotion(summary.rows, row => row.id);
     const folded = ui.agentsFolded(chat.id) && rows.length > 0;
     // A fold hides what goes on, not what waits for the person.
     const waiting = drawnRows(rows, true);
@@ -333,18 +361,30 @@ export function RunningAgents({ chat }: { chat: Chat }) {
     const backgroundCount = new Set(background.map(item => item.id)).size;
 
     // In the summary popover the work is two groups of the summary's own format, with their rows listed: the folds are the plate's above the message box.
+    if (variant === 'popover' && summaryMotion.rows.length === 0 && summary.background.length === 0) return null;
+
     if (variant === 'popover')
         return (
             <SummaryStack label="Agents and background work">
-                {summary.rows.length > 0 && (
+                {summaryMotion.rows.length > 0 && (
                     <SummaryGroup title="Agents" summary={agentsSummary(summary.rows)}>
-                        {summary.rows.map(row =>
-                            row.kind === 'agent' ? (
-                                <AgentRow key={row.id} run={row.run} now={now} />
-                            ) : (
-                                <ThreadRow key={row.id} chat={row.chat} run={row.run} now={now} />
-                            )
-                        )}
+                        <Collapsible as="Fragment" defaultOpen>
+                            <ComposerBannerList label="Agents" listRef={summaryMotion.listRef} onAction={() => {}}>
+                                {summaryMotion.rows.map(({ item: row, key, phase }) =>
+                                    row.kind === 'agent' ? (
+                                        <AgentRow key={row.id} run={row.run} now={now} motion={{ key, phase }} />
+                                    ) : (
+                                        <ThreadRow
+                                            key={row.id}
+                                            chat={row.chat}
+                                            run={row.run}
+                                            now={now}
+                                            motion={{ key, phase }}
+                                        />
+                                    )
+                                )}
+                            </ComposerBannerList>
+                        </Collapsible>
                     </SummaryGroup>
                 )}
                 {summary.background.length > 0 && summary.orchestrator && (

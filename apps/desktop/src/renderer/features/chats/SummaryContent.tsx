@@ -82,8 +82,6 @@ export function SummaryContent({
             : answer === undefined
               ? undefined
               : null;
-    const [commitsOpen, setCommitsOpen] = useState(true);
-    const [filesOpen, setFilesOpen] = useState(true);
     const commits = useRef<HTMLDivElement>(null);
     const files = useRef<HTMLDivElement>(null);
     const [scrollTarget, setScrollTarget] = useState<{ section: 'commits' | 'files' }>();
@@ -96,33 +94,22 @@ export function SummaryContent({
     }, [scrollTarget]);
 
     return (
-        <div className={styles.blocks}>
+        <div className={styles.blocks} data-summary-content tabIndex={-1}>
             <SummaryChanges
                 chat={chat}
                 git={git}
                 lastRun={lastRun}
                 branchChanges={changes}
                 onCommits={() => {
-                    setCommitsOpen(true);
                     setScrollTarget({ section: 'commits' });
                 }}
                 onFiles={() => {
-                    setFilesOpen(true);
                     setScrollTarget({ section: 'files' });
                 }}
             />
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
-            {blocks.includes('agents') && <RunningAgents chat={chat} />}
-            <SummaryBranchLists
-                git={git}
-                changes={changes}
-                commitsRef={commits}
-                filesRef={files}
-                commitsOpen={commitsOpen}
-                setCommitsOpen={setCommitsOpen}
-                filesOpen={filesOpen}
-                setFilesOpen={setFilesOpen}
-            />
+            <RunningAgents chat={chat} />
+            <SummaryBranchLists git={git} changes={changes} commitsRef={commits} filesRef={files} />
         </div>
     );
 }
