@@ -607,9 +607,11 @@ describe('a chat whose orchestrator waits for background work', () => {
         await act(async () => commands.click());
 
         expect(
-            [...container.querySelectorAll('[aria-label="Work in progress"] [class*="agentRows"] > div')].map(
-                row => row.textContent
-            )
+            [
+                ...container.querySelectorAll(
+                    '[aria-label="Work in progress"] [aria-label="Background work"] [role="row"]'
+                ),
+            ].map(row => row.textContent)
         ).toEqual(['Command: bun run testStop', 'Command: bun run typecheck']);
         expect(container.textContent).not.toContain('Waiting for background work…');
         expect(notice()).toBeNull();
