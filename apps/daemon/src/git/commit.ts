@@ -1,5 +1,3 @@
-import { lstat } from 'node:fs/promises';
-import { join } from 'node:path';
 import { MAX_GIT_MESSAGE_CHARS } from '@clowdy/protocol';
 
 import { gitLine, gitRead } from '../domain/git';
@@ -99,7 +97,7 @@ export class GitWrites {
     }
 
     /**
-     * Commits the files a client ticked (`POST /v1/projects/:id/git/commit`): `git add -- <paths>`, then `git commit -m <message> -- <paths>`, which takes those files alone and leaves
+     * Commits the files a client ticked (`POST /v1/projects/:id/git/commit`): `git add -- <new paths>`, then `git commit -m <message> -- <paths>`, which takes those files alone and leaves
      * everything else changed or staged in the place as it was. The paths are judged against the place's uncommitted changes as the moment finds them (`selectChanged`), a merge, a
      * cherry-pick or a revert in progress and a file with merge conflicts are refused (a partial commit would settle what the person has not looked at), and git's own refusal is the
      * error, as one line (`failureLine`). A commit that was refused takes back what the add staged: a path that was staged before the add stays staged as the person left it.
@@ -131,23 +129,19 @@ export class GitWrites {
             const env = await this.environment.of(place.path);
             const run = (args: string[]) => this.#git(place.path, env, args);
             const [toAdd, stagedBefore] = await Promise.all([
-                this.#addable(place.path, gitPaths),
+                this.#untracked(place.path, gitPaths),
                 this.#staged(place.path, gitPaths),
             ]);
 
+            // Only untracked files need to be staged before a path-limited commit. Git takes tracked paths from the working tree itself.
+            const newlyStaged = toAdd.filter(path => !stagedBefore.has(path));
             try {
-                // Preserve existing index entries until the commit succeeds. Git commits the working-tree version of each selected path, including paths already staged.
-                // A staged removal may no longer exist in the index or working tree; the commit takes it from HEAD.
-                const newlyStaged = toAdd.filter(path => !stagedBefore.has(path));
                 if (newlyStaged.length > 0) this.#check(await run(['add', '--', ...newlyStaged]));
 
                 this.#check(await run(['commit', '-m', message, '--', ...gitPaths]));
             } catch (error) {
-                // Takes back what the add staged, which is `git reset` to HEAD for the paths whose entry was HEAD's before; one the person had staged stays as they left it. Best effort: when git
-                // cannot (a commit that timed out is still letting go of its lock) the paths stay staged, which is what the next try does first. If the commit landed after all, HEAD is the new commit and the reset changes nothing.
-                const added = gitPaths.filter(path => !stagedBefore.has(path));
-
-                if (added.length > 0) await run(['reset', '-q', '--', ...added]);
+                // Best effort to unstage new files. On shutdown git may not run, leaving them staged; external staging may also race this reset.
+                if (newlyStaged.length > 0) await run(['reset', '-q', '--', ...newlyStaged]);
 
                 throw error;
             }
@@ -160,11 +154,8 @@ export class GitWrites {
         });
     }
 
-    /**
-     * The paths `git add` can be given: those that are in the working tree or still in the index (a deleted file is staged by adding it). `git add` refuses a path that is neither
-     * (`pathspec did not match any files`), which is what the old path of a rename is once the rename is staged: the commit takes it from HEAD.
-     */
-    async #addable(cwd: string, paths: string[]): Promise<string[]> {
+    /** Selected paths outside the index need adding before a path-limited commit. */
+    async #untracked(cwd: string, paths: string[]): Promise<string[]> {
         const indexed = await gitRead(cwd, [
             'ls-files',
             '-z',
@@ -172,19 +163,10 @@ export class GitWrites {
             '--',
             ...paths.map(path => `:(literal)${path}`),
         ]);
-        const known = new Set(indexed.ok ? indexed.stdout.split('\0') : []);
-        const present = await Promise.all(
-            paths.map(
-                async path =>
-                    known.has(path) ||
-                    (await lstat(join(cwd, path)).then(
-                        () => true,
-                        () => false
-                    ))
-            )
-        );
+        if (!indexed.ok) throw unavailable('Could not read the Git index');
+        const known = new Set(indexed.stdout.split('\0'));
 
-        return paths.filter((_, index) => present[index]);
+        return paths.filter(path => !known.has(path));
     }
 
     /** The paths the index already holds differently from HEAD (staged by the person, or by an agent in the place): what a failed commit must leave staged. When git does not say, every path counts as staged. */

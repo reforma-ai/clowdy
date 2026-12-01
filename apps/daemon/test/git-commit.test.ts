@@ -622,6 +622,7 @@ withScripts('GitWrites', () => {
         running.stop();
 
         expect(await pending).toMatchObject({ code: 'unavailable', message: 'The daemon is stopping' });
+        expect(left(path)).toEqual([' M a.txt']);
         expect(
             await running.commit(place, { paths: ['a.txt'], message: 'Edit a' }).catch((caught: unknown) => caught)
         ).toBeInstanceOf(Error);
@@ -734,7 +735,6 @@ withScripts('GitWrites', () => {
 
         const runs = readFileSync(argvLog, 'utf8').trim().split('\n');
 
-        expect(runs).toContain('--literal-pathspecs add -- a.txt');
         expect(runs).toContain('--literal-pathspecs commit -m Edit a -- a.txt');
         expect(runs.join('\n')).not.toMatch(/no-verify|gpgsign|no-gpg-sign/);
     });
