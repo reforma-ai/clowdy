@@ -133,7 +133,9 @@
         --clowdy-listbox-item-radius: var(--radius-sm);
         --clowdy-listbox-item-height: var(--spacing-30);
         --clowdy-listbox-item-padding-inline: var(--spacing-lg);
-        --clowdy-listbox-item-padding: var(--spacing-sm) var(--clowdy-listbox-item-padding-inline);
+        /* A 24px row control fits with the same 3px inset on every side. */
+        --clowdy-listbox-item-padding: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2)
+            var(--clowdy-listbox-item-padding-inline);
     }
 
     .list[data-size='sm'] .itemLabel {

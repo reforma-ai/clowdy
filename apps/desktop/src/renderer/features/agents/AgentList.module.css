@@ -134,9 +134,12 @@
 }
 
 /* A thread below a chat: one level in from the row it belongs to, per level. A sub-agent stands like a thread does. */
-.chatRow:not([data-depth='0']),
-.agentRow {
-    padding-inline-start: calc(var(--clowdy-listbox-item-padding-inline) + var(--depth) * var(--spacing-20));
+.chatRow,
+.agentRow,
+.empty,
+.linkedThread {
+    /* Center the 24px fold control over the 14px icon, 3px from the row's inset at each depth. */
+    padding-inline-start: calc(var(--spacing-8) + var(--depth, 0) * var(--spacing-20));
 }
 
 /*

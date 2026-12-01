@@ -845,6 +845,7 @@ export function AgentList({
                                 id={`${LINKED_THREAD_PREFIX}${chat.id}`}
                                 text={`Thread in another chat: ${chat.title}`}
                                 icon={<Summary />}
+                                className={styles.linkedThread}
                             >
                                 <span
                                     className={styles.title}
