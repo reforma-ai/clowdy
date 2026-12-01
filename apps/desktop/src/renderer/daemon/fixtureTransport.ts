@@ -1053,7 +1053,7 @@ export class FixtureTransport implements Transport {
     async createGitPullRequest(
         projectId: ProjectId,
         place: PlaceRef,
-        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
         signal?: AbortSignal
     ): Promise<{ url: string }> {
         signal?.throwIfAborted();

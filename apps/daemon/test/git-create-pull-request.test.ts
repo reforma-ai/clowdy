@@ -66,6 +66,19 @@ afterEach(() => {
 });
 
 describe('creating a described PR', () => {
+    it('adds attribution to the generated description when requested', async () => {
+        await service().create(place(), { ...target(), attribution: true }, new AbortController().signal);
+        expect(readFileSync(join(dir, 'post-args'), 'utf8')).toContain(
+            'body=Checks unknown\n\nMade with [Clowdy](https://github.com/reforma-ai/clowdy)\n'
+        );
+    });
+
+    it('keeps the generated description unchanged when attribution is disabled', async () => {
+        await service().create(place(), { ...target(), attribution: false }, new AbortController().signal);
+        expect(readFileSync(join(dir, 'post-args'), 'utf8')).toContain('body=Checks unknown\n');
+        expect(readFileSync(join(dir, 'post-args'), 'utf8')).not.toContain('Made with [Clowdy]');
+    });
+
     it.each(['https://gitlab.com/group/subgroup/repo.git', 'git@git.example.com:team/subgroup/repo.git'])(
         'rejects creation for an unsupported or unknown host %s',
         async address => {

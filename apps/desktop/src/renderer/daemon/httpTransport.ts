@@ -267,7 +267,7 @@ export class HttpTransport implements Transport {
     createGitPullRequest(
         projectId: ProjectId,
         place: PlaceRef,
-        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
         signal?: AbortSignal
     ): Promise<{ url: string }> {
         return this.#write(ROUTES.projectGitPullRequestCreate(projectId), { ...place, ...target }, signal);

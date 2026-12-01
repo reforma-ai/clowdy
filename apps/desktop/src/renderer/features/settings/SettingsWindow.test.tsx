@@ -129,6 +129,22 @@ describe('Settings', () => {
         }
     });
 
+    it('enables PR attribution by default and remembers when it is turned off', async () => {
+        store.ui.openSettings('source-control');
+        await draw();
+
+        const toggle = named<HTMLInputElement>(container, 'input', 'Clowdy attribution')!;
+        expect(new SourceControlPreferences().pullRequestAttribution).toBe(true);
+        expect(toggle.checked).toBe(true);
+        try {
+            await press(toggle);
+            expect(toggle.checked).toBe(false);
+            expect(new SourceControlPreferences(window.localStorage).pullRequestAttribution).toBe(false);
+        } finally {
+            act(() => sourceControlPreferences.setPullRequestAttribution(true));
+        }
+    });
+
     it('enables automatic sync by default and remembers when it is turned off', async () => {
         store.ui.openSettings('source-control');
         await draw();

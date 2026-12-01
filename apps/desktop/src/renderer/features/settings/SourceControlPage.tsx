@@ -74,6 +74,20 @@ export const SourceControlPage = observer(function SourceControlPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+            <SettingsLayout.Section title="Pull requests">
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Clowdy attribution"
+                        description="Add a link to Clowdy to generated pull requests"
+                    >
+                        <Switch
+                            size="sm"
+                            isSelected={sourceControlPreferences.pullRequestAttribution}
+                            onChange={enabled => sourceControlPreferences.setPullRequestAttribution(enabled)}
+                        />
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
             <SettingsLayout.Section title="Sync">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row

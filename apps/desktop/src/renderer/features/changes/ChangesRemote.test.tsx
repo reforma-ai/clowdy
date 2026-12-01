@@ -1436,6 +1436,22 @@ describe('merging branches from the sync menu', () => {
 });
 
 describe('Create PR in the sidebar', () => {
+    it('sends the disabled attribution preference when generating a PR', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        try {
+            act(() => sourceControlPreferences.setPullRequestAttribution(false));
+            await press(createPRButton()!);
+            expect(create).toHaveBeenCalledWith(
+                FIXTURE_PROJECT_ID,
+                { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
+                expect.objectContaining({ attribution: false })
+            );
+        } finally {
+            act(() => sourceControlPreferences.setPullRequestAttribution(true));
+        }
+    });
+
     it('shows progress, prevents repeated requests and refreshes the PR on success', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         act(() =>
@@ -1461,7 +1477,7 @@ describe('Create PR in the sidebar', () => {
         expect(create).toHaveBeenCalledWith(
             FIXTURE_PROJECT_ID,
             { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
-            expect.objectContaining({ base: { name: 'origin/main', commit: '2'.repeat(40) } })
+            expect.objectContaining({ base: { name: 'origin/main', commit: '2'.repeat(40) }, attribution: true })
         );
         await press(createPRButton()!);
         expect(create).toHaveBeenCalledTimes(1);
@@ -1831,7 +1847,7 @@ describe('Create PR in the sidebar', () => {
         const pr = container.querySelector('[role="row"][aria-label^="Open pull request 54"]')!;
 
         expect(pr.textContent).toContain('PR #54');
-        expect(pr.textContent).not.toContain('PR #54Draft');
+        expect(pr.textContent).toContain('PR #54Draft');
         expect(pr.querySelector('svg[data-state="draft"]')).not.toBeNull();
         expect(pr.getAttribute('aria-label')).toContain('Draft');
         expect(pr.querySelector('[data-check]')).toBeNull();

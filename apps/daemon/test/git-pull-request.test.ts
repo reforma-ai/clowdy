@@ -2000,8 +2000,13 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
         expect((await read()).pullRequest).toBeUndefined();
 
         Object.assign(h.daemon.services.createPullRequests, {
-            create: async (place: Place, target: { branch: string; commit: string }) => {
-                expect([place.path, target.branch, target.commit]).toEqual([project.folders[0].path, 'feature', head]);
+            create: async (place: Place, target: { branch: string; commit: string; attribution: boolean }) => {
+                expect([place.path, target.branch, target.commit, target.attribution]).toEqual([
+                    project.folders[0].path,
+                    'feature',
+                    head,
+                    true,
+                ]);
                 gh.reply('feature', {
                     body: graphql([node({ headRefOid: head, number: 21, url: 'https://github.com/acme/app/pull/21' })]),
                 });
@@ -2010,7 +2015,13 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
         });
         const create = await h.fetch(`${base}/create`, {
             method: 'POST',
-            body: JSON.stringify({ folderId, branch: 'feature', commit: head, base: { name: 'main', commit: head } }),
+            body: JSON.stringify({
+                folderId,
+                branch: 'feature',
+                commit: head,
+                base: { name: 'main', commit: head },
+                attribution: true,
+            }),
         });
         expect([create.status, await create.json(), (await read()).pullRequest?.number]).toEqual([
             200,

@@ -44,7 +44,7 @@ export class CreatePullRequests {
 
     async create(
         place: Place,
-        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
         requestSignal: AbortSignal,
         current: () => Promise<{ place: Place; options: BaseOptions }> = async () => ({ place, options: {} })
     ): Promise<{ url: string }> {
@@ -225,7 +225,7 @@ export class CreatePullRequests {
                     '-f',
                     `title=${description.title}`,
                     '-f',
-                    `body=${description.body}`,
+                    `body=${description.body}${target.attribution ? '\n\nMade with [Clowdy](https://github.com/reforma-ai/clowdy)' : ''}`,
                     '-f',
                     `head=${target.branch}`,
                     '-f',

@@ -1,7 +1,6 @@
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { MergeCanceled, Merge as SmallMerge } from '@clowdy/icons/12';
-import { CircleCheck, CircleWarning, Merge } from '@clowdy/icons/14';
+import { CircleCheck, CircleWarning, Merge, MergeCancel } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
 import { openEffects } from '../openWith';
@@ -11,11 +10,6 @@ import styles from './PullRequestChip.module.css';
 import type { GitChecks, GitPullRequestSummary } from '@clowdy/protocol';
 
 type ChipPullRequest = GitPullRequestSummary & { checks?: GitChecks };
-
-/** The merge mark of a pull request, in the colour of its state. */
-export function PullRequestMark({ pr }: { pr: GitPullRequestSummary }) {
-    return <Merge className={styles.prMark} data-state={pr.state} aria-hidden="true" />;
-}
 
 /** Whether a pull request has checks to count. */
 export const hasChecks = ({ checks }: ChipPullRequest): boolean =>
@@ -52,8 +46,7 @@ export function pullRequestLabel(pr: ChipPullRequest): string {
 }
 
 export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; stale: boolean; onOpen?: () => void }) {
-    const finished = pr.state === 'merged' || pr.state === 'closed';
-    const FinishedIcon = pr.state === 'merged' ? SmallMerge : MergeCanceled;
+    const StatusIcon = pr.state === 'closed' ? MergeCancel : Merge;
 
     return (
         <GridListItem
@@ -68,10 +61,9 @@ export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; st
                 onOpen?.();
             }}
             endAffix={
-                !finished || hasChecks(pr) ? (
+                hasChecks(pr) ? (
                     <span className={styles.indicators}>
-                        {!finished && <PullRequestMark pr={pr} />}
-                        {hasChecks(pr) && <PullRequestChecks pr={pr} />}
+                        <PullRequestChecks pr={pr} />
                     </span>
                 ) : undefined
             }
@@ -82,12 +74,10 @@ export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; st
                 </Text>
                 <Text variant="xs" color="secondary" className={styles.metadata}>
                     {`PR #${pr.number}`}
-                    {finished && (
-                        <span className={styles.status} data-state={pr.state}>
-                            <FinishedIcon className={styles.prMark} data-state={pr.state} aria-hidden="true" />
-                            {PULL_REQUEST_STATE_LABEL[pr.state]}
-                        </span>
-                    )}
+                    <span className={styles.status} data-state={pr.state}>
+                        <StatusIcon size={10} data-state={pr.state} aria-hidden="true" />
+                        {PULL_REQUEST_STATE_LABEL[pr.state]}
+                    </span>
                 </Text>
             </Text>
         </GridListItem>
