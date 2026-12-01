@@ -173,8 +173,11 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
     const view = bind(h, project.id);
     let origins = 0;
     /** A chat whose turn is `route`, started with a message no other turn holds; resolves once the turn has ended or, with `rests: false`, once it runs. */
-    const startOrigin = async (route: Script, { rests = true } = {}) => {
-        const { chat } = h.ok('chat.create', { projectId: project.id }) as { chat: Chat };
+    const startOrigin = async (route: Script, { rests = true, worktree = false } = {}) => {
+        const { chat } = (await h.okAsync('chat.create', {
+            projectId: project.id,
+            ...(worktree && { workspace: { mode: 'new' } }),
+        })) as { chat: Chat };
         const text = `Start the workflow number ${origins++}`;
 
         on(text, route);
@@ -747,7 +750,7 @@ return [one, two, three];`
     });
 
     test('is cancelled with the chat that started it: archiving or deleting the origin stops the run and its workers, and nobody is told', async () => {
-        for (const how of ['archive', 'delete'] as const) {
+        for (const how of ['archive', 'delete', 'delete with its worktree'] as const) {
             const { h, startOrigin, on, exec, runOf, chatOf, workers, stateOf, engine, store } = await setup();
             const hold = latch();
             const ended: boolean[] = [];
@@ -769,11 +772,14 @@ return [one, two, three];`
                 yield { type: 'done', result: 'Late' };
             });
 
-            const origin = await startOrigin(async function* (turn) {
-                yield { type: 'session', sessionId: 's' };
-                started.run = yield* use(turn, 'workflow_run', { script: LONG });
-                yield { type: 'done', result: 'Started' };
-            });
+            const origin = await startOrigin(
+                async function* (turn) {
+                    yield { type: 'session', sessionId: 's' };
+                    started.run = yield* use(turn, 'workflow_run', { script: LONG });
+                    yield { type: 'done', result: 'Started' };
+                },
+                { worktree: how === 'delete with its worktree' }
+            );
             const runId = (started.run as any).value.runId as string;
 
             await waitFor(
@@ -797,7 +803,12 @@ return [one, two, three];`
                 });
                 expect(workerIds.map(id => chatOf(id).archivedAt !== undefined)).toEqual([true, true]);
             } else {
-                h.ok('chat.delete', { chatId: origin.id });
+                // The delete that also removes the chat's worktree waits for git, and is the other handler of the same command.
+                if (how === 'delete') {
+                    h.ok('chat.delete', { chatId: origin.id });
+                } else {
+                    await h.okAsync('chat.delete', { chatId: origin.id, removeWorkspace: true });
+                }
 
                 // The run goes with its chat.
                 expect(stateOf(runId)).toBeUndefined();
