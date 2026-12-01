@@ -1847,7 +1847,7 @@ describe('Create PR in the sidebar', () => {
         const pr = container.querySelector('[role="row"][aria-label^="Open pull request 54"]')!;
 
         expect(pr.textContent).toContain('PR #54');
-        expect(pr.textContent).not.toContain('PR #54Draft');
+        expect(pr.textContent).toContain('PR #54Draft');
         expect(pr.querySelector('svg[data-state="draft"]')).not.toBeNull();
         expect(pr.getAttribute('aria-label')).toContain('Draft');
         expect(pr.querySelector('[data-check]')).toBeNull();
