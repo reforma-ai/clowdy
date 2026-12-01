@@ -374,10 +374,7 @@ export function ToolImages({ call, item }: { call: ToolBody; item: StreamItem })
     );
 }
 
-/**
- * One tool call as a line of the turn: its icon and what it does, joined to the next call by a thin rule. Opening it
- * shows the input and output. Every tool looks the same for now; a tool that deserves its own view gets one later.
- */
+/** One tool call as a line of the turn, with details available on opening. */
 export function ToolCard({ call, item }: ToolCardProps) {
     if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const hasOutput = call.output !== undefined && call.output !== '';
@@ -385,6 +382,8 @@ export function ToolCard({ call, item }: ToolCardProps) {
     const { log, icon, fileOperation, compactInput } = describeTool(call.name, call.input, call.output, call);
     const input = isRecord(call.input) ? call.input : undefined;
     const command = icon === 'terminal' ? commandOf(call.input) : undefined;
+    const commandOutput = command !== undefined && hasOutput ? payloadText(call.output) : '';
+    const commandError = call.error && !commandOutput.includes(call.error) ? payloadText(call.error) : '';
     const oldText = icon === 'edit' && input && input.old_string;
     const newText = icon === 'edit' && input && (input.new_string ?? input.content);
     const args = icon === 'skill' ? firstString(input, ['args', 'arguments']) : undefined;
@@ -396,13 +395,28 @@ export function ToolCard({ call, item }: ToolCardProps) {
             {!fileOperation && (
                 <CollapsibleMotionContent className={styles.collapse}>
                     <div className={styles.content}>
-                        {typeof command === 'string' && <Section label="Command" text={payloadText(command)} />}
-                        {typeof oldText === 'string' && <Section label="Original text" text={payloadText(oldText)} />}
-                        {typeof newText === 'string' && <Section label="Requested text" text={payloadText(newText)} />}
-                        {args && <Section label="Arguments" text={payloadText(args)} />}
-                        {!log && !compactInput && <Section label="Input" text={payloadText(call.input)} />}
-                        {hasOutput && <Section label={log ? 'Log' : 'Output'} text={payloadText(call.output)} />}
-                        {call.error && <Section label="Error" text={call.error} danger />}
+                        {command !== undefined ? (
+                            <pre className={styles.pre}>
+                                {`$ ${payloadText(command)}`}
+                                {commandOutput && `\n\n${commandOutput}`}
+                                {commandError && `\n\n${commandError}`}
+                            </pre>
+                        ) : (
+                            <>
+                                {typeof oldText === 'string' && (
+                                    <Section label="Original text" text={payloadText(oldText)} />
+                                )}
+                                {typeof newText === 'string' && (
+                                    <Section label="Requested text" text={payloadText(newText)} />
+                                )}
+                                {args && <Section label="Arguments" text={payloadText(args)} />}
+                                {!log && !compactInput && <Section label="Input" text={payloadText(call.input)} />}
+                                {hasOutput && (
+                                    <Section label={log ? 'Log' : 'Output'} text={payloadText(call.output)} />
+                                )}
+                                {call.error && <Section label="Error" text={call.error} danger />}
+                            </>
+                        )}
                     </div>
                 </CollapsibleMotionContent>
             )}

@@ -116,7 +116,7 @@ describe('ToolCard', () => {
         expect(header().textContent).toContain('Install package dependencies');
         expect(header().querySelector('code')).toBeNull();
         await act(async () => header().click());
-        expect(container.textContent).toContain('bun install');
+        expect(container.querySelector('pre')?.textContent).toBe('$ bun install\n\ndone');
     });
 
     it('shows the command in the header when the description is missing or blank', async () => {
@@ -137,26 +137,65 @@ describe('ToolCard', () => {
         expect(container.textContent).toContain('failed');
     });
 
-    it('keeps input and output away until the line is opened', async () => {
+    it('shows the command and output together without duplicating input', async () => {
         await draw({ name: 'Bash', input: { command: 'cat file' } });
 
         expect(container.textContent).not.toContain('export {}');
 
         await act(async () => header().click());
 
-        expect(container.textContent).toContain('Input');
-        expect(container.textContent).toContain('Output');
-        expect(container.textContent).toContain('export {}');
+        expect(container.querySelector('pre')?.textContent).toBe('$ cat file\n\nexport {}');
+        expect(container.textContent).not.toContain('Input');
+        expect(container.textContent).not.toContain('Output');
+    });
+
+    it('keeps an argument vector readable without joining its arguments', async () => {
+        await draw({ name: 'exec_command', input: { command: ['printf', '%s', 'two words'] }, output: 'two words' });
+        await act(async () => header().click());
+        expect(container.querySelector('pre')?.textContent).toBe('$ ["printf","%s","two words"]\n\ntwo words');
+    });
+
+    it('retains unknown command input if the command was not supplied', async () => {
+        await draw({ name: 'Bash', input: { title: 'Run an unknown command' }, output: 'done' });
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Run an unknown command');
+        expect(container.textContent).toContain('done');
     });
 
     it('shows the error once a failed call is opened', async () => {
-        await draw({ name: 'Bash', input: { command: 'cat file' }, state: 'error', error: 'No such file' });
+        await draw({
+            name: 'Bash',
+            input: { command: 'cat file' },
+            state: 'error',
+            output: undefined,
+            error: 'No such file',
+        });
 
         expect(header().innerHTML).not.toContain('line-through');
 
         await act(async () => header().click());
 
         expect(container.textContent).toContain('No such file');
+    });
+
+    it('retains a distinct error alongside output without repeating the same error', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'cat file' },
+            state: 'error',
+            output: 'Partial output',
+            error: 'Permission denied',
+        });
+        await act(async () => header().click());
+        expect(container.querySelector('pre')?.textContent).toBe('$ cat file\n\nPartial output\n\nPermission denied');
+        await draw({
+            name: 'Bash',
+            input: { command: 'cat file' },
+            state: 'error',
+            output: 'Permission denied',
+            error: 'Permission denied',
+        });
+        expect(container.querySelector('pre')?.textContent).toBe('$ cat file\n\nPermission denied');
     });
 
     it('shimmers the title while the call runs', async () => {

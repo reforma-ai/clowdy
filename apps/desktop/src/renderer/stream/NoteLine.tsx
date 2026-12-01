@@ -50,7 +50,7 @@ export function NoteLine({ text, at, autopilot = false }: NoteLineProps) {
                 <CommandHeader label={command[1]} command={command[2]} at={at} />
                 <CollapsibleMotionContent className={toolStyles.collapse}>
                     <div className={toolStyles.content}>
-                        <pre className={toolStyles.pre}>{command[2]}</pre>
+                        <pre className={toolStyles.pre}>{`$ ${command[2]}`}</pre>
                     </div>
                 </CollapsibleMotionContent>
             </Collapsible>
