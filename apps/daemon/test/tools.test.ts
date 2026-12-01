@@ -21,6 +21,7 @@ import {
     scriptEngines,
     startHarness,
     tempDir,
+    toolDeps,
     untilAborted,
     waitFor,
 } from './helpers';
@@ -63,7 +64,7 @@ async function setup(
     const { store, runs, threads } = h.daemon.services;
     const entity = getProject(store.db, project.id)!;
     const orchestrator = runs.createRun({ project: entity, role: 'orchestrator', chatId: chat.id, summary: 'Plan' });
-    const toolsOf = (run: Run) => toolsFor({ store, runs, threads }, run, runs.modeOf(run));
+    const toolsOf = (run: Run) => toolsFor(toolDeps(h.daemon.services), run, runs.modeOf(run));
     const exec = async (run: Run, name: string, input: unknown = {}): Promise<any> => {
         const tool = toolsOf(run).find(candidate => candidate.name === name);
 
@@ -80,7 +81,7 @@ async function setup(
 }
 
 describe('the tool vocabulary', () => {
-    test('an orchestrator has the task, thread and chat tools, and ask_user only in the default mode', async () => {
+    test('an orchestrator has the task, thread, workflow and chat tools, and ask_user only in the default mode', async () => {
         const { orchestrator, toolsOf } = await setup();
         const names = (run: Run) => toolsOf(run).map(tool => tool.name);
         const threads = [
@@ -91,6 +92,14 @@ describe('the tool vocabulary', () => {
             'thread_output',
             'thread_log',
             'thread_list',
+        ];
+        const workflows = [
+            'workflow_validate',
+            'workflow_run',
+            'workflow_status',
+            'workflow_history',
+            'workflow_list',
+            'workflow_stop',
         ];
 
         expect(names(orchestrator)).toEqual([
@@ -103,6 +112,7 @@ describe('the tool vocabulary', () => {
             'task_archive',
             'task_unarchive',
             ...threads,
+            ...workflows,
             'chat_read',
         ]);
 
@@ -118,6 +128,7 @@ describe('the tool vocabulary', () => {
             'task_archive',
             'task_unarchive',
             ...threads,
+            ...workflows,
             'chat_read',
             'ask_user',
         ]);
@@ -130,10 +141,11 @@ describe('the tool vocabulary', () => {
         }
     });
 
-    test('the task tools are shell commands unless the agent uses MCP; the thread and chat tools are always shell commands', async () => {
+    test('the task tools are shell commands unless the agent uses MCP; the thread, workflow and chat tools are always shell commands', async () => {
         const { h, orchestrator } = await setup();
         const { store, runs, threads } = h.daemon.services;
-        const tools = (channel?: 'cli' | 'mcp') => toolsFor({ store, runs, threads }, orchestrator, 'default', channel);
+        const tools = (channel?: 'cli' | 'mcp') =>
+            toolsFor(toolDeps(h.daemon.services), orchestrator, 'default', channel);
         const shell = (channel?: 'cli' | 'mcp') =>
             tools(channel)
                 .filter(tool => tool.cli)
@@ -156,6 +168,12 @@ describe('the tool vocabulary', () => {
             'thread_output',
             'thread_log',
             'thread_list',
+            'workflow_validate',
+            'workflow_run',
+            'workflow_status',
+            'workflow_history',
+            'workflow_list',
+            'workflow_stop',
             'chat_read',
         ];
 
@@ -171,11 +189,11 @@ describe('the tool vocabulary', () => {
         try {
             const signal = new AbortController().signal;
             const viaShell = bridge.register(
-                toolsFor({ store, runs, threads }, orchestrator, 'autopilot', 'cli'),
+                toolsFor(toolDeps(h.daemon.services), orchestrator, 'autopilot', 'cli'),
                 signal
             );
             const viaMcp = bridge.register(
-                toolsFor({ store, runs, threads }, orchestrator, 'autopilot', 'mcp'),
+                toolsFor(toolDeps(h.daemon.services), orchestrator, 'autopilot', 'mcp'),
                 signal
             );
             const listed = async (url: string, auth: string, path: string) =>

@@ -20,7 +20,7 @@ import {
     WorkflowWorkers,
     workerPrompt,
 } from '../src/workflows/workers';
-import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, tempDir, waitFor } from './helpers';
+import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, tempDir, toolDeps, waitFor } from './helpers';
 
 import type { Chat, StreamItemBody, WorkflowCall, WorkflowCallOptions, WorkflowRun } from '@clowdy/protocol';
 import type { RunNotice, WorkerOutcome, WorkerRequest } from '../src/workflows/host';
@@ -129,7 +129,7 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}, validat
     /** Runs a tool of a chat's orchestrator as its agent would: the very definition its turn gets. */
     const exec = async (chatId: string, name: string, input: Record<string, unknown> = {}): Promise<any> => {
         const run = runOf(chatId);
-        const tool = toolsFor({ store, runs, threads }, run, runs.modeOf(run)).find(
+        const tool = toolsFor(toolDeps(h.daemon.services), run, runs.modeOf(run)).find(
             candidate => candidate.name === name
         );
 
@@ -1545,7 +1545,7 @@ describe('the pieces', () => {
 
         const namesOf = (chatId: string) =>
             toolsFor(
-                { store, runs, threads },
+                toolDeps(h.daemon.services),
                 runs.require(chatOf(chatId).orchestratorRunId as string),
                 'autopilot'
             ).map(tool => tool.name);
@@ -1555,7 +1555,7 @@ describe('the pieces', () => {
 
         // An MCP tool, not a shell command, whose one field takes any JSON: Claude and Codex both call it with an object and an array, though the schema gives `value` no type.
         const tool = toolsFor(
-            { store, runs, threads },
+            toolDeps(h.daemon.services),
             runs.require(chatOf(chats[0]).orchestratorRunId as string),
             'autopilot'
         ).find(candidate => candidate.name === 'workflow_result');

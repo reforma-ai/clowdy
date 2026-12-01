@@ -20,6 +20,7 @@ import type {
     EngineStartOptions,
 } from '../src/engine/types';
 import type { Provider } from '../src/providers/types';
+import type { ToolDeps } from '../src/runs/tool-kit';
 
 const roots: string[] = [];
 
@@ -113,6 +114,11 @@ let counter = 0;
 
 export function command(type: Command['type'], fields: Record<string, unknown> = {}): Command {
     return { requestId: `req-${Date.now()}-${++counter}`, type, ...fields } as unknown as Command;
+}
+
+/** What `toolsFor` and the tool definitions take, from the services of a test daemon: the tools of a chat's orchestrator, as the driver builds them. */
+export function toolDeps({ store, runs, threads, workflows, config }: Daemon['services']): ToolDeps {
+    return { store, runs, threads, workflows, config };
 }
 
 export class Harness {

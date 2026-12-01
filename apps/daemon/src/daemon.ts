@@ -41,6 +41,9 @@ import { toolsFor } from './runs/tools';
 import { SkillsService } from './skills/service';
 import { Store } from './store';
 import { TerminalService } from './terminals/service';
+import { validateValue } from './workflows/schema';
+import { WorkflowService } from './workflows/service';
+import { WorkflowWorkers } from './workflows/workers';
 
 import type { DaemonInfo } from '@clowdy/protocol';
 import type { Services } from './commands';
@@ -138,6 +141,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         store,
                         runs,
                         threads,
+                        workflows,
+                        config,
                         ...(agents.questionElicitation(run.engine) === false && {
                             pauseQuestion: (id, question) => driver.pauseQuestion(id, question),
                         }),
@@ -156,6 +161,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
         const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents });
         const threads = new ThreadService({ store, config, runs, driver, queue, attachments, agents, notices });
+        // After the threads, whose selection and depth rules the workers follow. The workers take over `RunService.workerResults`, the door of the `workflow_result` tool.
+        const workers = new WorkflowWorkers(
+            { store, config, runs, driver, queue, attachments, agents, threads, autopilot },
+            { validate: validateValue }
+        );
+        const workflows = new WorkflowService({ store, host: workers, config });
         const providers =
             options.providers ??
             new ProvidersService({
@@ -177,6 +188,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             queue,
             autopilot,
             threads,
+            workflows,
             files,
             fs: new FsService(files, {}, { ripgrep: config.ripgrep }),
             attachments,
@@ -214,6 +226,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
 
         const stop = () =>
             (stopping ??= (async () => {
+                // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
+                // workers' runs are still there to be stopped, and the store is still open.
+                await workflows.shutdown();
                 // Notices still in their window are lost: their timers must not write to a store that is closing.
                 notices.stop();
                 unsubscribePower?.();
@@ -249,6 +264,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Before the watchers, so the personal space is watched like any project.
         ensurePersonalProject(store, config);
         skills.watchFolders(listProjects(store.db));
+        // After `runs.recover()`, which interrupted the workers that were running and settled the origin chats' own runs (a notice goes into a chat by the state of its run);
+        // before `queue.resumePending()`, so a notice that waits for a chat is delivered with the rest of its queue.
+        workflows.recover();
         driver.resumeWaiting();
         queue.resumePending();
         server = startServer({
