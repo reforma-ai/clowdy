@@ -929,7 +929,7 @@ describe('the summary agents', () => {
         expect(container.textContent).toContain('Done');
         expect(container.textContent).toContain('Failed');
         const finished = () =>
-            container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!;
+            container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Update the booking form"]')!;
         expect(finished().querySelector('[data-tone="success"]')?.textContent).toBe('Done');
         expect(finished().getAttribute('aria-label')).toContain('Done');
         vi.useFakeTimers();
@@ -941,16 +941,16 @@ describe('the summary agents', () => {
             0
         );
         await act(async () =>
-            container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!.click()
+            container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Update the booking form"]')!.click()
         );
         expect(ui().runId).toBe('r-na-03');
         put({ ...runs().get('r-na-02')!, status: 'running' });
         await renderSummary('c-1');
-        const active = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Find where the price"]')!;
+        const active = container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Find where the price"]')!;
         expect(active.querySelector('[data-tone="accent"]')).not.toBeNull();
         expect(active.textContent).not.toContain('Working');
         expect(active.getAttribute('aria-label')).toContain('Working');
-        expect(active.parentElement?.querySelectorAll('button')).toHaveLength(1);
+        expect(active.querySelectorAll('button')).toHaveLength(0);
         await act(async () => active.click());
         expect(ui().runId).toBe('r-na-02');
     });
@@ -959,8 +959,8 @@ describe('the summary agents', () => {
         put({ ...runs().get('r-na-03')!, createdAt: 0 });
         put({ ...runs().get('r-na-02')!, createdAt: Date.now() + 86400000 });
         await renderSummary('c-1');
-        const labels = [...container.querySelectorAll('[aria-label="Agents"] button[aria-label^="Open"]')].map(row =>
-            row.getAttribute('aria-label')
+        const labels = [...container.querySelectorAll('[aria-label="Agents"] [role="row"][aria-label^="Open"]')].map(
+            row => row.getAttribute('aria-label')
         );
         expect(labels[0]).toContain('Find where the price is computed');
         expect(labels.at(-1)).toContain('Update the booking form');
@@ -968,8 +968,8 @@ describe('the summary agents', () => {
 
     it('opens a running thread without offering Stop in the summary', async () => {
         await renderSummary('c-6');
-        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
-        expect(row.parentElement?.querySelectorAll('button')).toHaveLength(1);
+        const row = container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Fix the price rounding"]')!;
+        expect(row.querySelectorAll('button')).toHaveLength(0);
         await act(async () => row.click());
         await vi.waitFor(() => expect(ui().chatId).toBe('c-6a'));
     });
@@ -979,7 +979,7 @@ describe('the summary agents', () => {
         put({ ...runs().get('r-na-03')!, status: 'succeeded', startedAt: finished - 5000, finishedAt: finished });
         await renderSummary('c-1');
         await renderSummary('c-1');
-        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!;
+        const row = container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Update the booking form"]')!;
         const badge = row.querySelector('[data-tone="success"]')!;
         expect(row.textContent).not.toContain('5 calls');
         await act(async () => row.focus());
@@ -1025,7 +1025,7 @@ describe('the summary agents', () => {
         const stream = store.streams.of('r-na-03');
         stream.status = 'loading';
         await renderSummary('c-1');
-        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!;
+        const row = container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Update the booking form"]')!;
         await act(async () => row.focus());
         expect(document.querySelector('[role="tooltip"]')).toBeNull();
         stream.status = 'failed';
@@ -1041,7 +1041,7 @@ describe('the summary agents', () => {
         put({ ...runs().get('r-na-03')!, status: 'succeeded', startedAt: 1000, finishedAt: Infinity });
         await renderSummary('c-1');
         await renderSummary('c-1');
-        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Update the booking form"]')!;
+        const row = container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Update the booking form"]')!;
         await act(async () => row.focus());
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('5 tool calls');
     });
@@ -1049,7 +1049,7 @@ describe('the summary agents', () => {
     it('labels working thread counts without total in the summary', async () => {
         await renderSummary('c-6');
         await renderSummary('c-6');
-        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
+        const row = container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Fix the price rounding"]')!;
         expect(row.textContent).toContain('4 tool calls');
         expect(row.textContent).not.toContain('total');
     });
@@ -1065,7 +1065,7 @@ describe('the summary agents', () => {
         });
         await renderSummary('c-6');
         await renderSummary('c-6');
-        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
+        const row = container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Fix the price rounding"]')!;
         await act(async () => row.focus());
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
             'Worked 3m 00s, Finished at 12:42, 4 tool calls'
@@ -1085,7 +1085,7 @@ describe('the summary agents', () => {
         });
         await renderSummary('c-6');
         await renderSummary('c-6');
-        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
+        const row = container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Fix the price rounding"]')!;
         await act(async () => row.focus());
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Finished at 12:42, 4 tool calls');
     });
@@ -1093,8 +1093,8 @@ describe('the summary agents', () => {
     it.each(['succeeded', 'failed', 'cancelled'] as const)('keeps a %s thread navigable without Stop', async status => {
         put({ ...runs().get('r-orch-6a')!, status });
         await renderSummary('c-6');
-        const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Open Fix the price rounding"]')!;
-        expect(row.parentElement?.querySelectorAll('button')).toHaveLength(1);
+        const row = container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Fix the price rounding"]')!;
+        expect(row.querySelectorAll('button')).toHaveLength(0);
         await act(async () => row.click());
         await vi.waitFor(() => expect(ui().chatId).toBe('c-6a'));
     });
@@ -1124,7 +1124,7 @@ describe('the summary agents', () => {
         expect(container.textContent).not.toContain('Archived thread');
         expect(container.textContent).not.toContain('Find where the price is computed');
         await act(async () =>
-            container.querySelector<HTMLButtonElement>('button[aria-label^="Open Idle thread"]')!.click()
+            container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Idle thread"]')!.click()
         );
         await vi.waitFor(() => expect(ui().chatId).toBe('idle-thread'));
         await draw('c-1');

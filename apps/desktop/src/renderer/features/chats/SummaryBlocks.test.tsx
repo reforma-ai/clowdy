@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { commitScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -6,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     createFixtureData,
+    FIXTURE_GIT_COMMITS,
     FIXTURE_LAST_RUN_CHAT_ID,
     FIXTURE_PROJECT_ID,
     FIXTURE_RUN_SCOPE,
@@ -198,7 +200,9 @@ const rightClick = (target: Element) =>
 /** The pressable row of a group whose name starts with the words. */
 const rowIn = (group: string, name: string) =>
     block(group)?.querySelector<HTMLElement>(
-        group === 'Workspace' ? `[role="row"][aria-label^="${name}"]` : `button[aria-label^="${name}"]`
+        ['Workspace', 'Commits', 'Changed files'].includes(group)
+            ? `[role="row"][aria-label^="${name}"]`
+            : `button[aria-label^="${name}"]`
     ) as HTMLElement;
 /** Everything the three git blocks say, for a state that all of them name. */
 const gitText = () => ['Workspace'].map(text);
@@ -1107,27 +1111,13 @@ describe('the rows of the changes group', () => {
         expect(popover()).toBeNull();
     });
 
-    it('opens and scrolls to the branch lists, and opens a file in Changes', async () => {
-        const expandedAtScroll: boolean[] = [];
-        const scroll = vi.fn(function (this: HTMLElement) {
-            expandedAtScroll.push(
-                this.querySelector('button[aria-label="Branch files"]')?.getAttribute('aria-expanded') === 'true' &&
-                    this.querySelector('button[aria-label="Open src/booking/price.ts in Changes"]') !== null
-            );
-        });
+    it('scrolls to the branch lists and opens a file in branch scope', async () => {
+        const scroll = vi.fn();
         Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
         await start({ wrap: crowded, tweak: noPullRequest });
         await open();
-        const filesToggle = rowIn('Changed files', 'Branch files');
-        await press(filesToggle);
-        expect(filesToggle.getAttribute('aria-expanded')).toBe('false');
         await press(rowIn('Workspace', 'Show branch files'));
-        expect(filesToggle.getAttribute('aria-expanded')).toBe('true');
-        expect(expandedAtScroll).toEqual([true]);
-        await press(rowIn('Workspace', 'Show branch files'));
-        expect(expandedAtScroll).toEqual([true, true]);
-        expect(text('Changed files')).toContain('price.ts');
-        expect(text('Commits')).toContain('Charge a weekend surcharge');
+        expect(scroll).toHaveBeenCalledOnce();
         await press(rowIn('Changed files', 'Open src/booking/price.ts in Changes'));
         expect(model().scope).toBe('branch');
         expect(model().revealRequest).toBe('src/booking/price.ts');
@@ -1135,17 +1125,16 @@ describe('the rows of the changes group', () => {
         expect(popover()).toBeNull();
     });
 
-    it('toggles commit details with the keyboard', async () => {
+    it('opens the selected commit with the keyboard even when already selected', async () => {
         await start();
         await open();
-        const toggle = rowIn('Commits', 'Branch commits');
-        await act(async () => toggle.focus());
-        await key(toggle, 'Enter');
-        expect(toggle.getAttribute('aria-expanded')).toBe('false');
-        expect(text('Commits')).not.toContain('Charge a weekend surcharge');
-        await key(toggle, 'Enter');
-        expect(toggle.getAttribute('aria-expanded')).toBe('true');
-        expect(text('Commits')).toContain('Charge a weekend surcharge');
+        const row = rowIn('Commits', 'Open commit Charge a weekend surcharge');
+        await act(async () => row.focus());
+        await key(row, 'Enter');
+        expect(model().scope).toBe(commitScope(FIXTURE_GIT_COMMITS[0]!.sha));
+        await open();
+        await press(rowIn('Commits', 'Open commit Charge a weekend surcharge'));
+        expect(model().scope).toBe(commitScope(FIXTURE_GIT_COMMITS[0]!.sha));
     });
 
     it('limits long branch lists and expands them on request', async () => {
@@ -1170,11 +1159,14 @@ describe('the rows of the changes group', () => {
         expect(text('Workspace')).toContain('12 files');
         expect(text('Changed files')).not.toContain('7.txt');
         expect(text('Changed files')).toContain('Binary');
-        const show = [...block('Changed files').querySelectorAll('button')].find(button =>
+        const show = [...block('Changed files').querySelectorAll<HTMLElement>('[role="row"]')].find(button =>
             button.textContent?.includes('Show all')
         )!;
-        await press(show);
+        await act(async () => show.focus());
+        await key(show, 'Enter');
         expect(text('Changed files')).toContain('7.txt');
+        await key(show, 'Enter');
+        await vi.waitFor(() => expect(text('Changed files')).not.toContain('7.txt'));
     });
 
     it('does not present file counts from a mismatched comparison', async () => {

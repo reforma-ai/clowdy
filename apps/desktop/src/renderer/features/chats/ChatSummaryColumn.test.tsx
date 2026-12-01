@@ -364,20 +364,18 @@ describe('the column', () => {
         expect(column()!.textContent).toContain('3 uncommitted files');
     });
 
-    it('scrolls and expands branch files before opening a file', async () => {
+    it('scrolls to branch files before opening a file', async () => {
         const scroll = vi.fn();
         Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
         await vi.waitFor(() =>
-            expect(column()!.querySelector('button[aria-label="Open src/booking/price.ts in Changes"]')).not.toBeNull()
+            expect(
+                column()!.querySelector('[role="row"][aria-label="Open src/booking/price.ts in Changes"]')
+            ).not.toBeNull()
         );
-        const toggle = column()!.querySelector<HTMLButtonElement>('button[aria-label="Branch files"]')!;
-        await press(toggle);
-        expect(toggle.getAttribute('aria-expanded')).toBe('false');
         await press(column()!.querySelector('[role="row"][aria-label="Show branch files"]')!);
-        expect(toggle.getAttribute('aria-expanded')).toBe('true');
         expect(scroll).toHaveBeenCalledOnce();
-        await press(column()!.querySelector('button[aria-label="Open src/booking/price.ts in Changes"]')!);
+        await press(column()!.querySelector('[role="row"][aria-label="Open src/booking/price.ts in Changes"]')!);
         expect(ui().sidePanelOpen).toBe(true);
         expect(ui().sidePanelTab).toBe('changes');
     });

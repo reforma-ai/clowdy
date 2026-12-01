@@ -1,13 +1,25 @@
+import { Collapsible } from '@clowdy/components/Collapsible';
+import { DiffStat } from '@clowdy/components/DiffStat';
+import { GridListItem } from '@clowdy/components/List';
+import { PathText } from '@clowdy/components/PathText';
+import { Text } from '@clowdy/components/Text';
+import { ChevronDown } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
+import { commitScope } from '@clowdy/protocol';
 import { useState } from 'react';
 
 import { formatElapsed } from '../../shared/time';
 import { useNow } from '../../shared/useNow';
 import { useProjectState, useRootStore } from '../../stores';
+import { ChangeKindGlyph } from '../changes/ChangeKindGlyph';
 import { placeChangesOf } from '../changes/PlaceChanges';
-import styles from './SummaryBlocks.module.css';
-import { SummaryGroup, SummaryNote, SummaryRow } from './SummaryRow';
+import { ComposerBannerList } from './ComposerBanner';
+import styles from './SummaryBranchLists.module.css';
+import motionStyles from './SummaryListMotion.module.css';
+import { SummaryGroup, SummaryNote } from './SummaryRow';
 import { useCloseSummary } from './summaryContext';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
+import { useSummaryListMotion } from './useSummaryListMotion';
 
 import type { GitChanges } from '@clowdy/protocol';
 import type { RefObject } from 'react';
@@ -17,19 +29,11 @@ export function SummaryBranchLists({
     commitsRef,
     filesRef,
     changes,
-    commitsOpen,
-    setCommitsOpen,
-    filesOpen,
-    setFilesOpen,
 }: {
     git: SummaryGit;
     commitsRef: RefObject<HTMLDivElement | null>;
     filesRef: RefObject<HTMLDivElement | null>;
     changes: Extract<GitChanges, { isRepository: true }> | null | undefined;
-    commitsOpen: boolean;
-    setCommitsOpen: (open: boolean) => void;
-    filesOpen: boolean;
-    setFilesOpen: (open: boolean) => void;
 }) {
     const root = useRootStore();
     const project = useProjectState();
@@ -39,11 +43,16 @@ export function SummaryBranchLists({
     const [allFiles, setAllFiles] = useState(false);
     const state = summaryGitState(git);
     const base = state.kind === 'repository' ? state.status.base : undefined;
+    const commits = base?.state === 'ready' ? (allCommits ? base.commits : base.commits.slice(0, 5)) : [];
+    const files = changes ? (allFiles ? changes.files : changes.files.slice(0, 5)) : [];
+    const commitMotion = useSummaryListMotion(commits, commit => commit.sha);
+    const fileMotion = useSummaryListMotion(files, file => file.path);
     if (!base || base.state !== 'ready') return null;
-    const valid = changes;
-    const openFile = (path: string) => {
+    const openChanges = (scope: string, path?: string) => {
         if (!git.facts) return;
-        placeChangesOf(root.transport, git.facts).showBranchFile(path);
+        const model = placeChangesOf(root.transport, git.facts);
+        if (path !== undefined) model.showBranchFile(path);
+        else model.setScope(commitScope(scope));
         root.ui.forProject(project.id).openSidePanelTab('changes');
         close();
     };
@@ -51,106 +60,134 @@ export function SummaryBranchLists({
         <>
             <div ref={commitsRef}>
                 <SummaryGroup title="Commits" summary={`${base.ahead}`}>
-                    <SummaryRow
-                        pressLabel="Branch commits"
-                        expanded={commitsOpen}
-                        onPress={() => setCommitsOpen(!commitsOpen)}
-                    >
-                        Branch commits
-                    </SummaryRow>
-                    {commitsOpen &&
-                        (base.commits.length ? (
-                            (allCommits ? base.commits : base.commits.slice(0, 5)).map(commit => (
-                                <SummaryRow
-                                    key={commit.sha}
-                                    detail={
-                                        now - commit.committedAt < 60_000
-                                            ? 'now'
-                                            : `${formatElapsed(now - commit.committedAt)} ago`
-                                    }
-                                >
-                                    {commit.subject}
-                                </SummaryRow>
-                            ))
-                        ) : (
-                            <SummaryNote>No branch commits</SummaryNote>
-                        ))}
-                    {commitsOpen && base.commits.length > 5 && (
-                        <SummaryRow onPress={() => setAllCommits(!allCommits)}>
-                            {allCommits ? 'Show fewer commits' : `Show all ${base.commits.length} commits`}
-                        </SummaryRow>
+                    {commitMotion.rows.length ? (
+                        <Collapsible as="Fragment" defaultOpen>
+                            <ComposerBannerList
+                                label="Branch commits"
+                                listRef={commitMotion.listRef}
+                                onAction={id => {
+                                    if (id === 'show-all') setAllCommits(value => !value);
+                                    else openChanges(id);
+                                }}
+                            >
+                                {commitMotion.rows.map(({ item: commit, phase }, index) => (
+                                    <GridListItem
+                                        key={commit.sha}
+                                        id={commit.sha}
+                                        textValue={commit.subject}
+                                        aria-label={`Open commit ${commit.subject} in Changes`}
+                                        className={cn(styles.commit, phase !== 'stable' && motionStyles[phase])}
+                                        data-summary-row-key={commit.sha}
+                                        isDisabled={phase === 'exit'}
+                                        data-first={index === 0 || undefined}
+                                        data-last={index === commitMotion.rows.length - 1 || undefined}
+                                        icon={<span className={styles.dot} aria-hidden />}
+                                        endAffix={
+                                            <Text variant="xs" color="secondary">
+                                                {now - commit.committedAt < 60_000
+                                                    ? 'now'
+                                                    : `${formatElapsed(now - commit.committedAt)} ago`}
+                                            </Text>
+                                        }
+                                    >
+                                        <Text slot="label" variant="xs" truncate title={commit.subject}>
+                                            {commit.subject}
+                                        </Text>
+                                    </GridListItem>
+                                ))}
+                                {base.commits.length > 5 && (
+                                    <GridListItem
+                                        id="show-all"
+                                        aria-expanded={allCommits}
+                                        textValue="Show commits"
+                                        icon={
+                                            <ChevronDown
+                                                className={styles.chevron}
+                                                data-expanded={allCommits || undefined}
+                                            />
+                                        }
+                                    >
+                                        <Text slot="label" variant="xs" color="secondary">
+                                            {allCommits
+                                                ? 'Show fewer commits'
+                                                : `Show all ${base.commits.length} commits`}
+                                        </Text>
+                                    </GridListItem>
+                                )}
+                            </ComposerBannerList>
+                        </Collapsible>
+                    ) : (
+                        <SummaryNote>No branch commits</SummaryNote>
                     )}
-                    {commitsOpen && base.commits.length < base.ahead && (
-                        <SummaryNote>Showing the most recent commits</SummaryNote>
-                    )}
+                    {base.commits.length < base.ahead && <SummaryNote>Showing the most recent commits</SummaryNote>}
                 </SummaryGroup>
             </div>
             <div ref={filesRef}>
-                <SummaryGroup title="Changed files" summary={valid ? `${valid.fileCount}` : undefined}>
-                    <SummaryRow pressLabel="Branch files" expanded={filesOpen} onPress={() => setFilesOpen(!filesOpen)}>
-                        Branch files
-                    </SummaryRow>
-                    {filesOpen &&
-                        (valid ? (
-                            valid.files.length ? (
-                                (allFiles ? valid.files : valid.files.slice(0, 5)).map(file => {
-                                    const slash = file.path.lastIndexOf('/');
-                                    const known = file.additions !== undefined && file.deletions !== undefined;
-                                    const added = file.additions ?? 0;
-                                    const removed = file.deletions ?? 0;
-                                    const total = added + removed;
-                                    const width = (value: number) =>
-                                        `${value ? Math.max(3, Math.round((value / Math.max(total, 1)) * Math.min(36, Math.max(6, total)))) : 0}px`;
-                                    return (
-                                        <SummaryRow
-                                            key={file.path}
-                                            pressLabel={`Open ${file.path} in Changes`}
-                                            onPress={() => openFile(file.path)}
-                                            detail={
-                                                known ? (
-                                                    <span
-                                                        className={styles.fileBars}
-                                                        title={`${added} added, ${removed} removed`}
-                                                    >
-                                                        {added > 0 && (
-                                                            <span
-                                                                className={styles.addedBar}
-                                                                style={{ width: width(added) }}
-                                                            />
-                                                        )}
-                                                        {removed > 0 && (
-                                                            <span
-                                                                className={styles.removedBar}
-                                                                style={{ width: width(removed) }}
-                                                            />
-                                                        )}
-                                                    </span>
-                                                ) : (
-                                                    <span className={styles.note}>{file.binary ? 'Binary' : '—'}</span>
-                                                )
-                                            }
-                                        >
-                                            <span>{file.path.slice(slash + 1)}</span>{' '}
-                                            <span className={styles.note}>{file.path.slice(0, slash + 1)}</span>
-                                        </SummaryRow>
-                                    );
-                                })
-                            ) : (
-                                <SummaryNote>No branch files</SummaryNote>
-                            )
-                        ) : (
-                            <SummaryNote>
-                                {changes === null || changes !== undefined
-                                    ? "Couldn't read branch files"
-                                    : 'Reading branch files'}
-                            </SummaryNote>
-                        ))}
-                    {filesOpen && valid && valid.files.length > 5 && (
-                        <SummaryRow onPress={() => setAllFiles(!allFiles)}>
-                            {allFiles ? 'Show fewer files' : `Show all ${valid.files.length} files`}
-                        </SummaryRow>
+                <SummaryGroup title="Changed files" summary={changes ? `${changes.fileCount}` : undefined}>
+                    {fileMotion.rows.length ? (
+                        <Collapsible as="Fragment" defaultOpen>
+                            <ComposerBannerList
+                                label="Branch files"
+                                listRef={fileMotion.listRef}
+                                onAction={id => {
+                                    if (id === 'show-all') setAllFiles(value => !value);
+                                    else openChanges('', id.slice(5));
+                                }}
+                            >
+                                {fileMotion.rows.map(({ item: file, phase }) => (
+                                    <GridListItem
+                                        key={file.path}
+                                        id={`file:${file.path}`}
+                                        textValue={file.path}
+                                        className={phase !== 'stable' ? motionStyles[phase] : undefined}
+                                        data-summary-row-key={file.path}
+                                        isDisabled={phase === 'exit'}
+                                        aria-label={`Open ${file.path} in Changes`}
+                                        icon={<ChangeKindGlyph kind={file.kind} variant="xs" labelled />}
+                                        endAffix={
+                                            file.additions !== undefined && file.deletions !== undefined ? (
+                                                <DiffStat added={file.additions} removed={file.deletions} />
+                                            ) : (
+                                                <Text variant="xs" color="secondary">
+                                                    {file.binary ? 'Binary' : '—'}
+                                                </Text>
+                                            )
+                                        }
+                                    >
+                                        <Text slot="label" className={styles.path}>
+                                            <PathText path={file.path} />
+                                        </Text>
+                                    </GridListItem>
+                                ))}
+                                {changes && changes.files.length > 5 && (
+                                    <GridListItem
+                                        id="show-all"
+                                        aria-expanded={allFiles}
+                                        textValue="Show files"
+                                        icon={
+                                            <ChevronDown
+                                                className={styles.chevron}
+                                                data-expanded={allFiles || undefined}
+                                            />
+                                        }
+                                    >
+                                        <Text slot="label" variant="xs" color="secondary">
+                                            {allFiles ? 'Show fewer files' : `Show all ${changes.files.length} files`}
+                                        </Text>
+                                    </GridListItem>
+                                )}
+                            </ComposerBannerList>
+                        </Collapsible>
+                    ) : (
+                        <SummaryNote>
+                            {changes
+                                ? 'No branch files'
+                                : changes === undefined
+                                  ? 'Reading branch files'
+                                  : "Couldn't read branch files"}
+                        </SummaryNote>
                     )}
-                    {filesOpen && valid && (valid.truncated || valid.files.length < valid.fileCount) && (
+                    {changes && (changes.truncated || changes.files.length < changes.fileCount) && (
                         <SummaryNote>Showing the first files</SummaryNote>
                     )}
                 </SummaryGroup>

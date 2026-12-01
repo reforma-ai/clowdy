@@ -1,0 +1,43 @@
+.commit {
+    position: relative;
+}
+
+.commit::before {
+    content: '';
+    position: absolute;
+    inset-inline-start: calc(var(--clowdy-listbox-item-padding-inline) + 6px);
+    inset-block: calc(-1 * var(--clowdy-listbox-gap)) 0;
+    border-inline-start: 1px solid var(--color-secondary-muted-border);
+    border-radius: 0;
+    corner-shape: square;
+    pointer-events: none;
+}
+
+.commit[data-first]::before {
+    inset-block-start: 50%;
+}
+.commit[data-last]::before {
+    inset-block-end: 50%;
+}
+
+.dot {
+    position: relative;
+    display: block;
+    width: 13px;
+    height: 13px;
+    border: 1px solid var(--color-secondary-muted-text);
+    border-radius: 50%;
+    background: var(--color-background);
+    scale: 0.55;
+}
+
+.path {
+    min-width: 0;
+    overflow: hidden;
+}
+.chevron {
+    color: var(--color-secondary-muted-text);
+}
+.chevron[data-expanded] {
+    transform: rotate(180deg);
+}
