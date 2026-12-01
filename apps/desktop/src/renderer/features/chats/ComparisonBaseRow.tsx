@@ -30,6 +30,8 @@ export function ComparisonBaseRow({ base, facts }: { base: GitBase; facts: Place
             detail={label}
             pressLabel={selectable ? `Comparison base ${label}` : undefined}
             pressRef={anchor}
+            tooltip="Branch commits and changes in Info and Changes are measured from where this branch diverged from the selected base"
+            tooltipDisabled={open}
             onPress={selectable ? () => setOpen(true) : undefined}
             after={
                 open &&
