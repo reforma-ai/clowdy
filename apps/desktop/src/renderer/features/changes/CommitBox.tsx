@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
-import { FileDiffStat } from '@clowdy/components/DiffStat';
+import { DiffStat, fileDiffStatLabel } from '@clowdy/components/DiffStat';
 import { For } from '@clowdy/components/For';
 import { GridList, GridListItem, Menu, MenuItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
@@ -107,11 +107,16 @@ function CommitFileRow({
     mergeGroup?: 'conflicts' | 'staged';
 }) {
     const countsId = useId();
+    const { additions, deletions } = file;
+    const counts = additions !== undefined && deletions !== undefined ? { additions, deletions } : undefined;
+    const countLabel = counts && fileDiffStatLabel(counts.additions, counts.deletions);
     return (
         <GridListItem
             id={file.path}
+            className={styles.fileRow}
             data-diff-row
             textValue={file.path}
+            aria-label={countLabel ? `${file.path}, ${countLabel}` : undefined}
             isDisabled={draft.writing}
             icon={
                 mergeGroup === undefined ? (
@@ -120,22 +125,25 @@ function CommitFileRow({
                         isSelected={draft.isTicked(file.path)}
                         isDisabled={draft.writing}
                         aria-label={file.path}
-                        aria-describedby={
-                            file.additions !== undefined && file.deletions !== undefined ? countsId : undefined
-                        }
+                        aria-describedby={counts ? countsId : undefined}
                         onChange={on => draft.setTicked(file.path, on)}
                     />
                 ) : undefined
             }
             endAffix={
-                file.additions !== undefined && file.deletions !== undefined ? (
-                    <FileDiffStat id={countsId} added={file.additions} removed={file.deletions} />
+                counts && (counts.additions > 0 || counts.deletions > 0) ? (
+                    <DiffStat added={counts.additions} removed={counts.deletions} />
                 ) : undefined
             }
         >
             <Text slot="label" className={styles.fileName}>
                 <ChangeKindGlyph kind={file.kind} />
                 <PathText path={file.path} />
+                {countLabel && (
+                    <span id={countsId} className={styles.countDescription}>
+                        {countLabel}
+                    </span>
+                )}
             </Text>
         </GridListItem>
     );

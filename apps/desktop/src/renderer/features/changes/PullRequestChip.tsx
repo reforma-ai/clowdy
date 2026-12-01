@@ -66,17 +66,27 @@ export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; st
                 onOpen?.();
             }}
             endAffix={
-                <span className={styles.indicators}>
-                    <PullRequestMark pr={pr} />
-                    {hasChecks(pr) && <PullRequestChecks pr={pr} />}
-                </span>
+                pr.state !== 'merged' || hasChecks(pr) ? (
+                    <span className={styles.indicators}>
+                        {pr.state !== 'merged' && <PullRequestMark pr={pr} />}
+                        {hasChecks(pr) && <PullRequestChecks pr={pr} />}
+                    </span>
+                ) : undefined
             }
         >
             <Text slot="label" className={styles.copy}>
                 <Text variant="sm" weight="medium" truncate title={pr.title}>
                     {pr.title || `PR #${pr.number}`}
                 </Text>
-                <Text variant="xs" color="secondary">{`PR #${pr.number}`}</Text>
+                <Text variant="xs" color="secondary" className={styles.metadata}>
+                    {`PR #${pr.number}`}
+                    {pr.state === 'merged' && (
+                        <span className={styles.merged}>
+                            <Merge size={12} className={styles.prMark} data-state="merged" aria-hidden="true" />
+                            Merged
+                        </span>
+                    )}
+                </Text>
             </Text>
         </GridListItem>
     );

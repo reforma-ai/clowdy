@@ -82,11 +82,18 @@
     min-width: 0;
 }
 
-/* In a sidebar dragged to its narrowest the counts go, and the names stay. */
-@container (max-width: 12rem) {
-    .counts {
-        display: none;
-    }
+/* Counts take space only while the row is active, so paths have room at rest. */
+.fileRow :global([slot='endAffix']) {
+    flex-shrink: 0;
+    max-width: none;
+}
+
+.fileRow:not(:hover, :focus-within) :global([slot='endAffix']) {
+    display: none;
+}
+
+.countDescription {
+    @ruleset visually-hidden;
 }
 
 .generateProgress {
