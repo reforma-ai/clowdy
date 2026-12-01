@@ -15,6 +15,7 @@ import { readThreadLimits } from '../db/appSettings';
 import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
+import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { readDocsTree } from '../docs/tree';
 import { requireChat } from '../domain/chats';
 import { streamItems } from '../domain/items';
@@ -311,6 +312,10 @@ export function createRoutes(context: RouteContext): Route[] {
                 json({
                     ...rootSnapshot(store),
                     threadLimits: readThreadLimits(store.db, services.config),
+                    workflowMaxConcurrentAgents: readWorkflowConcurrency(
+                        store.db,
+                        services.config.workflowMaxConcurrentAgents
+                    ),
                 }),
         },
         // `info` is not a project id (they all start with `prj_`), and the pattern is exact, so no route below can take it for one.

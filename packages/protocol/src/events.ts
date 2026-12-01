@@ -102,6 +102,7 @@ export interface ProjectSnapshot {
 export interface RootSnapshot {
     delegation?: DelegationSettings;
     threadLimits?: { maxThreadDepth: number; maxActiveThreads: number; maxThreads: number };
+    workflowMaxConcurrentAgents?: number;
     branchPrefix?: string;
     cursor: number;
     projects: Project[];

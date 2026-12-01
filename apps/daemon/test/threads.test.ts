@@ -1091,6 +1091,20 @@ describe('thread_list', () => {
 });
 
 describe('thread limits', () => {
+    test('workflow concurrency persists independently of thread limits after restart', async () => {
+        const { h, engine } = await setup({ workflowMaxConcurrentAgents: 12 });
+        expect((await (await h.fetch('/v1/snapshot')).json()).workflowMaxConcurrentAgents).toBe(12);
+        h.ok('settings.setWorkflowConcurrency', { value: 4 });
+        h.ok('settings.setThreadLimit', { key: 'maxThreads', value: 50 });
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        expect(await (await restarted.fetch('/v1/snapshot')).json()).toMatchObject({
+            workflowMaxConcurrentAgents: 4,
+            threadLimits: { maxThreads: 50 },
+        });
+    });
+
     test('snapshot keeps each configured limit and role independently after restart', async () => {
         const { h, engine } = await setup({ maxActiveThreads: 12, maxThreads: 120 });
         h.ok('settings.setThreadLimit', { key: 'maxThreads', value: 50 });

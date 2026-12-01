@@ -275,6 +275,7 @@ export class FixtureTransport implements Transport {
     readonly #data: FixtureData;
     #systemSkillsEnabled = true;
     #delegation: NonNullable<RootSnapshot['delegation']> = {};
+    #workflowMaxConcurrentAgents = 8;
     #threadLimits: NonNullable<RootSnapshot['threadLimits']> = {
         maxThreadDepth: 3,
         maxActiveThreads: 30,
@@ -419,6 +420,7 @@ export class FixtureTransport implements Transport {
             home: '/Users/dev',
             delegation: this.#delegation,
             threadLimits: this.#threadLimits,
+            workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
         });
     }
 
@@ -2806,6 +2808,9 @@ export class FixtureTransport implements Transport {
                 return fail('unavailable', 'The demo data cannot add or remove agents');
             case 'agent.update':
                 return this.#updateAgent(command);
+            case 'settings.setWorkflowConcurrency':
+                this.#workflowMaxConcurrentAgents = command.value;
+                return ok({ value: command.value });
             case 'settings.setThreadLimit':
                 this.#threadLimits = { ...this.#threadLimits, [command.key]: command.value };
                 return ok({ value: command.value });

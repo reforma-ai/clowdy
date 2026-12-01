@@ -24,6 +24,7 @@ import { bringBack, openChat, unarchiveChat } from '../chats/archiveChat';
 import { perform } from '../chats/commands';
 import { deleteChat } from '../chats/deleteChat';
 import { downloadChat } from '../chats/download';
+import agentListStyles from './AgentList.module.css';
 import styles from './ArchiveButton.module.css';
 import { ancestorChats, archiveGroups, orchestratorOf } from './agentTree';
 import { ChatIcon } from './ChatIcon';
@@ -179,31 +180,28 @@ export function ArchiveList({
                                                 id={chat.id}
                                                 text={chat.title}
                                                 data-open={menuOpenId === chat.id || undefined}
-                                                startAffix={
-                                                    <span
-                                                        className={styles.indent}
-                                                        style={{ '--depth': depth } as CSSProperties}
-                                                    >
-                                                        {hasChildren ? (
-                                                            <RowFold
-                                                                label={`${folded.has(chat.id) ? 'Expand' : 'Collapse'} ${chat.title}`}
-                                                                isExpanded={!folded.has(chat.id)}
-                                                                icon={icon}
-                                                                revealOnFocus
-                                                                tabIndex={0}
-                                                                onToggle={() =>
-                                                                    setFolded(previous => {
-                                                                        const next = new Set(previous);
-                                                                        if (next.has(chat.id)) next.delete(chat.id);
-                                                                        else next.add(chat.id);
-                                                                        return next;
-                                                                    })
-                                                                }
-                                                            />
-                                                        ) : (
-                                                            icon
-                                                        )}
-                                                    </span>
+                                                className={agentListStyles.chatRow}
+                                                style={{ '--depth': depth } as CSSProperties}
+                                                icon={
+                                                    hasChildren ? (
+                                                        <RowFold
+                                                            label={`${folded.has(chat.id) ? 'Expand' : 'Collapse'} ${chat.title}`}
+                                                            isExpanded={!folded.has(chat.id)}
+                                                            icon={icon}
+                                                            revealOnFocus
+                                                            tabIndex={0}
+                                                            onToggle={() =>
+                                                                setFolded(previous => {
+                                                                    const next = new Set(previous);
+                                                                    if (next.has(chat.id)) next.delete(chat.id);
+                                                                    else next.add(chat.id);
+                                                                    return next;
+                                                                })
+                                                            }
+                                                        />
+                                                    ) : (
+                                                        icon
+                                                    )
                                                 }
                                                 endAffix={
                                                     archived ? (

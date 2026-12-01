@@ -58,6 +58,33 @@ const press = async (element: Element) =>
     });
 
 describe('delegation settings', () => {
+    it('saves the worker limit for new workflows', async () => {
+        const input = container.querySelector<HTMLInputElement>('input[aria-label="Concurrent workers"]')!;
+        expect(input.value).toBe('8');
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowUp', bubbles: true }));
+        });
+        await vi.waitFor(async () => expect((await transport.getRootSnapshot()).workflowMaxConcurrentAgents).toBe(9));
+    });
+
+    it('restores the worker limit when saving fails', async () => {
+        vi.spyOn(store, 'command').mockResolvedValue({
+            ok: false,
+            requestId: 'unsent',
+            error: { code: 'unavailable', message: 'Offline' },
+        });
+        const input = container.querySelector<HTMLInputElement>('input[aria-label="Concurrent workers"]')!;
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowUp', bubbles: true }));
+        });
+        await vi.waitFor(() => expect(input.value).toBe('8'));
+        expect((await transport.getRootSnapshot()).workflowMaxConcurrentAgents).toBe(8);
+    });
+
     it('saves an adjusted thread limit alongside the chosen roles', async () => {
         const input = container.querySelector<HTMLInputElement>('input[aria-label="Active threads"]')!;
         expect(input.value).toBe('30');
