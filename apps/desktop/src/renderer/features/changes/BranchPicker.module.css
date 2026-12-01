@@ -62,8 +62,14 @@
 .reveal {
     @ruleset typography-label-sm;
 
-    justify-content: center;
-    padding-block: var(--spacing-md);
+    justify-content: flex-start;
+    padding: var(--spacing-md) var(--spacing-lg);
+}
+
+.revealContent {
+    flex: 1;
+    justify-content: flex-start;
+    gap: var(--spacing-md);
 }
 
 .footer {

@@ -40,7 +40,7 @@ export function heldRowWords(holder: GitBranchHolder, home: string | undefined):
  * Pin the default branch above the recent and remaining branches. Prefer local rows and show the rest from origin with their remote prefix.
  * Branches checked out in another worktree go last, with the reason under each name.
  */
-export function branchOptions(listing: BranchListing, home?: string): PickerOption[] {
+export function branchOptions(listing: BranchListing, home?: string, comparison = false): PickerOption[] {
     const localByName = new Map(listing.local.map(branch => [branch.name, branch]));
     const remoteNames = new Set(listing.remote.map(branch => branch.name));
     const options: PickerOption[] = [];
@@ -51,11 +51,11 @@ export function branchOptions(listing: BranchListing, home?: string): PickerOpti
 
         const local = localByName.get(name);
 
-        if (!local && !remoteNames.has(name)) return;
+        if ((!local && !remoteNames.has(name)) || (comparison && !local)) return;
 
         taken.add(name);
 
-        if (local?.heldBy) {
+        if (local?.heldBy && !comparison) {
             unavailable.push({
                 id: name,
                 label: name,
@@ -65,7 +65,11 @@ export function branchOptions(listing: BranchListing, home?: string): PickerOpti
                 description: heldRowWords(local.heldBy, home),
             });
         } else {
-            options.push({ id: name, label: local ? name : `origin/${name}`, group });
+            options.push({
+                id: comparison && !local ? `origin/${name}` : name,
+                label: local ? name : `origin/${name}`,
+                group,
+            });
         }
     };
 
@@ -77,7 +81,14 @@ export function branchOptions(listing: BranchListing, home?: string): PickerOpti
 
     for (const name of localByName.keys()) add(name, otherGroup);
 
-    for (const name of remoteNames) add(name, otherGroup);
+    if (comparison) {
+        // A comparison can target either ref, even when a local branch tracks it.
+        for (const { name } of listing.origin ?? listing.remote) {
+            options.push({ id: `origin/${name}`, label: `origin/${name}`, group: otherGroup });
+        }
+    } else {
+        for (const name of remoteNames) add(name, otherGroup);
+    }
 
     return [...options, ...unavailable];
 }
