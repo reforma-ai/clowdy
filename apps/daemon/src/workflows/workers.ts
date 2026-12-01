@@ -26,12 +26,6 @@ import type { WorkerResults } from '../runs/worker-tools';
 import type { ResolvedSelection, RunNotice, WorkerOutcome, WorkerRequest, WorkflowHost } from './host';
 import type { AgentOptions, JsonSchema, JsonValue } from './types';
 
-/**
- * The version of the frame a worker is given (`workerPrompt`, `workerIntro`): the replay key of a call folds it in (spec section 6.2), so a change of what a worker is
- * told bumps it, and no earlier answer is replayed for a request the worker would now read differently.
- */
-export const WORKER_FRAME_VERSION = 1;
-
 /** The most a worker's text or a submitted value may weigh, in bytes of UTF-8 (spec section 5.2). */
 export const MAX_RESULT_BYTES = 1024 * 1024;
 
@@ -48,7 +42,7 @@ export const NOTICE_ERROR_CHARS = 2000;
  * The failure codes of a run (`Run.failureCode`, the engines' `FailureCode` in `engine/acp/failure.ts`) that are worth another attempt: the agent was overloaded
  * (`overloaded`), rate limited (`rate_limited`), answered with a server error (`server_error`), or its process or the connection to it broke (`process_crashed`,
  * the network failing). Every other code is final: `not_logged_in`, `auth_failed`, `billing`, `invalid_request` (a model or request the agent refuses), `context_too_long`,
- * `session_not_found`, `engine_missing`, `adapter_unavailable`, `unknown`, `cancelled`, and `usage_limit`, which a retry 5 or 20 seconds later cannot cure (the daemon pauses
+ * `session_not_found`, `engine_missing`, `adapter_unavailable`, `unknown`, and `usage_limit`, which a retry 5 or 20 seconds later cannot cure (the daemon pauses
  * the engine until the quota resets, `EngineLimits`). A failure with no code is final.
  */
 const TRANSIENT_CODES: ReadonlySet<string> = new Set(['overloaded', 'rate_limited', 'server_error', 'process_crashed']);
@@ -68,7 +62,8 @@ const RESTART_NOTE_WORKTREE =
 /**
  * What the worker's agent reads as its first message (spec section 5.1): the call's number, the restart note when an earlier attempt was cut off, the prompt itself,
  * and for a structured call the schema its value is checked against. The stream shows the prompt alone; the frame about what a worker is, and that nobody can answer
- * it, is in its system prompt (`workerIntro`).
+ * it, is in its system prompt (`workerIntro`). What a worker is told here and there, and how it submits its value, is `WORKER_PROTOCOL_VERSION` in `key.ts`, which every
+ * replay key folds in (spec section 6.2): a change of either bumps it, so no earlier answer is replayed for a request the worker would now read differently.
  */
 export function workerPrompt(request: WorkerRequest, workflowName: string): string {
     return [

@@ -1069,6 +1069,36 @@ describe('a worker is a thread of the origin that does not count as one', () => 
         );
     });
 
+    test('leaves what a thread is as it was: the answer of thread_list, its summaries, and the first message and the frame of a thread the agent starts', async () => {
+        const { engine, on, startLive, exec } = await setup();
+        const origin = await startLive();
+
+        on('Plain thread', says('Done'));
+
+        const plain = await exec(origin.id, 'thread_spawn', { prompt: 'Plain thread' });
+        const listing = await exec(origin.id, 'thread_list');
+        const all = await exec(origin.id, 'thread_list', { all: true });
+        const turn = engine.turns.find(candidate => candidate.prompt.includes('Plain thread'));
+
+        expect(Object.keys(listing)).toEqual(['threads']);
+        expect(Object.keys(all)).toEqual(['threads']);
+        expect(Object.keys(listing.threads[0]).sort()).toEqual([
+            'engine',
+            'open',
+            'parent',
+            'state',
+            'threadId',
+            'title',
+            'updatedAt',
+        ]);
+        expect(listing.threads[0].threadId).toBe(plain.threadId);
+        expect(turn?.prompt.startsWith('Follow clowdy:orchestrate.\n\n')).toBe(true);
+        expect(turn?.systemPrompt).toContain('Threads: you can hand work');
+        expect(turn?.systemPrompt).toContain('Tasks: read, change');
+        expect(turn?.systemPrompt).not.toContain('You are a worker of the Clowdy workflow');
+        expect(turn?.tools.map(tool => tool.name)).not.toContain('workflow_result');
+    });
+
     test('thread_output, thread_log, thread_tell and thread_stop work on a worker by id, as on any thread', async () => {
         const { on, call, attempt, startLive, exec, runOf, engine } = await setup();
         const origin = await startLive();
@@ -1522,5 +1552,16 @@ describe('the pieces', () => {
 
         expect(namesOf(chats[0])).toContain('workflow_result');
         expect(namesOf(origin.id)).not.toContain('workflow_result');
+
+        // An MCP tool, not a shell command, whose one field takes any JSON: Claude and Codex both call it with an object and an array, though the schema gives `value` no type.
+        const tool = toolsFor(
+            { store, runs, threads },
+            runs.require(chatOf(chats[0]).orchestratorRunId as string),
+            'autopilot'
+        ).find(candidate => candidate.name === 'workflow_result');
+
+        expect(tool?.cli).toBeUndefined();
+        expect(tool?.inputSchema).toMatchObject({ type: 'object', required: ['value'], properties: { value: {} } });
+        expect((tool?.inputSchema.properties as Record<string, object>).value).not.toHaveProperty('type');
     });
 });
