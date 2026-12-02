@@ -661,6 +661,7 @@ function BranchMergeDialog({
             )}
             {!result && fetchFailed && <FailureText failure={fetchFailed} />}
             {!result &&
+                !upToDate &&
                 (preview || (!failure && (loading || selection))) &&
                 (preview?.commitList ? (
                     <CommitList
