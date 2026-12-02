@@ -228,11 +228,12 @@ function joinTarget(stack: UndoStack, project: ProjectState, changes: readonly C
         : undefined;
 }
 
-function offerUndo(stack: UndoStack, entry: UndoEntry, details?: { title: string; message: string }): string {
+function offerUndo(stack: UndoStack, entry: UndoEntry, shortcutHint?: string): string {
     return showToast('show', {
-        ...(details ? { ...details, truncateMessage: true } : { message: entry.label }),
+        ...(shortcutHint
+            ? { title: entry.label, message: shortcutHint }
+            : { message: entry.label, action: { label: 'Undo', onPress: () => void stack.undoEntry(entry) } }),
         timeout: UNDO_TOAST_MS,
-        action: { label: 'Undo', onPress: () => void stack.undoEntry(entry) },
     });
 }
 
@@ -277,7 +278,7 @@ function pushEntry(
     scope: string,
     label: string,
     undo: () => Promise<boolean>,
-    details?: { title: string; message: string }
+    shortcutHint?: string
 ): { entry: UndoEntry; offer: Joinable['offer'] } {
     const offer: Joinable['offer'] = {};
     const entry: UndoEntry = {
@@ -292,7 +293,7 @@ function pushEntry(
     };
 
     stack.push(entry);
-    offer.key = offerUndo(stack, entry, details);
+    offer.key = offerUndo(stack, entry, shortcutHint);
 
     return { entry, offer };
 }
@@ -306,9 +307,9 @@ export function recordUndo(
     scope: string,
     label: string,
     undo: () => Promise<boolean>,
-    details?: { title: string; message: string }
+    shortcutHint?: string
 ): void {
-    pushEntry(stack, scope, label, undo, details);
+    pushEntry(stack, scope, label, undo, shortcutHint);
 }
 
 /**

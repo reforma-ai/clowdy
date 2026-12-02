@@ -134,12 +134,6 @@
         grid-area: 1 / 2;
     }
 
-    .truncate {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
     .content [slot='title'] {
         @ruleset typography-heading-5;
     }

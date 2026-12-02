@@ -19,8 +19,6 @@ import styles from './Toast.module.css';
 export type ToastOptions = {
     title?: string;
     message?: string;
-    /** Keep the message on one line, truncating visually when needed. */
-    truncateMessage?: boolean;
     type?: 'default' | 'info' | 'warning' | 'success' | 'error';
     timeout?: number;
     progress?: ToastProgress;
@@ -77,12 +75,7 @@ export function ToastRegion() {
                                 </Show>
 
                                 <Show when={t.content.message != null}>
-                                    <Text
-                                        slot="description"
-                                        className={t.content.truncateMessage ? styles.truncate : undefined}
-                                    >
-                                        {t.content.message}
-                                    </Text>
+                                    <Text slot="description">{t.content.message}</Text>
                                 </Show>
                                 {t.content.progress && (
                                     <ToastProgressContent progress={t.content.progress} title={t.content.title} />

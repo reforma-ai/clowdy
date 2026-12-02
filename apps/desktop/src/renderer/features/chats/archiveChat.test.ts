@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureData, FIXTURE_PROJECT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { hotkeys } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { RootStore } from '../../stores';
 import { currentPlace } from '../sidePanel/currentPlace';
@@ -39,6 +40,21 @@ beforeEach(async () => {
 afterEach(() => store.dispose());
 
 describe('archiveChat', () => {
+    it.each([
+        ['mac', 'Press ⌘Z to undo'],
+        ['win', 'Press Ctrl+Z to undo'],
+    ])('shows the undo shortcut for %s', async (family, hint) => {
+        const original = Object.getOwnPropertyDescriptor(hotkeys, 'family')!;
+        Object.defineProperty(hotkeys, 'family', { ...original, value: family });
+        try {
+            await archiveChat(store, ui(), project().chats.get('c-4')!, false);
+            expect(vi.mocked(toast.show).mock.lastCall?.[0]).toMatchObject({ title: 'Archived chat', message: hint });
+            expect(vi.mocked(toast.show).mock.lastCall?.[0].action).toBeUndefined();
+        } finally {
+            Object.defineProperty(hotkeys, 'family', original);
+        }
+    });
+
     it('restores the chat and only the threads archived with it', async () => {
         await store.command({ type: 'run.cancel', runId: 'r-orch-6a' });
         await store.command({ type: 'run.cancel', runId: 'r-orch-6e' });
@@ -86,13 +102,12 @@ describe('archiveChat', () => {
         expect(toast.show).toHaveBeenCalledWith(
             expect.objectContaining({
                 title: 'Archived chat',
-                message: chat.title,
-                truncateMessage: true,
-                action: expect.objectContaining({ label: 'Undo' }),
+                message: `Press ${hotkeys.family === 'mac' ? '⌘Z' : 'Ctrl+Z'} to undo`,
             })
         );
+        expect(vi.mocked(toast.show).mock.lastCall?.[0].action).toBeUndefined();
         expect(await undoStack.undoLatest(FIXTURE_PROJECT_ID)).toBe(true);
-        expect(toast.success).toHaveBeenCalledWith({ message: `Chat “${chat.title}” was restored` });
+        expect(toast.success).toHaveBeenCalledWith({ message: 'Undone: Archived chat' });
     });
 
     it('keeps the side panel in the worktree of the chat shown after archiving', async () => {

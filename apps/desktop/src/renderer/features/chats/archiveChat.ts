@@ -1,9 +1,10 @@
 import { toast } from '@clowdy/components/Toast';
 import { when } from 'mobx';
 
+import { hotkeys } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { ancestorChats, ancestorRuns, chatOfRun, visibleChats } from '../agents/agentTree';
-import { recordUndo } from '../tasks/taskUndo';
+import { recordUndo, showUndone } from '../tasks/taskUndo';
 import { perform } from './commands';
 
 import type { Chat, ChatId, Run, RunId } from '@clowdy/protocol';
@@ -24,8 +25,7 @@ export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, is
     if (result.ok && affected.length > 0 && project) {
         const archivedAt = (result.data as { chat: Chat }).chat.archivedAt;
         if (archivedAt !== undefined) {
-            const name = chat.title.trim() || 'New chat';
-            const label = `Chat “${name}” was archived`;
+            const label = 'Archived chat';
             recordUndo(
                 undoStack,
                 chat.projectId,
@@ -58,10 +58,10 @@ export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, is
                         toast.error({ message: 'Some chats changed since they were archived' });
                         return false;
                     }
-                    toast.success({ message: `Chat “${name}” was restored` });
+                    showUndone(label);
                     return true;
                 },
-                { title: 'Archived chat', message: name }
+                `Press ${hotkeys.family === 'mac' ? '⌘Z' : 'Ctrl+Z'} to undo`
             );
         }
     }
