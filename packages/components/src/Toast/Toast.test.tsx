@@ -181,6 +181,9 @@ it('shows a badge above the title', async () => {
     expect(text.indexOf('Clowdy')).toBeGreaterThanOrEqual(0);
     expect(text.indexOf('Clowdy')).toBeLessThan(text.indexOf('Example'));
     expect(toastNode.querySelector('[data-testid="icon"]')).not.toBeNull();
+    // A toast is a non-modal alert dialog that the page tells from a dialog by this mark.
+    expect(toastNode.getAttribute('role')).toBe('alertdialog');
+    expect(toastNode.hasAttribute('data-toast')).toBe(true);
     await act(async () => root.unmount());
     element.remove();
 });
