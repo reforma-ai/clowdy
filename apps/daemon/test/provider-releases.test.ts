@@ -129,3 +129,16 @@ describe('OpenCode release channels', () => {
         await expect(opencode.latestRelease!(fetcher, AbortSignal.timeout(1000), '1.0.0')).rejects.toThrow();
     });
 });
+
+describe('Copilot release source', () => {
+    test('reads the published stable npm release', async () => {
+        let url = '';
+        const fetcher = (async (input: RequestInfo | URL) => {
+            url = String(input);
+            return Response.json({ version: '1.0.119' });
+        }) as typeof fetch;
+        const copilot = PROVIDERS.find(provider => provider.spec.id === 'copilot')!;
+        expect(await copilot.latestRelease!(fetcher, AbortSignal.timeout(1000))).toBe('1.0.119');
+        expect(url).toBe('https://registry.npmjs.org/@github%2fcopilot/latest');
+    });
+});

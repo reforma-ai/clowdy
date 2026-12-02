@@ -101,7 +101,7 @@ export class ProvidersService {
     /** The agents as `GET /v1/agents` answers: what the registry found, plus what is known of each account and its usage; stale reads start in the background. */
     decorate(infos: AgentInfo[]): AgentInfo[] {
         return infos.map(raw => {
-            const info = this.maintenance.decorate(this.releases.decorate(raw));
+            const info = this.releases.decorate(this.maintenance.decorate(raw));
             const provider = this.providers.get(info.id);
 
             // A provider with no reader and no login has nothing to add to what the registry found.

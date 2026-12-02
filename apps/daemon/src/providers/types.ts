@@ -74,9 +74,13 @@ export interface Provider {
         binary: string;
         /** Known vendor script run after npm installs with lifecycle scripts disabled. */
         postinstall?: string;
+        /** Refuse packages or dependencies that require npm install scripts. */
+        requireNoInstallScripts?: boolean;
         /** Release line for a fresh install, when the provider has incompatible major versions. */
         initialVersion?: string;
         installLabel?: string;
+        /** Consequence shown before and after a managed installation. */
+        note?: string;
         managedEnv?: Record<string, string>;
         unavailable?(action: 'install' | 'update'): string | undefined;
     };

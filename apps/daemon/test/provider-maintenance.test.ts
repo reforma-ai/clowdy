@@ -82,6 +82,111 @@ describe('managed client maintenance', () => {
         s.maintenance.stop();
     });
 
+    test('does not attach a completed update to an older description', async () => {
+        const s = setup();
+        s.maintenance.start('codex', 'install');
+        const installed = await s.settle();
+        const stale = (await s.registry.list())[0]!;
+        s.setLatest('1.1.0');
+        s.maintenance.start('codex', 'update');
+        const updated = await s.settle();
+        expect(updated).toMatchObject({ version: '1.1.0', maintenance: { state: 'done' } });
+        expect(s.maintenance.decorate(stale)).toMatchObject({
+            version: '1.0.0',
+            maintenance: { state: 'running' },
+        });
+        expect((await s.info()).maintenance?.state).toBe('done');
+        const external = join(s.bin, 'selected-codex');
+        writeFileSync(external, '#!/bin/sh\necho codex-cli 2.0.0\n', { mode: 0o755 });
+        s.registry.update('codex', { path: external });
+        const selected = await s.info();
+        expect(selected.path).toBe(external);
+        expect(selected.maintenance).toBeUndefined();
+        expect(installed.path).not.toBe(updated.path);
+        s.maintenance.stop();
+    });
+
+    test('reports a failed verification when a published client no longer reports its version', async () => {
+        const s = setup();
+        s.maintenance.start('codex', 'install');
+        const installed = await s.settle();
+        expect(installed.maintenance?.state).toBe('done');
+        writeFileSync(installed.path!, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+        s.registry.refresh();
+        const unreadable = await s.info();
+        expect(unreadable.maintenance?.state).toBe('failed');
+        expect(unreadable.path).toBe(installed.path);
+        s.maintenance.stop();
+    });
+
+    test('rechecks a discovery request invalidated while its version read is in flight', async () => {
+        const s = setup();
+        const external = join(s.bin, 'codex');
+        writeFileSync(external, '#!/bin/sh\necho codex-cli 1.0.0\n', { mode: 0o755 });
+        const discovery = new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] });
+        let release: (version: string) => void = () => {};
+        let started: () => void = () => {};
+        const versionRead = new Promise<string>(resolve => {
+            release = resolve;
+        });
+        const reading = new Promise<void>(resolve => {
+            started = resolve;
+        });
+        let reads = 0;
+        discovery.version = async () => {
+            if (++reads === 1) {
+                started();
+                return versionRead;
+            }
+            return '1.1.0';
+        };
+        const registry = new AgentRegistry({
+            discovery,
+            providers: [PROVIDERS.find(p => p.spec.id === 'codex')!],
+            runtime: async () => process.execPath,
+        });
+        const first = registry.list();
+        await reading;
+        registry.refresh();
+        const newer = await registry.list();
+        release('1.0.0');
+        expect((await first)[0]?.version).toBe('1.1.0');
+        expect(newer[0]?.version).toBe('1.1.0');
+    });
+
+    test('ignores a failed discovery after that read was invalidated', async () => {
+        const s = setup();
+        writeFileSync(join(s.bin, 'codex'), '#!/bin/sh\necho codex-cli 1.0.0\n', { mode: 0o755 });
+        const discovery = new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] });
+        let fail: (error: Error) => void = () => {};
+        let started: () => void = () => {};
+        const versionRead = new Promise<string>((_, reject) => {
+            fail = reject;
+        });
+        const reading = new Promise<void>(resolve => {
+            started = resolve;
+        });
+        let reads = 0;
+        discovery.version = async () => {
+            if (++reads === 1) {
+                started();
+                return versionRead;
+            }
+            return '1.1.0';
+        };
+        const registry = new AgentRegistry({
+            discovery,
+            providers: [PROVIDERS.find(p => p.spec.id === 'codex')!],
+            runtime: async () => process.execPath,
+        });
+        const first = registry.list();
+        await reading;
+        registry.refresh();
+        expect((await registry.list())[0]?.version).toBe('1.1.0');
+        fail(new Error('stale read failed'));
+        expect((await first)[0]?.version).toBe('1.1.0');
+    });
+
     test('refuses to update an externally installed client', async () => {
         const s = setup();
         writeFileSync(join(s.bin, 'codex'), '#!/bin/sh\necho codex-cli 1.0.0\n', { mode: 0o755 });
@@ -106,6 +211,37 @@ describe('managed client maintenance', () => {
         expect(result.path).toBe(installed.path);
         expect(result.version).toBe('1.1.0');
         s.maintenance.stop();
+    });
+
+    test('refuses a managed install when a dependency requires a lifecycle hook', async () => {
+        const s = setup();
+        writeFileSync(
+            join(s.bin, 'npm'),
+            `#!/bin/sh
+prefix="$3"
+/bin/mkdir -p "$prefix/node_modules/.bin" "$prefix/node_modules/@github/copilot" "$prefix/node_modules/dep"
+printf '#!/bin/sh\necho 1.0.0\n' > "$prefix/node_modules/.bin/copilot"
+/bin/chmod +x "$prefix/node_modules/.bin/copilot"
+printf '{"name":"copilot","version":"1.0.0"}' > "$prefix/node_modules/@github/copilot/package.json"
+printf '{"name":"dep","version":"1.0.0","scripts":{"postinstall":"node setup.js"}}' > "$prefix/node_modules/dep/package.json"
+`,
+            { mode: 0o755 }
+        );
+        const original = PROVIDERS.find(provider => provider.spec.id === 'copilot')!;
+        const provider = { ...original, latestRelease: async () => '1.0.0' };
+        const discovery = new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] });
+        const dataDir = join(s.dir, 'copilot-data');
+        const registry = new AgentRegistry({ dataDir, discovery, providers: [provider] });
+        const maintenance = new Maintenance(registry, new Map([['copilot', provider]]), dataDir, () => {});
+        maintenance.start('copilot', 'install');
+        let result = maintenance.decorate((await registry.list())[0]!);
+        for (let i = 0; i < 200 && result.maintenance?.state === 'running'; i++) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+            result = maintenance.decorate((await registry.list())[0]!);
+        }
+        expect(result.maintenance?.state).toBe('failed');
+        expect(result.path).toBeUndefined();
+        maintenance.stop();
     });
 
     test('rejects concurrent maintenance for the same client', () => {

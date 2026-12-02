@@ -171,6 +171,17 @@ describe('the cards', () => {
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.status).toBe('ready'));
     });
 
+    it('shows a provider-declared managed installation consequence', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.maintenanceNote = 'Managed installation changes plugin updates';
+            })
+        );
+        expect(card('Codex').textContent).toContain('Managed installation changes plugin updates');
+    });
+
     it('starts an update only when the daemon offers a managed update', async () => {
         await start(
             withAgent('codex', agent => {

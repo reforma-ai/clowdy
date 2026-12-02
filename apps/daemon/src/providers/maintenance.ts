@@ -1,6 +1,15 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import { parseVersion } from '../engine/acp/discovery';
@@ -15,6 +24,42 @@ function stableParts(value: string | undefined): number[] | undefined {
     if (!value || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value)) return undefined;
     const parts = value.split('.').map(Number);
     return parts.every(Number.isSafeInteger) ? parts : undefined;
+}
+
+/** npm lifecycle hooks were skipped. Do not publish a package that needs them to work. */
+function requireNoInstallScripts(modules: string): void {
+    let entries = 0;
+    const inspectModules = (dir: string, depth: number): void => {
+        if (depth > 32 || !lstatSync(dir).isDirectory()) throw new Error('The package layout is unsupported');
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            if (++entries > 10000) throw new Error('The package layout is too large to verify');
+            if (entry.name.startsWith('.')) continue;
+            const path = join(dir, entry.name);
+            if (entry.isSymbolicLink()) throw new Error('The installer returned an unsupported package link');
+            if (!entry.isDirectory()) continue;
+            if (entry.name.startsWith('@')) {
+                inspectModules(path, depth + 1);
+                continue;
+            }
+            const manifestPath = join(path, 'package.json');
+            const stat = lstatSync(manifestPath);
+            if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error('The package metadata is invalid');
+            const manifest: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'));
+            if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
+                throw new Error('The package metadata is invalid');
+            const scripts = 'scripts' in manifest ? manifest.scripts : undefined;
+            if (scripts !== undefined && (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)))
+                throw new Error('The package metadata is invalid');
+            if (
+                (scripts && ['preinstall', 'install', 'postinstall'].some(key => Object.hasOwn(scripts, key))) ||
+                existsSync(join(path, 'binding.gyp'))
+            )
+                throw new Error('This release requires an unsupported setup step; use the installation guide');
+            const nested = join(path, 'node_modules');
+            if (existsSync(nested)) inspectModules(nested, depth + 1);
+        }
+    };
+    inspectModules(modules, 0);
 }
 
 /** Managed versions are immutable: running agents keep their original program and files. */
@@ -33,6 +78,7 @@ export function managedProgram(dataDir: string | undefined, id: string, binary: 
 
 export class Maintenance {
     private jobs = new Map<string, AgentMaintenance>();
+    private completed = new Map<string, { path: string; version: string }>();
     private stopper = new AbortController();
     private stopped = false;
     constructor(
@@ -57,6 +103,31 @@ export class Maintenance {
             !!info.path &&
             !info.overrides?.path &&
             info.path === managedProgram(this.dataDir, info.id, spec.binary);
+        let job = this.jobs.get(info.id);
+        const completed = this.completed.get(info.id);
+        // A list obtained before publication must never be paired with the completed job.
+        if (
+            job?.state === 'done' &&
+            completed &&
+            (info.path !== completed.path || info.version !== completed.version)
+        ) {
+            if (!this.registry.isCurrent(info)) {
+                job = { state: 'running', action: job.action };
+            } else if (info.path === completed.path) {
+                job = {
+                    state: 'failed',
+                    action: job.action,
+                    message: 'The installed client could not be verified in the selected environment',
+                };
+                this.jobs.set(info.id, job);
+                this.completed.delete(info.id);
+            } else {
+                // The user selected a different program after the job completed.
+                job = undefined;
+                this.jobs.delete(info.id);
+                this.completed.delete(info.id);
+            }
+        }
         return {
             ...info,
             ...(supported &&
@@ -66,6 +137,11 @@ export class Maintenance {
                     canInstall: true,
                     ...(spec.installLabel && { installLabel: spec.installLabel }),
                 }),
+            ...(supported &&
+                spec.note &&
+                (owned || (!info.path && !info.overrides?.path && !installUnavailable)) && {
+                    maintenanceNote: spec.note,
+                }),
             ...(!info.path && installUnavailable && { maintenanceUnavailable: installUnavailable }),
             ...(owned && updateUnavailable && { maintenanceUnavailable: updateUnavailable }),
             ...(owned &&
@@ -73,7 +149,7 @@ export class Maintenance {
                 (!spec.initialVersion || info.version?.split('.')[0] === spec.initialVersion.split('.')[0]) && {
                     canUpdate: true,
                 }),
-            ...(this.jobs.get(info.id) && { maintenance: this.jobs.get(info.id) }),
+            ...(job && { maintenance: job }),
         };
     }
 
@@ -88,6 +164,7 @@ export class Maintenance {
         )
             throw new Error('Automatic installation is not supported in this environment');
         if (this.jobs.get(id)?.state === 'running') throw new Error('An installation is already running');
+        this.completed.delete(id);
         this.jobs.set(id, { state: 'running', action });
         this.announce();
         void this.run(id, action, provider).catch(error => {
@@ -175,6 +252,7 @@ export class Maintenance {
             );
             if (installed.code !== 0)
                 throw new Error('Installation failed. Check network access and npm, then try again');
+            if (spec.requireNoInstallScripts) requireNoInstallScripts(join(dir, 'node_modules'));
             if (spec.postinstall) {
                 const node = Bun.which('node', { PATH: path });
                 if (!node) throw new Error('Install Node.js in the selected environment, then try again');
@@ -206,6 +284,7 @@ export class Maintenance {
             writeFileSync(next, name, { mode: 0o600 });
             renameSync(next, join(root, 'current'));
             this.registry.refresh();
+            this.completed.set(id, { path: executable, version });
             this.jobs.set(id, { state: 'done', action });
             this.announce();
         } catch (error) {

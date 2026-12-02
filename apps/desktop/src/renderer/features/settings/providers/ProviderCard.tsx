@@ -138,6 +138,11 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     />
                 </div>
 
+                {agent.maintenanceNote && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        {agent.maintenanceNote}
+                    </Text>
+                )}
                 {agent.maintenanceUnavailable && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         {agent.maintenanceUnavailable}

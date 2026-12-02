@@ -31,6 +31,7 @@ export interface AgentInfo {
     canInstall?: boolean;
     installLabel?: string;
     maintenanceUnavailable?: string;
+    maintenanceNote?: string;
     canUpdate?: boolean;
     maintenance?: AgentMaintenance;
     /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.8.0`. */

@@ -101,6 +101,7 @@ export class AgentRegistryError extends Error {
 export class AgentRegistry {
     private stored: Stored = { agents: [], overrides: {} };
     private cache?: { at: number; infos: Promise<AgentInfo[]> };
+    private snapshots = new WeakMap<AgentInfo, object>();
     private discovery: Discovery;
     private now: () => number;
     private runtime: () => Promise<string | undefined>;
@@ -211,12 +212,31 @@ export class AgentRegistry {
     }
 
     /** Every agent with its state on this machine. */
-    list(): Promise<AgentInfo[]> {
-        if (!this.cache || this.now() - this.cache.at > INFO_TTL_MS) {
-            this.cache = { at: this.now(), infos: Promise.all(this.entries().map(entry => this.describe(entry))) };
+    async list(): Promise<AgentInfo[]> {
+        for (;;) {
+            if (!this.cache || this.now() - this.cache.at > INFO_TTL_MS) {
+                this.cache = { at: this.now(), infos: Promise.all(this.entries().map(entry => this.describe(entry))) };
+            }
+            const snapshot = this.cache;
+            let infos: AgentInfo[];
+            try {
+                infos = await snapshot.infos;
+            } catch (error) {
+                if (this.cache !== snapshot) continue;
+                throw error;
+            }
+            // A refresh during discovery invalidates even callers already waiting for the old promise.
+            if (this.cache === snapshot) {
+                for (const info of infos) this.snapshots.set(info, snapshot);
+                return infos;
+            }
         }
+    }
 
-        return this.cache.infos;
+    /** Whether an individual description belongs to the registry's current snapshot. */
+    isCurrent(info: AgentInfo): boolean {
+        const snapshot = this.snapshots.get(info);
+        return snapshot !== undefined && snapshot === this.cache;
     }
 
     /** Looks again: the next `list` and `resolve` search anew, for when the user installed something. */
@@ -617,7 +637,7 @@ export class AgentRegistry {
     private async describe(entry: Entry): Promise<AgentInfo> {
         const override = this.effectiveOverride(entry.id);
         const resolution = await this.build(entry, false);
-        const program = await this.program(entry);
+        const program = resolution.ok ? resolution.agent.program : await this.program(entry);
         const spec = entry.custom ? undefined : entry.spec;
         const fetches = spec?.launch.kind === 'package' ? spec.launch.package : undefined;
         const launch = entry.custom ? [entry.agent.command, ...entry.agent.args].join(' ') : launchLine(entry.spec);
