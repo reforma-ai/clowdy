@@ -39,7 +39,7 @@ function asking(questions: number, answers: Answers): Script {
 
         if (turn.number === 1) {
             for (let index = 0; index < questions; index++) {
-                answers.push(yield* turn.call('ask_user', { question: `Which one ${index + 1}?`, options: OPTIONS }));
+                answers.push(yield* turn.call('ask_user', { title: `Which one ${index + 1}?`, options: OPTIONS }));
             }
 
             yield* say('answer 1', 'm1');
@@ -57,7 +57,7 @@ function durableAsking(): Script {
         if (turn.number === 1) {
             await turn.options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ question: 'Which one?', options: OPTIONS }, turn.options.signal);
+                .execute({ title: 'Which one?', options: OPTIONS }, turn.options.signal);
         }
 
         yield { type: 'done', result: 'done' };
@@ -491,7 +491,7 @@ describe('what is told again of an answer with files', () => {
         runId: 'run_1',
         seq: 1,
         at: 1,
-        body: { kind: 'question', questionId: 'q1', text: 'Which?', options: [], ...extra },
+        body: { kind: 'question', questionId: 'q1', title: 'Which?', options: [], ...extra },
     });
 
     test('the record of a lost session names the files beside the words, and alone when there are no words', () => {

@@ -321,7 +321,7 @@ describe('waiting for background work', () => {
 
         runs.setStatus(runId, 'waiting_background', { reason: 'Waiting' });
         await expect(
-            runs.ask(runId, { text: 'Which one?', options: [{ id: 'a', label: 'A' }] }, new AbortController().signal)
+            runs.ask(runId, { title: 'Which one?', options: [{ id: 'a', label: 'A' }] }, new AbortController().signal)
         ).rejects.toThrow("Can't ask a question while the run waits for background work");
         expect(runs.require(runId).status).toBe('waiting_background');
     });
@@ -550,7 +550,7 @@ describe('approvals of the agent', () => {
     test('a question and an approval open together keep the run waiting until both are answered', async () => {
         const { h, runs, create } = await runningRun();
         const runId = create();
-        const asked = runs.ask(runId, { text: 'Which one?', options: [{ id: 'a', label: 'A' }] }, live().signal);
+        const asked = runs.ask(runId, { title: 'Which one?', options: [{ id: 'a', label: 'A' }] }, live().signal);
         const approved = runs.askApproval(runId, request('ls'), live().signal);
         const question = listItems(h.store.db, runId, 0).flatMap(item =>
             item.body.kind === 'question' ? [item.body] : []
@@ -791,7 +791,7 @@ describe('approvals of the agent', () => {
     test('a question and an approval share the mark: it stays until the last of them ends, and a run parked for both is marked from the first', async () => {
         const { h, runs, create } = await runningRun();
         const runId = create();
-        const asked = runs.ask(runId, { text: 'Which one?', options: [{ id: 'a', label: 'A' }] }, live().signal);
+        const asked = runs.ask(runId, { title: 'Which one?', options: [{ id: 'a', label: 'A' }] }, live().signal);
 
         expect(h.run(runId)).toMatchObject({ status: 'waiting_user', awaitingUser: true });
 
@@ -813,7 +813,7 @@ describe('approvals of the agent', () => {
         const { h, runs, create } = await runningRun();
         const runId = create();
         const stop = live();
-        const asked = runs.ask(runId, { text: 'Which one?', options: [{ id: 'a', label: 'A' }] }, stop.signal);
+        const asked = runs.ask(runId, { title: 'Which one?', options: [{ id: 'a', label: 'A' }] }, stop.signal);
 
         expect(h.run(runId).awaitingUser).toBe(true);
         stop.abort(new Error('Stopped'));

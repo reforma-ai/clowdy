@@ -21,7 +21,13 @@ export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDe
         ASK_USER,
         'Asks the user one question and waits for the answer. Offer concrete options the user can weigh, and mark the one you recommend. Only for significant forks; decide routine things yourself.',
         z.object({
-            question: z.string().min(1),
+            title: z
+                .string()
+                .trim()
+                .min(1)
+                .regex(/^[^\r\n]+$/)
+                .describe('A short, plain-text question title'),
+            description: z.string().optional().describe('Context in Markdown, when needed'),
             options: z
                 .array(z.object({ id: z.string(), label: z.string(), consequence: z.string().optional() }))
                 .min(1),
@@ -29,7 +35,12 @@ export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDe
         }),
         async (input, signal) => {
             if (pauseQuestion) {
-                pauseQuestion(run.id, { text: input.question, options: input.options, recommended: input.recommended });
+                pauseQuestion(run.id, {
+                    title: input.title,
+                    description: input.description,
+                    options: input.options,
+                    recommended: input.recommended,
+                });
                 return await new Promise<never>((_, reject) => {
                     if (signal.aborted) reject(signal.reason);
                     else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
@@ -37,7 +48,12 @@ export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDe
             }
             const { words, files } = await runs.ask(
                 run.id,
-                { text: input.question, options: input.options, recommended: input.recommended },
+                {
+                    title: input.title,
+                    description: input.description,
+                    options: input.options,
+                    recommended: input.recommended,
+                },
                 signal
             );
             const option = input.options.find(candidate => candidate.id === words);

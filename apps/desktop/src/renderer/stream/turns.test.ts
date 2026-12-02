@@ -22,7 +22,7 @@ const thought = (at: number, done = true) =>
     item({ kind: 'reasoning', text: 'Hm.', done, ...(done && { durationMs: 2000 }) }, at);
 const note = (at: number) => item({ kind: 'note', text: 'started' }, at);
 const failure = (at: number) => item({ kind: 'error', text: 'It failed' }, at);
-const asking = (at: number) => item({ kind: 'question', questionId: `q-${at}`, text: 'Which one?', options: [] }, at);
+const asking = (at: number) => item({ kind: 'question', questionId: `q-${at}`, title: 'Which one?', options: [] }, at);
 const permission = (at: number, state: 'open' | 'decided' | 'cancelled' | 'expired' = 'open') =>
     item(
         {

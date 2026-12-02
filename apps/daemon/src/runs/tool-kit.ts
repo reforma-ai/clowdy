@@ -26,7 +26,7 @@ export interface ToolDeps {
     >;
     pauseQuestion?: (
         runId: string,
-        question: { text: string; options: QuestionOption[]; recommended?: string }
+        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string }
     ) => void;
 }
 

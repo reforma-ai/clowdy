@@ -454,7 +454,7 @@ describe('RunDetail, questions', () => {
         body: {
             kind: 'question',
             questionId: 'q-helper',
-            text: 'Which helper is the one to change?',
+            title: 'Which helper is the one to change?',
             options: [
                 { id: 'price', label: 'useBookingPrice', consequence: 'The form reads its price from it' },
                 { id: 'total', label: 'bookingTotal', consequence: 'Only the summary reads it' },

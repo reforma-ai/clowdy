@@ -20,7 +20,8 @@ type Question = Extract<StreamItemBody, { kind: 'question' }>;
 const question: Question = {
     kind: 'question',
     questionId: 'q1',
-    text: 'Who can export orders?\n\nMy pick: Admins only.',
+    title: 'Who can export orders?',
+    description: 'My pick: Admins only.',
     options: [
         { id: 'admins', label: 'Admins only' },
         { id: 'everyone', label: 'Everyone who sees orders' },

@@ -159,7 +159,7 @@ describe('viewed image calls', () => {
             runId: 'run',
             seq: 2,
             at: 2,
-            body: { kind: 'question', questionId: 'q', text: 'Continue?', options: [] },
+            body: { kind: 'question', questionId: 'q', title: 'Continue?', options: [] },
         };
         const second = view(3, 'view_image', '/b.png');
         const answer: StreamItem = {

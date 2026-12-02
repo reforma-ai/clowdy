@@ -37,13 +37,16 @@ describe('question image result through ACP elicitation and MCP', () => {
                     },
                 });
                 const answer = { answer: `See ${path}` };
-                const { session } = current.start('call ask_user {"question":"Choose?"}', {
-                    tools: [
-                        tool('ask_user', async () =>
-                            withResultFiles(answer, [{ path, mediaType: 'image/png', size: png.length }])
-                        ),
-                    ],
-                });
+                const { session } = current.start(
+                    'call ask_user {"title":"Choose?","options":[{"id":"a","label":"A"}]}',
+                    {
+                        tools: [
+                            tool('ask_user', async () =>
+                                withResultFiles(answer, [{ path, mediaType: 'image/png', size: png.length }])
+                            ),
+                        ],
+                    }
+                );
                 const events = await collect(session);
                 await session.close();
                 const digest = createHash('sha256').update(png).digest('hex');

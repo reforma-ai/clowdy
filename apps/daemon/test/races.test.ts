@@ -63,7 +63,7 @@ describe('a subscription rejection', () => {
             yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
 
             if (number === 1) {
-                yield* call('ask_user', { question: 'Which one?', options: [{ id: 'a', label: 'A' }] });
+                yield* call('ask_user', { title: 'Which one?', options: [{ id: 'a', label: 'A' }] });
                 yield { type: 'done', result: 'asked' };
 
                 return;

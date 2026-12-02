@@ -655,7 +655,7 @@ describe('runs of tool calls', () => {
     });
 
     it('removes the loader when the agent stops to ask the person', async () => {
-        const question = item(3, { kind: 'question', questionId: 'q1', text: 'Which one?', options: [] });
+        const question = item(3, { kind: 'question', questionId: 'q1', title: 'Which one?', options: [] });
 
         await act(async () =>
             root.render(<StreamView items={[asked, bash(1, 'pwd'), bash(2, 'whoami')]} active working />)
@@ -676,14 +676,14 @@ describe('runs of tool calls', () => {
         const question = item(3, {
             kind: 'question',
             questionId: 'old',
-            text: 'Old question?',
+            title: 'Old question?',
             options: [{ id: 'a', label: 'A' }],
             state: 'cancelled',
         });
         const next = item(4, {
             kind: 'question',
             questionId: 'new',
-            text: 'New question?',
+            title: 'New question?',
             options: [{ id: 'b', label: 'B' }],
         });
         await act(async () => root.render(<StreamView items={[asked, question, next]} active onAnswer={vi.fn()} />));
@@ -695,13 +695,15 @@ describe('runs of tool calls', () => {
         const open = item(3, {
             kind: 'question',
             questionId: 'open',
-            text: 'Which one?\n\nA fact about it.',
+            title: 'Which one?',
+            description: 'A fact about it.',
             options: [{ id: 'a', label: 'A' }],
         });
         const done = item(4, {
             kind: 'question',
             questionId: 'done',
-            text: 'Earlier?\n\nAn earlier fact.',
+            title: 'Earlier?',
+            description: 'An earlier fact.',
             options: [],
             answer: 'Yes',
         });
@@ -720,7 +722,7 @@ describe('runs of tool calls', () => {
         const open = item(3, {
             kind: 'question',
             questionId: 'open',
-            text: 'Which one?',
+            title: 'Which one?',
             options: [{ id: 'a', label: 'A' }],
         });
         await act(async () => root.render(<StreamView items={[asked, open]} active onAnswer={onAnswer} />));
@@ -732,7 +734,7 @@ describe('runs of tool calls', () => {
         const question = item(3, {
             kind: 'question',
             questionId: 'q',
-            text: 'Which?',
+            title: 'Which?',
             options: [{ id: 'a', label: 'A' }],
             durable: true,
             state: 'preparing',

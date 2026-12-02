@@ -580,7 +580,10 @@ const app = agent({ name: 'fake-acp-agent' })
                                     properties: {
                                         clowdy_answer: {
                                             type: 'string',
-                                            description: JSON.stringify({ question: 'Choose?' }),
+                                            description: JSON.stringify({
+                                                title: 'Choose?',
+                                                options: [{ id: 'a', label: 'A' }],
+                                            }),
                                         },
                                     },
                                     required: ['clowdy_answer'],
