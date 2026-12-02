@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type Transport, TransportError } from '../../daemon/transport';
 import { type PickerOption, PickerPopover } from '../../shared/PickerPopover';
 import { CommitList } from '../chats/CommitList';
+import { SummaryGroup } from '../chats/SummaryRow';
 import styles from './BranchMergeDialog.module.css';
 import { SYNC_WORDS } from './changesActions';
 import { confirmAbortMerge } from './confirmAbortMerge';
@@ -372,7 +373,9 @@ function BranchMergeDialog({
             }
 
             modal.cancel();
-            toast.success({ message: synced.pushed ? `Pushed ${branch} to origin` : mergeMessage(branch) });
+            toast.success({
+                message: synced.pushed ? `${mergeMessage(branch)} and pushed to origin` : mergeMessage(branch),
+            });
         };
 
         try {
@@ -508,7 +511,7 @@ function BranchMergeDialog({
                             notice = () =>
                                 toast.success({
                                     message: synced.pushed
-                                        ? `Pushed ${response.target} to origin`
+                                        ? `${mergeMessage(response.target)} and pushed to origin`
                                         : mergeMessage(response.target),
                                 });
                     } else if (response.canPush && direction === 'into') {
@@ -657,16 +660,22 @@ function BranchMergeDialog({
                 </FormField>
             )}
             {!result && fetchFailed && <FailureText failure={fetchFailed} />}
-            {!result && (preview || (!failure && (loading || selection))) && (
-                <Card variant="filled" size="sm" className={styles.preview}>
-                    {preview?.commitList ? (
-                        <CommitList
-                            key={`${preview.sourceCommit}/${preview.targetCommit}/${preview.mode}`}
-                            commits={preview.commitList}
-                            total={preview.commitList.length}
-                        />
-                    ) : (
-                        <div className={styles.previewStatus}>
+            {!result &&
+                (preview || (!failure && (loading || selection))) &&
+                (preview?.commitList ? (
+                    <CommitList
+                        key={`${preview.sourceCommit}/${preview.targetCommit}/${preview.mode}`}
+                        commits={preview.commitList}
+                        total={preview.commitList.length}
+                        wrapContent={content => (
+                            <Card variant="filled" padding="xs">
+                                {content}
+                            </Card>
+                        )}
+                    />
+                ) : (
+                    <SummaryGroup title="Commits">
+                        <Card variant="filled" padding="xs" className={styles.previewStatus}>
                             {!preview ? (
                                 <Spinner size="xs" aria-label="Comparing branches" />
                             ) : (
@@ -674,10 +683,9 @@ function BranchMergeDialog({
                                     Commit preview unavailable
                                 </Text>
                             )}
-                        </div>
-                    )}
-                </Card>
-            )}
+                        </Card>
+                    </SummaryGroup>
+                ))}
             {!result && blocked && <FailureText failure={blocked} />}
             {(result?.state === 'conflicts' || result?.state === 'sync-conflicts') && (
                 <Card variant="filled" className={styles.detail} role="status">
