@@ -9,6 +9,7 @@ import { claudeModelsError, parseClaudeModels } from '../src/providers/claude/mo
 import { codexModel } from '../src/providers/codex/models';
 import { cursorModels, parseCursorFamilies, parseCursorModels } from '../src/providers/cursor/models';
 import { ModelCatalog } from '../src/providers/models';
+import { openCodeModels } from '../src/providers/opencode';
 import { FAKE_AGENT } from './acp-helpers';
 import { cleanTempDirs, Harness, testAgents, testConfig, testSpec } from './helpers';
 
@@ -39,6 +40,41 @@ const response = (models: unknown[]) =>
         type: 'control_response',
         response: { subtype: 'success', request_id: 'clowdy-models', response: { models } },
     });
+
+describe('OpenCode models', () => {
+    test('lists selectable IDs and rejects a failed command even when it printed rows', async () => {
+        const executable = program(
+            'opencode',
+            `
+            [ "$1" = models ] || exit 2
+            printf 'vendor/model-one\nvendor/org/model-two\nvendor/model-one\n'
+            [ "$FAIL" != yes ]
+        `
+        );
+        const context = {
+            program: executable,
+            env: { PATH: process.env.PATH ?? '' },
+            cwd: root,
+            home: root,
+            platform: process.platform,
+            fetch,
+            now: () => 42,
+        };
+
+        expect(await openCodeModels(context)).toEqual({
+            state: 'ok',
+            models: [
+                { id: 'vendor/model-one', name: 'vendor/model-one' },
+                { id: 'vendor/org/model-two', name: 'vendor/org/model-two' },
+            ],
+            fetchedAt: 42,
+        });
+        expect(await openCodeModels({ ...context, env: { ...context.env, FAIL: 'yes' } })).toMatchObject({
+            state: 'error',
+            models: [],
+        });
+    });
+});
 
 describe('Claude Code models', () => {
     const rows = [
@@ -670,7 +706,7 @@ describe('ModelCatalog', () => {
     test('is unavailable for an agent it has no way to read or that is not installed', async () => {
         const catalog = new ModelCatalog({ registry: registryOf({}) });
 
-        expect(await catalog.get('opencode')).toMatchObject({
+        expect(await catalog.get('quiet')).toMatchObject({
             state: 'unavailable',
             detail: expect.stringContaining('cannot list the models'),
         });
@@ -682,6 +718,7 @@ describe('ModelCatalog', () => {
             'claude',
             'codex',
             'cursor',
+            'opencode',
         ]);
     });
 });
