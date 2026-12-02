@@ -96,6 +96,8 @@
 }
 
 .sizeButton {
+    --clowdy-button-size: var(--spacing-20);
+
     position: absolute;
     top: var(--spacing-20);
     left: 50%;
