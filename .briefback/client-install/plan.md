@@ -6,7 +6,7 @@
 
 - Providers declare their own installation and release information; the daemon operates in its own execution environment.
 - Unknown versions, ownership, network state and pins remain unknown; automatic mutation requires positive evidence of a safe method and no active runs.
-- Give an official setup guide when a safe automatic operation is unavailable. Never run an installer during this work.
+- Give an official setup guide when a safe automatic operation is unavailable. Installers may be exercised only in disposable isolated environments, never the user environment.
 
 **Reuse:** `AgentRegistry` discovery and refresh, `ProvidersService` sign-in sessions, and the `AgentInfo` protocol.
 
@@ -40,4 +40,4 @@ Design provider-owned release checks and supervised maintenance jobs with explic
 **Files:** To be selected after the run-start exclusion and installation-ownership contracts are established.
 **Done when:** The task's install, update and failure scenarios pass in disposable supported environments.
 **Verify:** Focused tests and disposable local/remote flow checks.
-**Commits:** None yet.
+**Commits:** `46a882e3` — provider-owned Codex release checks and absent-property assertion fix. Checked: daemon and desktop typechecks, scoped Biome, independent review and disposable release probes; live npm metadata returned 0.173.0. Not checked: test suites, UI fixture, remote environment, real installer or update. Automated install and update remain open.
