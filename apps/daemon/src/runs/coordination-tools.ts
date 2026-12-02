@@ -2,13 +2,24 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { z } from 'zod';
 
+import { getChat } from '../db/chats';
+import { getRun } from '../db/runs';
 import { gitRead } from '../domain/git';
+import { threadState } from './threads';
 import { defineTool } from './tool-kit';
 
 import type { Run } from '@clowdy/protocol';
 import type { Store } from '../store';
 
-type Note = { text: string; cwd: string; createdAt: string; time: number; timer: ReturnType<typeof setTimeout> };
+type Note = {
+    text: string;
+    cwd: string;
+    createdAt: string;
+    /** The chat whose agent posted it; absent when the run answers no chat. */
+    chatId?: string;
+    time: number;
+    timer: ReturnType<typeof setTimeout>;
+};
 type Lock = { token: string; runId: string; cwd: string; createdAt: string };
 const registries = new WeakMap<Store, { notes: Map<string, Note[]>; locks: Map<string, Lock> }>();
 const cwd = z.string().min(1).max(8192);
@@ -32,12 +43,32 @@ async function place(path: string): Promise<string> {
     return actual;
 }
 
+/** The chat a run speaks in: its own, or its root's for a sub-agent that lives in the root's session. */
+function chatOf(store: Store, run: Run): string | undefined {
+    return run.chatId ?? getRun(store.db, run.rootRunId)?.chatId;
+}
+
+/** A note as the reader sees it: the author's chat with its title and current state, read when the note is read, so it says what that agent does now. */
+function shown(store: Store, { text, cwd, createdAt, chatId }: Note) {
+    const chat = chatId ? getChat(store.db, chatId) : undefined;
+    return {
+        text,
+        cwd,
+        createdAt,
+        ...(chatId && { chatId }),
+        ...(chat && {
+            title: chat.title,
+            state: threadState(chat.orchestratorRunId ? getRun(store.db, chat.orchestratorRunId) : undefined),
+        }),
+    };
+}
+
 export function coordinationTools(store: Store, run: Run) {
     const state = registry(store);
     return [
         defineTool(
             'board_post',
-            'Post a note of up to 280 Unicode code points to the space board for 30 minutes; longer notes are truncated, up to an input limit of 32768 UTF-16 units',
+            'Post a note of up to 280 Unicode code points to the space board for 30 minutes; longer notes are truncated, up to an input limit of 32768 UTF-16 units. The note carries your chat, so another agent can read it',
             z.object({ text: z.string().trim().min(1).max(32768), cwd: cwd.optional() }),
             input => {
                 if (!input.cwd) throw new Error('Calling cwd is required');
@@ -54,10 +85,12 @@ export function coordinationTools(store: Store, run: Run) {
                     else state.notes.delete(run.projectId);
                 }, 1_800_000);
                 timer.unref();
-                const note = {
+                const chatId = store.read(() => chatOf(store, run));
+                const note: Note = {
                     text,
                     cwd: actual,
                     createdAt: new Date(time).toISOString(),
+                    ...(chatId && { chatId }),
                     time,
                     timer,
                 };
@@ -65,9 +98,7 @@ export function coordinationTools(store: Store, run: Run) {
                 while (notes.length > 100) clearTimeout(notes.shift()!.timer);
                 state.notes.set(run.projectId, notes);
                 return {
-                    text: note.text,
-                    cwd: note.cwd,
-                    createdAt: note.createdAt,
+                    ...store.read(() => shown(store, note)),
                     ...(characters.length > MAX_NOTE_LENGTH && { truncated: true }),
                 };
             },
@@ -75,7 +106,7 @@ export function coordinationTools(store: Store, run: Run) {
         ),
         defineTool(
             'board_list',
-            'List the unexpired coordination notes in this space',
+            'List the unexpired coordination notes in this space. Each names the chat that posted it with its title and current state (working, asking, idle, failed, stopped, interrupted or new); read it with chat read',
             z.object({}),
             () => {
                 const notes = (state.notes.get(run.projectId) ?? []).filter(note => {
@@ -85,7 +116,7 @@ export function coordinationTools(store: Store, run: Run) {
                 });
                 if (notes.length) state.notes.set(run.projectId, notes);
                 else state.notes.delete(run.projectId);
-                return { notes: notes.map(({ time: _time, timer: _timer, ...note }) => note) };
+                return { notes: store.read(() => notes.map(note => shown(store, note))) };
             },
             { cli: {} }
         ),

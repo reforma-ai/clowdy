@@ -334,11 +334,17 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     }
 
     test('coordinates notes and expiry through the shim', async () => {
-        const { project, shell, json } = await setup();
+        const { project, shell, json, chat } = await setup();
         const nested = join(project.path, 'nested');
         mkdirSync(nested);
         const posted = await json(`cd ${JSON.stringify(nested)} && clowdy board post "Editing shared config" --json`);
-        expect(posted.result).toMatchObject({ text: 'Editing shared config', cwd: nested });
+        expect(posted.result).toMatchObject({
+            text: 'Editing shared config',
+            cwd: nested,
+            chatId: chat.id,
+            title: chat.title,
+            state: 'working',
+        });
         expect((await json('clowdy board list --json')).result.notes).toEqual([posted.result]);
         const now = Date.now;
         try {
@@ -354,19 +360,15 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         const { json } = await setup();
         const posted = await json(`clowdy board post "${'😀'.repeat(281)}" --json`);
         expect(posted.result).toMatchObject({ text: '😀'.repeat(280), truncated: true });
-        expect((await json('clowdy board list --json')).result.notes).toEqual([
-            { text: '😀'.repeat(280), cwd: posted.result.cwd, createdAt: posted.result.createdAt },
-        ]);
+        const { truncated: _truncated, ...note } = posted.result;
+        expect((await json('clowdy board list --json')).result.notes).toEqual([note]);
     });
 
     test('keeps a note of exactly 280 Unicode code points without marking it truncated', async () => {
         const { json } = await setup();
         const posted = await json(`clowdy board post "${'😀'.repeat(280)}" --json`);
-        expect(posted.result).toEqual({
-            text: '😀'.repeat(280),
-            cwd: posted.result.cwd,
-            createdAt: posted.result.createdAt,
-        });
+        expect(posted.result).toMatchObject({ text: '😀'.repeat(280) });
+        expect(posted.result.truncated).toBeUndefined();
         expect((await json('clowdy board list --json')).result.notes).toEqual([posted.result]);
     });
 
