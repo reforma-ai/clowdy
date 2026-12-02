@@ -138,6 +138,62 @@ describe('the cards', () => {
         expect(named(card('Cursor'), 'input', 'Suggest next messages')).toBeNull();
     });
 
+    it('offers the supplied installation guide for a missing provider', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.installGuide = 'https://example.org/setup';
+                delete agent.signIn;
+                delete agent.usage;
+            })
+        );
+
+        expect(button(card('Codex'), 'Open installation guide')?.getAttribute('href')).toBe(
+            'https://example.org/setup'
+        );
+        expect(card('Codex').textContent).toContain('selected environment');
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Check again'));
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+    });
+
+    it('starts installation and refreshes after the managed client is ready', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                delete agent.path;
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Install'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'install' });
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.status).toBe('ready'));
+    });
+
+    it('shows a provider-declared managed installation consequence', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.maintenanceNote = 'Managed installation changes plugin updates';
+            })
+        );
+        expect(card('Codex').textContent).toContain('Managed installation changes plugin updates');
+    });
+
+    it('starts an update only when the daemon offers a managed update', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.release = { state: 'available', latestVersion: '1.2.3' };
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Update'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+    });
+
     it('shows a note, and no usage or sign-in, for a program that is not installed', async () => {
         await start(
             withAgent('cursor', agent => {

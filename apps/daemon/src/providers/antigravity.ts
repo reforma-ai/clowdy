@@ -2,6 +2,8 @@ import type { Provider } from './types';
 
 /** Antigravity keeps its own conversations and account, independently of Gemini CLI. */
 export const antigravity: Provider = {
+    installGuide: 'https://antigravity.google/docs/getting-started?tab=cli',
+    updateGuide: 'https://antigravity.google/docs/getting-started?tab=cli',
     spec: {
         id: 'antigravity',
         name: 'Antigravity',

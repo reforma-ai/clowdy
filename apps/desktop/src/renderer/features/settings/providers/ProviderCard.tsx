@@ -1,3 +1,4 @@
+import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
@@ -57,6 +58,74 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             onRefresh={() => void commands.refresh()}
                         />
                     )}
+                    {agent.canInstall && agent.maintenance?.state !== 'running' && (
+                        <Button
+                            variant="filled"
+                            color="primary"
+                            size="sm"
+                            onPress={() => void commands.maintain('install')}
+                        >
+                            {agent.installLabel ?? 'Install'}
+                        </Button>
+                    )}
+                    {agent.canUpdate &&
+                        agent.release?.state === 'available' &&
+                        agent.maintenance?.state !== 'running' && (
+                            <Button
+                                variant="filled"
+                                color="primary"
+                                size="sm"
+                                onPress={() => void commands.maintain('update')}
+                            >
+                                Update
+                            </Button>
+                        )}
+                    {agent.installGuide && (
+                        <>
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                href={agent.installGuide}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                Open installation guide
+                            </Button>
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                isPending={commands.pending.has('rescan')}
+                                onPress={() => void commands.rescan()}
+                            >
+                                Check again
+                            </Button>
+                        </>
+                    )}
+                    {(agent.release?.state === 'unknown' || agent.release?.state === 'current') && (
+                        <Button
+                            variant="bordered"
+                            size="sm"
+                            isPending={commands.pending.has('rescan')}
+                            onPress={() => void commands.rescan()}
+                        >
+                            Check for updates
+                        </Button>
+                    )}
+                    {agent.updateGuide &&
+                        !agent.canUpdate &&
+                        (!agent.release ||
+                            agent.release.state === 'available' ||
+                            agent.release.state === 'unknown') && (
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                href={agent.updateGuide}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                Update instructions
+                            </Button>
+                        )}
                     <SignInAction agent={agent} commands={commands} />
                     <Switch
                         size="sm"
@@ -69,6 +138,49 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     />
                 </div>
 
+                {agent.maintenanceNote && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        {agent.maintenanceNote}
+                    </Text>
+                )}
+                {agent.maintenanceUnavailable && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        {agent.maintenanceUnavailable}
+                    </Text>
+                )}
+                {agent.maintenance?.state === 'running' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn} role="status">
+                        {agent.maintenance.action === 'install' ? 'Installing' : 'Updating'} in the selected
+                        environment…
+                    </Text>
+                )}
+                {agent.maintenance?.state === 'failed' && (
+                    <Text variant="xs" color="danger" className={styles.signIn} role="alert">
+                        {agent.maintenance.message}
+                    </Text>
+                )}
+                {agent.release?.state === 'available' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        {agent.canUpdate
+                            ? `A newer release, ${agent.release.latestVersion}, has been published`
+                            : `A newer release, ${agent.release.latestVersion}, has been published. Update using the method that installed this client`}
+                    </Text>
+                )}
+                {agent.release?.state === 'checking' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn} role="status">
+                        Checking for updates
+                    </Text>
+                )}
+                {agent.release?.state === 'unknown' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        Could not check for updates in the selected environment
+                    </Text>
+                )}
+                {agent.installGuide && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        Install in the selected environment, then check again
+                    </Text>
+                )}
                 <SignInPanel agent={agent} commands={commands} className={styles.signIn} />
             </SettingsLayout.Block>
 

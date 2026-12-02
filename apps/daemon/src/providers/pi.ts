@@ -3,6 +3,8 @@ import { piModels } from './pi-models';
 import type { Provider } from './types';
 
 export const pi: Provider = {
+    installGuide: 'https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md',
+    updateGuide: 'https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md',
     spec: {
         id: 'pi',
         name: 'Pi',
