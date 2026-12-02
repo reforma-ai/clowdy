@@ -67,14 +67,6 @@ export const claude: Provider = {
                 effect: on => (on ? {} : { disallowedTools: ['Agent', 'Task', 'ListAgents'] }),
             },
             {
-                id: 'workflows',
-                label: 'Enable workflow tool',
-                description:
-                    'Let Claude Code run its Workflow tool, which fans one job out to many sub-agents and can use a lot of your plan. Off hides it, so agents delegate through Clowdy only.',
-                default: true,
-                effect: on => (on ? {} : { disallowedTools: ['Workflow'] }),
-            },
-            {
                 id: 'longContext',
                 label: '1M-token context',
                 description: 'Use the 1M-token context window where the plan has one',
@@ -103,8 +95,8 @@ export const claude: Provider = {
         // A stray key in the daemon's environment would move billing off the user's subscription; a key the user wants goes in the agent's `env`.
         scrub: [/^ANTHROPIC_API_KEY$/, /^ANTHROPIC_AUTH_TOKEN$/, /^CLAUDE_CODE_OAUTH_TOKEN$/],
         login: 'claude auth login',
-        // Tools that wait for a terminal and would hang a run nobody is watching.
-        sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode'] } } },
+        // Hide tools that need a terminal and Claude's native Workflow tool; Clowdy provides its own workflows.
+        sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } } },
     },
     ...claudeAccount,
     models: claudeModels,

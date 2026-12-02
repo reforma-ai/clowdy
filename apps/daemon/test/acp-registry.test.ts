@@ -56,19 +56,18 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe('shared agent settings', () => {
-    test('retains mixed provider values until an explicit shared choice and keeps workflows independent after restart', () => {
+    test('retains mixed provider values until an explicit shared choice after restart', () => {
         const dataDir = join(root, 'data');
         const reg = new AgentRegistry({ discovery: discovery(), dataDir });
-        reg.update('claude', { settings: { subagents: false, workflows: true } });
+        reg.update('claude', { settings: { subagents: false } });
         reg.update('codex', { settings: { subagents: true } });
         expect([reg.setting('claude', 'subagents'), reg.setting('codex', 'subagents')]).toEqual([false, true]);
         reg.setSharedSetting('subagents', false);
         const restarted = new AgentRegistry({ discovery: discovery(), dataDir });
-        expect([
-            restarted.setting('claude', 'subagents'),
-            restarted.setting('codex', 'subagents'),
-            restarted.setting('claude', 'workflows'),
-        ]).toEqual([false, false, true]);
+        expect([restarted.setting('claude', 'subagents'), restarted.setting('codex', 'subagents')]).toEqual([
+            false,
+            false,
+        ]);
         const stored = JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8'));
         expect(stored.overrides.codex.settings.subagents).toBe(true);
     });
@@ -447,7 +446,10 @@ describe('AgentRegistry', () => {
         // Its provider's default preset (Approve for me) asks, so Clowdy's own command is let through.
         expect(resolved.ok && resolved.agent.sessionMeta).toEqual({
             claudeCode: {
-                options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode'], allowedTools: ['Bash(clowdy:*)'] },
+                options: {
+                    disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
+                    allowedTools: ['Bash(clowdy:*)'],
+                },
             },
         });
         expect(resolved.ok && resolved.agent.permission).toEqual({ preset: 'auto', mode: 'auto', answer: 'ask' });
@@ -466,7 +468,7 @@ describe('AgentRegistry', () => {
             return resolved.agent;
         };
 
-        test('global switches reach supported agents without changing the separate Claude workflow', async () => {
+        test('global switches reach supported agents and keep Claude workflow disabled', async () => {
             program('claude', '2.1.325');
             program('codex', 'codex-cli 0.166.0');
             const reg = registry();
@@ -478,7 +480,9 @@ describe('AgentRegistry', () => {
             expect(claude.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION).toBe('false');
             expect(claude.sessionMeta).toMatchObject({
                 claudeCode: {
-                    options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Agent', 'Task', 'ListAgents'] },
+                    options: {
+                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow', 'Agent', 'Task', 'ListAgents'],
+                    },
                 },
             });
             expect(JSON.parse(codex.env.CODEX_CONFIG!)).toMatchObject({
@@ -497,7 +501,6 @@ describe('AgentRegistry', () => {
                 memory: false,
                 connectors: false,
                 subagents: true,
-                workflows: true,
                 longContext: true,
                 artifacts: false,
                 chatTitle: true,
@@ -524,9 +527,28 @@ describe('AgentRegistry', () => {
             expect(agent.env).not.toHaveProperty('CODEX_CONFIG');
             expect(agent.sessionMeta).toEqual({
                 claudeCode: {
-                    options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode'], allowedTools: ['Bash(clowdy:*)'] },
+                    options: {
+                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
+                        allowedTools: ['Bash(clowdy:*)'],
+                    },
                 },
             });
+        });
+
+        test.each([true, false])('ignores the old workflow setting %s after restart', async workflows => {
+            program('claude', '2.1.325 (Claude Code)');
+            const dataDir = join(root, 'legacy');
+            mkdirSync(dataDir);
+            writeFileSync(
+                join(dataDir, 'agents.json'),
+                JSON.stringify({ agents: [], overrides: { claude: { settings: { workflows } } } })
+            );
+            const reg = new AgentRegistry({ discovery: discovery(), dataDir });
+            expect(await settingsOf(reg)).not.toHaveProperty('workflows');
+            expect((await start(reg)).sessionMeta).toMatchObject({
+                claudeCode: { options: { disallowedTools: expect.arrayContaining(['Workflow']) } },
+            });
+            expect(() => reg.update('claude', { settings: { workflows: true } })).toThrow();
         });
 
         test('disabling Claude Code prompt predictions prevents native generation on the next session', async () => {
@@ -550,7 +572,6 @@ describe('AgentRegistry', () => {
                     memory: true,
                     connectors: true,
                     subagents: false,
-                    workflows: false,
                     longContext: false,
                     artifacts: true,
                 },
@@ -560,7 +581,6 @@ describe('AgentRegistry', () => {
                 memory: true,
                 connectors: true,
                 subagents: false,
-                workflows: false,
                 longContext: false,
                 artifacts: true,
                 chatTitle: true,
@@ -580,7 +600,7 @@ describe('AgentRegistry', () => {
             expect(agent.sessionMeta).toEqual({
                 claudeCode: {
                     options: {
-                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Agent', 'Task', 'ListAgents', 'Workflow'],
+                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow', 'Agent', 'Task', 'ListAgents'],
                         allowedTools: ['Bash(clowdy:*)'],
                     },
                 },
@@ -593,7 +613,6 @@ describe('AgentRegistry', () => {
                 memory: false,
                 connectors: true,
                 subagents: false,
-                workflows: false,
                 longContext: false,
                 artifacts: true,
                 chatTitle: true,
@@ -791,7 +810,10 @@ describe('AgentRegistry', () => {
             expect(claude.permission).toEqual({ preset: 'auto', mode: 'auto', answer: 'ask' });
             expect(claude.sessionMeta).toEqual({
                 claudeCode: {
-                    options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode'], allowedTools: ['Bash(clowdy:*)'] },
+                    options: {
+                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
+                        allowedTools: ['Bash(clowdy:*)'],
+                    },
                 },
             });
             expect((await start(reg, 'codex')).permission).toEqual({ preset: 'auto', mode: 'agent', answer: 'ask' });
@@ -816,7 +838,10 @@ describe('AgentRegistry', () => {
             expect(claude.permission).toEqual({ preset: 'auto', mode: 'auto', answer: 'ask' });
             expect(claude.sessionMeta).toEqual({
                 claudeCode: {
-                    options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode'], allowedTools: ['Bash(clowdy:*)'] },
+                    options: {
+                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
+                        allowedTools: ['Bash(clowdy:*)'],
+                    },
                 },
             });
             expect((await byId(reg, 'claude'))?.permissions?.value).toBe('auto');
@@ -832,7 +857,7 @@ describe('AgentRegistry', () => {
 
             expect(full.permission).toEqual({ preset: 'full', mode: 'bypassPermissions', answer: 'allow' });
             expect(full.sessionMeta).toEqual({
-                claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode'] } },
+                claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } },
             });
         });
 
