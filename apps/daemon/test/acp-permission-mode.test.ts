@@ -6,6 +6,7 @@ import { AcpEngine } from '../src/engine/acp/engine';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { claude } from '../src/providers/claude';
 import { gemini } from '../src/providers/gemini';
+import { hermes } from '../src/providers/hermes';
 import { collect, FAKE_AGENT, FAKE_AGENT_V2, PROTOCOLS, quietDiscovery, rig, textOf } from './acp-helpers';
 import { testSpec } from './helpers';
 
@@ -16,6 +17,49 @@ import type { Provider } from '../src/providers/types';
 import type { Rig } from './acp-helpers';
 
 const MODES = ['default', 'acceptEdits', 'auto', 'bypassPermissions'];
+
+describe('Hermes edit permissions', () => {
+    test('sets the requested edit policy and refuses a missing one before prompting', async () => {
+        for (const preset of ['ask', 'accept-edits', 'resume', 'full', 'missing'] as const) {
+            const candidate = rig({
+                protocol: 'v1',
+                agentEnv: preset === 'missing' ? {} : { FAKE_ACP_HERMES_MODES: '1' },
+            });
+            try {
+                const resolve = candidate.registry.resolve.bind(candidate.registry);
+                candidate.registry.resolve = async id => {
+                    const found = await resolve(id);
+                    if (!found.ok) return found;
+                    const selected = preset === 'missing' ? 'ask' : preset === 'resume' ? 'accept-edits' : preset;
+                    return {
+                        ok: true,
+                        agent: {
+                            ...found.agent,
+                            permission: { preset: selected, ...hermes.permissions!.apply(selected) },
+                        },
+                    };
+                };
+                const { session } = candidate.start(
+                    'choice',
+                    preset === 'resume' ? { resumeSessionId: 'earlier-7' } : {}
+                );
+                const events = await collect(session);
+                await session.close();
+                if (preset === 'missing') {
+                    expect(events.at(-1)).toMatchObject({ type: 'error' });
+                } else {
+                    expect(JSON.parse(textOf(events))).toMatchObject(
+                        preset === 'full'
+                            ? { sets: 0 }
+                            : { sets: 1, mode: preset === 'ask' ? 'ask' : 'workspace_session' }
+                    );
+                }
+            } finally {
+                candidate.stop();
+            }
+        }
+    });
+});
 
 describe('legacy ACP model selection', () => {
     test('selects an advertised model on new and resumed sessions and rejects missing or refused models', async () => {
