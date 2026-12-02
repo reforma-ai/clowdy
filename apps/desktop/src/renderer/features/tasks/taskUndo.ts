@@ -229,7 +229,9 @@ function joinTarget(stack: UndoStack, project: ProjectState, changes: readonly C
 }
 
 function offerUndo(stack: UndoStack, entry: UndoEntry, shortcutHint?: string): string {
+    // `info` is the toast with the primary stripe at its left; a default one has none.
     return showToast('show', {
+        type: 'info',
         ...(shortcutHint
             ? { title: entry.label, message: shortcutHint }
             : { message: entry.label, action: { label: 'Undo', onPress: () => void stack.undoEntry(entry) } }),
