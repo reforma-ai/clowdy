@@ -44,6 +44,8 @@ export async function ompModels(context: ProbeContext): Promise<AgentModels> {
 }
 
 export const omp: Provider = {
+    installGuide: 'https://omp.sh/docs/install',
+    updateGuide: 'https://omp.sh/docs/install',
     spec: {
         id: 'omp',
         name: 'omp',

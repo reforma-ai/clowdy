@@ -39,6 +39,20 @@ describe('provider release checks', () => {
         service.stop();
     });
 
+    test('reports a published Claude release without enabling an external update', async () => {
+        const fetcher = (async (input: RequestInfo | URL) => {
+            if (String(input) !== 'https://registry.npmjs.org/@anthropic-ai%2fclaude-code/latest')
+                throw new Error('wrong source');
+            return Response.json({ version: '2.2.0' });
+        }) as typeof fetch;
+        const { service, changed } = checks(fetcher);
+        const claude = { ...installed, id: 'claude', version: '2.1.0' };
+        service.decorate(claude);
+        await changed;
+        expect(service.decorate(claude).release).toEqual({ state: 'available', latestVersion: '2.2.0' });
+        service.stop();
+    });
+
     test('does not claim a failed lookup is current', async () => {
         const { service, changed } = checks((async () => {
             throw new Error('offline');

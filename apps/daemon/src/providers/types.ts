@@ -69,7 +69,17 @@ export interface Provider {
     /** Official instructions for updating an existing installation. */
     updateGuide?: string;
     /** npm package and binary for Clowdy-owned, immutable installs. */
-    managedNpm?: { package: string; binary: string };
+    managedNpm?: {
+        package: string;
+        binary: string;
+        /** Known vendor script run after npm installs with lifecycle scripts disabled. */
+        postinstall?: string;
+        /** Release line for a fresh install, when the provider has incompatible major versions. */
+        initialVersion?: string;
+        installLabel?: string;
+        managedEnv?: Record<string, string>;
+        unavailable?(action: 'install' | 'update'): string | undefined;
+    };
     /** Fetch the latest stable release; reject when its source cannot be read. */
     latestRelease?(fetcher: typeof fetch, signal: AbortSignal, installedVersion?: string): Promise<string>;
     commitMessage?:

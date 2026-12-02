@@ -1,6 +1,8 @@
 import type { Provider } from './types';
 
 export const hermes: Provider = {
+    installGuide: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation',
+    updateGuide: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation',
     spec: {
         id: 'hermes',
         name: 'Hermes Agent',

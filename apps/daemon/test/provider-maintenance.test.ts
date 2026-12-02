@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -113,6 +113,196 @@ describe('managed client maintenance', () => {
         s.maintenance.start('codex', 'install');
         expect(() => s.maintenance.start('codex', 'install')).toThrow();
         s.maintenance.stop();
+    });
+
+    test('runs the declared OpenCode setup and keeps its update on version 1', async () => {
+        const s = setup();
+        const original = PROVIDERS.find(provider => provider.spec.id === 'opencode')!;
+        const versions: (string | undefined)[] = [];
+        let latest = '1.0.0';
+        const provider = {
+            ...original,
+            managedNpm: { ...original.managedNpm!, unavailable: undefined },
+            latestRelease: async (_fetch: typeof fetch, _signal: AbortSignal, installed?: string) => {
+                versions.push(installed);
+                return latest;
+            },
+        };
+        const npm = join(s.bin, 'npm');
+        writeFileSync(
+            npm,
+            `#!/bin/sh
+prefix="$3"
+for arg in "$@"; do version="\${arg##*@}"; done
+/bin/mkdir -p "$prefix/node_modules/.bin" "$prefix/node_modules/opencode-ai"
+printf '#!/bin/sh\\nprintf "opencode %s\\\\n"\\n' "$version" > "$prefix/node_modules/.bin/opencode"
+/bin/chmod +x "$prefix/node_modules/.bin/opencode"
+printf 'import { writeFileSync } from "node:fs"; writeFileSync("setup-ran", "yes")' > "$prefix/node_modules/opencode-ai/postinstall.mjs"
+`,
+            { mode: 0o755 }
+        );
+        // The real installer starts Node for the provider's setup script.
+        symlinkSync(process.execPath, join(s.bin, 'node'));
+        const discovery = new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] });
+        const registry = new AgentRegistry({ dataDir: join(s.dir, 'open-data'), discovery, providers: [provider] });
+        const maintenance = new Maintenance(
+            registry,
+            new Map([['opencode', provider]]),
+            join(s.dir, 'open-data'),
+            () => {}
+        );
+        const wait = async () => {
+            for (let i = 0; i < 200; i++) {
+                const info = maintenance.decorate((await registry.list())[0]!);
+                if (info.maintenance?.state !== 'running') return info;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            throw new Error('Maintenance did not finish');
+        };
+        maintenance.start('opencode', 'install');
+        const first = await wait();
+        expect(first.maintenance?.state).toBe('done');
+        expect(first.version).toBe('1.0.0');
+        const resolved = await registry.resolve('opencode');
+        expect(resolved.ok && resolved.agent.env.OPENCODE_DISABLE_AUTOUPDATE).toBe('true');
+        expect(await Bun.file(join(first.path!, '../../opencode-ai/setup-ran')).text()).toBe('yes');
+        latest = '1.1.0';
+        maintenance.start('opencode', 'update');
+        const second = await wait();
+        expect(second.maintenance?.state).toBe('done');
+        expect(versions).toEqual(['1.0.0', '1.0.0']);
+        maintenance.stop();
+    });
+
+    test('refuses to update a managed executable from another major line', async () => {
+        const s = setup();
+        const original = PROVIDERS.find(provider => provider.spec.id === 'opencode')!;
+        const provider = { ...original, latestRelease: async () => '2.1.0' };
+        const root = join(s.dir, 'open-data', 'provider-clients', 'opencode');
+        const versionDir = '11111111-1111-4111-8111-111111111111';
+        const bin = join(root, versionDir, 'node_modules', '.bin');
+        mkdirSync(bin, { recursive: true });
+        writeFileSync(join(root, 'current'), versionDir);
+        writeFileSync(join(bin, 'opencode'), '#!/bin/sh\necho 2.0.0\n', { mode: 0o755 });
+        const discovery = new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] });
+        const registry = new AgentRegistry({ dataDir: join(s.dir, 'open-data'), discovery, providers: [provider] });
+        const maintenance = new Maintenance(
+            registry,
+            new Map([['opencode', provider]]),
+            join(s.dir, 'open-data'),
+            () => {}
+        );
+        const before = maintenance.decorate((await registry.list())[0]!);
+        expect(before.canUpdate).toBeUndefined();
+        maintenance.start('opencode', 'update');
+        await new Promise(resolve => setTimeout(resolve, 10));
+        const after = maintenance.decorate((await registry.list())[0]!);
+        expect(after.maintenance?.state).toBe('failed');
+        expect(after.path).toBe(before.path);
+        maintenance.stop();
+    });
+
+    test('disables self-updates only for a Clowdy-managed Claude executable', async () => {
+        const s = setup();
+        const provider = PROVIDERS.find(candidate => candidate.spec.id === 'claude')!;
+        const root = join(s.dir, 'claude-data', 'provider-clients', 'claude');
+        const versionDir = '11111111-1111-4111-8111-111111111111';
+        const bin = join(root, versionDir, 'node_modules', '.bin');
+        mkdirSync(bin, { recursive: true });
+        writeFileSync(join(root, 'current'), versionDir);
+        writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho 2.1.0\n', { mode: 0o755 });
+        const discovery = new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] });
+        const registry = new AgentRegistry({
+            dataDir: join(s.dir, 'claude-data'),
+            discovery,
+            runtime: async () => process.execPath,
+            providers: [provider],
+        });
+        const managed = await registry.resolve('claude');
+        expect(managed.ok && managed.agent.env.DISABLE_UPDATES).toBe('1');
+        const external = join(s.bin, 'claude');
+        writeFileSync(external, '#!/bin/sh\necho 2.1.0\n', { mode: 0o755 });
+        registry.refresh();
+        const selected = await registry.resolve('claude');
+        expect(selected.ok && selected.agent.env.DISABLE_UPDATES).toBeUndefined();
+    });
+
+    test('refuses a fresh OpenCode 1 install when global state or custom configuration exists', async () => {
+        const s = setup();
+        const keys = [
+            'HOME',
+            'XDG_CONFIG_HOME',
+            'XDG_DATA_HOME',
+            'XDG_STATE_HOME',
+            'OPENCODE_CONFIG',
+            'OPENCODE_CONFIG_DIR',
+            'OPENCODE_CONFIG_CONTENT',
+            'OPENCODE_TUI_CONFIG',
+        ];
+        const original = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+        try {
+            for (const key of keys) delete process.env[key];
+            process.env.HOME = s.dir;
+            process.env.XDG_CONFIG_HOME = join(s.dir, 'config');
+            process.env.XDG_DATA_HOME = join(s.dir, 'data-home');
+            process.env.XDG_STATE_HOME = join(s.dir, 'state-home');
+            mkdirSync(join(s.dir, 'config', 'opencode'), { recursive: true });
+            const provider = PROVIDERS.find(candidate => candidate.spec.id === 'opencode')!;
+            const maintenance = new Maintenance(
+                s.registry,
+                new Map([['opencode', provider]]),
+                join(s.dir, 'data'),
+                () => {}
+            );
+            const info = {
+                id: 'opencode',
+                name: 'OpenCode',
+                custom: false,
+                enabled: true,
+                status: 'missing' as const,
+                launch: 'opencode',
+                installGuide: 'https://opencode.ai/docs/',
+            };
+            const blocked = maintenance.decorate(info);
+            expect(blocked.canInstall).toBeUndefined();
+            expect(blocked.installGuide).toBe(info.installGuide);
+            expect(blocked.maintenanceUnavailable).toBeDefined();
+            maintenance.start('opencode', 'install');
+            await new Promise(resolve => setTimeout(resolve, 10));
+            expect(maintenance.decorate(info).maintenance?.state).toBe('failed');
+            rmSync(join(s.dir, 'config', 'opencode'), { recursive: true });
+            process.env.OPENCODE_CONFIG_CONTENT = '{}';
+            expect(maintenance.decorate(info).canInstall).toBeUndefined();
+            // A managed v1 update does not change release line and remains eligible with existing state.
+            expect(provider.managedNpm?.unavailable?.('update')).toBeUndefined();
+            maintenance.stop();
+        } finally {
+            for (const key of keys) {
+                const value = original[key];
+                if (value === undefined) delete process.env[key];
+                else process.env[key] = value;
+            }
+        }
+    });
+
+    test('refuses a managed update when provider policy is unknown', async () => {
+        const s = setup();
+        const original = PROVIDERS.find(provider => provider.spec.id === 'claude')!;
+        const provider = { ...original, latestRelease: async () => '2.0.0' };
+        const maintenance = new Maintenance(s.registry, new Map([['claude', provider]]), join(s.dir, 'data'), () => {});
+        maintenance.start('claude', 'update');
+        await new Promise(resolve => setTimeout(resolve, 10));
+        const result = maintenance.decorate({
+            id: 'claude',
+            name: 'Claude',
+            custom: false,
+            enabled: true,
+            status: 'missing',
+            launch: 'claude',
+        });
+        expect(result.maintenance?.state).toBe('failed');
+        if (result.maintenance?.state === 'failed') expect(result.maintenance.message).toContain('policy');
+        maintenance.stop();
     });
 
     test('does not publish an executable reporting a prerelease version', async () => {

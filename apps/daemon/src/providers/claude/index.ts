@@ -1,3 +1,7 @@
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 import { chatTitleSetting, commitMessageSetting } from '../../engine/acp/catalog';
 import { modePermissions } from '../permissions';
 import { claudeAccount } from './account';
@@ -8,6 +12,16 @@ import { claudePullRequest } from './prRecipe';
 import type { SettingEffect } from '../../engine/acp/catalog';
 import type { Provider } from '../types';
 
+/** A settings file that cannot be inspected is not proof that no policy exists. */
+function hasSettingsOrUnknown(path: string): boolean {
+    try {
+        statSync(path);
+        return true;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+    }
+}
+
 /**
  * Clowdy's own command, which the agent runs in its shell for tasks and threads: a preset that asks lets it through, so the person is not asked
  * about the runtime's own calls (the adapter hands `_meta.claudeCode.options.allowedTools` to the SDK as permission rules).
@@ -15,6 +29,34 @@ import type { Provider } from '../types';
 const CLOWDY_COMMAND: SettingEffect = { providerData: { allowedTools: ['Bash(clowdy:*)'] } };
 
 export const claude: Provider = {
+    managedNpm: {
+        package: '@anthropic-ai/claude-code',
+        binary: 'claude',
+        postinstall: 'install.cjs',
+        managedEnv: { DISABLE_UPDATES: '1' },
+        unavailable: action => {
+            // MDM and server-managed policies cannot be inferred from local files.
+            if (action === 'update') return 'Claude update policy is unknown; use the update guide';
+            const config = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
+            const managed =
+                process.platform === 'darwin'
+                    ? '/Library/Application Support/ClaudeCode/managed-settings.json'
+                    : '/etc/claude-code/managed-settings.json';
+            return process.env.DISABLE_UPDATES === '1' ||
+                hasSettingsOrUnknown(join(config, 'settings.json')) ||
+                hasSettingsOrUnknown(managed)
+                ? 'Claude settings or update policy may pin its version; use the installation guide'
+                : undefined;
+        },
+    },
+    async latestRelease(fetcher, signal) {
+        const response = await fetcher('https://registry.npmjs.org/@anthropic-ai%2fclaude-code/latest', { signal });
+        if (!response.ok) throw new Error('Cannot read the Claude release');
+        const data: unknown = await response.json();
+        if (!data || typeof data !== 'object' || !('version' in data) || typeof data.version !== 'string')
+            throw new Error('Invalid Claude release');
+        return data.version;
+    },
     installGuide: 'https://code.claude.com/docs/en/setup',
     updateGuide: 'https://code.claude.com/docs/en/setup',
     gitTextPriority: 1,

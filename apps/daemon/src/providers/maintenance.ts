@@ -50,6 +50,8 @@ export class Maintenance {
             !!spec &&
             (process.platform === 'darwin' || process.platform === 'linux') &&
             ['x64', 'arm64'].includes(process.arch);
+        const installUnavailable = supported ? spec.unavailable?.('install') : undefined;
+        const updateUnavailable = supported ? spec.unavailable?.('update') : undefined;
         const owned =
             supported &&
             !!info.path &&
@@ -57,8 +59,20 @@ export class Maintenance {
             info.path === managedProgram(this.dataDir, info.id, spec.binary);
         return {
             ...info,
-            ...(supported && !info.path && !info.overrides?.path && { canInstall: true }),
-            ...(owned && { canUpdate: true }),
+            ...(supported &&
+                !installUnavailable &&
+                !info.path &&
+                !info.overrides?.path && {
+                    canInstall: true,
+                    ...(spec.installLabel && { installLabel: spec.installLabel }),
+                }),
+            ...(!info.path && installUnavailable && { maintenanceUnavailable: installUnavailable }),
+            ...(owned && updateUnavailable && { maintenanceUnavailable: updateUnavailable }),
+            ...(owned &&
+                !updateUnavailable &&
+                (!spec.initialVersion || info.version?.split('.')[0] === spec.initialVersion.split('.')[0]) && {
+                    canUpdate: true,
+                }),
             ...(this.jobs.get(info.id) && { maintenance: this.jobs.get(info.id) }),
         };
     }
@@ -94,18 +108,23 @@ export class Maintenance {
 
     private async run(id: string, action: 'install' | 'update', provider: Provider): Promise<void> {
         const spec = provider.managedNpm!;
+        const reason = spec.unavailable?.(action);
+        if (reason) throw new Error(reason);
         const before = (await this.registry.list()).find(info => info.id === id);
         const old = managedProgram(this.dataDir, id, spec.binary);
         if (!before || before.overrides?.path || (action === 'install' ? !!before.path : !old || before.path !== old))
             throw new Error('The selected client is not a Clowdy-managed installation');
         const version = await provider.latestRelease!(
             fetch,
-            AbortSignal.any([this.stopper.signal, AbortSignal.timeout(10_000)])
+            AbortSignal.any([this.stopper.signal, AbortSignal.timeout(10_000)]),
+            action === 'install' ? spec.initialVersion : before.version
         );
         if (this.stopped) throw new Error('Installation interrupted');
         const newest = stableParts(version);
         if (!newest) throw new Error('The provider did not return a stable version');
         if (action === 'update') {
+            if (spec.initialVersion && before.version?.split('.')[0] !== spec.initialVersion.split('.')[0])
+                throw new Error('The installed client belongs to a different release line');
             const installed = stableParts(before.version);
             if (!installed) throw new Error('The installed version or release channel is unknown');
             const order = newest[0]! - installed[0]! || newest[1]! - installed[1]! || newest[2]! - installed[2]!;
@@ -156,6 +175,20 @@ export class Maintenance {
             );
             if (installed.code !== 0)
                 throw new Error('Installation failed. Check network access and npm, then try again');
+            if (spec.postinstall) {
+                const node = Bun.which('node', { PATH: path });
+                if (!node) throw new Error('Install Node.js in the selected environment, then try again');
+                const packageDir = join(dir, 'node_modules', spec.package);
+                const script = await this.runProcess(
+                    node,
+                    [join(packageDir, spec.postinstall)],
+                    packageDir,
+                    env,
+                    60_000
+                );
+                if (script.code !== 0)
+                    throw new Error('The provider setup failed. Check the installation guide and try again');
+            }
             const executable = join(dir, 'node_modules', '.bin', spec.binary);
             if (!existsSync(executable)) throw new Error('The installer did not produce the expected client');
             const verified = await this.runProcess(executable, ['--version'], dir, env, 10_000);
@@ -167,6 +200,8 @@ export class Maintenance {
             if (!after || after.overrides?.path || (action === 'install' ? !!after.path : after.path !== old))
                 throw new Error('The selected client changed during installation');
             if (this.stopped) throw new Error('Installation interrupted');
+            const finalReason = spec.unavailable?.(action);
+            if (finalReason) throw new Error(finalReason);
             const next = join(root, `current-${name}`);
             writeFileSync(next, name, { mode: 0o600 });
             renameSync(next, join(root, 'current'));

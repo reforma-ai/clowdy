@@ -541,6 +541,11 @@ export class AgentRegistry {
             return { ok: false, message: apart.message };
         }
 
+        const managed = this.providers.find(provider => provider.spec.id === entry.id)?.managedNpm;
+        const managedEnv =
+            managed && !override.path && program === managedProgram(this.dataDir, entry.id, managed.binary)
+                ? managed.managedEnv
+                : undefined;
         const applied = appliedSettings(spec, override, permit.effect);
         const folded = spec.foldEffects?.(applied.effects, spec.sessionMeta);
         const base = {
@@ -573,6 +578,7 @@ export class AgentRegistry {
                         ...applied.env,
                         ...folded?.env,
                         ...override.env,
+                        ...managedEnv,
                     }),
                 },
             };
@@ -602,6 +608,7 @@ export class AgentRegistry {
                     ...folded?.env,
                     [spec.launch.pathEnv]: program,
                     ...override.env,
+                    ...managedEnv,
                 }),
             },
         };
@@ -616,9 +623,8 @@ export class AgentRegistry {
         const launch = entry.custom ? [entry.agent.command, ...entry.agent.args].join(' ') : launchLine(entry.spec);
         const enabled = this.isEnabled(entry.id);
         const missingRunner = program !== undefined && !resolution.ok && enabled;
-        const installGuide = !entry.custom
-            ? this.providers.find(provider => provider.spec.id === entry.id)?.installGuide
-            : undefined;
+        const provider = !entry.custom ? this.providers.find(candidate => candidate.spec.id === entry.id) : undefined;
+        const installGuide = provider?.installGuide;
 
         return {
             id: entry.id,
@@ -629,6 +635,7 @@ export class AgentRegistry {
             ...(!resolution.ok && enabled && { detail: resolution.message }),
             ...(program && { path: program }),
             ...(!program && !override.path && installGuide && { installGuide }),
+            ...(program && provider?.updateGuide && { updateGuide: provider.updateGuide }),
             ...(program && { version: await this.discovery.version(program) }),
             launch,
             ...(fetches && { fetches }),

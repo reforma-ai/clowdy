@@ -65,7 +65,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             size="sm"
                             onPress={() => void commands.maintain('install')}
                         >
-                            Install
+                            {agent.installLabel ?? 'Install'}
                         </Button>
                     )}
                     {agent.canUpdate &&
@@ -111,11 +111,21 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             Check for updates
                         </Button>
                     )}
-                    {agent.release?.state === 'available' && agent.updateGuide && !agent.canUpdate && (
-                        <Button variant="bordered" size="sm" href={agent.updateGuide} target="_blank" rel="noreferrer">
-                            Update instructions
-                        </Button>
-                    )}
+                    {agent.updateGuide &&
+                        !agent.canUpdate &&
+                        (!agent.release ||
+                            agent.release.state === 'available' ||
+                            agent.release.state === 'unknown') && (
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                href={agent.updateGuide}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                Update instructions
+                            </Button>
+                        )}
                     <SignInAction agent={agent} commands={commands} />
                     <Switch
                         size="sm"
@@ -128,6 +138,11 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     />
                 </div>
 
+                {agent.maintenanceUnavailable && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        {agent.maintenanceUnavailable}
+                    </Text>
+                )}
                 {agent.maintenance?.state === 'running' && (
                     <Text variant="xs" color="secondary" className={styles.signIn} role="status">
                         {agent.maintenance.action === 'install' ? 'Installing' : 'Updating'} in the selected
