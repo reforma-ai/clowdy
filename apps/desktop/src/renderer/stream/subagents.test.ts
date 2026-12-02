@@ -78,7 +78,6 @@ describe('how a sub-agent ended', () => {
 
     it('is interrupted when the call never ended and its parent has stopped, or when the person stopped it', () => {
         expect(agentOutcome(call('running'), undefined, false)).toBe('interrupted');
-        expect(agentOutcome(call('running'), run('c', { status: 'running' }), false)).toBe('interrupted');
         expect(agentOutcome(call('error', STOPPED_TOOL), undefined, true)).toBe('interrupted');
     });
 
@@ -102,13 +101,14 @@ describe('how a sub-agent ended', () => {
         expect(agentOutcome(call('error', 'Failed'), status('succeeded'), true)).toBe('failed');
     });
 
-    it('works while its child does after its call returned, as a background sub-agent does, and is finished once its parent stops', () => {
-        for (const status of ['queued', 'running', 'waiting_user'] as const)
-            expect(agentOutcome(call('done'), run('c', { status }), true)).toBeUndefined();
-
-        expect(agentOutcome(call('done'), run('c', { status: 'running' }), false)).toBe('finished');
-        // One that rests for its own background work is not at work: its call is the word.
-        expect(agentOutcome(call('done'), run('c', { status: 'waiting_background' }), true)).toBe('finished');
+    it('keeps a linked nonterminal child live after the call or parent ends', () => {
+        for (const status of ['queued', 'running', 'waiting_user', 'waiting_background', 'blocked'] as const) {
+            for (const active of [true, false]) {
+                expect(agentOutcome(call('done'), run('c', { status }), active)).toBeUndefined();
+                expect(agentOutcome(call('running'), run('c', { status }), active)).toBeUndefined();
+            }
+        }
+        expect(agentOutcome(call('error', STOPPED_TOOL), run('c', { status: 'failed' }), false)).toBe('failed');
     });
 
     it('reports the last words of one that finished and why one that failed did, and nothing more for one that was interrupted', () => {
@@ -248,5 +248,9 @@ describe('the sub-agent a call started', () => {
         // Two runs never share a call in practice; should they, the newest is the one that is going.
         expect(childOfCall(runs, 'call-1')?.id).toBe('c');
         expect(childOfCall(runs, 'call-3')).toBeUndefined();
+        const other = run('other', { parentToolCallId: 'call-1', parentRunId: 'other-parent', createdAt: 20 });
+        const own = run('own', { parentToolCallId: 'call-1', parentRunId: 'parent', createdAt: 1 });
+        expect(childOfCall([...runs, other, own], 'call-1', 'parent')?.id).toBe('own');
+        expect(childOfCall([other], 'call-1', 'parent')).toBeUndefined();
     });
 });

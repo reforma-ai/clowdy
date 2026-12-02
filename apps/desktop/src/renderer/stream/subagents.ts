@@ -1,5 +1,5 @@
 import { basename } from '@clowdy/lib';
-import { STOPPED_TOOL } from '@clowdy/protocol';
+import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { COMPACT_TOOL } from './compaction';
 import { describeTool, firstString } from './toolView';
@@ -112,14 +112,9 @@ export function agentActivityLine(activity?: string): string {
     return activity ?? 'Starting…';
 }
 
-/** The statuses of a child run that is working, or about to: its card is live while its parent works. */
-const WORKING = new Set<Run['status']>(['queued', 'running', 'waiting_user']);
-
 /**
- * How a sub-agent ended, in the words a thread's notice says it (`finished`, `failed`, `was interrupted`); nothing while it works. The child run, when there is
- * one, is the sub-agent's own word: a child that failed, or was stopped, says so whatever its parent's call returned, and one that finished is finished before the call says so.
- * One that goes on after its call returned (a background sub-agent) works while its parent does. Without a child the call's state is all there is: one that never ended is
- * interrupted once its parent's run is over (`active` is false), and a call the person stopped is interrupted too.
+ * A linked child's nonterminal state remains live even if its parent call or run has ended. Terminal failures and cancellations come from the child;
+ * an error on the call still reports a failed or stopped call. Without a child, the call and parent are the only evidence available.
  */
 export function agentOutcome(
     call: Pick<ToolBody, 'state' | 'error'>,
@@ -127,18 +122,12 @@ export function agentOutcome(
     active: boolean
 ): ThreadOutcome | undefined {
     const status = child?.status;
-    const stopped = status === 'cancelled' || status === 'interrupted';
-
-    if (call.state === 'error') return call.error === STOPPED_TOOL || stopped ? 'interrupted' : 'failed';
 
     if (status === 'failed') return 'failed';
-
-    if (stopped) return 'interrupted';
-
-    if (call.state === 'done') return status !== undefined && WORKING.has(status) && active ? undefined : 'finished';
-
-    // The call never ended.
-    if (status === 'succeeded') return 'finished';
+    if (status === 'cancelled' || status === 'interrupted') return 'interrupted';
+    if (call.state === 'error') return call.error === STOPPED_TOOL ? 'interrupted' : 'failed';
+    if (status && !isTerminalRunStatus(status)) return undefined;
+    if (status === 'succeeded' || call.state === 'done') return 'finished';
 
     return active ? undefined : 'interrupted';
 }
