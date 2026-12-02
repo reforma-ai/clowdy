@@ -12,13 +12,31 @@ import {
 import { OverlayTriggerStateContext, Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { Broom, Robot2 } from '@clowdy/icons/14';
+import { shownRunStatus } from '@clowdy/protocol';
 import { use, useState } from 'react';
 
 import { AgentMark } from '../features/agents/AgentMark';
+import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { ProjectIcon } from '../shared/ProjectIcon';
+import { RUN_STATUS_VIEW } from '../shared/runStatus';
 import { StatusDot } from '../shared/StatusDot';
 import { useRootStore } from '../stores';
 import styles from './ActivityStatus.module.css';
+
+import type { ActivityEntry, ActivityStore } from '../stores/ActivityStore';
+
+function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
+    const run = activity.runs.get(entry.id);
+    const status = run && shownRunStatus(run);
+    if (status === 'failed' || status === 'blocked' || status === 'queued')
+        return { label: RUN_STATUS_VIEW[status].label, tone: RUN_STATUS_VIEW[status].tone, ring: false };
+    if (entry.attention || (entry.kind === 'chat' && entry.askingInside))
+        return { label: 'Waiting for you', tone: 'accent' as const, ring: false };
+    if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running'))
+        return { label: 'Agents work inside', tone: 'success' as const, ring: true };
+    if (entry.unread) return { label: 'Unread completion', tone: 'warning' as const, ring: false };
+    return { label: 'Working', tone: 'success' as const, ring: false };
+}
 
 /** A window-wide view of active agents, kept separate from the selected Space. */
 function ActivityPopover() {
@@ -48,7 +66,7 @@ function ActivityPopover() {
                             <MenuItem id="loading" text="Loading activity" isDisabled />
                         ) : activity.status === 'unavailable' ? (
                             <MenuItem id="unavailable" text="Activity unavailable" isDisabled />
-                        ) : activity.total === 0 && activity.unreadTotal === 0 ? (
+                        ) : activity.total === 0 && activity.unreadTotal === 0 && activity.attentionTotal === 0 ? (
                             <MenuItem id="empty" text="No activity" isDisabled />
                         ) : (
                             root.projects.map(project => {
@@ -64,76 +82,76 @@ function ActivityPopover() {
                                                 {project.name}
                                             </Text>
                                         </MenuHeader>
-                                        {space.entries.map(entry => (
-                                            <MenuItem
-                                                key={entry.id}
-                                                className={styles.row}
-                                                id={entry.id}
-                                                text={entry.title}
-                                                style={{
-                                                    paddingInlineStart: `calc(var(--clowdy-listbox-item-padding-inline) + ${entry.depth ?? 0} * var(--spacing-20))`,
-                                                }}
-                                                icon={
-                                                    entry.kind === 'subagent' ? (
-                                                        <Robot2 />
-                                                    ) : (
-                                                        <AgentMark engine={entry.engine} />
-                                                    )
-                                                }
-                                                endAffix={
-                                                    <span className={styles.end}>
-                                                        {entry.unread && (
-                                                            <RowControls
-                                                                onPointerUp={event => event.stopPropagation()}
-                                                                onMouseUp={event => event.stopPropagation()}
-                                                                onKeyDown={event => {
-                                                                    if (event.key === 'Tab' && event.shiftKey) {
-                                                                        event.preventDefault();
-                                                                        event.currentTarget
-                                                                            .closest<HTMLElement>('[role="menuitem"]')
-                                                                            ?.focus();
-                                                                    }
-                                                                }}
-                                                                onKeyUp={event => event.stopPropagation()}
-                                                            >
-                                                                <RowActionButton
-                                                                    icon={<Broom />}
-                                                                    data-show={listBoxItemDataShow.itemHover}
-                                                                    label={`Mark ${entry.title} completion seen`}
-                                                                    onPress={() => {
-                                                                        // Keep the row mounted until the pointer click finishes.
-                                                                        setTimeout(() => {
-                                                                            activity.markSeen(
-                                                                                project.id,
-                                                                                entry.id,
-                                                                                entry.finishedAt
-                                                                            );
-                                                                        }, 0);
+                                        {space.entries.map(entry => {
+                                            const status = rowStatus(entry, activity);
+                                            return (
+                                                <MenuItem
+                                                    key={entry.id}
+                                                    className={styles.row}
+                                                    id={entry.id}
+                                                    text={entry.title}
+                                                    style={{
+                                                        paddingInlineStart: `calc(var(--clowdy-listbox-item-padding-inline) + ${entry.depth ?? 0} * var(--spacing-20))`,
+                                                    }}
+                                                    icon={
+                                                        entry.kind === 'subagent' ? (
+                                                            <Robot2 />
+                                                        ) : (
+                                                            <AgentMark engine={entry.engine} />
+                                                        )
+                                                    }
+                                                    endAffix={
+                                                        <span className={styles.end}>
+                                                            {entry.unread && (
+                                                                <RowControls
+                                                                    onPointerUp={event => event.stopPropagation()}
+                                                                    onMouseUp={event => event.stopPropagation()}
+                                                                    onKeyDown={event => {
+                                                                        if (event.key === 'Tab' && event.shiftKey) {
+                                                                            event.preventDefault();
+                                                                            event.currentTarget
+                                                                                .closest<HTMLElement>(
+                                                                                    '[role="menuitem"]'
+                                                                                )
+                                                                                ?.focus();
+                                                                        }
                                                                     }}
-                                                                />
-                                                            </RowControls>
-                                                        )}
-                                                        {!entry.context && (
-                                                            <span
-                                                                role="img"
-                                                                aria-label={
-                                                                    entry.unread ? 'Unread completion' : 'Working'
-                                                                }
-                                                            >
+                                                                    onKeyUp={event => event.stopPropagation()}
+                                                                >
+                                                                    <RowActionButton
+                                                                        icon={<Broom />}
+                                                                        data-show={listBoxItemDataShow.itemHover}
+                                                                        label={`Mark ${entry.title} completion seen`}
+                                                                        onPress={() => {
+                                                                            // Keep the row mounted until the pointer click finishes.
+                                                                            setTimeout(() => {
+                                                                                activity.markSeen(
+                                                                                    project.id,
+                                                                                    entry.id,
+                                                                                    entry.finishedAt
+                                                                                );
+                                                                            }, 0);
+                                                                        }}
+                                                                    />
+                                                                </RowControls>
+                                                            )}
+                                                            <span role="img" aria-label={status.label}>
                                                                 <StatusDot
-                                                                    tone={entry.unread ? 'warning' : 'success'}
-                                                                    className={styles.rowDot}
+                                                                    tone={status.tone}
+                                                                    className={
+                                                                        status.ring ? styles.ring : styles.rowDot
+                                                                    }
                                                                 />
                                                             </span>
-                                                        )}
-                                                    </span>
-                                                }
-                                                onAction={() => {
-                                                    overlay?.close();
-                                                    activity.open(project.id, entry.chatId, entry.runId);
-                                                }}
-                                            />
-                                        ))}
+                                                        </span>
+                                                    }
+                                                    onAction={() => {
+                                                        overlay?.close();
+                                                        activity.open(project.id, entry.chatId, entry.runId);
+                                                    }}
+                                                />
+                                            );
+                                        })}
                                     </MenuSection>
                                 );
                             })
@@ -149,7 +167,8 @@ export function ActivityStatus() {
     const { activity } = useRootStore();
     const [isOpen, setOpen] = useState(false);
     const ready = activity.status === 'ready';
-    if (ready && activity.total === 0 && activity.unreadTotal === 0 && !isOpen) return null;
+    const attention = ready ? activity.attentionTotal : 0;
+    if (ready && activity.total === 0 && activity.unreadTotal === 0 && attention === 0 && !isOpen) return null;
 
     const label = !ready
         ? activity.status === 'loading'
@@ -158,6 +177,7 @@ export function ActivityStatus() {
         : [
               activity.total > 0 && `${activity.total} ${activity.total === 1 ? 'agent' : 'agents'}`,
               activity.unreadTotal > 0 && `${activity.unreadTotal} unread`,
+              attention > 0 && `${attention} waiting for you`,
           ]
               .filter(Boolean)
               .join(', ') || 'No activity';
@@ -171,8 +191,13 @@ export function ActivityStatus() {
                 className={styles.badge}
                 aria-label={`Agent activity: ${label}`}
                 icon={
-                    ready && activity.total === 0 && activity.unreadTotal > 0 ? (
-                        <StatusDot className={styles.unreadDot} />
+                    ready ? (
+                        <ActivityIndicator
+                            working={activity.total > 0}
+                            unread={activity.unreadTotal > 0}
+                            attention={attention > 0}
+                            pulse
+                        />
                     ) : (
                         <StatusDot status={ready && activity.total > 0 ? 'running' : undefined} />
                     )

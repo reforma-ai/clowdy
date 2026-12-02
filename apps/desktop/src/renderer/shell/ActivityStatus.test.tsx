@@ -19,6 +19,9 @@ const state = vi.hoisted(() => ({
             status: 'ready',
             total: 3,
             unreadTotal: 0,
+            attentionTotal: 0,
+            chats: new Map(),
+            runs: new Map(),
             spaces: [
                 {
                     projectId: 'one',
@@ -56,6 +59,8 @@ beforeEach(() => {
     state.store.activity.status = 'ready';
     state.store.activity.total = 3;
     state.store.activity.unreadTotal = 0;
+    state.store.activity.attentionTotal = 0;
+    state.store.activity.runs.clear();
     state.store.activity.markSeen.mockClear();
     state.store.activity.open.mockClear();
 });
@@ -66,6 +71,55 @@ afterEach(() => {
 });
 
 describe('agent activity in the title band', () => {
+    it('shows a question and marks its parent as waiting', async () => {
+        state.store.activity.total = 0;
+        state.store.activity.attentionTotal = 1;
+        const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
+        const original = entries.splice(
+            0,
+            entries.length,
+            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, askingInside: true },
+            { id: 'child', chatId: 'child-chat', title: 'Question', kind: 'chat', attention: true }
+        );
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+            const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+            expect(rows.map(row => row.querySelector('[role="img"]')?.getAttribute('aria-label'))).toEqual([
+                'Waiting for you',
+                'Waiting for you',
+                'Working',
+            ]);
+        } finally {
+            entries.splice(0, entries.length, ...original);
+        }
+    });
+
+    it('keeps a parent failure visible when its thread asks', async () => {
+        state.store.activity.total = 0;
+        state.store.activity.attentionTotal = 1;
+        state.store.activity.runs.set('parent', { status: 'failed' });
+        const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
+        const original = entries.splice(
+            0,
+            entries.length,
+            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, askingInside: true },
+            { id: 'child', chatId: 'child-chat', title: 'Question', kind: 'chat', attention: true }
+        );
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+            const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+            expect(rows.map(row => row.querySelector('[role="img"]')?.getAttribute('aria-label'))).toEqual([
+                'Failed',
+                'Waiting for you',
+                'Working',
+            ]);
+        } finally {
+            entries.splice(0, entries.length, ...original);
+        }
+    });
+
     it('hides when no agents are active and appears again when work starts', async () => {
         state.store.activity.total = 0;
         await act(async () => root.render(<ActivityStatus />));

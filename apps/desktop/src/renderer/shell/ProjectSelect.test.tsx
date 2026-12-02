@@ -155,6 +155,29 @@ describe('ProjectSelect', () => {
         expect(row.querySelector('[data-tone="warning"]')).not.toBeNull();
     });
 
+    it('shows attention instead of the unread dot while keeping the working dot', async () => {
+        await withActivity();
+        act(() =>
+            store.activity.runs.set('question', {
+                id: 'question',
+                projectId: FIXTURE_PROJECT_ID,
+                rootRunId: 'running',
+                parentRunId: 'running',
+                chatId: 'working',
+                name: 'Agent',
+                summary: '',
+                status: 'waiting_user',
+            })
+        );
+        await flush();
+
+        const row = items().find(item => item.getAttribute('aria-label')?.startsWith('Car Rental'))!;
+        expect(row.getAttribute('aria-label')).toContain('Waiting for you');
+        expect(row.querySelector('[data-tone="success"]')).not.toBeNull();
+        expect(row.querySelector('[data-tone="accent"]')).not.toBeNull();
+        expect(row.querySelector('[data-tone="warning"]')).toBeNull();
+    });
+
     it('hides stale Space activity while reconnecting', async () => {
         await withActivity();
         act(() => void (store.activity.resyncing = true));

@@ -28,11 +28,5 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: var(--spacing-4);
     pointer-events: none;
-}
-
-.indicators > span {
-    width: var(--spacing-sm);
-    height: var(--spacing-sm);
 }
