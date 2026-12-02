@@ -16,8 +16,9 @@ function flush(): void {
         toast.info({
             title: notification.title,
             message: notification.body,
-            action: {
-                label: 'Open chat',
+            timeout: 12_000,
+            press: {
+                label: `Open chat: ${notification.title}`,
                 onPress: () =>
                     root.selectProject(notification.projectId, {
                         after: () => {

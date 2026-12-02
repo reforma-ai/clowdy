@@ -21,8 +21,8 @@ it('keeps an in-app notification until the window is focused and opens its chat'
     expect(info).not.toHaveBeenCalled();
     focus.mockReturnValue(true);
     window.dispatchEvent(new Event('focus'));
-    expect(info).toHaveBeenCalledOnce();
-    info.mock.calls[0][0].action?.onPress();
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({ timeout: 12_000 }));
+    info.mock.calls[0][0].press?.onPress();
     expect(openChat).toHaveBeenCalledWith('c1');
     expect(closeSettings).toHaveBeenCalledOnce();
     vi.restoreAllMocks();
