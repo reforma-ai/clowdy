@@ -169,21 +169,32 @@ const modelOptions = (model: string, effort = 'high', mode = 'default') => [
           ]
         : []),
     // `FAKE_ACP_MODES=1`: the permission modes Claude's adapter offers, as one option of category `mode`.
-    ...(process.env.FAKE_ACP_MODES === '1'
+    ...(process.env.FAKE_ACP_HERMES_MODES === '1'
         ? [
               {
-                  id: 'mode',
-                  name: 'Mode',
+                  id: 'edit_approval_policy',
+                  name: 'Edits',
                   category: 'mode',
                   type: 'select' as const,
-                  currentValue: mode,
-                  options: ['default', 'acceptEdits', 'auto', 'bypassPermissions'].map(value => ({
-                      value,
-                      name: value,
-                  })),
+                  currentValue: mode === 'default' ? 'session' : mode,
+                  options: ['ask', 'workspace_session', 'session'].map(value => ({ value, name: value })),
               },
           ]
-        : []),
+        : process.env.FAKE_ACP_MODES === '1'
+          ? [
+                {
+                    id: 'mode',
+                    name: 'Mode',
+                    category: 'mode',
+                    type: 'select' as const,
+                    currentValue: mode,
+                    options: ['default', 'acceptEdits', 'auto', 'bypassPermissions'].map(value => ({
+                        value,
+                        name: value,
+                    })),
+                },
+            ]
+          : []),
 ];
 
 const sessionOptions = () =>
@@ -331,12 +342,17 @@ const app = agent({ name: 'fake-acp-agent' })
                 session.effort = (LEVELS[session.model] ?? LEVELS.fast).includes(session.effort)
                     ? session.effort
                     : 'high';
-            } else if (params.configId === 'mode') {
+            } else if (params.configId === 'mode' || params.configId === 'edit_approval_policy') {
                 session.mode = params.value;
             }
         }
 
-        return { configOptions: modelOptions(session?.model ?? 'fast', session?.effort, session?.mode) };
+        return {
+            configOptions:
+                process.env.FAKE_ACP_HERMES_MODES === '1'
+                    ? []
+                    : modelOptions(session?.model ?? 'fast', session?.effort, session?.mode),
+        };
     })
     .onRequest(methods.agent.session.setTitle, async ({ params, client }) => {
         const session = sessions.get(params.sessionId);
