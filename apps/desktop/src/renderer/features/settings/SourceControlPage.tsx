@@ -96,8 +96,8 @@ export const SourceControlPage = observer(function SourceControlPage() {
             <SettingsLayout.Section title="Commits">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Commit message provider"
-                        description="Generate sends selected changes to this provider"
+                        title="Git text provider"
+                        description="Generate sends changes to this provider for commit messages and pull request descriptions"
                         footer={
                             selected &&
                             !writesCommitMessages(selected) && (
