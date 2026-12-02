@@ -38,7 +38,14 @@ describe('Add environment', () => {
         await settle();
         expect(field('Server token').type).toBe('password');
         expect(field('Identity file')).toBeNull();
+        const releases = document.body.querySelector<HTMLAnchorElement>(
+            'a[href="https://github.com/reforma-ai/clowdy/releases"]'
+        );
+        expect(releases?.textContent).toContain('Download server archive');
         const commands = [...document.body.querySelectorAll('code')].map(node => node.textContent);
+        expect(commands).toContain('uname -m');
+        expect(commands).toContain('tar -xzf clowdy-server-<version>-linux-<arch>.tar.gz');
+        expect(commands).toContain('./clowdy-server-<version>-linux-<arch>/install.sh');
         expect(commands).toContain('~/.local/bin/clowdy-server direct-enable <ip> <port>');
         expect(commands).toContain('~/.local/bin/clowdy-server restart');
         expect(commands).toContain('~/.local/bin/clowdy-server token-show');
