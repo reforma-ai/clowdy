@@ -342,18 +342,21 @@ describe('the message of a task that is started', () => {
             ],
         } as Task;
 
-        expect(
-            taskMessage(task, [
-                { id: 'fld_web', path: '/work/web' },
-                { id: 'fld_api', path: '/work/api' },
-            ])
-        ).toBe(
-            [
-                'Complete task CAR-3: Fix the footer',
-                'Description:\nUse the new style',
-                'References (read them before you start):\n- .briefback/footer/plan.md\n- /work/api/docs/',
-                'This chat is bound to CAR-3; read it with `clowdy task get CAR-3`, do the work, and finish with a short report.',
-            ].join('\n\n')
-        );
+        const message = taskMessage(task, [
+            { id: 'fld_web', path: '/work/web' },
+            { id: 'fld_api', path: '/work/api' },
+        ]);
+        const order = [
+            'Fix the footer',
+            'Use the new style',
+            '- .briefback/footer/plan.md',
+            '`clowdy task get CAR-3`',
+        ].map(part => message.indexOf(part));
+
+        // The title, the description, the references and the binding note, in that order; the main folder's path is bare, the other folder's is whole.
+        expect(order).not.toContain(-1);
+        expect(order).toEqual([...order].sort((a, b) => a - b));
+        expect(message).toContain('CAR-3');
+        expect(message).toContain('- .briefback/footer/plan.md\n- /work/api/docs/');
     });
 });

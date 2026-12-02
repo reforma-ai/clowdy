@@ -9,6 +9,7 @@ import { createChat } from '../src/domain/chats';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { canNameBranch, reserveRemoval } from '../src/domain/workspaces';
 import { newId } from '../src/ids';
+import { workerIntro } from '../src/runs/prompts';
 import { toolsFor } from '../src/runs/tools';
 import { validateValue } from '../src/workflows/schema';
 import {
@@ -330,7 +331,7 @@ describe('a text call', () => {
     });
 
     test('is told what it is: the first message is the prompt in a frame without the orchestrator skill, and the system prompt is the worker frame', async () => {
-        const { engine, on, call, attempt, chatOf, bodies, origin } = await setup();
+        const { engine, on, call, attempt, chatOf, bodies, origin, project } = await setup();
 
         on('Review the parser', says('Done'));
 
@@ -341,18 +342,17 @@ describe('a text call', () => {
         const turn = engine.turns.find(candidate => candidate.prompt.includes('Review the parser'));
 
         expect(turn?.prompt).toBe(withAttribution(`Workflow "${NAME}", call #0.\n\nReview the parser`));
-        expect(turn?.systemPrompt).toContain(`You are a worker of the Clowdy workflow "${NAME}", call #0`);
-        expect(turn?.systemPrompt).toContain('Nobody can answer a question here');
-        expect(turn?.systemPrompt).toContain('Space: ');
-        // None of the skills an orchestrator or a thread starts from, and none of the paragraphs about tasks and threads.
+        expect(turn?.systemPrompt).toContain(workerIntro({ name: NAME, index: 0, structured: false }));
+        expect(turn?.systemPrompt).toContain(project.path);
+        // None of the skills an orchestrator or a thread starts from, and none of the paragraphs about tasks, chats, threads and asking.
         expect(turn?.systemPrompt).not.toContain('clowdy:orchestrate');
         expect(turn?.systemPrompt).not.toContain('clowdy:thread');
         expect(turn?.systemPrompt).not.toContain('<skill name');
-        expect(turn?.systemPrompt).not.toContain('Threads: you can hand work');
-        expect(turn?.systemPrompt).not.toContain('Ask the user about');
-        expect(turn?.systemPrompt).not.toContain('Do not ask the user');
-        expect(turn?.systemPrompt).not.toContain('Tasks: read, change');
-        expect(turn?.systemPrompt).not.toContain('Chat mentions');
+        expect(turn?.systemPrompt).not.toContain('clowdy thread');
+        expect(turn?.systemPrompt).not.toContain('clowdy task');
+        expect(turn?.systemPrompt).not.toContain('clowdy chat');
+        expect(turn?.systemPrompt).not.toContain('ask_user');
+        expect(turn?.systemPrompt).not.toContain('assumption');
         // The stream shows the prompt alone, from the chat that started the run, as a thread's first message.
         expect(bodies(chats[0])[0]).toMatchObject({
             kind: 'user',
@@ -945,8 +945,9 @@ describe('a worker with a worktree of its own', () => {
         expect(turn?.cwd).toBe(worker.workspace?.path as string);
         expect(existsSync(worker.workspace?.path as string)).toBe(true);
         expect(turn?.tools.map(tool => tool.name)).not.toContain('worktree_name');
-        expect(turn?.systemPrompt).toContain(`you work in a git worktree of ${project.path}`);
-        expect(turn?.systemPrompt).not.toContain('The name of your branch is a placeholder');
+        expect(turn?.systemPrompt).toContain(worker.workspace?.path as string);
+        expect(turn?.systemPrompt).toContain(worker.workspace?.branch as string);
+        expect(turn?.systemPrompt).not.toContain('clowdy worktree name');
     });
 
     test('fails with the reason when the folder is no repository', async () => {
@@ -1101,9 +1102,12 @@ describe('a worker is a thread of the origin that does not count as one', () => 
         ]);
         expect(listing.threads[0].threadId).toBe(plain.threadId);
         expect(turn?.prompt.startsWith('Follow clowdy:orchestrate.\n\n')).toBe(true);
-        expect(turn?.systemPrompt).toContain('Threads: you can hand work');
-        expect(turn?.systemPrompt).toContain('Tasks: read, change');
-        expect(turn?.systemPrompt).not.toContain('You are a worker of the Clowdy workflow');
+        // Before the skills inlined after it, which name these commands themselves.
+        const framed = turn?.systemPrompt?.split('<skill name=')[0];
+
+        expect(framed).toContain('`clowdy thread`');
+        expect(framed).toContain('`clowdy task`');
+        expect(turn?.systemPrompt).not.toContain(workerIntro({ name: NAME, index: 0, structured: false }));
         expect(turn?.tools.map(tool => tool.name)).not.toContain('workflow_result');
     });
 
@@ -1231,7 +1235,7 @@ describe('a worker is a thread of the origin that does not count as one', () => 
         expect(canNameBranch({ ...worker, parentChatId: undefined })).toBe(true);
         expect(canNameBranch(worker)).toBe(false);
         expect(turn?.tools.map(tool => tool.name)).not.toContain('worktree_name');
-        expect(turn?.systemPrompt).not.toContain('worktree name');
+        expect(turn?.systemPrompt).not.toContain('clowdy worktree name');
     });
 });
 

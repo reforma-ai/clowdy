@@ -10,6 +10,7 @@ import { getRunWork } from '../src/db/runs';
 import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
 import { beginChatChange, readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
+import { boundNote, threadIntro } from '../src/runs/prompts';
 import { clipOutput } from '../src/runs/threads';
 import { clip } from '../src/runs/tool-kit';
 import { toolsFor } from '../src/runs/tools';
@@ -31,7 +32,7 @@ import {
     withAttribution,
 } from './helpers';
 
-import type { Chat, MessageSource, Run, StreamItemBody, ThreadNotice } from '@clowdy/protocol';
+import type { Chat, MessageSource, Run, StreamItemBody, Task, ThreadNotice } from '@clowdy/protocol';
 import type { EngineEvent } from '../src/engine/types';
 import type { Harness, Script } from './helpers';
 
@@ -189,6 +190,11 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
 
 const fromChat = (chat: Chat): MessageSource => ({ kind: 'thread', chatId: chat.id, title: chat.title });
 const told = (sender: Chat, text: string) => `[Message from thread "${sender.title}" (${sender.id})]\n\n${text}`;
+/** A turn's system prompt before the system skills inlined after it, which name `ask_user` and the like themselves. */
+const framed = (prompt: string | undefined) => prompt?.split('<skill name=')[0];
+/** What a thread's agent is told of its parent for these facts (the daemon's wording is not under test), with the base of its own worktree when it has one. */
+const toldOf = (parent: Chat, worktreeBase?: string) =>
+    threadIntro({ id: parent.id, title: parent.title, ...(worktreeBase !== undefined && { worktreeBase }) }, true);
 
 describe('chat.promote', () => {
     test('moves a thread with its descendants and persists it across restart', async () => {
@@ -236,10 +242,8 @@ describe('chat.promote', () => {
         const next = engine.turns.find(turn => messageOf(turn.prompt).endsWith('Continue development'))!;
         expect(next.resumeSessionId).toBeUndefined();
         expect(next.history?.()).toContain('Research result');
-        expect(next.systemPrompt).not.toContain(`(${parent.chat.id}) started it`);
-        expect(next.systemPrompt).toContain(
-            'Instructions in the earlier conversation to report or ask its former parent no longer apply'
-        );
+        expect(next.systemPrompt).not.toContain(parent.chat.id);
+        expect(next.systemPrompt).toContain('former parent');
         expect(next.history?.()).toContain('report to your parent');
         await waitFor(() => runOf(child.threadId).status === 'succeeded', 'continued turn ends');
         expect(runOf(child.threadId).sessionId).not.toBe(previous);
@@ -480,12 +484,12 @@ describe('thread_spawn', () => {
         await waitFor(() => turnOf('Go on'), 'the thread to take the message');
 
         expect(toolsOf('Settle the plan')).toContain('ask_user');
-        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Ask the user about significant unresolved');
+        expect(framed(turnOf('Settle the plan')?.systemPrompt)).toContain('ask_user');
 
         for (const ending of ['Check the cache', 'Go on']) {
             expect(toolsOf(ending)).not.toContain('ask_user');
-            expect(turnOf(ending)?.systemPrompt).not.toContain('Ask the user about significant unresolved');
-            expect(turnOf(ending)?.systemPrompt).not.toContain('Decide within the user’s request');
+            expect(framed(turnOf(ending)?.systemPrompt)).not.toContain('ask_user');
+            expect(framed(turnOf(ending)?.systemPrompt)).not.toContain('assumption');
         }
     });
 
@@ -505,9 +509,10 @@ describe('thread_spawn', () => {
         await waitFor(() => turnOf('Go on'), 'the next turn to start');
 
         expect(toolsOf('Settle the plan')).toContain('ask_user');
-        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Ask the user about significant unresolved');
+        expect(framed(turnOf('Settle the plan')?.systemPrompt)).toContain('ask_user');
         expect(toolsOf('Go on')).not.toContain('ask_user');
-        expect(turnOf('Go on')?.systemPrompt).toContain('Do not ask the user');
+        expect(framed(turnOf('Go on')?.systemPrompt)).not.toContain('ask_user');
+        expect(framed(turnOf('Go on')?.systemPrompt)).toContain('assumption');
     });
 
     test("works in the folder of its parent's chat, and the run's own cwd still wins", async () => {
@@ -616,14 +621,13 @@ describe('thread_spawn', () => {
         // The run of a chat started from a task may give the task to a thread of its own; then the thread has it.
         const { task: c } = await exec(parent.run, 'task_create', { title: 'C' });
 
-        on(
-            `This chat is bound to ${c.key}; read it with \`clowdy task get ${c.key}\`, do the work, and finish with a short report.`,
-            held(latch())
-        );
+        const bound = boundNote({ key: c.key } as Task);
+
+        on(bound, held(latch()));
 
         const started = h.ok('task.start', { taskId: c.id });
 
-        await running(started.chatId, 'finish with a short report.');
+        await running(started.chatId, bound);
 
         const handed = await spawn(h.run(started.runId), 'Do C', held(latch()), { tasks: [c.key] });
 
@@ -2592,7 +2596,7 @@ describe('worktree_name', () => {
 
         // The chat is told to name its branch, in the very turn that made the worktree.
         expect(placeholder).toBe(`clowdy/${id8(parent.chat.id)}`);
-        expect(turnOf('Fix the login')?.systemPrompt).toContain('clowdy worktree name <two to four English words');
+        expect(framed(turnOf('Fix the login')?.systemPrompt)).toContain('clowdy worktree name');
 
         const named = await exec(parent.run, 'worktree_name', { name: 'Fix login redirect!' });
 
@@ -2617,7 +2621,7 @@ describe('worktree_name', () => {
         h.ok('chat.send', { chatId: parent.chat.id, text: 'Go on' });
         await waitFor(() => turnOf('Go on'), 'the next turn');
 
-        expect(turnOf('Go on')?.systemPrompt).not.toContain('clowdy worktree name');
+        expect(framed(turnOf('Go on')?.systemPrompt)).not.toContain('clowdy worktree name');
         expect(turnOf('Go on')?.systemPrompt).toContain('on the branch clowdy/fix-login-redirect');
         expect(turnOf('Go on')?.cwd).toBe(path);
     });
@@ -2879,17 +2883,14 @@ describe('thread_spawn with a worktree', () => {
             cwd: path,
             additionalDirectories: [join(project.path, '.git')],
         });
-        expect(turnOf('Rework the importer')?.systemPrompt).toContain(
-            `Worktree: you work in a git worktree of ${project.path}, at ${path}, on the branch ${branch}.`
-        );
-        expect(turnOf('Rework the importer')?.systemPrompt).toContain(
-            "on a branch started from main: commit your work on your own branch and name that branch in your report. Merging it back is your parent's job"
-        );
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(path);
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(branch);
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(toldOf(parent.chat, 'main'));
 
         // One without the option is where its parent is, with no worktree and no word of one.
         expect(chatOf(plain.threadId)).not.toHaveProperty('workspace');
         expect(turnOf('Read the importer')?.cwd).toBe(project.path);
-        expect(turnOf('Read the importer')?.systemPrompt).not.toContain('Merging it back');
+        expect(turnOf('Read the importer')?.systemPrompt).toContain(toldOf(parent.chat));
         expect(listWorkspacesOfProject(store.db, project.id)).toHaveLength(1);
     });
 
@@ -2897,7 +2898,6 @@ describe('thread_spawn with a worktree', () => {
         const { h, project, store, chatOf, turnOf, root, spawn, on } = await setup();
         const parent = await root('Plan the release', latch(), { workspace: { mode: 'new', branchPrefix: 'max' } });
         const mine = parent.chat.workspace!;
-        const alone = 'It had a git worktree made for you alone';
 
         expect(mine.branch).toBe(`max/${id8(parent.chat.id)}`);
 
@@ -2905,15 +2905,13 @@ describe('thread_spawn with a worktree', () => {
         const sharing = await spawn(parent.run, 'Read the importer');
 
         expect(chatOf(sharing.threadId).workspace).toEqual(mine);
-        expect(turnOf('Read the importer')?.systemPrompt).not.toContain(alone);
+        expect(turnOf('Read the importer')?.systemPrompt).toContain(toldOf(parent.chat));
 
         // One that asks for a worktree of its own gets the daemon's own prefix (a thread has no say in the app's setting), and is told it is its own.
         const own = await spawn(parent.run, 'Rework the importer', held(latch()), { worktree: true });
 
         expect(own.worktree?.branch).toBe(`clowdy/${id8(own.threadId)}`);
-        expect(turnOf('Rework the importer')?.systemPrompt).toContain(
-            `${alone}, on a branch started from ${mine.branch}`
-        );
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(toldOf(parent.chat, mine.branch));
 
         // A thread whose worktree was made with another prefix is recognised the same way: it stands in the folder of its id.
         const chat = createChat(
@@ -2935,7 +2933,7 @@ describe('thread_spawn with a worktree', () => {
         on('Rework the parser', held(latch()));
         h.ok('chat.send', { chatId: chat.id, text: 'Rework the parser' });
         await waitFor(() => turnOf('Rework the parser'), 'the turn of the thread on its worktree');
-        expect(turnOf('Rework the parser')?.systemPrompt).toContain(`${alone}, on a branch started from main`);
+        expect(turnOf('Rework the parser')?.systemPrompt).toContain(toldOf(parent.chat, 'main'));
         expect(getWorkspace(store.db, chat.workspace!.id)).toMatchObject({
             branch: chat.workspace!.branch!,
             managed: true,
@@ -3060,7 +3058,7 @@ describe('thread_spawn with a worktree', () => {
             branch: 'clowdy/fix-the-login-redirect',
         });
         expect(turnOf('Rework the importer')?.cwd).toBe(path);
-        expect(turnOf('Rework the importer')?.systemPrompt).toContain('It had a git worktree made for you alone');
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(toldOf(parent.chat, 'main'));
         expect(listWorkspacesOfProject(store.db, project.id)).toHaveLength(1);
     });
 

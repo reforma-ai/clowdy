@@ -168,18 +168,23 @@ it('still opens on a new click after an incomplete touch swipe', async () => {
     element.remove();
 });
 
-it('shows a badge above the title', async () => {
+it('shows a badge after the message', async () => {
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
     await act(async () => root.render(<ToastRegion />));
     await act(async () => {
-        toast.info({ title: 'Example', badge: { label: 'Clowdy', icon: <svg data-testid="icon" /> }, timeout: 0 });
+        toast.info({
+            title: 'Example',
+            message: 'Chat finished',
+            badge: { label: 'Clowdy', icon: <svg data-testid="icon" /> },
+            timeout: 0,
+        });
     });
     const toastNode = document.querySelector('[data-type="info"]')!;
     const text = toastNode.textContent ?? '';
     expect(text.indexOf('Clowdy')).toBeGreaterThanOrEqual(0);
-    expect(text.indexOf('Clowdy')).toBeLessThan(text.indexOf('Example'));
+    expect(text).toContain('ExampleChat finished in Clowdy');
     expect(toastNode.querySelector('[data-testid="icon"]')).not.toBeNull();
     // A toast is a non-modal alert dialog that the page tells from a dialog by this mark.
     expect(toastNode.getAttribute('role')).toBe('alertdialog');

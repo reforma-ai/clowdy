@@ -308,7 +308,7 @@ describe('runs on an ACP agent, through the real runtime', () => {
 
         const { systemPrompt } = JSON.parse(texts(runId)[1]) as { systemPrompt: string };
 
-        expect(systemPrompt).toContain('You are the orchestrator of a Clowdy chat.');
+        expect(systemPrompt).toContain('Follow clowdy:orchestrate');
         expect(systemPrompt).toContain('<skill name="clowdy:orchestrate">');
         expect(systemPrompt).toContain('/skills/<name>/SKILL.md');
     });
