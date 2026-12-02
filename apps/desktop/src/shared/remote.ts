@@ -11,6 +11,8 @@ export interface RemoteEnvironment {
     transport?: 'direct';
     /** Destination address captured when a direct server is saved. */
     pinnedAddress?: string;
+    /** Direct credential must carry a matching destination binding. */
+    secretBound?: boolean;
     /** What the person calls it: `Build server`. */
     name: string;
     /** A host name, an address, or an alias of the person's `~/.ssh/config`. */

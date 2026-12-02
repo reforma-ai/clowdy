@@ -125,7 +125,9 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
             setFailure('Enter a host name or address');
             return;
         }
-        if (direct && (!fields.port || (!environment && !token))) {
+        const destinationChanged =
+            !!environment && (fields.host.trim() !== environment.host || Number(fields.port) !== environment.port);
+        if (direct && (!fields.port || ((!environment || destinationChanged) && !token))) {
             setFailure('Enter the port and server token');
             return;
         }
@@ -220,7 +222,7 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                         onBlur={() => undefined}
                         description={
                             environment
-                                ? 'Leave empty to keep the current token; remove and add the server to change its address'
+                                ? 'Leave blank to keep the token. Enter it again when changing the host or port.'
                                 : 'Enter the token from your server'
                         }
                     />

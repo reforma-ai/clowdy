@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -875,10 +875,12 @@ describe('launching with an environment that was active', () => {
     });
 });
 
-test('direct token changes are validated, disconnect an active connection and are removed with the environment', async () => {
+const binding = (env: RemoteEnvironment) => JSON.stringify([env.host, env.port, env.pinnedAddress]);
+
+test('direct address edits require a token and reconnect with the new pair', async () => {
     const { service, store, secrets, dir } = await setup({}, runner, 0);
-    const first = `${'a'.repeat(63)}b`;
-    const second = `${'b'.repeat(63)}a`;
+    const first = 'a'.repeat(64);
+    const second = 'b'.repeat(64);
     const env = await service.save({
         transport: 'direct',
         name: 'Direct',
@@ -886,18 +888,208 @@ test('direct token changes are validated, disconnect an active connection and ar
         port: 4321,
         token: first,
     });
-    expect(env.pinnedAddress).toBe('127.0.0.1');
     expect(readFileSync(path.join(dir, 'environments.json'), 'utf8')).not.toContain(first);
-    await expect(service.save({ ...env, port: 99999, token: second })).rejects.toThrow();
-    expect(await secrets.get(env.id)).toBe(first);
     await service.connect(env.id);
-    expect(service.state().status.state).toBe('connected');
-    await expect(service.checkUpdate(env.id)).rejects.toThrow();
-    await service.save({ ...env, token: second });
-    expect(store.activeId).toBeNull();
-    expect(await secrets.get(env.id)).toBe(second);
+    await expect(service.save({ ...env, host: '127.0.0.2' })).rejects.toThrow();
+    await expect(service.save({ ...env, port: 4322 })).rejects.toThrow();
+    expect(service.address()?.token).toBe(first);
+    const updated = await service.save({ ...env, host: '127.0.0.2', port: 4322, token: second });
+    expect(updated.pinnedAddress).toBe('127.0.0.2');
+    expect(store.activeId).toBe(env.id);
+    expect(service.address()?.token).toBe(second);
+    expect(await secrets.get(env.id, binding(env), true)).toBe(first);
+    expect(await secrets.get(env.id, binding(updated), true)).toBe(second);
+    expect(await secrets.get(env.id, binding({ ...updated, host: '127.0.0.3' }), true)).toBeUndefined();
     await service.remove(env.id);
-    expect(await secrets.get(env.id)).toBeUndefined();
+    expect(await secrets.get(env.id, binding(updated), true)).toBeUndefined();
+    service.dispose();
+});
+
+test('reconnects an edited direct server when SSH trust storage cannot be read', async () => {
+    const { service, store, dir } = await setup({}, runner, 0);
+    const env = await service.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        port: 4321,
+        token: 'a'.repeat(64),
+    });
+    await service.connect(env.id);
+    mkdirSync(path.join(dir, 'known_hosts'));
+
+    const updated = await service.save({ ...env, host: '127.0.0.2', token: 'b'.repeat(64) });
+    expect(store.get(env.id)).toEqual(updated);
+    expect(service.state()).toMatchObject({ activeId: env.id, status: { state: 'connected' } });
+    expect(service.address()?.token).toBe('b'.repeat(64));
+    service.dispose();
+});
+
+test('disconnect during a direct address save does not reconnect to the new destination', async () => {
+    const { service, secrets, daemonChanged } = await setup({}, runner, 0);
+    const env = await service.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        port: 4321,
+        token: 'a'.repeat(64),
+    });
+    await service.connect(env.id);
+    daemonChanged.mockClear();
+    const saveSecret = secrets.save.bind(secrets);
+    let resume!: () => void;
+    let started!: () => void;
+    const entered = new Promise<void>(resolve => (started = resolve));
+    const gate = new Promise<void>(resolve => (resume = resolve));
+    vi.spyOn(secrets, 'save').mockImplementation(async (...args) => {
+        started();
+        await gate;
+        return saveSecret(...args);
+    });
+
+    const saving = service.save({ ...env, host: '127.0.0.2', token: 'b'.repeat(64) });
+    await entered;
+    const disconnecting = service.disconnect();
+    resume();
+    await Promise.all([saving, disconnecting]);
+    expect(service.state()).toMatchObject({ activeId: null, status: { state: 'idle' } });
+    expect(service.address()).toBeUndefined();
+    expect(daemonChanged).not.toHaveBeenCalled();
+    service.dispose();
+});
+
+test('legacy credentials remain usable and are bound when the destination changes', async () => {
+    const { service, store, secrets } = await setup({}, runner, 0);
+    const env = await store.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        pinnedAddress: '127.0.0.1',
+        port: 4321,
+    });
+    await secrets.save(env.id, 'a'.repeat(64));
+    await service.connect(env.id);
+    expect(service.address()?.token).toBe('a'.repeat(64));
+    const updated = await service.save({ ...env, host: '127.0.0.2', token: 'b'.repeat(64) });
+    expect(updated.secretBound).toBe(true);
+    expect(service.address()?.token).toBe('b'.repeat(64));
+    await secrets.save(env.id, 'a'.repeat(64));
+    await service.connect(env.id);
+    expect(service.state().status).toMatchObject({ state: 'failed', failure: 'auth' });
+    expect(service.address()).toBeUndefined();
+    service.dispose();
+});
+
+test('an interrupted destination update reconnects with the previous address and token', async () => {
+    const { service, secrets, dir } = await setup({}, runner, 0);
+    const env = await service.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        port: 4321,
+        token: 'a'.repeat(64),
+    });
+    const replacement = { ...env, host: '127.0.0.2', pinnedAddress: '127.0.0.2', port: 4322 };
+    await secrets.save(env.id, 'b'.repeat(64), binding(replacement), binding(env), true);
+    const reloaded = new EnvironmentStore(dir);
+    await reloaded.load();
+    expect(reloaded.get(env.id)).toEqual(env);
+    expect(await secrets.get(env.id, binding(reloaded.get(env.id)!), true)).toBe('a'.repeat(64));
+    await service.connect(env.id);
+    expect(service.state().status).toMatchObject({ state: 'connected' });
+    expect(service.address()?.token).toBe('a'.repeat(64));
+    service.dispose();
+});
+
+test('a failed metadata write restores the old destination and encrypted token', async () => {
+    const { service, store, secrets } = await setup({}, runner, 0);
+    const env = await service.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        port: 4321,
+        token: 'a'.repeat(64),
+    });
+    vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('disk unavailable'));
+    await expect(service.save({ ...env, host: '127.0.0.2', token: 'b'.repeat(64) })).rejects.toThrow();
+    expect(store.get(env.id)).toEqual(env);
+    expect(await secrets.get(env.id, binding(env), true)).toBe('a'.repeat(64));
+    await service.connect(env.id);
+    expect(service.address()?.token).toBe('a'.repeat(64));
+    service.dispose();
+});
+
+test('keeps the current connection when storing the new token fails', async () => {
+    const { service, store, secrets } = await setup({}, runner, 0);
+    const env = await service.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        port: 4321,
+        token: 'a'.repeat(64),
+    });
+    await service.connect(env.id);
+    vi.spyOn(secrets, 'save').mockRejectedValueOnce(new Error('secure storage unavailable'));
+    await expect(service.save({ ...env, host: '127.0.0.2', token: 'b'.repeat(64) })).rejects.toThrow();
+    expect(store.get(env.id)).toEqual(env);
+    expect(service.address()?.token).toBe('a'.repeat(64));
+    expect(await secrets.get(env.id, binding(env), true)).toBe('a'.repeat(64));
+    service.dispose();
+});
+
+test('keeps the previous credential if metadata and rollback writes both fail', async () => {
+    const { service, store, secrets } = await setup({}, runner, 0);
+    const env = await service.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        port: 4321,
+        token: 'a'.repeat(64),
+    });
+    vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('disk unavailable'));
+    vi.spyOn(secrets, 'restore').mockRejectedValueOnce(new Error('disk unavailable'));
+    await expect(service.save({ ...env, host: '127.0.0.2', token: 'b'.repeat(64) })).rejects.toThrow();
+    expect(await secrets.get(env.id, binding(env), true)).toBe('a'.repeat(64));
+    await service.connect(env.id);
+    expect(service.state().status).toMatchObject({ state: 'connected' });
+    expect(service.address()?.token).toBe('a'.repeat(64));
+    service.dispose();
+});
+
+test('a failed disk rename rolls back in-memory metadata and the encrypted credential', async () => {
+    const { service, store, secrets, dir } = await setup({}, runner, 0);
+    const env = await service.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        port: 4321,
+        token: 'a'.repeat(64),
+    });
+    const file = path.join(dir, 'environments.json');
+    renameSync(file, `${file}.backup`);
+    mkdirSync(file);
+    await expect(service.save({ ...env, host: '127.0.0.2', token: 'b'.repeat(64) })).rejects.toThrow();
+    expect(store.get(env.id)).toEqual(env);
+    expect(await secrets.get(env.id, binding(env), true)).toBe('a'.repeat(64));
+    rmSync(file, { recursive: true });
+    renameSync(`${file}.backup`, file);
+    await service.connect(env.id);
+    expect(service.address()?.token).toBe('a'.repeat(64));
+    service.dispose();
+});
+
+test('reconnects an active server after a token-only update', async () => {
+    const { service } = await setup({}, runner, 0);
+    const env = await service.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        port: 4321,
+        token: 'a'.repeat(64),
+    });
+    await service.connect(env.id);
+    await service.save({ ...env, token: 'b'.repeat(64) });
+    expect(service.state()).toMatchObject({ activeId: env.id, status: { state: 'connected' } });
+    expect(service.address()?.token).toBe('b'.repeat(64));
     service.dispose();
 });
 
@@ -907,7 +1099,7 @@ test('accepts SSH identity paths relative to the user home', async () => {
     expect(saved.identityFile).toBe('/home/test/.ssh/id_ed25519');
 });
 
-test('replaces an unreadable token and refuses a change to the destination', async () => {
+test('replaces an unreadable token on the same destination', async () => {
     const { service, secrets, dir } = await setup();
     const env = await service.save({
         transport: 'direct',
@@ -918,7 +1110,5 @@ test('replaces an unreadable token and refuses a change to the destination', asy
     });
     writeFileSync(path.join(dir, 'secrets', `${env.id}.secret`), 'corrupt');
     await service.save({ ...env, token: 'b'.repeat(64) });
-    expect(await secrets.get(env.id)).toBe('b'.repeat(64));
-    await expect(service.save({ ...env, host: '127.0.0.2', token: 'c'.repeat(64) })).rejects.toThrow();
-    expect(await secrets.get(env.id)).toBe('b'.repeat(64));
+    expect(await secrets.get(env.id, binding(env), true)).toBe('b'.repeat(64));
 });

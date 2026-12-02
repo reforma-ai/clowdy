@@ -83,6 +83,8 @@ export function parseEnvironmentInput(
         throw new RemoteInputError('The host must be a name or an address, without spaces or a leading dash');
     }
 
+    if (raw.secretBound !== undefined && (raw.secretBound !== true || !direct))
+        throw new RemoteInputError('Invalid credential binding');
     const pinnedAddress = optionalString(raw.pinnedAddress, 'The server address');
     if (pinnedAddress && (!direct || !isIP(pinnedAddress))) throw new RemoteInputError('Invalid server address');
     const user = optionalString(raw.user, 'The user');
@@ -153,6 +155,7 @@ export function parseEnvironmentInput(
         host,
         ...(direct && { transport: 'direct' as const }),
         ...(pinnedAddress && { pinnedAddress }),
+        ...(raw.secretBound === true && { secretBound: true }),
         ...(user !== undefined && { user }),
         ...(port !== undefined && { port }),
         ...(identityFile !== undefined && { identityFile }),

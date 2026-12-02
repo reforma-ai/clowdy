@@ -185,6 +185,32 @@ describe('Add environment', () => {
 });
 
 describe('Edit environment', () => {
+    it('requires the token again after a direct destination changes', async () => {
+        const bridge = mockBridge(stateOf(null));
+        const environment = {
+            id: 'env_build',
+            name: 'Direct',
+            host: '127.0.0.1',
+            port: 4321,
+            transport: 'direct' as const,
+        };
+        await open({ bridge, environment });
+        await type(field('Host'), '127.0.0.2');
+        await submit();
+        expect(bridge.save).not.toHaveBeenCalled();
+        expect(errors().length).toBeGreaterThan(0);
+        await type(field('Server token'), 'b'.repeat(64));
+        await submit();
+        expect(bridge.save).toHaveBeenCalledWith({
+            id: environment.id,
+            name: 'Direct',
+            host: '127.0.0.2',
+            port: 4321,
+            transport: 'direct',
+            token: 'b'.repeat(64),
+        });
+    });
+
     it('is filled in from the environment, and saves it under the same id', async () => {
         const bridge = mockBridge(stateOf(null));
 

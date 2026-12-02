@@ -53,6 +53,10 @@ export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
     ) => RemoteConnection;
 }
 
+function directBinding(environment: Pick<RemoteEnvironment, 'host' | 'port' | 'pinnedAddress'>): string {
+    return JSON.stringify([environment.host, environment.port, environment.pinnedAddress]);
+}
+
 const IDLE: RemoteStatus = { state: 'idle' };
 
 /**
@@ -150,6 +154,7 @@ export class RemoteService implements RemoteActions {
 
     save = (input: unknown): Promise<RemoteEnvironment> => {
         this.#pendingCheck = undefined;
+        const generation = this.#disconnectGeneration;
         return this.#serial(async () => {
             const { store, known } = this.#deps;
             const id = typeof input === 'object' && input !== null ? (input as { id?: unknown }).id : undefined;
@@ -158,38 +163,49 @@ export class RemoteService implements RemoteActions {
             if (before && (before.transport ?? 'ssh') !== (raw.transport ?? 'ssh'))
                 throw new RemoteInputError('Cannot change the connection type');
             const parsed = store.validate(input);
-            if (before?.transport === 'direct' && (before.host !== parsed.host || before.port !== parsed.port))
-                throw new RemoteInputError('Remove this server and add it again to change its address');
+            const destinationChanged =
+                before?.transport === 'direct' && (before.host !== parsed.host || before.port !== parsed.port);
+            if (destinationChanged && (typeof raw.token !== 'string' || raw.token === ''))
+                throw new RemoteInputError('Enter the token for the new server address');
+            const token = raw.transport === 'direct' ? raw.token : undefined;
             let storedInput = input;
             if (parsed.transport === 'direct') {
                 const pinnedAddress =
-                    before?.transport === 'direct' && before.host === parsed.host && before.pinnedAddress
+                    before?.transport === 'direct' && !destinationChanged && before.pinnedAddress
                         ? before.pinnedAddress
                         : (await lookup(parsed.host)).address;
-                storedInput = { ...parsed, pinnedAddress };
+                storedInput = {
+                    ...parsed,
+                    pinnedAddress,
+                    ...(before?.secretBound || token !== undefined ? { secretBound: true } : {}),
+                };
             }
-            const token = raw.transport === 'direct' ? raw.token : undefined;
             if (raw.transport === 'direct' && (!this.#deps.secrets || (!before && typeof token !== 'string')))
                 throw new RemoteInputError('Enter the server token');
-            let previousToken: string | undefined;
+            let previousSecret: Buffer | undefined;
             if (before && token !== undefined) {
                 if (typeof token !== 'string') throw new RemoteInputError('Enter the server token');
-                previousToken = await this.#deps.secrets!.get(before.id).catch(() => undefined);
-                await this.#deps.secrets!.save(before.id, token);
+                previousSecret = await this.#deps.secrets!.snapshot(before.id);
+                await this.#deps.secrets!.save(
+                    before.id,
+                    token,
+                    directBinding(storedInput as RemoteEnvironment),
+                    destinationChanged ? directBinding(before) : undefined,
+                    before.secretBound === true
+                );
             }
             let saved: RemoteEnvironment;
             try {
                 saved = await store.save(storedInput);
             } catch (error) {
                 if (before && token !== undefined) {
-                    if (previousToken === undefined) await this.#deps.secrets!.remove(before.id);
-                    else await this.#deps.secrets!.save(before.id, previousToken);
+                    await this.#deps.secrets!.restore(before.id, previousSecret);
                 }
                 throw error;
             }
             if (!before && saved.transport === 'direct') {
                 try {
-                    await this.#deps.secrets!.save(saved.id, token as string);
+                    await this.#deps.secrets!.save(saved.id, token as string, directBinding(saved));
                 } catch (error) {
                     await store.remove(saved.id);
                     throw error;
@@ -198,9 +214,15 @@ export class RemoteService implements RemoteActions {
 
             if (before && (token !== undefined || connectionKey(before) !== connectionKey(saved))) {
                 // What was trusted for the old address is not trusted for the new one.
-                if (before.host !== saved.host || before.port !== saved.port) await known.removeEnvironment(saved.id);
+                if (before.transport !== 'direct' && (before.host !== saved.host || before.port !== saved.port))
+                    await known.removeEnvironment(saved.id);
 
-                if (store.activeId === saved.id) await this.#leave();
+                if (store.activeId === saved.id) {
+                    if (saved.transport === 'direct') {
+                        if (!this.#disposed && generation === this.#disconnectGeneration)
+                            await this.#activate(saved.id, { reload: true });
+                    } else await this.#leave();
+                }
             }
 
             this.#emit();
@@ -514,7 +536,11 @@ export class RemoteService implements RemoteActions {
         if (environment.transport === 'direct') {
             let token: string | undefined;
             try {
-                token = await this.#deps.secrets?.get(environment.id);
+                token = await this.#deps.secrets?.get(
+                    environment.id,
+                    directBinding(environment),
+                    environment.secretBound === true
+                );
             } catch {
                 throw new RemoteInputError(
                     'Could not unlock the server token. Unlock your system keychain and try again'

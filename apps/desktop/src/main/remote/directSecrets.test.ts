@@ -44,3 +44,9 @@ it('removes a token when removal races an earlier save', async () => {
     await Promise.all([save, remove]);
     expect(await secrets.get('env_12345678')).toBeUndefined();
 });
+
+it('refuses an unbound old token for a destination that requires binding', async () => {
+    const { secrets } = await setup();
+    await secrets.save('env_12345678', 'a'.repeat(64));
+    expect(await secrets.get('env_12345678', 'new destination', true)).toBeUndefined();
+});
