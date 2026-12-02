@@ -8,6 +8,7 @@ import { STOPPED_TOOL } from '@clowdy/protocol';
 import { probeAgent } from '../src/engine/acp/probe';
 import { AcpSession } from '../src/engine/acp/session';
 import { spawnInOwnGroup } from '../src/engine/process';
+import { pi } from '../src/providers/pi';
 import { alive, collect, PROTOCOLS, rig, textOf, tool, types, until } from './acp-helpers';
 
 import type { ApprovalDecision, BackgroundItem } from '@clowdy/protocol';
@@ -51,7 +52,9 @@ describe('Pi extension prompts', () => {
         const resolve = runtime.registry.resolve.bind(runtime.registry);
         runtime.registry.resolve = async id => {
             const found = await resolve(id);
-            return found.ok ? { ok: true, agent: { ...found.agent, id: 'pi' } } : found;
+            return found.ok
+                ? { ok: true, agent: { ...found.agent, cancelPermissionRequest: pi.spec.cancelPermissionRequest } }
+                : found;
         };
         const approve = mock(async () => 'allow_once' as const);
         const { session } = runtime.start(`pi-select ${count}`, { approve });
@@ -66,7 +69,9 @@ describe('Pi extension prompts', () => {
         const resolve = runtime.registry.resolve.bind(runtime.registry);
         runtime.registry.resolve = async id => {
             const found = await resolve(id);
-            return found.ok ? { ok: true, agent: { ...found.agent, id: 'pi' } } : found;
+            return found.ok
+                ? { ok: true, agent: { ...found.agent, cancelPermissionRequest: pi.spec.cancelPermissionRequest } }
+                : found;
         };
         const { session } = runtime.start('perm other {"toolCallId":"pi-ui-confirm","rawInput":{"method":"confirm"}}', {
             approve: async () => 'allow_once',
@@ -74,6 +79,29 @@ describe('Pi extension prompts', () => {
         const events = await collect(session);
         await session.close();
         expect(textOf(events)).toBe('permission: once');
+    });
+});
+
+eachProtocol('provider permission policy', () => {
+    test('cancels a matching request before automatic approval', async () => {
+        const runtime = use({ permission: { preset: 'full', answer: 'allow' } });
+        const resolve = runtime.registry.resolve.bind(runtime.registry);
+        runtime.registry.resolve = async id => {
+            const found = await resolve(id);
+            return found.ok
+                ? {
+                      ok: true,
+                      agent: {
+                          ...found.agent,
+                          cancelPermissionRequest: request => request.toolCall.title === 'Cancel me',
+                      },
+                  }
+                : found;
+        };
+        const { session } = runtime.start('perm other {"title":"Cancel me"}');
+        const events = await collect(session);
+        await session.close();
+        expect(textOf(events)).toBe('permission: cancelled');
     });
 });
 

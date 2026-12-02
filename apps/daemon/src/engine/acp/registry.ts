@@ -58,6 +58,7 @@ export interface ResolvedAgent {
     /** The `_meta` of the client capabilities in `initialize` (see `AgentSpec.clientMeta`). */
     clientMeta?: Record<string, unknown>;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
+    cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
     /** The permission preset the agent runs on and what it means for this start: the person's choice, else the provider's default. */
     permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
@@ -549,6 +550,7 @@ export class AgentRegistry {
             sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
             ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
+            ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
             permission: permit.permission,
         };
 

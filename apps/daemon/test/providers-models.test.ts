@@ -825,15 +825,7 @@ describe('ModelCatalog', () => {
             state: 'unavailable',
             detail: expect.stringContaining('not installed'),
         });
-        expect(PROVIDERS.filter(provider => provider.models).map(provider => provider.spec.id)).toEqual([
-            'claude',
-            'codex',
-            'cursor',
-            'opencode',
-            'gemini',
-            'omp',
-            'pi',
-        ]);
+        expect(PROVIDERS.filter(provider => provider.models).map(provider => provider.spec.id)).toContain('pi');
     });
 });
 

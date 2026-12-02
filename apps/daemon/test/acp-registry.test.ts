@@ -11,6 +11,7 @@ import { PROVIDERS } from '../src/providers/builtin';
 import type { AgentPermissions } from '@clowdy/protocol';
 
 const SPECS = PROVIDERS.map(provider => provider.spec);
+const STABLE_ADAPTER = /^(?:@[a-z0-9-]+\/)?[a-z0-9-]+@\d+\.\d+\.\d+$/;
 
 /** What `AgentInfo.permissions` says for an agent whose provider declares none: the client's pair, `full` by default. */
 const GENERIC_PERMISSIONS: AgentPermissions = {
@@ -116,8 +117,20 @@ describe('the catalog', () => {
         expect(packages.length).toBeGreaterThan(0);
 
         for (const name of packages) {
-            expect(name).toMatch(/^@[a-z0-9-]+\/[a-z0-9-]+@\d+\.\d+\.\d+$/);
+            expect(name).toMatch(STABLE_ADAPTER);
         }
+    });
+
+    test.each([
+        ['pi-acp@0.0.35', true],
+        ['@vendor/adapter@1.2.3', true],
+        ['pi-acp@^0.0.35', false],
+        ['pi-acp@~0.0.35', false],
+        ['pi-acp@latest', false],
+        ['pi-acp@0.0.35-beta.1', false],
+        ['@vendor/adapter@1.2.3-rc.1', false],
+    ])('accepts only exact stable adapter pins: %s', (name, valid) => {
+        expect(STABLE_ADAPTER.test(name)).toBe(valid);
     });
 });
 
@@ -1231,6 +1244,14 @@ describe('AgentRegistry', () => {
                 permission: { preset: 'full', answer: 'ask' },
             },
         });
+        const resolved = await reg.resolve('pi');
+        expect(
+            resolved.ok &&
+                resolved.agent.cancelPermissionRequest?.({
+                    toolCall: { toolCallId: 'pi-ui-choice', rawInput: { method: 'select' } },
+                    options: [],
+                })
+        ).toBe(true);
     });
 
     test('a path the user chose replaces the search, and a switch turns an agent off', async () => {

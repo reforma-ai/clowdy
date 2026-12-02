@@ -11,6 +11,15 @@ export const pi: Provider = {
         launch: { kind: 'package', package: 'pi-acp@0.0.35', pathEnv: 'PI_ACP_PI_COMMAND' },
         login: 'pi',
         compact: '/compact',
+        // pi-acp represents extension selections as approval requests, but the approval UI cannot show their choices.
+        cancelPermissionRequest: ({ toolCall }) =>
+            !!(
+                toolCall.toolCallId?.startsWith('pi-ui-') &&
+                toolCall.rawInput &&
+                typeof toolCall.rawInput === 'object' &&
+                'method' in toolCall.rawInput &&
+                toolCall.rawInput.method === 'select'
+            ),
     },
     // Pi supports multiple credentials and extensions. A file's presence cannot establish which model will work.
     read: async () => ({
