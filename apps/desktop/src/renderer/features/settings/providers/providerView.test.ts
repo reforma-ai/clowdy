@@ -27,10 +27,10 @@ const agent = (patch: Partial<AgentInfo> = {}): AgentInfo => ({
 });
 
 describe('providerAgents', () => {
-    it('keeps Claude, Codex and Cursor in that order and leaves the others out', () => {
+    it('keeps registered built-in and custom agents in daemon order', () => {
         const all = ['gemini', 'cursor', 'mine', 'claude', 'codex'].map(id => agent({ id }));
 
-        expect(providerAgents(all).map(item => item.id)).toEqual(['claude', 'codex', 'cursor']);
+        expect(providerAgents(all).map(item => item.id)).toEqual(['gemini', 'cursor', 'mine', 'claude', 'codex']);
         expect(providerAgents([agent({ id: 'codex' })]).map(item => item.id)).toEqual(['codex']);
     });
 });
@@ -245,7 +245,7 @@ describe('accountLine', () => {
             text: 'Not signed in',
             tone: 'warning',
         });
-        expect(accountLine(agent())).toMatchObject({ text: 'Checking who is signed in…', tone: 'muted' });
+        expect(accountLine(agent())).toMatchObject({ text: 'Sign-in status unavailable', tone: 'muted' });
         expect(
             accountLine(agent({ signIn: { status: 'unknown', checkedAt: 1, detail: 'The program did not answer' } }))
         ).toMatchObject({ text: 'Could not tell who is signed in', detail: 'The program did not answer' });

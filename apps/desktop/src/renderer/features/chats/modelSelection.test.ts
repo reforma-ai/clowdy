@@ -421,6 +421,14 @@ describe('what is remembered', () => {
         });
     });
 
+    it('forgets the previous model when the provider default is picked', () => {
+        const before = remember(NOTHING, { engine: 'cursor', model: 'old' });
+        const after = remember(before, { engine: 'cursor' });
+
+        expect(startingChoice('cursor', [], after)).toEqual({ engine: 'cursor' });
+        expect(before.models).toEqual({ cursor: 'old' });
+    });
+
     it('survives a round trip through storage', () => {
         const storage = store();
         const remembered = remember(NOTHING, { engine: 'cursor', model: 'gpt-5.5', effort: 'extra-high' });

@@ -146,7 +146,7 @@ export function useModelChoice({
                 chatId: target.id,
                 // Only a chat that has not started lists another provider, so another provider here is a change the daemon allows.
                 ...(next.engine !== choice?.engine && { engine: next.engine }),
-                ...(next.model && { model: next.model }),
+                ...(next.model ? { model: next.model } : next.engine === choice?.engine ? { model: null } : {}),
                 // A model with no levels leaves none to carry over.
                 effort: next.effort ?? null,
             });
