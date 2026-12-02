@@ -342,6 +342,8 @@ export function Composer({
     const replyTo = useReplyQuote(key);
     const { agents } = useAgents();
     const agentName = agents.find(agent => agent.id === model.choice?.engine)?.name ?? 'Assistant';
+    const needsSignIn =
+        !target && agents.find(agent => agent.id === model.choice?.engine)?.signIn?.status === 'signed-out';
     const provider = agents.find(agent => agent.id === run?.engine);
     const predictionEnabled = provider?.settings?.find(setting => setting.id === 'promptSuggestions')?.value !== false;
     const empty = doc.content?.length === 1 && doc.content[0]?.type === 'paragraph' && !doc.content[0].content?.length;
@@ -934,6 +936,15 @@ export function Composer({
 
                         <div className={styles.row}>
                             <div className={styles.start}>
+                                {!editMode && (model.noProvider || needsSignIn) && (
+                                    <Button
+                                        variant="bordered"
+                                        size="sm"
+                                        onPress={() => root.ui.openSettings('providers')}
+                                    >
+                                        {model.noProvider ? 'Set up a provider' : `Sign in to ${agentName}`}
+                                    </Button>
+                                )}
                                 <Button
                                     variant="filling"
                                     color="secondary"
