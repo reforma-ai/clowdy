@@ -20,6 +20,9 @@ test('direct configuration requires a specific address, fixed port and persisten
         { CLOWDY_DIRECT_HOST: '127.0.0.1' },
         { CLOWDY_DIRECT_HOST: '0.0.0.0', CLOWDY_DIRECT_PORT: '4321', CLOWDY_TOKEN: token },
         { CLOWDY_DIRECT_HOST: '0:0:0:0:0:0:0:0', CLOWDY_DIRECT_PORT: '4321', CLOWDY_TOKEN: token },
+        { CLOWDY_DIRECT_HOST: '::ffff:0.0.0.0', CLOWDY_DIRECT_PORT: '4321', CLOWDY_TOKEN: token },
+        { CLOWDY_DIRECT_HOST: '::ffff:0:0', CLOWDY_DIRECT_PORT: '4321', CLOWDY_TOKEN: token },
+        { CLOWDY_DIRECT_HOST: '0:0:0:0:0:ffff:0:0', CLOWDY_DIRECT_PORT: '4321', CLOWDY_TOKEN: token },
         { CLOWDY_DIRECT_HOST: 'fe80::1%lo0', CLOWDY_DIRECT_PORT: '4321', CLOWDY_TOKEN: token },
         { CLOWDY_DIRECT_HOST: '127.0.0.1', CLOWDY_DIRECT_PORT: '0', CLOWDY_TOKEN: token },
         { CLOWDY_DIRECT_HOST: '127.0.0.1', CLOWDY_DIRECT_PORT: '4321' },
@@ -36,7 +39,19 @@ test('direct and loopback coexist and rotation rejects the old token after resta
     const auth = (value: string) => ({ authorization: `Bearer ${value}` });
     try {
         expect((await fetch(`${h.url}/v1/health`)).status).toBe(200);
+        expect((await fetch(`${h.url}/v1/health`, { headers: { 'x-clowdy-protocol': '999' } })).status).toBe(400);
         expect((await fetch(`${url}/v1/health`)).status).toBe(401);
+        const hidden = await fetch(`${url}/v1/health`, { headers: { 'x-clowdy-protocol': '999' } });
+        expect(hidden.status).toBe(401);
+        expect(await hidden.text()).not.toContain('speaks protocol');
+        expect((await fetch(`${url}/v1/does-not-exist`)).status).toBe(401);
+        expect((await fetch(`${url}/v1/health`, { method: 'POST' })).status).toBe(401);
+        expect((await fetch(`${url}/v1/health`, { method: 'OPTIONS' })).status).toBe(204);
+        expect((await fetch(`${url}/v1/does-not-exist`, { headers: auth(token) })).status).toBe(404);
+        expect((await fetch(`${url}/v1/health`, { method: 'POST', headers: auth(token) })).status).toBe(405);
+        expect(
+            (await fetch(`${url}/v1/health`, { headers: { ...auth(token), 'x-clowdy-protocol': '999' } })).status
+        ).toBe(400);
         expect((await fetch(`${url}/v1/snapshot`)).status).toBe(401);
         expect((await fetch(`${url}/v1/snapshot`, { headers: auth('wrong') })).status).toBe(401);
         expect((await fetch(`${url}/v1/snapshot`, { headers: auth(token) })).status).toBe(200);

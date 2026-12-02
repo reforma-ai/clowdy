@@ -1163,7 +1163,27 @@ write_direct_settings() {
 
 cmd_direct_enable() {
     [ $# -eq 2 ] || usage_error 'direct-enable needs a bind IP and port'
-    "$BUN" -e 'const net = require("node:net"); const [host, port] = process.argv.slice(1); if (!net.isIP(host) || host === "0.0.0.0" || (host.includes("%") || (net.isIP(host) === 6 && new URL(`http://[${host}]`).hostname === "[::]")) || !/^[0-9]+$/.test(port) || +port < 1 || +port > 65535) process.exit(1)' "$1" "$2" || die 'bind address must be a specific IP and port must be 1 to 65535'
+    # The same rule as the daemon: one specific address. ::ffff:0:0 is 0.0.0.0 written as IPv6 and listens on every interface.
+    "$BUN" -e '
+const net = require("node:net");
+const [host, port] = process.argv.slice(1);
+let canonical = host;
+try {
+    if (net.isIP(host) === 6) canonical = new URL("http://[" + host + "]").hostname.slice(1, -1);
+} catch (error) {
+    process.exit(1);
+}
+if (
+    !net.isIP(host) ||
+    host.includes("%") ||
+    canonical === "0.0.0.0" ||
+    canonical === "::" ||
+    canonical === "::ffff:0:0" ||
+    !/^[0-9]+$/.test(port) ||
+    +port < 1 ||
+    +port > 65535
+) process.exit(1);
+' "$1" "$2" || die 'bind address must be a specific IP and port must be 1 to 65535'
     write_direct_settings enable "$1" "$2"
 }
 
