@@ -1411,6 +1411,26 @@ describe('FixtureTransport projects', () => {
         );
     });
 
+    it('clears the old model and level when the project agent changes', async () => {
+        const { transport } = await connected();
+
+        await transport.command({
+            type: 'project.update',
+            projectId: FIXTURE_PROJECT_ID,
+            settings: { engine: 'gemini', model: 'old-model', effort: 'high' },
+        });
+        const result = await transport.command({
+            type: 'project.update',
+            projectId: FIXTURE_PROJECT_ID,
+            settings: { engine: 'pi' },
+        });
+
+        expect(result).toMatchObject({ ok: true, data: { project: { settings: { engine: 'pi' } } } });
+        const settings = (result as { data: { project: { settings: object } } }).data.project.settings;
+        expect(settings).not.toHaveProperty('model');
+        expect(settings).not.toHaveProperty('effort');
+    });
+
     it('sets the settings of one folder, clears a field set to null, announces the project, and leaves the other folders and projects alone', async () => {
         const { transport, events } = await connected();
         const settings = { baseBranch: 'origin/dev', setup: { files: ['.env', '.env*'], command: 'bun install' } };

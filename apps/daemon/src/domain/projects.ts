@@ -22,6 +22,7 @@ import { listWorkspaceUses } from '../db/workspaces';
 import { conflict, invalid, notFound, unavailable } from '../errors';
 import { folderHead } from '../git/state';
 import { newId } from '../ids';
+import { applyAgentChoice } from './agentChoice';
 import { mergeFolderSettings } from './folderSettings';
 import { git, gitLine } from './git';
 import { addBlockedLabel } from './taskLabels';
@@ -344,12 +345,29 @@ function mergeSettings(current: ProjectSettings, patch: SettingsPatch = {}): Pro
     const merged: Record<string, unknown> = { ...current };
 
     for (const [key, value] of Object.entries(patch)) {
+        // The agent, its model and that model's level are one choice.
+        if (key === 'engine' || key === 'model' || key === 'effort') continue;
+
         if (value === null) {
             delete merged[key];
         } else if (value !== undefined) {
             merged[key] = value;
         }
     }
+
+    const choice = applyAgentChoice(
+        { engine: current.engine, model: current.model, effort: current.effort },
+        { engine: patch.engine, model: patch.model, effort: patch.effort }
+    );
+
+    if (choice.engine) merged.engine = choice.engine;
+    else delete merged.engine;
+
+    if (choice.model) merged.model = choice.model;
+    else delete merged.model;
+
+    if (choice.effort) merged.effort = choice.effort;
+    else delete merged.effort;
 
     return merged as ProjectSettings;
 }
@@ -435,7 +453,12 @@ export function updateProject(
             throw stillWorking();
         }
 
-        const next: Project = { ...current, name, folders, settings: mergeSettings(current.settings, patch.settings) };
+        const next: Project = {
+            ...current,
+            name,
+            folders,
+            settings: mergeSettings(current.settings, patch.settings),
+        };
 
         upsertProject(store.db, next);
         publishProject(store, next);

@@ -37,6 +37,7 @@ import {
     upsertRun,
 } from '../db/runs';
 import { getTask } from '../db/tasks';
+import { resolvedAgent } from '../domain/agentChoice';
 import { appendItem, updateItem } from '../domain/items';
 import { categoryOf, linkRunTask, requireTask } from '../domain/tasks';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
@@ -226,12 +227,12 @@ export class RunService {
             const id = newId('run');
             const number = countRunsWithRole(this.store.db, project.id, input.role) + 1;
             const engine = this.resolveEngine(project, input.engine);
-            // The project's model belongs to the project's agent: another agent has other models.
-            const model =
-                input.model ??
-                (engine === (projectEngine(project.settings) ?? this.config.engine)
-                    ? project.settings.model
-                    : undefined);
+            // The project's model and level belong to its agent. A named model does not take the project's level.
+            // No model, on that agent, takes the model and the level.
+            const projectAgent = resolvedAgent(project.settings.engine, this.config.engine) === engine;
+            const model = input.model ?? (projectAgent ? project.settings.model : undefined);
+            const effort =
+                input.effort ?? (input.model === undefined && projectAgent ? project.settings.effort : undefined);
             const run: Run = {
                 id,
                 projectId: project.id,
@@ -244,7 +245,7 @@ export class RunService {
                 statusReason: blockers.length > 0 ? blockedReason(blockers) : QUEUE_REASON,
                 engine,
                 ...(model && { model }),
-                ...(input.effort && { effort: input.effort }),
+                ...(effort && { effort }),
                 createdAt: Date.now(),
             };
 
