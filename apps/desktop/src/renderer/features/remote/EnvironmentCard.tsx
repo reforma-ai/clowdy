@@ -161,11 +161,7 @@ export function EnvironmentCard({
                                 ? { label: 'Installing', tone: 'accent' }
                                 : isUpdating
                                   ? { label: 'Updating', tone: 'accent' }
-                                  : environment.transport === 'direct' &&
-                                      status.state === 'failed' &&
-                                      status.failure === 'auth'
-                                    ? { label: 'Token refused', tone: 'danger' }
-                                    : statusView(status)
+                                  : statusView(status, environment)
                         }
                     />
                 }

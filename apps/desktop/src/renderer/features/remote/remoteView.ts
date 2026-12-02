@@ -46,7 +46,7 @@ const FAILURE_LABELS: Record<RemoteFailure, string> = {
 };
 
 /** The badge of a status. */
-export function statusView(status: RemoteStatus): StatusView {
+export function statusView(status: RemoteStatus, environment?: RemoteEnvironment): StatusView {
     switch (status.state) {
         case 'idle':
             return { label: 'Not connected', tone: 'neutral' };
@@ -59,7 +59,13 @@ export function statusView(status: RemoteStatus): StatusView {
         case 'reconnecting':
             return { label: 'Reconnecting', tone: 'warning' };
         case 'failed':
-            return { label: FAILURE_LABELS[status.failure], tone: 'danger' };
+            return {
+                label:
+                    status.failure === 'auth' && environment?.transport === 'direct'
+                        ? 'Token refused'
+                        : FAILURE_LABELS[status.failure],
+                tone: 'danger',
+            };
     }
 }
 
