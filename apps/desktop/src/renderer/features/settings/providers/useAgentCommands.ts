@@ -88,6 +88,7 @@ export function useAgentCommands(agentId: string) {
         setEnv: (env: Record<string, string>) => send('env', { type: 'agent.update', id: agentId, env }),
         signIn: () => send('signIn', { type: 'agent.signIn', id: agentId }),
         cancelSignIn: () => send('cancelSignIn', { type: 'agent.cancelSignIn', id: agentId }),
+        rescan: () => send('rescan', { type: 'agents.refresh' }),
         /**
          * The daemon reads in the background and answers at once, so the new numbers are not in the answer. The button spins
          * until the agent's last read (`signIn.checkedAt`, which every read moves, a failed one too) is a newer one.

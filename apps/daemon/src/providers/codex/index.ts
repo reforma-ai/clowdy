@@ -8,6 +8,7 @@ import { codexPullRequest } from './prRecipe';
 import type { Provider } from '../types';
 
 export const codex: Provider = {
+    installGuide: 'https://developers.openai.com/codex/cli/',
     gitTextPriority: 0,
     pullRequest: { kind: 'repository', run: codexPullRequest },
     commitMessage: { kind: 'process', recipe: codexCommitRecipe },

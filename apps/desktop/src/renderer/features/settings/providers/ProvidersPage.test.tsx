@@ -138,6 +138,25 @@ describe('the cards', () => {
         expect(named(card('Cursor'), 'input', 'Suggest next messages')).toBeNull();
     });
 
+    it('offers the supplied installation guide for a missing provider', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.installGuide = 'https://example.org/setup';
+                delete agent.signIn;
+                delete agent.usage;
+            })
+        );
+
+        expect(button(card('Codex'), 'Open installation guide')?.getAttribute('href')).toBe(
+            'https://example.org/setup'
+        );
+        expect(card('Codex').textContent).toContain('selected environment');
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Check again'));
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+    });
+
     it('shows a note, and no usage or sign-in, for a program that is not installed', async () => {
         await start(
             withAgent('cursor', agent => {

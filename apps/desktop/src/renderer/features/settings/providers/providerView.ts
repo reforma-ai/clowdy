@@ -150,7 +150,11 @@ export interface AccountLine {
 /** Who is signed in to `agent`, or what is wrong, as one line for a person. */
 export function accountLine(agent: AgentInfo): AccountLine {
     if (agent.status === 'missing') {
-        return { text: 'Not installed', tone: 'warning', detail: agent.detail };
+        return {
+            text: agent.overrides?.path ? 'Program not found' : 'Not installed',
+            tone: 'warning',
+            detail: agent.detail,
+        };
     }
 
     if (agent.status === 'needs-runtime') {

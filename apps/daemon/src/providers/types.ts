@@ -64,6 +64,8 @@ export interface PermissionSupport {
 export interface Provider {
     /** What is known of the agent without asking it: what finds it, how it starts, its settings and flags. */
     spec: AgentSpec;
+    /** Official instructions for installing the client in the daemon’s environment. */
+    installGuide?: string;
     commitMessage?:
         | { kind: 'process'; recipe: Recipe }
         | {

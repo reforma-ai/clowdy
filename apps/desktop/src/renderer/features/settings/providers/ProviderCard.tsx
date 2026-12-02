@@ -1,3 +1,4 @@
+import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
@@ -57,6 +58,27 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             onRefresh={() => void commands.refresh()}
                         />
                     )}
+                    {agent.installGuide && (
+                        <>
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                href={agent.installGuide}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                Open installation guide
+                            </Button>
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                isPending={commands.pending.has('rescan')}
+                                onPress={() => void commands.rescan()}
+                            >
+                                Check again
+                            </Button>
+                        </>
+                    )}
                     <SignInAction agent={agent} commands={commands} />
                     <Switch
                         size="sm"
@@ -69,6 +91,11 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     />
                 </div>
 
+                {agent.installGuide && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        Install in the selected environment, then check again
+                    </Text>
+                )}
                 <SignInPanel agent={agent} commands={commands} className={styles.signIn} />
             </SettingsLayout.Block>
 

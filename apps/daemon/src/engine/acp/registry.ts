@@ -502,9 +502,11 @@ export class AgentRegistry {
         if (!program) {
             return {
                 ok: false,
-                message: entry.custom
-                    ? `The command "${entry.agent.command}" of ${entry.name} was not found`
-                    : `${entry.name} is not installed: no \`${entry.spec.programs[0]}\` command was found. Install it, then try again`,
+                message: override.path
+                    ? `The selected program for ${entry.name} was not found. Change its path in Advanced, then try again`
+                    : entry.custom
+                      ? `The command "${entry.agent.command}" of ${entry.name} was not found`
+                      : `${entry.name} is not installed: no \`${entry.spec.programs[0]}\` command was found. Install it, then try again`,
             };
         }
 
@@ -611,6 +613,9 @@ export class AgentRegistry {
         const launch = entry.custom ? [entry.agent.command, ...entry.agent.args].join(' ') : launchLine(entry.spec);
         const enabled = this.isEnabled(entry.id);
         const missingRunner = program !== undefined && !resolution.ok && enabled;
+        const installGuide = !entry.custom
+            ? this.providers.find(provider => provider.spec.id === entry.id)?.installGuide
+            : undefined;
 
         return {
             id: entry.id,
@@ -620,6 +625,7 @@ export class AgentRegistry {
             status: !enabled ? 'disabled' : resolution.ok ? 'ready' : missingRunner ? 'needs-runtime' : 'missing',
             ...(!resolution.ok && enabled && { detail: resolution.message }),
             ...(program && { path: program }),
+            ...(!program && !override.path && installGuide && { installGuide }),
             ...(program && { version: await this.discovery.version(program) }),
             launch,
             ...(fetches && { fetches }),

@@ -22,6 +22,8 @@ export interface AgentInfo {
     /** The agent's program, as found on this machine. */
     path?: string;
     version?: string;
+    /** Official setup instructions, when the provider supplies them. */
+    installGuide?: string;
     /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.8.0`. */
     launch: string;
     /** The package fetched on first start (an adapter), when there is one. Needs network once. */
