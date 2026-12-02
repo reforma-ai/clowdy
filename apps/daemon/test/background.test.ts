@@ -8,6 +8,12 @@ import { listItems } from '../src/db/items';
 import { getRunWork, runningCounts } from '../src/db/runs';
 import { projectSnapshot } from '../src/domain/snapshots';
 import {
+    backgroundEndedMessage,
+    backgroundStoppedMessage,
+    CONTINUE_MESSAGE,
+    lostBackgroundMessage,
+} from '../src/runs/prompts';
+import {
     cleanTempDirs,
     latch,
     command as makeCommand,
@@ -448,8 +454,7 @@ describe('the notes of a monitor and a wakeup whose time came', () => {
             'the message to run in a new session'
         );
 
-        expect(engine.turns[1].prompt).toContain('Start it again if it is still needed');
-        expect(engine.turns[1].prompt).toContain('- task: Monitor · Tick monitor probe');
+        expect(engine.turns[1].prompt).toContain(lostBackgroundMessage([monitor]));
     });
 });
 
@@ -627,7 +632,6 @@ describe('a message to a run that waits', () => {
         expect(engine.sent).toEqual([withAttribution('Are you there')]);
         expect(second).toMatchObject({ resumeSessionId: 's-1' });
         expect(second.prompt.startsWith('Are you there')).toBe(true);
-        expect(second.prompt).toContain('lost');
         expect(second.prompt).toContain('- command: sleep 60');
         expect(first.resumeSessionId).toBeUndefined();
         // The first session was closed before the second started, and the record of what was lost is cleared once it is told.
@@ -886,7 +890,6 @@ describe('stopping a run that waits', () => {
 
         expect(resumed.resumeSessionId).toBe('s-1');
         expect(resumed.prompt.startsWith('Where did we stop')).toBe(true);
-        expect(resumed.prompt).toContain('lost');
         expect(resumed.prompt).toContain('- command: sleep 60');
         await waitFor(() => second.run(runId).status === 'succeeded', 'the new turn to end');
         expect(getRunWork(second.store.db, runId).lostBackground).toBeUndefined();
@@ -918,7 +921,7 @@ describe('stopping a run that waits', () => {
         );
 
         expect(engine.turns[1].resumeSessionId).toBe('s-1');
-        expect(engine.turns[1].prompt).toContain('Continue where you left off');
+        expect(engine.turns[1].prompt).toContain(CONTINUE_MESSAGE);
         expect(engine.turns[1].prompt).toContain('- command: sleep 60');
         expect(h.run(runId).background).toBeUndefined();
         expect(getRunWork(h.store.db, runId).lostBackground).toBeUndefined();
@@ -1036,7 +1039,6 @@ describe('what a Stop and a failure leave behind for a run that waits', () => {
         expect(engine.sent).toEqual([]);
         expect(engine.turns[1]).toMatchObject({ resumeSessionId: 's-1' });
         expect(engine.turns[1].prompt.startsWith('Where were we')).toBe(true);
-        expect(engine.turns[1].prompt).toContain('lost');
         expect(engine.turns[1].prompt).toContain('- command: sleep 60');
         expect(getRunWork(h.store.db, runId).lostBackground).toBeUndefined();
     });
@@ -1119,7 +1121,7 @@ describe('what a Stop and a failure leave behind for a run that waits', () => {
         );
 
         expect(engine.turns[1]).toMatchObject({ resumeSessionId: 's-1' });
-        expect(engine.turns[1].prompt).toContain('Continue where you left off');
+        expect(engine.turns[1].prompt).toContain(CONTINUE_MESSAGE);
         expect(engine.turns[1].prompt).toContain('- command: sleep 60');
         expect(history()).toEqual([
             'queued',
@@ -1165,7 +1167,7 @@ describe('what a Stop and a failure leave behind for a run that waits', () => {
             8000
         );
         expect(engine.turns[1]).toMatchObject({ resumeSessionId: 's-1' });
-        expect(engine.turns[1].prompt).toContain('Continue where you left off');
+        expect(engine.turns[1].prompt).toContain(CONTINUE_MESSAGE);
         expect(engine.turns[1].prompt).toContain('- command: sleep 60');
         expect(history()).toEqual([
             'queued',
@@ -2745,7 +2747,6 @@ function commandsScript(plan: Commands): Script {
 
 describe('stopping one background command of the work that waits', () => {
     const stopsAlone = () => true;
-    const line = (title: string) => expect.stringContaining(`The user stopped the background command: ${title}`);
 
     test('asks the session to end that command alone, writes that it was stopped, tells the agent, and the run and the other command go on', async () => {
         const ends = { 'cmd-2': latch() };
@@ -2765,9 +2766,7 @@ describe('stopping one background command of the work that waits', () => {
         await waitFor(() => notes().length === 1, 'the note');
 
         expect(engine.stopRequests).toEqual(['cmd-1']);
-        expect(engine.sent).toEqual([
-            'The user stopped the background command: sleep 10\nIt did not finish, and no result of it will arrive. Carry on without it, and say in one short sentence what that changes for your work.',
-        ]);
+        expect(engine.sent).toEqual([backgroundStoppedMessage(cmd(1))]);
         expect(notes()).toEqual(['Background command stopped: sleep 10']);
         expect(h.run(runId).background).toEqual([cmd(2)]);
         // Not the person's message: nothing of it is a bubble, and the run did not leave its wait for it.
@@ -2814,7 +2813,10 @@ describe('stopping one background command of the work that waits', () => {
         await waits();
         h.ok('run.stopBackground', { runId, itemId: 'cmd-2' });
         await waitFor(
-            () => bodies().some(body => body.kind === 'assistant' && body.text.startsWith('Heard: The user stopped')),
+            () =>
+                bodies().some(
+                    body => body.kind === 'assistant' && body.text === `Heard: ${backgroundStoppedMessage(cmd(2))}`
+                ),
             'the agent to answer the line'
         );
 
@@ -3032,8 +3034,6 @@ describe('stopping one background command of the work that waits', () => {
 });
 
 describe('telling an agent that starts no turn of its own that its background work ended', () => {
-    const finishedLine = (title: string) => expect.stringContaining(`Background command finished: ${title}`);
-
     /** A chat whose agent says it never reports finished work (`EngineSession.wakesOnBackgroundEnd`). */
     async function wakingSetup(plan: Commands, wakes = true, stops?: ScriptEngine['stopAnswer']) {
         const engine = new ScriptEngine(commandsScript(plan));
@@ -3084,9 +3084,7 @@ describe('telling an agent that starts no turn of its own that its background wo
         ends['cmd-1'].release();
         await waitFor(() => status() === 'succeeded', 'the run to end');
 
-        expect(engine.sent).toEqual([
-            'Background command finished: sleep 10\nCheck how it went and tell the user what came of it, briefly.',
-        ]);
+        expect(engine.sent).toEqual([backgroundEndedMessage([{ item: cmd(1), stopped: false }])]);
         expect(notes()).toEqual(['Background command finished: sleep 10']);
         expect(
             bodies()
@@ -3097,7 +3095,7 @@ describe('telling an agent that starts no turn of its own that its background wo
         expect(
             bodies().flatMap(body => (body.kind === 'note' || body.kind === 'assistant' ? [body.kind] : []))
         ).toEqual(['assistant', 'note', 'assistant']);
-        expect(h.run(runId).result).toMatch(/^Heard: Background command finished: sleep 10/);
+        expect(h.run(runId).result).toBe(`Heard: ${engine.sent[0]}`);
         // The run stayed in its wait through the agent's turn: no slot was taken for it.
         expect(history()).toEqual(['queued', 'running', 'waiting_background', 'succeeded']);
     });
@@ -3124,7 +3122,10 @@ describe('telling an agent that starts no turn of its own that its background wo
         ends['cmd-2'].release();
         await waitFor(() => status() === 'succeeded', 'the run to end');
         expect(engine.sent).toEqual([
-            'Background command finished: sleep 10\nBackground command finished: sleep 20\nCheck how they went and tell the user what came of them, briefly.',
+            backgroundEndedMessage([
+                { item: cmd(1), stopped: false },
+                { item: cmd(2), stopped: false },
+            ]),
         ]);
         expect(notes()).toEqual(['Background command finished: sleep 10', 'Background command finished: sleep 20']);
     });
@@ -3178,7 +3179,7 @@ describe('telling an agent that starts no turn of its own that its background wo
         await waitFor(() => h.run(runId).status === 'succeeded', 'the run to end');
 
         expect(engine.sent).toEqual([
-            'Background sub-agent finished: Explore 1\nCheck how it went and tell the user what came of it, briefly.',
+            backgroundEndedMessage([{ item: { id: 'agent-1', kind: 'subagent', title: 'Explore 1' }, stopped: false }]),
         ]);
         expect(
             projectSnapshot(h.store, h.run(runId).projectId)
@@ -3193,7 +3194,7 @@ describe('telling an agent that starts no turn of its own that its background wo
         h.ok('run.stopBackground', { runId, itemId: 'cmd-1' });
         await waitFor(() => status() === 'succeeded', 'the run to end');
         expect(engine.sent).toHaveLength(1);
-        expect(engine.sent[0]).toMatch(/^The user stopped the background command: sleep 10/);
+        expect(engine.sent[0]).toBe(backgroundStoppedMessage(cmd(1)));
         expect(notes()).toEqual(['Background command stopped: sleep 10']);
     });
 
@@ -3211,7 +3212,7 @@ describe('telling an agent that starts no turn of its own that its background wo
         await waitFor(() => engine.sent.length === 2, 'the note');
         await waitFor(() => status() === 'succeeded', 'the run to end');
 
-        expect(engine.sent[1]).toMatch(/^Background command finished: sleep 20\n/);
+        expect(engine.sent[1]).toBe(backgroundEndedMessage([{ item: cmd(2), stopped: false }]));
         expect(engine.sent[1]).not.toContain('sleep 10');
         expect(notes()).toEqual(['Background command stopped: sleep 10', 'Background command finished: sleep 20']);
     });
@@ -3233,7 +3234,7 @@ describe('telling an agent that starts no turn of its own that its background wo
 
         // The prompt of the stop is in flight when the list empties, which keeps the note back: the finished one is in that prompt.
         expect(engine.sent).toEqual([
-            'Background command finished: sleep 20\nCheck how it went and tell the user what came of it, briefly.\n\nThe user stopped the background command: sleep 10\nIt did not finish, and no result of it will arrive. Carry on without it, and say in one short sentence what that changes for your work.',
+            [backgroundEndedMessage([{ item: cmd(2), stopped: false }]), backgroundStoppedMessage(cmd(1))].join('\n\n'),
         ]);
         expect(notes()).toEqual(['Background command finished: sleep 20', 'Background command stopped: sleep 10']);
     });

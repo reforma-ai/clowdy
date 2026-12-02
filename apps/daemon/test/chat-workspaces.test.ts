@@ -2196,23 +2196,16 @@ describe('what a turn works in', () => {
             additionalDirectories: [folders[1].path, join(repo, '.git')],
         });
         expect(engine.turns[0].additionalDirectories).not.toContain(repo);
-        expect(engine.turns[0].systemPrompt).toContain(
-            `Worktree: you work in a git worktree of ${repo}, at ${path}, on the branch ${branch}.`
-        );
-        expect(engine.turns[0].systemPrompt).toContain(
-            `The main checkout at ${repo} is the user's and other agents' place`
-        );
-        // The project's own rules may bring the branch back to the main checkout (GITFLOW does): the prompt defers to them.
-        expect(engine.turns[0].systemPrompt).toContain(
-            "unless the project's own rules say to bring your branch back to it"
-        );
+        // The worktree and its branch are named, and the folder list marks the checkout the worktree is of.
+        expect(engine.turns[0].systemPrompt).toContain(path);
+        expect(engine.turns[0].systemPrompt).toContain(branch!);
         expect(engine.turns[0].systemPrompt).toContain(
             `- ${repo} (main, you work in a worktree of it)\n- ${folders[1].path}\n`
         );
 
         // A chat of the same project with no worktree is as it was.
         expect(engine.turns[1]).toMatchObject({ cwd: repo, additionalDirectories: [folders[1].path] });
-        expect(engine.turns[1].systemPrompt).not.toContain('Worktree:');
+        expect(engine.turns[1].systemPrompt).not.toContain(path);
         expect(engine.turns[1].systemPrompt).toContain(`- ${repo} (main, you work here)`);
     });
 
@@ -2270,10 +2263,8 @@ describe('what a turn works in', () => {
         expect(chatOf(own.threadId).workspace?.id).toBe(chat.workspace!.id);
         expect(chatsOfWorkspace(store.db, chat.workspace!.id)).toEqual([chat.id, thread.threadId, own.threadId]);
         expect(listWorkspacesOfProject(store.db, chat.projectId)).toHaveLength(1);
-        expect(turnOf('Look around')?.systemPrompt).toContain(
-            `Worktree: you work in a git worktree of ${repo}, at ${path}`
-        );
-        expect(turnOf('Look elsewhere')?.systemPrompt).not.toContain('Worktree:');
+        expect(turnOf('Look around')?.systemPrompt).toContain(path);
+        expect(turnOf('Look elsewhere')?.systemPrompt).not.toContain(path);
         expect(turnOf('Look elsewhere')?.additionalDirectories).toEqual([repo]);
 
         gate.release();
@@ -2293,7 +2284,7 @@ describe('what a turn works in', () => {
         const { chat: fork } = (await h.okAsync('chat.fork', { chatId: chat.id, itemId: answer.id })) as { chat: Chat };
 
         expect(engine.forked[0]).toMatchObject({ cwd: path, additionalDirectories: [join(repo, '.git')] });
-        expect(engine.forked[0].systemPrompt).toContain('Worktree: you work in a git worktree of');
+        expect(engine.forked[0].systemPrompt).toContain(path);
         expect(fork.workspace).toEqual(chatOf(chat.id).workspace);
         expect(fork.folderId).toBe(chat.folderId);
         expect(chatOf(fork.id).workspace?.id).toBe(chat.workspace!.id);

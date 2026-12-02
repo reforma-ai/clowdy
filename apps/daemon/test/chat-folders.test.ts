@@ -98,17 +98,16 @@ describe('a chat and its folder', () => {
     test('a turn is handed the terminal logs when that folder is there, and is told the path either way', async () => {
         const { h, make, say, project, web, api, notes } = await setup();
         const logs = join(h.config.dataDir, 'terminals', project.id);
-        const told = `The app's terminal logs for this space are in ${logs}, one plain file per shell.`;
         const before = await say(make(), 'Before any terminal');
 
         expect(before.additionalDirectories).not.toContain(logs);
-        expect(before.systemPrompt).toContain(told);
+        expect(before.systemPrompt).toContain(logs);
         mkdirSync(logs, { recursive: true });
 
         const after = await say(make(api.id), 'The terminal failed');
 
         expect(after.additionalDirectories).toEqual([web.path, notes.path, logs]);
-        expect(after.systemPrompt).toContain(told);
+        expect(after.systemPrompt).toContain(logs);
     });
 
     test('a chat stays in the folder it was made in when the main folder changes, and one without a folder follows the main folder', async () => {

@@ -7,6 +7,7 @@ import { getChatLastRun } from '../src/db/chats';
 import { getRunWork } from '../src/db/runs';
 import { appendItem } from '../src/domain/items';
 import { EngineFailure } from '../src/errors';
+import { boundNote } from '../src/runs/prompts';
 import {
     cleanTempDirs,
     command,
@@ -18,7 +19,7 @@ import {
     withAttribution,
 } from './helpers';
 
-import type { Attachment, Chat, CommandResult, StreamItem } from '@clowdy/protocol';
+import type { Attachment, Chat, CommandResult, StreamItem, Task } from '@clowdy/protocol';
 import type { EngineEvent } from '../src/engine/types';
 import type { Harness, Script } from './helpers';
 
@@ -344,8 +345,7 @@ describe('chat.edit', () => {
         await waitFor(() => engine.turns.length === 1 && h.run(runId).status === 'succeeded', 'the first turn to end');
 
         const [first] = (await (await h.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
-        const bound =
-            'This chat is bound to REP-1; read it with `clowdy task get REP-1`, do the work, and finish with a short report.';
+        const bound = boundNote({ key: 'REP-1' } as Task);
 
         expect(engine.turns[0].prompt).toEndWith(withAttribution(`Complete task REP-1\n\n${bound}`));
         expect((await edit(h, chat.id, first.id, 'Complete task REP-1, quickly')).ok).toBe(true);

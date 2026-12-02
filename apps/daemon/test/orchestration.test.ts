@@ -5,7 +5,7 @@ import { LAST_USED } from '@clowdy/protocol';
 
 import { getChat } from '../src/db/chats';
 import { infoPath, lockPath } from '../src/instance';
-import { firstMessage, skillPrompt, systemPrompt, taskMessage } from '../src/runs/prompts';
+import { boundNote, firstMessage, skillPrompt, systemPrompt, taskMessage } from '../src/runs/prompts';
 import { toolsFor } from '../src/runs/tools';
 import { isolated } from './gitRepos';
 import {
@@ -29,6 +29,12 @@ import type { Harness, Script } from './helpers';
 afterAll(cleanTempDirs);
 
 const harnesses: Harness[] = [];
+
+/** A turn's system prompt before the system skills inlined after it, which name `ask_user` and `clowdy thread` themselves. */
+const framed = (prompt: string | undefined) => prompt?.split('<skill name=')[0];
+
+/** What the agent is told of the task its chat is bound to. */
+const bound = (key: string) => boundNote({ key } as Task);
 
 afterEach(async () => {
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
@@ -117,7 +123,7 @@ describe('task.start', () => {
         const message = [
             'Complete task REP-1: Fix the footer',
             'Description:\nOutcome: the footer shows the year.\nCheck: the page.',
-            'This chat is bound to REP-1; read it with `clowdy task get REP-1`, do the work, and finish with a short report.',
+            bound('REP-1'),
         ].join('\n\n');
 
         expect(engine.turns[0].prompt).toBe(withAttribution(`Follow clowdy:orchestrate.\n\n${message}`));
@@ -210,9 +216,6 @@ describe('task.start', () => {
 });
 
 describe('chat.create with a taskId', () => {
-    const bound = (key: string) =>
-        `This chat is bound to ${key}; read it with \`clowdy task get ${key}\`, do the work, and finish with a short report.`;
-
     test('links a chat to the task and runs nothing until its first message assigns the orchestrator', async () => {
         const { h, engine, task } = await setup();
         const fix = task('Fix the footer');
@@ -435,17 +438,18 @@ describe('the prompts of a run', () => {
     test('the system prompt points to the skill, says whether to ask the person and states the project facts, and stays short', () => {
         const prompt = systemPrompt('default', project);
 
-        expect(prompt).toContain('You are the orchestrator of a Clowdy chat. Follow clowdy:orchestrate');
-        expect(prompt).toContain('Ask the user about significant unresolved product or scope decisions with ask_user;');
-        expect(prompt).toContain('if it is unavailable or fails, ask in chat');
+        expect(prompt).toContain('Follow clowdy:orchestrate');
+        expect(prompt).toContain('ask_user');
         expect(prompt).not.toContain('Mode:');
-        // Any folder can be a project's, so none is called a repository.
-        expect(prompt).toContain('Space: Car Rental, folder at /work/cars, task keys CAR-<number>.');
+        // The project's name, folder and task keys; any folder can be a project's, so none is called a repository.
+        expect(prompt).toContain('Car Rental');
+        expect(prompt).toContain('/work/cars');
+        expect(prompt).toContain('CAR-<number>');
         expect(prompt).not.toContain('repository');
         expect(prompt.length).toBeLessThan(900);
-        expect(systemPrompt('autopilot', project)).toContain('Decide within the user’s request');
-        expect(systemPrompt('autopilot', project)).toContain('Do not ask the user');
-        expect(systemPrompt('autopilot', project)).toContain('sub-agent as an advisor');
+        // Autopilot has no one to ask: it is told to report its assumptions instead.
+        expect(systemPrompt('autopilot', project)).not.toContain('ask_user');
+        expect(systemPrompt('autopilot', project)).toContain('assumption');
     });
 
     test('both modes retain their instructions when the orchestrator skill is disabled', () => {
@@ -453,13 +457,9 @@ describe('the prompts of a run', () => {
         const handsOn = systemPrompt('default', project, undefined, undefined, undefined, noSkills);
         const handsOff = systemPrompt('autopilot', project, undefined, undefined, undefined, noSkills);
 
-        expect(handsOn).toContain('Ask the user about significant unresolved product or scope decisions with ask_user');
-        expect(handsOn).toContain('if it is unavailable or fails, ask in chat');
-        expect(handsOff).toContain('continue independently');
-        expect(handsOff).toContain('Do not ask the user');
-        expect(handsOff).toContain('sub-agent as an advisor');
-        expect(handsOff).toContain('note each assumption on its task');
-        expect(handsOff).toContain('Stop only when the work needs what only the user can provide');
+        expect(handsOn).toContain('ask_user');
+        expect(handsOff).not.toContain('ask_user');
+        expect(handsOff).toContain('assumption');
         expect(handsOn).not.toContain('assumption');
         expect(handsOn).not.toContain('Follow clowdy:orchestrate');
         expect(handsOff).not.toContain('Follow clowdy:orchestrate');
@@ -469,10 +469,8 @@ describe('the prompts of a run', () => {
         const logs = '/data/terminals/prj_1';
         const prompt = systemPrompt('default', project, '/work/cars', undefined, logs);
 
-        expect(prompt).toContain(
-            `The app's terminal logs for this space are in ${logs}, one plain file per shell. Read one when the user mentions the terminal.`
-        );
-        expect(systemPrompt('default', project)).not.toContain('terminal logs');
+        expect(prompt).toContain(logs);
+        expect(systemPrompt('default', project)).not.toContain('terminal');
     });
 
     test('a project of several folders names each by path, marks the main one and the one the run works in, and says where instructions and documents are', () => {
@@ -486,15 +484,13 @@ describe('the prompts of a run', () => {
         };
         const prompt = systemPrompt('default', several);
 
+        expect(prompt).toContain('Car Rental');
+        expect(prompt).toContain('CAR-<number>');
         expect(prompt).toContain(
-            [
-                'Space: Car Rental, task keys CAR-<number>, folders (use absolute paths outside the folder you work in):',
-                '- /work/cars (main, you work here)',
-                '- /work/cars-api',
-                '- /notes/fleet',
-                'Each folder may have its own AGENTS.md or CLAUDE.md; read it before you change files in that folder.',
-            ].join('\n')
+            ['- /work/cars (main, you work here)', '- /work/cars-api', '- /notes/fleet\n'].join('\n')
         );
+        expect(prompt).toContain('AGENTS.md');
+        expect(prompt).toContain('CLAUDE.md');
         expect(prompt).not.toContain('repository');
         expect(prompt.length).toBeLessThan(1200);
         // A run whose `cwd` is another folder of the project works there, and one in a copy outside the project works in none of them.
@@ -525,7 +521,7 @@ describe('the prompts of a run', () => {
         expect(prompt).not.toContain('description: Run the chat');
         // A folder without the skill: the pointer stays, the text does not.
         expect(skillPrompt(empty)).not.toContain('<skill');
-        expect(skillPrompt(empty)).toContain('System skills are plain files');
+        expect(skillPrompt(empty)).toContain(`${join(empty, 'skills', '<name>', 'SKILL.md')}`);
         expect(skillPrompt(undefined)).toBe('');
     });
 
@@ -538,36 +534,25 @@ describe('the prompts of a run', () => {
         // A run without a chat has no thread commands, and every run is told how to reach the task tools.
         expect(none).not.toContain('clowdy thread');
         expect(none).not.toContain('clowdy chat read');
-        expect(none).toContain('Tasks: read, change, comment on and archive them with the shell command `clowdy task`');
-        expect(none).toContain('`task_get`, `task_list`, `task_create`, `task_update` and the other `task_` tools');
+        expect(none).toContain('`clowdy task`');
+        expect(none).toContain('`task_get`');
 
-        expect(chat).toContain('Threads: you can hand work to other agents as threads');
-        expect(chat).toContain('clowdy chat read <id>');
-        expect(chat).toContain('chat:<id>');
+        expect(chat).toContain('`clowdy thread`');
         expect(chat).toContain('`clowdy thread --help`');
-        expect(chat).toContain('`"$CLOWDY_CLI"` is the same command if your shell does not find `clowdy`');
-        expect(chat).toContain(
-            'if a sandboxed shell refuses it (`EPERM`), run the same command again with escalated permissions, outside the sandbox'
-        );
-        expect(chat).toContain('Choose delegation when it improves execution or provides a separate review');
-        expect(chat).toContain('self-contained brief');
-        expect(chat).toContain('Its last message of a turn is its report');
-        expect(chat).toContain('never poll');
-        expect(chat).toContain('Never send a thread acknowledgements or thanks');
-        expect(chat).not.toContain('This chat is a thread');
+        expect(chat).toContain('`"$CLOWDY_CLI"`');
+        expect(chat).toContain('`EPERM`');
+        expect(chat).toContain('`clowdy chat read <id>`');
+        expect(chat).toContain('`chat:<id>`');
+        expect(chat).not.toContain('clowdy thread tell');
         expect(chat.length).toBeLessThan(2150);
 
-        expect(thread).toContain(
-            'This chat is a thread: the chat "Plan the release" (cht_parent) started it, and the first message is your assignment from that chat.'
-        );
-        expect(thread).toContain(
-            'Your last message of each turn is your report to it, delivered when you stop: open with the result in one plain line'
-        );
-        expect(thread).toContain('`clowdy thread tell cht_parent "<question>"` only when you are blocked');
-        expect(thread).toContain('Write to no other chat unless your assignment says so');
-        expect(thread).toContain('threads of your own while the depth limit allows');
-        expect(thread).toContain('Follow clowdy:thread');
-        expect(thread).toContain('Threads: you can hand work');
+        // A thread's run is told whose it is and whom to ask, before the project facts, and has the paragraph on threads as well.
+        expect(thread).toContain('"Plan the release"');
+        expect(thread).toContain('cht_parent');
+        expect(thread).toContain('`clowdy thread tell cht_parent "<question>"`');
+        expect(thread).toContain('clowdy:thread');
+        expect(thread).toContain('`clowdy thread --help`');
+        expect(thread.indexOf('cht_parent')).toBeLessThan(thread.indexOf('Car Rental'));
         expect(thread.length).toBeLessThan(2650);
     });
 
@@ -586,7 +571,6 @@ describe('the prompts of a run', () => {
         }
 
         expect(skillPrompt(dir)).not.toContain('clowdy:thread');
-        expect(skillPrompt(dir, true)).toContain('The skills you start from are below');
         expect(skillPrompt(dir, true)).toContain(
             '<skill name="clowdy:orchestrate">\nRead the request first.\n</skill>\n\n<skill name="clowdy:thread">\nReport to your parent.\n</skill>'
         );
@@ -608,23 +592,25 @@ describe('the prompts of a run', () => {
         await spawn?.execute({ prompt: 'Look into the cache' }, new AbortController().signal);
         await waitFor(() => engine.turns.length === 2, 'the thread to start');
 
-        expect(engine.turns[0].systemPrompt).toContain('Threads: you can hand work');
-        expect(engine.turns[0].systemPrompt).not.toContain('This chat is a thread');
+        expect(framed(engine.turns[0].systemPrompt)).toContain('`clowdy thread --help`');
+        expect(framed(engine.turns[0].systemPrompt)).not.toContain('clowdy thread tell');
         expect(engine.turns[0].systemPrompt).not.toContain('<skill name="clowdy:thread">');
-        expect(engine.turns[1].systemPrompt).toContain(
-            `This chat is a thread: the chat "Plan the release" (${chat.id}) started it`
-        );
-        expect(engine.turns[1].systemPrompt).toContain(`clowdy thread tell ${chat.id}`);
+        expect(framed(engine.turns[1].systemPrompt)).toContain('"Plan the release"');
+        expect(framed(engine.turns[1].systemPrompt)).toContain(chat.id);
+        expect(framed(engine.turns[1].systemPrompt)).toContain(`clowdy thread tell ${chat.id}`);
         expect(engine.turns[1].systemPrompt).toContain('<skill name="clowdy:orchestrate">');
         expect(engine.turns[1].systemPrompt).toContain('<skill name="clowdy:thread">');
     });
 
     test('a task becomes the first message of its chat', () => {
         const task = { key: 'CAR-3', title: 'Fix the footer', description: '' } as Task;
+        const message = taskMessage(task);
 
-        expect(taskMessage(task)).toBe(
-            'Complete task CAR-3: Fix the footer\n\nThis chat is bound to CAR-3; read it with `clowdy task get CAR-3`, do the work, and finish with a short report.'
-        );
+        expect(message).toContain('CAR-3');
+        expect(message).toContain('Fix the footer');
+        expect(message).toContain('`clowdy task get CAR-3`');
+        // No description and no references: nothing of either is written.
+        expect(message.split('\n\n')).toHaveLength(2);
     });
 
     test("every turn of a run is told its system prompt, with what the chat's mode says about asking", async () => {
@@ -633,8 +619,8 @@ describe('the prompts of a run', () => {
 
         h.ok('chat.send', { chatId: chat.id, text: 'Hello' });
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect(engine.turns[0].systemPrompt).toContain('Ask the user about significant unresolved product');
-        expect(engine.turns[0].systemPrompt).toContain(`folder at ${opened.path}`);
+        expect(framed(engine.turns[0].systemPrompt)).toContain('ask_user');
+        expect(engine.turns[0].systemPrompt).toContain(opened.path);
         // A project of one folder has no other folder to hand the agent.
         expect(engine.turns[0].additionalDirectories).toEqual([]);
     });

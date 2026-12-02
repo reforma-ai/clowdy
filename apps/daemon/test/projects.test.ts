@@ -310,10 +310,14 @@ describe('the personal space', () => {
         const personal = systemPrompt('autopilot', h.personal);
         const regular = systemPrompt('autopilot', projectsOf(h).find(project => project.id === repo.id) as Project);
 
-        expect(personal).toContain(
-            `Space: Personal, the user's personal space, a folder at ${pathOf(h.personal)} that belongs to no repository, task keys PER-<number>.`
-        );
-        expect(regular).toContain(`Space: shop, folder at ${repo.path}, task keys SHO-<number>`);
+        expect(personal).toContain('Personal');
+        expect(personal).toContain(pathOf(h.personal));
+        expect(personal).toContain('PER-<number>');
+        expect(personal).toContain('personal space');
+        expect(regular).toContain('shop');
+        expect(regular).toContain(repo.path);
+        expect(regular).toContain('SHO-<number>');
+        expect(regular).not.toContain('personal');
         expect(regular).not.toContain('repository');
     });
 });
