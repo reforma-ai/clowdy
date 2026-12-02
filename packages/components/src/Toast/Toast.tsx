@@ -27,6 +27,7 @@ export type ToastOptions = {
     /** A small plate after the message that says where the toast comes from, such as a space with its icon. */
     badge?: { label: string; icon?: ReactNode };
     progress?: ToastProgress;
+    cancel?: { label: string; onPress: () => void };
     /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
     action?: { label: string; onPress: () => void };
     /** Makes the toast pressable without adding a visible action button. */
@@ -37,21 +38,23 @@ export type ToastOptions = {
 
 interface ToastProgress {
     total: number;
+    format?: (value: number | null) => string;
     subscribe: (listener: () => void) => () => void;
-    getSnapshot: () => number;
+    getSnapshot: () => { value: number | null };
 }
 
 function ToastProgressContent({ progress, title }: { progress: ToastProgress; title?: string }) {
-    const value = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
+    const { value } = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
     return (
         <>
             <Text slot="description">
-                {value} of {progress.total} processed
+                {progress.format ? progress.format(value) : `${value} of ${progress.total} processed`}
             </Text>
             <ProgressBar
                 className={styles.progress}
                 aria-label={title ?? 'Progress'}
-                value={value}
+                value={value ?? undefined}
+                isIndeterminate={value === null}
                 maxValue={progress.total}
             />
         </>
@@ -69,7 +72,7 @@ export function Toast({ wheelInversion, ...props }: ToastInput) {
 
     useEffect(() => {
         const node = ref.current;
-        if (!node) return;
+        if (!node || props.toast.content.cancel) return;
         let distance = 0;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const wheel = (event: WheelEvent) => {
@@ -113,7 +116,7 @@ export function Toast({ wheelInversion, ...props }: ToastInput) {
             className={cn(styles.toast, props.className)}
             onPointerDown={event => {
                 suppressClick.current = false;
-                if (event.pointerType !== 'touch') return;
+                if (props.toast.content.cancel || event.pointerType !== 'touch') return;
                 touch.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
             }}
             onPointerMove={event => {
@@ -213,17 +216,29 @@ export function ToastRegion({ wheelInversion }: { wheelInversion?: (event: Wheel
                         </Button>
                     </Show>
 
-                    <Button
-                        iconOnly
-                        slot="close"
-                        aria-label="Close"
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        className={styles.close}
-                    >
-                        <CloseIcon />
-                    </Button>
+                    {t.content.cancel ? (
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            className={styles.close}
+                            onPress={t.content.cancel.onPress}
+                        >
+                            {t.content.cancel.label}
+                        </Button>
+                    ) : (
+                        <Button
+                            iconOnly
+                            slot="close"
+                            aria-label="Close"
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            className={styles.close}
+                        >
+                            <CloseIcon />
+                        </Button>
+                    )}
                 </Toast>
             )}
         </AriaToastRegion>
@@ -234,24 +249,38 @@ export function ToastRegion({ wheelInversion }: { wheelInversion?: (event: Wheel
 export const toast = {
     queue,
     /** Persistent toast with a progress bar. Closing it does not cancel the operation. */
-    progress: ({ title, total }: { title: string; total: number }) => {
-        let value = 0;
+    progress: ({
+        title,
+        total,
+        format,
+        cancel,
+        initialValue = 0,
+    }: {
+        title: string;
+        total: number;
+        format?: (value: number | null) => string;
+        cancel?: { label: string; onPress: () => void };
+        initialValue?: number | null;
+    }) => {
+        let snapshot: { value: number | null } = { value: initialValue };
         const listeners = new Set<() => void>();
         const key = queue.add({
             title,
             type: 'info',
+            cancel,
             progress: {
                 total,
+                format,
                 subscribe: listener => {
                     listeners.add(listener);
                     return () => void listeners.delete(listener);
                 },
-                getSnapshot: () => value,
+                getSnapshot: () => snapshot,
             },
         });
         return {
-            update: (next: number) => {
-                value = next;
+            update: (next: number | null) => {
+                snapshot = { value: next };
                 for (const listener of listeners) listener();
             },
             close: () => queue.close(key),
