@@ -4,7 +4,6 @@ import { AiProviders, Keyboard, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
 import { type SettingsPage, useRootStore } from '../../stores';
-import { playSound } from '../notifications/sounds';
 import { AddEnvironmentButton, EnvironmentsPage } from '../remote/EnvironmentsPage';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
@@ -85,7 +84,7 @@ const PAGES: readonly PageView[] = [
 
 function NotificationsSettings() {
     const { activity } = useRootStore();
-    return <NotificationsPage playSound={playSound} activitySupported={!activity.loaded || activity.supported} />;
+    return <NotificationsPage activitySupported={!activity.loaded || activity.supported} />;
 }
 
 /** The main action of a page, drawn at the end of the title's line. */
