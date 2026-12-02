@@ -14,6 +14,7 @@ export const cursor: Provider = {
     spec: {
         id: 'cursor',
         name: 'Cursor',
+        questionToolTitles: ['MCP: tool'],
         programs: ['cursor-agent', 'agent'],
         launch: { kind: 'binary', args: ['acp'] },
         login: 'cursor-agent login',

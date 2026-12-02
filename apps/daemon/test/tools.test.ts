@@ -1654,10 +1654,10 @@ describe('ask_user', () => {
                 .find(tool => tool.name === 'ask_user')!
                 .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
         });
-        const h = await startHarness({}, { engines: scriptEngines(engine) });
+        const h = await startHarness({}, { engines: new Map([['cursor', engine]]) });
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default', engine: 'cursor' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const bodies = h.store.db

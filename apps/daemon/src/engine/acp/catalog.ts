@@ -15,12 +15,8 @@ export type Launch =
 /** What the agent is started with for one value of a setting. A variable that is `null` is taken out of the environment. */
 export interface SettingEffect {
     env?: Record<string, string | null>;
-    /** Tools the agent is not given (Claude's adapter reads them from `_meta.claudeCode.options.disallowedTools`). */
-    disallowedTools?: string[];
-    /** Tools the agent may use without asking (Claude's adapter reads them from `_meta.claudeCode.options.allowedTools`, rules such as `Bash(clowdy:*)`). */
-    allowedTools?: string[];
-    /** Codex config keys (dotted, as in `-c key=value`) for the session. They reach Codex's adapter in `CODEX_CONFIG`, one JSON object that every setting adds its keys to. */
-    codexConfig?: Record<string, boolean | number | string>;
+    /** Opaque provider-owned data, folded by the provider at launch. */
+    providerData?: unknown;
 }
 
 /** A switch of an agent that Clowdy can turn by itself: it changes the environment or the session options the agent starts with, or is read by the daemon alone. */
@@ -66,6 +62,18 @@ export type AgentProtocol = 'v1' | 'v2';
 export interface AgentSpec {
     id: string;
     name: string;
+    /** Default concurrent run cap, otherwise the shared agent cap. */
+    runCap?: number;
+    /** Additional titles used for the question tool. */
+    questionToolTitles?: readonly string[];
+    /** Fold provider data from settings and permissions into launch effects. */
+    foldEffects?: (
+        effects: readonly SettingEffect[],
+        meta: Record<string, unknown> | undefined
+    ) => {
+        env?: Record<string, string | null>;
+        sessionMeta?: Record<string, unknown>;
+    };
     /** Program names that show the agent is installed; the first one found wins. */
     programs: string[];
     launch: Launch;

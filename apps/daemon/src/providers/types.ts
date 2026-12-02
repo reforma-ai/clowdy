@@ -36,7 +36,7 @@ export interface ProviderRead {
 export interface PermissionPlan {
     /** The value to set on the agent's `mode` config option (category `mode`) when the preset is a mode of the agent. Absent when the agent has no mode for it. */
     mode?: string;
-    /** What the agent is started with for the preset: environment, tools it is given or refused, Codex config, the same shape a setting's effect has. */
+    /** What the agent is started with for the preset: environment or provider-owned data, the same shape a setting's effect has. */
     effect?: SettingEffect;
     /** What Clowdy does with the agent's permission requests: `ask` puts them to the person, `allow` answers every one with its allow option. */
     answer: 'ask' | 'allow';

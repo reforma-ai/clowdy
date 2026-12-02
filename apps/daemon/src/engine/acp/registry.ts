@@ -527,6 +527,7 @@ export class AgentRegistry {
         }
 
         const applied = appliedSettings(spec, override, permit.effect);
+        const folded = spec.foldEffects?.(applied.effects, spec.sessionMeta);
         const base = {
             promptSuggestions: settingValue(PROMPT_SUGGESTIONS_SETTING, override),
             id: spec.id,
@@ -536,7 +537,7 @@ export class AgentRegistry {
             protocol: spec.protocol ?? 'v1',
             ...(spec.elicitation && { elicitation: true }),
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
-            sessionMeta: withToolRules(spec.sessionMeta, applied),
+            sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
             ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             permission: permit.permission,
@@ -554,7 +555,7 @@ export class AgentRegistry {
                         ...spec.env,
                         ...apart?.env,
                         ...applied.env,
-                        ...codexConfigEnv(applied.codexConfig),
+                        ...folded?.env,
                         ...override.env,
                     }),
                 },
@@ -582,7 +583,7 @@ export class AgentRegistry {
                     ...spec.env,
                     ...apart?.env,
                     ...applied.env,
-                    ...codexConfigEnv(applied.codexConfig),
+                    ...folded?.env,
                     [spec.launch.pathEnv]: program,
                     ...override.env,
                 }),
@@ -801,64 +802,19 @@ function permissionsInfo(support: PermissionSupport, override: AgentOverride): A
 }
 
 /** What the settings, at their values, do to the environment and the tools of the agent, then what the chosen permission preset does. A later one wins over an earlier one. */
-function appliedSettings(
-    spec: AgentSpec,
-    override: AgentOverride,
-    permission: SettingEffect = {}
-): Required<SettingEffect> {
-    const applied: Required<SettingEffect> = { env: {}, disallowedTools: [], allowedTools: [], codexConfig: {} };
+function appliedSettings(spec: AgentSpec, override: AgentOverride, permission: SettingEffect = {}) {
     const effects = [
         ...(spec.settings ?? []).map(setting => setting.effect?.(settingValue(setting, override)) ?? {}),
         permission,
     ];
-
-    for (const effect of effects) {
-        Object.assign(applied.env, effect.env);
-        Object.assign(applied.codexConfig, effect.codexConfig);
-        applied.disallowedTools.push(...(effect.disallowedTools ?? []));
-        applied.allowedTools.push(...(effect.allowedTools ?? []));
-    }
-
-    return applied;
-}
-
-/** The variable Codex's adapter reads its session config from, when a setting gave it keys. */
-function codexConfigEnv(config: Record<string, boolean | number | string>): Record<string, string> {
-    return Object.keys(config).length > 0 ? { CODEX_CONFIG: JSON.stringify(config) } : {};
+    const env: Record<string, string | null> = {};
+    for (const effect of effects) Object.assign(env, effect.env);
+    return { env, effects };
 }
 
 /** The environment with the variables a setting removed (`null`) taken out. */
 function withoutRemoved(env: Record<string, string | null>): Record<string, string> {
     return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== null));
-}
-
-/** The agent's `_meta` for `session/new`, with the tools its settings take away added to the ones the spec already withholds, and the tools a preset lets it use without asking. */
-function withToolRules(
-    meta: Record<string, unknown> | undefined,
-    { disallowedTools, allowedTools }: Pick<Required<SettingEffect>, 'disallowedTools' | 'allowedTools'>
-): Record<string, unknown> | undefined {
-    if (disallowedTools.length === 0 && allowedTools.length === 0) {
-        return meta;
-    }
-
-    const claudeCode = isRecord(meta?.claudeCode) ? meta.claudeCode : {};
-    const options = isRecord(claudeCode.options) ? claudeCode.options : {};
-    const union = (key: 'disallowedTools' | 'allowedTools', extra: string[]) =>
-        extra.length > 0
-            ? { [key]: [...new Set([...(Array.isArray(options[key]) ? (options[key] as string[]) : []), ...extra])] }
-            : {};
-
-    return {
-        ...meta,
-        claudeCode: {
-            ...claudeCode,
-            options: {
-                ...options,
-                ...union('disallowedTools', disallowedTools),
-                ...union('allowedTools', allowedTools),
-            },
-        },
-    };
 }
 
 /** How an agent starts, as a person would type it. */

@@ -1251,7 +1251,7 @@ export class RunDriver {
                     (event.type === 'tool' &&
                         event.state === 'running' &&
                         event.agentId === undefined &&
-                        !isQuestionTool(event.name));
+                        !isQuestionTool(event.name, run.engine));
                 if (advances && !live.questionPause && runs.statusOf(run.id) === 'waiting_user') {
                     const questionId = runs.prepareLiveQuestion(run.id);
                     if (questionId) {
@@ -1302,7 +1302,7 @@ export class RunDriver {
                         break;
                     case 'tool':
                         // `ask_user` shows as a question card instead. Cursor reports that call as `MCP: tool` and the turn stops before its name arrives.
-                        if (isQuestionTool(event.name)) {
+                        if (isQuestionTool(event.name, run.engine)) {
                             break;
                         }
 
