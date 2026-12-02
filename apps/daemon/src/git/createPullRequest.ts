@@ -68,7 +68,7 @@ export class CreatePullRequests {
         this.#running.add(key);
         try {
             const provider = COMMIT_MESSAGE_PROVIDERS.find(id => this.agents.setting(id, COMMIT_MESSAGE_SETTING_ID));
-            if (!provider) throw invalid('Choose an agent for commit messages in Settings');
+            if (!provider) throw invalid('Choose a Git text provider in Settings');
             if (!(await this.providers.signedIn(provider))) throw invalid('Sign in to the selected agent');
             const gh =
                 Bun.which('gh', { PATH: process.env.PATH ?? '' }) ??
@@ -182,7 +182,7 @@ export class CreatePullRequests {
                 signal.throwIfAborted();
                 if (error instanceof PullRequestDescriptionError) {
                     if (error.reason === 'unsupported')
-                        throw invalid('Select Codex for commit messages in Settings to create a pull request');
+                        throw invalid('The selected agent cannot describe pull requests');
                     if (error.reason === 'configuration')
                         throw invalid(
                             'Check Codex configuration: PR creation supports the default OpenAI provider without a profile'

@@ -85,6 +85,8 @@ export interface GitOptions {
 }
 
 export interface GitReadOptions extends GitOptions {
+    /** Stop a long-running read when the caller cancels. */
+    signal?: AbortSignal;
     /** The most bytes git may print before it is killed and the read is `unavailable`; `MAX_OUTPUT_BYTES` (8 MiB) when absent. */
     maxBytes?: number;
     /** Treat warnings on standard error as an unverifiable read, even if Git reports success. */
@@ -117,6 +119,7 @@ export async function gitRead(cwd: string, args: string[], options: GitReadOptio
             killSignal: 'SIGKILL',
             windowsHide: true,
             maxBuffer: options.maxBytes ?? MAX_OUTPUT_BYTES,
+            signal: options.signal,
             env: { ...readEnvironment(), ...options.env },
         });
 
