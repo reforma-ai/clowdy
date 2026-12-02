@@ -1,16 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import {
-    COMMIT_MESSAGE_PROVIDERS,
-    COMMIT_MESSAGE_SETTING_ID,
-    PERMISSION_PRESET_NAMES,
-    PERMISSION_PRESETS,
-} from '@clowdy/protocol';
+import { COMMIT_MESSAGE_SETTING_ID, PERMISSION_PRESET_NAMES, PERMISSION_PRESETS } from '@clowdy/protocol';
 
 import { errorMessage } from '../../errors';
 import { PROVIDERS } from '../../providers/builtin';
 import { clientPermissions } from '../../providers/permissions';
-import { AGENT_ID } from './catalog';
+import { AGENT_ID, commitMessageSetting } from './catalog';
 import { Discovery } from './discovery';
 import { buildAgentEnv } from './env';
 
@@ -114,7 +109,17 @@ export class AgentRegistry {
 
     constructor(options: AgentRegistryOptions = {}) {
         this.providers = options.providers ?? PROVIDERS;
-        this.specs = this.providers.map(provider => provider.spec);
+        this.specs = this.providers.map(provider => {
+            const spec = provider.spec;
+            if (
+                provider.gitTextPriority === undefined ||
+                !provider.commitMessage ||
+                !provider.pullRequest ||
+                spec.settings?.some(setting => setting.id === COMMIT_MESSAGE_SETTING_ID)
+            )
+                return spec;
+            return { ...spec, settings: [...(spec.settings ?? []), commitMessageSetting(spec.name)] };
+        });
         this.discovery = options.discovery ?? new Discovery();
         this.now = options.now ?? Date.now;
         this.platform = options.platform ?? process.platform;
@@ -332,10 +337,28 @@ export class AgentRegistry {
         });
     }
 
+    /** Provider declarations for services that execute and inspect these same agents. */
+    providerDeclarations(): readonly Provider[] {
+        return this.providers;
+    }
+
+    gitTextProviders(): string[] {
+        return this.providers
+            .filter(
+                provider => provider.gitTextPriority !== undefined && provider.commitMessage && provider.pullRequest
+            )
+            .slice()
+            .sort((a, b) => a.gitTextPriority! - b.gitTextPriority! || a.spec.id.localeCompare(b.spec.id))
+            .map(provider => provider.spec.id);
+    }
+
     /** Writes one choice using the existing settings file, so a failed save cannot leave two choices active. */
     setCommitMessageProvider(provider: CommitMessageProvider | null): void {
+        const ids = this.gitTextProviders();
+        if (provider !== null && !ids.includes(provider))
+            throw new AgentRegistryError('invalid', 'The selected agent cannot generate Git text');
         this.change(() => {
-            for (const id of COMMIT_MESSAGE_PROVIDERS) {
+            for (const id of ids) {
                 if (this.setting(id, COMMIT_MESSAGE_SETTING_ID) === undefined) continue;
 
                 const override = this.stored.overrides[id];
@@ -590,6 +613,9 @@ export class AgentRegistry {
             ...(spec?.compact && { canCompact: true }),
             ...(spec?.promptCacheTtlMs !== undefined && { promptCacheTtlMs: spec.promptCacheTtlMs }),
             settings: settingsOf(spec, override),
+            ...(this.gitTextProviders().includes(entry.id) && {
+                gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
+            }),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override),
             ...((override.path || override.env) && {
                 overrides: {

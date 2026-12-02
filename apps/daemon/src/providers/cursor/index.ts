@@ -2,10 +2,13 @@ import { commitMessageSetting } from '../../engine/acp/catalog';
 import { cursorAccount } from './account';
 import { cursorCommitMessage } from './commitRecipe';
 import { cursorModels } from './models';
+import { cursorPullRequest } from './prRecipe';
 
 import type { Provider } from '../types';
 
 export const cursor: Provider = {
+    gitTextPriority: 2,
+    pullRequest: { kind: 'comparison', outputLimitIsTooLarge: true, run: cursorPullRequest },
     commitMessage: { kind: 'custom', run: cursorCommitMessage },
     spec: {
         id: 'cursor',

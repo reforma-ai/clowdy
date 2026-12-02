@@ -459,6 +459,7 @@ function fixtureAgents(now: number): AgentInfo[] {
     return [
         {
             id: 'claude',
+            gitTextPriority: 1,
             name: 'Claude Code',
             custom: false,
             enabled: true,
@@ -537,6 +538,7 @@ function fixtureAgents(now: number): AgentInfo[] {
         },
         {
             id: 'codex',
+            gitTextPriority: 0,
             name: 'Codex',
             custom: false,
             enabled: true,
@@ -592,6 +594,7 @@ function fixtureAgents(now: number): AgentInfo[] {
         },
         {
             id: 'cursor',
+            gitTextPriority: 2,
             name: 'Cursor',
             custom: false,
             enabled: true,

@@ -3,6 +3,7 @@ import { modePermissions } from '../permissions';
 import { claudeAccount } from './account';
 import { claudeCommitRecipe } from './commitRecipe';
 import { claudeModels } from './models';
+import { claudePullRequest } from './prRecipe';
 
 import type { SettingEffect } from '../../engine/acp/catalog';
 import type { Provider } from '../types';
@@ -14,6 +15,8 @@ import type { Provider } from '../types';
 const CLOWDY_COMMAND: SettingEffect = { allowedTools: ['Bash(clowdy:*)'] };
 
 export const claude: Provider = {
+    gitTextPriority: 1,
+    pullRequest: { kind: 'comparison', run: claudePullRequest },
     commitMessage: { kind: 'process', recipe: claudeCommitRecipe },
     spec: {
         id: 'claude',

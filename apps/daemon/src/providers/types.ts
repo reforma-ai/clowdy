@@ -1,6 +1,7 @@
 import type { AgentAccount, AgentModels, AgentUsage, PermissionPresetId, SignInStatus } from '@clowdy/protocol';
 import type { AgentSpec, SettingEffect } from '../engine/acp/catalog';
 import type { GenerateTarget, Recipe } from './generate';
+import type { ComparisonInput } from './prDescription';
 
 /** What a probe needs to look at one agent: the user's program and the environment a run of it would get. */
 export interface ProbeContext {
@@ -72,6 +73,22 @@ export interface Provider {
                   timeoutMs: number,
                   beforeStart?: () => void
               ): Promise<string>;
+          };
+    gitTextPriority?: number;
+    pullRequest?:
+        | {
+              kind: 'repository';
+              run(
+                  input: ComparisonInput,
+                  target: GenerateTarget,
+                  signal: AbortSignal,
+                  timeoutMs: number
+              ): Promise<string>;
+          }
+        | {
+              kind: 'comparison';
+              outputLimitIsTooLarge?: boolean;
+              run(prompt: string, target: GenerateTarget, signal: AbortSignal, timeoutMs: number): Promise<string>;
           };
     /** Who is signed in and how much of the plan is used. Never throws: a failure is a status and a detail. */
     read?(context: ProbeContext): Promise<ProviderRead>;

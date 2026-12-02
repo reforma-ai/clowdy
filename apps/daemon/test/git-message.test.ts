@@ -363,6 +363,38 @@ async function start(options: AgentState & { timeoutMs?: number; config?: Partia
 }
 
 withStandIn('POST /v1/projects/:id/git/message', () => {
+    test('generates with a provider registered in the daemon agent registry', async () => {
+        const config = testConfig();
+        const provider = {
+            spec: {
+                id: 'other',
+                name: 'Other',
+                programs: ['/bin/true'],
+                launch: { kind: 'binary' as const, args: [] },
+            },
+            gitTextPriority: 0,
+            commitMessage: { kind: 'custom' as const, run: async () => 'fix: use the registered provider' },
+            pullRequest: { kind: 'repository' as const, run: async () => '{"title":"Title","body":"Body"}' },
+            read: async () => ({
+                signIn: { status: 'signed-in' as const },
+                usage: { state: 'unavailable' as const, windows: [] },
+            }),
+        };
+        const agents = new AgentRegistry({ dataDir: config.dataDir, providers: [provider] });
+        const h = new Harness(await startDaemon(config, { agents }), config);
+        harnesses.push(h);
+        h.ok('agents.setCommitMessageProvider', { provider: 'other' });
+        const path = makeRepo(tempDir('registered-provider'));
+        writeFileSync(join(path, 'README.md'), 'Changed\n');
+        const { project } = h.ok('project.add', { folders: [path] });
+        const response = await h.fetch(`/v1/projects/${project.id}/git/message`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId: project.folders[0].id, paths: ['README.md'] }),
+        });
+        expect(response.status).toBe(200);
+        expect(await json<{ message: string }>(response)).toEqual({ message: 'fix: use the registered provider' });
+    });
+
     test('runs Codex as the spike settled it, with the files, an excerpt of their diff and the recent subjects on its standard input, and answers one line', async () => {
         const { h, config, standIn, path, generate } = await start();
 

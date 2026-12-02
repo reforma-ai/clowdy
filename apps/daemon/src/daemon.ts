@@ -174,12 +174,17 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             options.providers ??
             new ProvidersService({
                 registry: agents,
+                providers: agents.providerDeclarations(),
                 announce: () => announceAgentsChanged(store),
             });
         const files = new FilesService();
         const textGeneration =
             options.textGeneration ??
-            new TextGeneration({ target: id => agents.probeTarget(id), dataDir: config.dataDir });
+            new TextGeneration({
+                target: id => agents.probeTarget(id),
+                dataDir: config.dataDir,
+                providers: agents.providerDeclarations(),
+            });
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
         const services: Services = {
@@ -198,13 +203,16 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             skills,
             agents,
             providers,
-            models: options.models ?? new ModelCatalog({ registry: agents }),
+            models: options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() }),
             terminals: options.terminals ?? new TerminalService({ logsDir: join(config.dataDir, 'terminals') }),
             pullRequests: options.pullRequests ?? new PullRequests(),
             createPullRequests: new CreatePullRequests(
                 agents,
                 providers,
-                new PullRequestDescriptions({ target: id => agents.probeTarget(id) })
+                new PullRequestDescriptions({
+                    target: id => agents.probeTarget(id),
+                    providers: agents.providerDeclarations(),
+                })
             ),
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
             gitRemote: new GitRemote({ store, environment: gitEnvironment }),

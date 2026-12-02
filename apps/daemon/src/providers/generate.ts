@@ -89,7 +89,15 @@ export class TextGeneration {
             const target = await this.#options.target(agentId);
             stop.throwIfAborted();
             if (!target) throw new GenerateFailure('failed');
-            return capability.run(target, prompt, stop, this.#options.timeoutMs ?? RUN_TIMEOUT_MS, beforeStart);
+            const answer = await capability.run(
+                target,
+                prompt,
+                stop,
+                this.#options.timeoutMs ?? RUN_TIMEOUT_MS,
+                beforeStart
+            );
+            stop.throwIfAborted();
+            return answer;
         }
         const recipe = capability?.kind === 'process' ? capability.recipe : undefined;
         const target = recipe ? await this.#options.target(agentId) : undefined;

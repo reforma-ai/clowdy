@@ -71,6 +71,23 @@ describe('shared agent settings', () => {
         const stored = JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8'));
         expect(stored.overrides.codex.settings.subagents).toBe(true);
     });
+    test('persists a registered Git text provider and rejects unsupported agents without changing the choice', () => {
+        const dataDir = join(root, 'additional-provider');
+        const additional = {
+            spec: { id: 'other', name: 'Other', programs: ['other'], launch: { kind: 'binary' as const, args: [] } },
+            gitTextPriority: 3,
+            commitMessage: { kind: 'custom' as const, run: async () => 'fix: example' },
+            pullRequest: { kind: 'repository' as const, run: async () => '{"title":"Example","body":"Details"}' },
+        };
+        const providers = [...PROVIDERS, additional];
+        const reg = new AgentRegistry({ discovery: discovery(), dataDir, providers });
+        reg.setCommitMessageProvider('other');
+        expect(() => reg.setCommitMessageProvider('opencode')).toThrow(AgentRegistryError);
+        const reloaded = new AgentRegistry({ discovery: discovery(), dataDir, providers });
+        expect(reloaded.gitTextProviders()).toEqual(['codex', 'claude', 'cursor', 'other']);
+        expect(reloaded.setting('other', 'commitMessage')).toBe(true);
+        expect(reloaded.setting('codex', 'commitMessage')).toBe(false);
+    });
     test('persists a Cursor choice and Off without retaining earlier choices', () => {
         const dataDir = join(root, 'provider-data');
         const reg = new AgentRegistry({ discovery: discovery(), dataDir });
