@@ -30,7 +30,7 @@ Provide a provider-owned link to official Codex setup instructions for a missing
 
 **Depends on:** Stage 1.
 
-Design provider-owned release checks and supervised maintenance jobs with explicit unknown, failure and progress state. Prove ownership and pins before updating, serialize against agent starts, refresh discovery after completion, and provide a manual alternative elsewhere. Cover onboarding and selected remote environments.
+Provider-owned release checks and supervised maintenance jobs report unknown, failure and progress state. Clowdy-managed Codex installs use immutable version directories, retaining old executables for active sessions; existing external or pinned installs use manual guidance. Refresh discovery after completion and cover onboarding and selected remote environments.
 
 - [ ] Complete
   - [ ] Release checks and safe install/update actions
@@ -40,4 +40,8 @@ Design provider-owned release checks and supervised maintenance jobs with explic
 **Files:** To be selected after the run-start exclusion and installation-ownership contracts are established.
 **Done when:** The task's install, update and failure scenarios pass in disposable supported environments.
 **Verify:** Focused tests and disposable local/remote flow checks.
-**Commits:** `46a882e3` — provider-owned Codex release checks and absent-property assertion fix. Checked: daemon and desktop typechecks, scoped Biome, independent review and disposable release probes; live npm metadata returned 0.173.0. Not checked: test suites, UI fixture, remote environment, real installer or update. Automated install and update remain open.
+**Commits:** `46a882e3` — provider-owned Codex release checks and absent-property assertion fix. Checked: daemon and desktop typechecks, scoped Biome, independent review and disposable release probes; live npm metadata returned 0.173.0. Not checked: test suites, UI fixture, remote environment, real installer or update. Install and update were added in the next commit.
+
+**Coverage:** Managed npm install/update is limited to Codex on macOS/Linux x64 and arm64. Windows and existing external or pinned clients remain manual. OpenCode checks v1 and v2 against their respective npm releases, without automatic migration; Claude offers its official guide because its channel and version limits cannot be inferred safely. Onboarding, an actual remote Linux flow, a real running chat during update, and sign-in have not been checked.
+
+**Partial implementation:** `9d6d083b` — supervised Codex managed installation and update, OpenCode major-specific release checks, and manual provider guides. Checked: daemon and desktop typechecks, scoped Biome, independent review, a disposable real Codex 0.173.0 installation on macOS arm64, a fake 1.0.0 to 1.1.0 update retaining its old executable, downgrade and external update refusals, and a desktop fixture render. Not checked: test suites, remote Linux, Windows, active real chat, sign-in, or onboarding.

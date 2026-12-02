@@ -23,3 +23,9 @@ Orca's current [update definitions](https://github.com/stablyai/orca/blob/main/s
 ## Limits
 
 This is static inspection and current source research, not a working installation or remote-flow check. It does not establish a way to distinguish all npm-managed installs from pinned or externally managed installations. Unknown ownership, network failure, unparseable versions and unsupported platforms must remain explicit unknown or manual cases. Further review should establish run-state locking and lifecycle races across all launch paths before enabling automatic mutation.
+
+## Additional provider coverage (2026-12-02)
+
+[Claude Code setup](https://code.claude.com/docs/en/setup) describes separate stable and latest channels, version limits and npm postinstall. Its recommended native installer manages its own versions; an npm latest check cannot establish the channel or constraints of an existing installation. Running sessions can retain executable files, so updates must not remove their old versions.
+
+[OpenCode](https://opencode.ai/docs/) v2 uses `@opencode/cli`; [the migration guide](https://opencode.ai/docs/migrate-v1/) explains that v1 and v2 share a command and configuration and migration can affect plugins. Do not silently migrate v1. The [ACP guide](https://opencode.ai/docs/cli/acp/) documents v2's ACP command, but compatibility with Clowdy remains unverified. The v1 and v2 release channels require separate checks.
