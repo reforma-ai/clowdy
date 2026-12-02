@@ -3,6 +3,7 @@ import { toast } from '@clowdy/components/Toast';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
 import { reportNotificationFailure } from './features/notifications/notificationErrors';
+import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
 import { remoteEnvironments } from './features/remote/remoteStore';
 import { installationReopen, takeReopen, watchInstallationReopen } from './features/remote/reopenSettings';
@@ -56,7 +57,10 @@ export const root = new RootStore(transport, {
     initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
 });
 
-const stopNotificationFailures = window.desktop?.onNotificationFailure?.(reportNotificationFailure);
+const stopNotificationFailures = window.desktop?.onNotificationFailure?.(notification => {
+    if (notification) showNotificationToast(notification, root);
+    else reportNotificationFailure();
+});
 const stopNotificationClicks = window.desktop?.onNotificationClick?.(({ projectId, chatId }) => {
     root.selectProject(projectId, {
         after: () => {

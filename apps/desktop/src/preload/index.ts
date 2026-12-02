@@ -70,8 +70,20 @@ const desktop: DesktopBridge = {
         ipcRenderer.on(IPC_CHANNELS.notificationClicked, handler);
         return () => void ipcRenderer.removeListener(IPC_CHANNELS.notificationClicked, handler);
     },
+    notificationFailureDetails: true,
     onNotificationFailure: listener => {
-        const handler = () => listener();
+        const handler = (_event: unknown, value: unknown) => {
+            if (typeof value !== 'object' || value === null) return listener();
+            const { title, body, projectId, chatId } = value as Record<string, unknown>;
+            if (
+                typeof title === 'string' &&
+                typeof body === 'string' &&
+                typeof projectId === 'string' &&
+                typeof chatId === 'string'
+            ) {
+                listener({ title, body, projectId, chatId });
+            } else listener();
+        };
         ipcRenderer.on(IPC_CHANNELS.notificationFailed, handler);
         return () => void ipcRenderer.removeListener(IPC_CHANNELS.notificationFailed, handler);
     },

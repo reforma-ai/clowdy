@@ -48,7 +48,7 @@ describe('notification settings', () => {
 
     it('allows sounds in an open chat when switched on', async () => {
         await draw();
-        const control = element.querySelector<HTMLInputElement>('input[aria-label="Play sounds in the open chat"]')!;
+        const control = element.querySelector<HTMLInputElement>('input[aria-label="Notify in the open chat"]')!;
         await act(async () => control.click());
         expect(notificationPreferences.playInOpenChat).toBe(true);
     });

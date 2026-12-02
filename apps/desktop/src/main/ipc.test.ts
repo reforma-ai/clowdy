@@ -203,7 +203,33 @@ describe('system notifications', () => {
         const sender = { mainFrame: frame, isDestroyed: () => false, getURL: () => `${TRUSTED}/`, send: vi.fn() };
         show({ sender, senderFrame: frame }, { title: 'Chat', body: 'Finished', projectId: 'p1', chatId: 'c1' });
         (showNotification.mock.instances.at(-1)! as { emit: (event: string) => boolean }).emit('failed');
-        expect(sender.send).toHaveBeenCalledWith(IPC_CHANNELS.notificationFailed);
+        expect(sender.send).toHaveBeenCalledWith(IPC_CHANNELS.notificationFailed, {
+            title: 'Chat',
+            body: 'Finished',
+            projectId: 'p1',
+            chatId: 'c1',
+        });
+        showNotification.mockRestore();
+    });
+
+    test('reports a synchronous notification failure only once when show also throws', () => {
+        const showNotification = vi.spyOn(Notification.prototype, 'show').mockImplementation(function (
+            this: Notification
+        ) {
+            (this as unknown as { emit: (event: string) => boolean }).emit('failed');
+            throw new Error('unavailable');
+        });
+        const show = register().handlers.get(IPC_CHANNELS.showNotification)!;
+        const frame = { url: `${TRUSTED}/` };
+        const sender = { mainFrame: frame, isDestroyed: () => false, getURL: () => `${TRUSTED}/`, send: vi.fn() };
+        show({ sender, senderFrame: frame }, { title: 'Chat', body: 'Finished', projectId: 'p1', chatId: 'c1' });
+        expect(sender.send).toHaveBeenCalledOnce();
+        expect(sender.send).toHaveBeenCalledWith(IPC_CHANNELS.notificationFailed, {
+            title: 'Chat',
+            body: 'Finished',
+            projectId: 'p1',
+            chatId: 'c1',
+        });
         showNotification.mockRestore();
     });
 

@@ -28,8 +28,10 @@ describe('notification preferences', () => {
         p.setScope('chats-and-threads');
         p.setCompletionSound('none');
         p.setAttentionSound('senpai');
+        p.setDelivery('toast');
         p.setPlayInOpenChat(true);
         const restored = new NotificationPreferences(storage);
+        expect(restored.delivery).toBe('toast');
         expect([
             restored.indicator,
             restored.scope,

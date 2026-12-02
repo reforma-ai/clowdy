@@ -194,8 +194,10 @@ export interface DesktopBridge {
     showNotification?: (notification: DesktopNotification) => Promise<void>;
     /** Opens the chat selected from a system notification. */
     onNotificationClick?: (listener: (target: NotificationTarget) => void) => () => void;
+    /** Whether notification failures include the event to show as a fallback. */
+    notificationFailureDetails?: boolean;
     /** Reports when the operating system refuses a notification. */
-    onNotificationFailure?: (listener: () => void) => () => void;
+    onNotificationFailure?: (listener: (notification?: DesktopNotification) => void) => () => void;
     /** Where the daemon listens and the token it wants. Set when the page loads and a daemon answers; unset otherwise (reload to look again). */
     daemon?: { url: string; token: string };
     /** Called with the new address when the daemon is replaced while the window is open (a development run restarts it after its sources change). Returns a function that stops listening. */

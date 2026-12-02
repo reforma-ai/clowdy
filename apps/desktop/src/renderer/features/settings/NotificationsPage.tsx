@@ -12,6 +12,10 @@ const INDICATOR_OPTIONS = [
     { id: 'header', label: 'In the header' },
     { id: 'hidden', label: 'Hidden' },
 ] as const;
+const DELIVERY_OPTIONS = [
+    { id: 'system', label: 'System notification' },
+    { id: 'toast', label: 'In-app toast' },
+] as const;
 const SCOPE_OPTIONS = [
     { id: 'chats', label: 'Chats' },
     { id: 'chats-and-threads', label: 'Chats and threads' },
@@ -50,14 +54,14 @@ export const NotificationsPage = observer(function NotificationsPage({
             <SettingsLayout.Section
                 title="Notifications"
                 description={
-                    window.desktop && !window.desktop.showNotification
-                        ? 'Update the app to show system notifications'
+                    window.desktop && (!window.desktop.showNotification || !window.desktop.notificationFailureDetails)
+                        ? 'Update the app to show system notifications; in-app notifications are still available'
                         : !activitySupported
                           ? 'Update the daemon to enable notifications'
                           : undefined
                 }
             >
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
                     <SettingsLayout.Row
                         title="Notify me about"
                         description="Choose which chat events show a notification"
@@ -75,11 +79,36 @@ export const NotificationsPage = observer(function NotificationsPage({
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
                     </SettingsLayout.Row>
+                    <SettingsLayout.Row title="Show notifications as">
+                        <Select
+                            aria-label="Show notifications as"
+                            size="sm"
+                            items={DELIVERY_OPTIONS}
+                            selectedKey={preferences.delivery}
+                            onSelectionChange={(key: unknown) => {
+                                const choice = DELIVERY_OPTIONS.find(option => option.id === key);
+                                if (choice) preferences.setDelivery(choice.id);
+                            }}
+                        >
+                            {option => <ListBoxItem id={option.id} text={option.label} />}
+                        </Select>
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Notify in the open chat"
+                        description="Show notifications and play sounds even when the chat is open and the window is focused"
+                    >
+                        <Switch
+                            aria-label="Notify in the open chat"
+                            size="sm"
+                            isSelected={preferences.playInOpenChat}
+                            onChange={value => preferences.setPlayInOpenChat(value)}
+                        />
+                    </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section
                 title="Sounds"
-                description="Sounds play for chats and threads independently of system notifications"
+                description="Sounds play for chats and threads independently of notifications"
             >
                 <SettingsLayout.Card divided>
                     <SoundRow
@@ -94,17 +123,6 @@ export const NotificationsPage = observer(function NotificationsPage({
                         onSelect={value => preferences.setAttentionSound(value)}
                         playSound={playSound}
                     />
-                    <SettingsLayout.Row
-                        title="Play sounds in the open chat"
-                        description="Play sounds even when the chat is open and the window is focused"
-                    >
-                        <Switch
-                            aria-label="Play sounds in the open chat"
-                            size="sm"
-                            isSelected={preferences.playInOpenChat}
-                            onChange={value => preferences.setPlayInOpenChat(value)}
-                        />
-                    </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
         </SettingsLayout.Page>

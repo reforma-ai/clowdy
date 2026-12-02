@@ -2,12 +2,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { notificationPreferences } from './notificationPreferences';
+import { showNotificationToast } from './notificationToast';
 import { notifyActivity } from './notifyActivity';
 import { playSound } from './sounds';
 
 import type { Chat, ClowdyEvent, Run } from '@clowdy/protocol';
 import type { RootStore } from '../../stores/RootStore';
 
+vi.mock('./notificationToast', () => ({ showNotificationToast: vi.fn() }));
 vi.mock('./sounds', () => ({ playSound: vi.fn() }));
 
 const oldRun = { id: 'r1', chatId: 'c1', status: 'running' } as Run;
@@ -39,10 +41,15 @@ function root(thread = false): RootStore {
 describe('chat notifications', () => {
     const show = vi.fn().mockResolvedValue(undefined);
     beforeEach(() => {
-        Object.defineProperty(window, 'desktop', { value: { showNotification: show }, configurable: true });
+        Object.defineProperty(window, 'desktop', {
+            value: { showNotification: show, notificationFailureDetails: true },
+            configurable: true,
+        });
         show.mockReset().mockResolvedValue(undefined);
         vi.mocked(playSound).mockClear();
+        vi.mocked(showNotificationToast).mockClear();
         notificationPreferences.setScope('chats');
+        notificationPreferences.setDelivery('system');
         notificationPreferences.setPlayInOpenChat(false);
     });
     it('does not play or notify for a historical generation restored on the feed', () => {
@@ -155,7 +162,7 @@ describe('chat notifications', () => {
         expect(show).not.toHaveBeenCalled();
         expect(playSound).not.toHaveBeenCalled();
     });
-    it('suppresses an alert for the open chat, unless its sound is enabled', () => {
+    it('suppresses an alert for the open chat, unless notifications are enabled there', () => {
         const state = root();
         Object.assign(state, {
             selectedProjectId: 'p1',
@@ -169,7 +176,7 @@ describe('chat notifications', () => {
         expect(playSound).not.toHaveBeenCalled();
         notificationPreferences.setPlayInOpenChat(true);
         notifyActivity(completion('generation-2'), state);
-        expect(show).not.toHaveBeenCalled();
+        expect(show).toHaveBeenCalledOnce();
         expect(playSound).toHaveBeenCalledWith('notification-3');
         vi.restoreAllMocks();
     });
@@ -178,6 +185,39 @@ describe('chat notifications', () => {
         notifyActivity(completion(), root());
         expect(show).not.toHaveBeenCalled();
         expect(playSound).toHaveBeenCalledWith('notification-3');
+    });
+    it('shows an in-app notification instead of calling the system', () => {
+        notificationPreferences.setDelivery('toast');
+        notifyActivity(completion(), root());
+        expect(show).not.toHaveBeenCalled();
+        expect(showNotificationToast).toHaveBeenCalledWith(
+            expect.objectContaining({ chatId: 'c1' }),
+            expect.anything()
+        );
+    });
+    it('uses an in-app notification with an older shell that cannot report the failed event', () => {
+        Object.defineProperty(window, 'desktop', { value: { showNotification: show }, configurable: true });
+        notifyActivity(completion(), root());
+        expect(show).not.toHaveBeenCalled();
+        expect(showNotificationToast).toHaveBeenCalledWith(
+            expect.objectContaining({ chatId: 'c1' }),
+            expect.anything()
+        );
+    });
+    it('falls back to an in-app notification when the system call fails', async () => {
+        show.mockRejectedValueOnce(new Error('unavailable'));
+        notifyActivity(completion(), root());
+        await Promise.resolve();
+        expect(showNotificationToast).toHaveBeenCalledWith(
+            expect.objectContaining({ chatId: 'c1' }),
+            expect.anything()
+        );
+    });
+    it('does not show a toast when notifications are disabled', () => {
+        notificationPreferences.setDelivery('toast');
+        notificationPreferences.setScope('none');
+        notifyActivity(completion(), root());
+        expect(showNotificationToast).not.toHaveBeenCalled();
     });
     it('plays sounds when notifications are disabled', () => {
         notificationPreferences.setScope('none');

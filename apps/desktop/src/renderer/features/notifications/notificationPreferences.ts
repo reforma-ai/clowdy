@@ -3,6 +3,7 @@ import { makeAutoObservable } from 'mobx';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
 export type IndicatorPlacement = 'header' | 'hidden';
+export type NotificationDelivery = 'system' | 'toast';
 export type NotificationScope = 'chats' | 'chats-and-threads' | 'attention' | 'none';
 
 export const SOUND_OPTIONS = [
@@ -26,6 +27,7 @@ type SoundId = (typeof SOUND_OPTIONS)[number]['id'];
 const KEYS = {
     indicator: 'clowdy:notifications-indicator',
     scope: 'clowdy:notifications-scope',
+    delivery: 'clowdy:notifications-delivery',
     completionSound: 'clowdy:notifications-completion-sound',
     attentionSound: 'clowdy:notifications-attention-sound',
     playInOpenChat: 'clowdy:notifications-play-in-open-chat',
@@ -45,6 +47,7 @@ function storedChoice<T extends string>(
 export class NotificationPreferences {
     indicator: IndicatorPlacement;
     scope: NotificationScope;
+    delivery: NotificationDelivery;
     completionSound: string;
     attentionSound: string;
     playInOpenChat: boolean;
@@ -54,6 +57,7 @@ export class NotificationPreferences {
         this.#storage = storage;
         this.indicator = storedChoice(storage, KEYS.indicator, ['header', 'hidden'], 'header');
         this.scope = storedChoice(storage, KEYS.scope, ['chats', 'chats-and-threads', 'attention', 'none'], 'chats');
+        this.delivery = storedChoice(storage, KEYS.delivery, ['system', 'toast'], 'system');
         const sounds = SOUND_OPTIONS.map(option => option.id);
         this.completionSound = storedChoice<SoundId>(storage, KEYS.completionSound, sounds, 'notification-3');
         this.attentionSound = storedChoice<SoundId>(storage, KEYS.attentionSound, sounds, 'notification-6');
@@ -68,6 +72,10 @@ export class NotificationPreferences {
     setScope(value: NotificationScope): void {
         this.scope = value;
         writeStored(this.#storage, KEYS.scope, value);
+    }
+    setDelivery(value: NotificationDelivery): void {
+        this.delivery = value;
+        writeStored(this.#storage, KEYS.delivery, value);
     }
     setCompletionSound(value: string): void {
         if (!SOUND_OPTIONS.some(option => option.id === value)) return;

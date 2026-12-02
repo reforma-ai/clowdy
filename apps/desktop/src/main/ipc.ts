@@ -145,10 +145,12 @@ export function registerIpc(
         activeNotifications.add(notification);
         const forget = () => activeNotifications.delete(notification);
         notification.once('close', forget);
+        let failureReported = false;
         notification.once('failed', () => {
             forget();
             if (!event.sender.isDestroyed() && isTrustedUrl(event.sender.getURL(), trustedOrigin)) {
-                event.sender.send(IPC_CHANNELS.notificationFailed);
+                event.sender.send(IPC_CHANNELS.notificationFailed, { title, body, projectId, chatId });
+                failureReported = true;
             }
         });
         notification.once('click', () => {
@@ -165,7 +167,7 @@ export function registerIpc(
             notification.show();
         } catch (error) {
             forget();
-            throw error;
+            if (!failureReported) throw error;
         }
     });
 
