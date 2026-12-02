@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { type RootStore, RootStoreProvider } from '../../stores';
+import { type RootStore, RootStoreProvider, UiStore } from '../../stores';
 import { Composer } from './Composer';
 import { readRememberedMode, writeRememberedMode } from './chatModeMemory';
 import { newChatDraftKey, saveDraft } from './composerDrafts';
@@ -46,7 +46,7 @@ let started: string[];
 let chatNumber = 0;
 let draw: () => Promise<void>;
 let store: Awaited<ReturnType<typeof modelStore>>;
-let openSettings: ReturnType<typeof vi.fn>;
+let ui: UiStore;
 
 interface Page {
     /** The chat the composer is on; without one it is the new-chat page. */
@@ -76,7 +76,7 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
     let current = page;
 
     store = await modelStore(options);
-    openSettings = vi.fn();
+    ui = new UiStore();
 
     const command = vi.fn(async (input: CommandInput) => {
         sent.push(input);
@@ -90,7 +90,7 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
         command,
         transport,
         skillsRevision: 0,
-        ui: { openSettings },
+        ui,
         selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
         ...store,
     } as unknown as RootStore;
@@ -705,7 +705,7 @@ describe('on the new-chat page', () => {
             await press(
                 [...container.querySelectorAll('button')].find(button => button.textContent === 'Set up a provider')
             );
-            expect(openSettings).toHaveBeenCalledWith('providers');
+            expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
 
             const codex = store.agents.find(agent => agent.id === 'codex')!;
             codex.enabled = true;
@@ -768,7 +768,7 @@ describe('on the new-chat page', () => {
         await press(
             [...container.querySelectorAll('button')].find(button => button.textContent === 'Sign in to Codex')
         );
-        expect(openSettings).toHaveBeenCalledWith('providers');
+        expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
     });
 
     describe('after a first message failed', () => {
