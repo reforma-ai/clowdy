@@ -30,6 +30,8 @@ export const RETRY_DELAYS_MS: readonly number[] = [5000, 20_000];
 export const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 /** How often a notice that could not be delivered is tried again. */
 export const NOTICE_RETRY_MS = 30_000;
+/** Maximum direct delivery attempts before holding the notice for the user. */
+export const NOTICE_MAX_TRIES = 5;
 
 export const INTERRUPTED_BY_RESTART = 'interrupted by a restart, outcome unknown';
 

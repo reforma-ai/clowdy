@@ -81,6 +81,7 @@ class ScriptedHost implements WorkflowHost {
     readonly executed: WorkerRequest[] = [];
     readonly aborted: string[] = [];
     readonly notices: RunNotice[] = [];
+    readonly noticeHolds: boolean[] = [];
     readonly selected: unknown[] = [];
     /** What `notify` answers, in turn; `delivered` when it runs out. */
     verdicts: ('delivered' | 'abandoned' | 'retry')[] = [];
@@ -145,8 +146,9 @@ class ScriptedHost implements WorkflowHost {
         return this.folders.get(originChatId);
     }
 
-    notify(_originChatId: string, notice: RunNotice): 'delivered' | 'abandoned' | 'retry' {
+    notify(_originChatId: string, notice: RunNotice, hold = false): 'delivered' | 'abandoned' | 'retry' {
         this.notices.push(notice);
+        this.noticeHolds.push(hold);
 
         return this.verdicts.shift() ?? 'delivered';
     }
@@ -1114,12 +1116,23 @@ describe('restart (check 6)', () => {
 
         const hopeless = world();
 
-        hopeless.host.verdicts = [...Array(6).fill('retry'), 'delivered'];
+        hopeless.host.verdicts = [...Array(5).fill('retry'), 'delivered'];
 
         const other = await begin(hopeless, script(`return 1`));
 
-        await waitFor(() => hopeless.service.status(other).notice === 'delivered', 'the notice to be delivered');
-        expect(hopeless.host.notices).toHaveLength(7);
+        await waitFor(() => hopeless.service.status(other).notice === 'delivered', 'the notice to be held');
+        expect(hopeless.host.notices).toHaveLength(6);
+        expect(hopeless.host.noticeHolds).toEqual([false, false, false, false, false, true]);
+        expect(hopeless.host.delays).toHaveLength(4);
+
+        const unavailable = world();
+        unavailable.host.verdicts = [...Array(6).fill('retry')];
+        const stuck = await begin(unavailable, script(`return 1`));
+        await waitFor(() => unavailable.host.notices.length === 6, 'the held delivery attempt');
+        await Bun.sleep(20);
+        expect(unavailable.service.status(stuck).notice).toBe('pending');
+        expect(unavailable.host.delays).toHaveLength(4);
+        expect(unavailable.host.noticeHolds).toEqual([false, false, false, false, false, true]);
 
         const gone = world();
 

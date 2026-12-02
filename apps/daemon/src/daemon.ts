@@ -159,7 +159,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             namesChats: engine => agents.setting(engine, CHAT_TITLE_SETTING),
         });
         // Before the recovery: a turn the restart interrupted holds its chat's queue.
-        const queue = new ChatQueue({ store, runs, driver, attachments });
+        const queue = new ChatQueue({ store, runs, driver, attachments, agents });
         // After the queue, whose status hook it extends, and before the recovery, whose interrupted threads it tells their parents of.
         const notices = new ThreadNotices({ store, config, runs, driver, queue, attachments, agents });
         // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.

@@ -1425,6 +1425,69 @@ const finished = (chatId: string, title: string, text: string): ThreadNotice => 
 });
 
 describe('chat completion', () => {
+    test('does not publish completion for a stopped root', async () => {
+        const { h, root, chatOf } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('run.cancel', { runId: parent.run.id });
+        await waitFor(() => h.run(parent.run.id).status === 'cancelled', 'the root to stop');
+        await Bun.sleep(QUIET_MS);
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+    });
+
+    test('removing a held message after stopping does not publish completion', async () => {
+        const { h, root, chatOf } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('chat.send', { chatId: parent.chat.id, text: 'Queued', mode: 'queue' });
+        h.ok('run.cancel', { runId: parent.run.id });
+        await waitFor(() => h.run(parent.run.id).status === 'cancelled', 'the root to stop');
+        const queued = chatOf(parent.chat.id).queue;
+        expect(queued).toHaveLength(1);
+        h.ok('chat.removeQueued', { chatId: parent.chat.id, itemId: queued![0].id });
+        await Bun.sleep(QUIET_MS);
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+    });
+
+    test('does not publish completion for a failed root', async () => {
+        const { h, project, on, chatOf } = await setup();
+        on('Fail', async function* () {
+            yield { type: 'session', sessionId: 's' };
+            yield { type: 'error', message: 'Failed' };
+        });
+        const { chat } = h.ok('chat.create', { projectId: project.id }) as { chat: Chat };
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Fail' }) as { runId: string };
+        await waitFor(() => h.run(runId).status === 'failed', 'the root to fail');
+        await Bun.sleep(QUIET_MS);
+        expect(chatOf(chat.id).completion).toBeUndefined();
+    });
+
+    test('does not publish completion for a root interrupted by restart', async () => {
+        const { h, engine, root } = await setup();
+        const parent = await root('Plan the release', latch());
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        expect(restarted.run(parent.run.id).status).toBe('interrupted');
+        await Bun.sleep(QUIET_MS);
+        expect(getChat(restarted.store.db, parent.chat.id)?.completion).toBeUndefined();
+    });
+
+    test('an archived stopped descendant with a held queue does not prevent completion', async () => {
+        const { h, root, spawn, chatOf } = await setup();
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        const child = await spawn(parent.run, 'Archived job', held(latch()));
+        h.ok('chat.send', { chatId: child.threadId, text: 'Queued for later', mode: 'queue' });
+        gate.release();
+        await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'parent to rest');
+        h.ok('run.cancel', { runId: child.run().id });
+        await waitFor(() => child.run().status === 'cancelled', 'child to stop');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        h.ok('chat.setArchived', { chatId: child.threadId, archived: true });
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion after archive');
+        expect(completion.runId).toBe(parent.run.id);
+        expect(chatOf(child.threadId).queue).toHaveLength(1);
+    });
+
     test('waits for a silent descendant, publishes once and survives a restart', async () => {
         const { h, engine, root, spawn, chatOf } = await setup();
         const rootGate = latch();
