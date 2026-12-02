@@ -15,17 +15,46 @@ export interface V1SubagentAdapter {
     decode(update: unknown): V1SubagentNotice | undefined;
 }
 
-/** Rewrite provider extensions before SDK validation and wait for each notification handler before advancing the wire. */
+/** The SDK 2.7 v1 union. Unknown variants are already rejected by its session router. */
+const SDK_UPDATES = new Set([
+    'user_message_chunk',
+    'agent_message_chunk',
+    'agent_thought_chunk',
+    'tool_call',
+    'tool_call_update',
+    'plan',
+    'plan_update',
+    'plan_removed',
+    'available_commands_update',
+    'current_mode_update',
+    'config_option_update',
+    'session_info_update',
+    'usage_update',
+    'notice',
+    'compaction_update',
+    'compaction_summary_chunk',
+    'prompt_suggestions_update',
+    'subagent_update',
+    'session_message',
+    'session_message_chunk',
+]);
+
+/** Acknowledge the original update after its handler applies it, before reading the following wire line. */
 export function subagentTransport(
     input: ReadableStream<Uint8Array>,
     adapter: V1SubagentAdapter,
     signal: AbortSignal
-): { input: ReadableStream<Uint8Array>; acknowledge(update: SessionUpdate): boolean } {
+): {
+    input: ReadableStream<Uint8Array>;
+    routed(update: SessionUpdate, queued: boolean): void;
+    consumed(update: SessionUpdate): void;
+} {
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
     const marker = crypto.randomUUID();
     let pending = '';
-    let acknowledge: (() => void) | undefined;
+    let routed: ((queued: boolean) => void) | undefined;
+    let consumed: (() => void) | undefined;
 
     const writeLine = async (text: string, controller: TransformStreamDefaultController<Uint8Array>) => {
         if (Buffer.byteLength(text) > 32 * 1024 * 1024)
@@ -34,7 +63,14 @@ export function subagentTransport(
         try {
             const message = JSON.parse(text);
             notification = message?.method === 'session/update' && !('id' in message);
-            if (notification && message.params?.update) {
+            if (notification) {
+                if (
+                    typeof message.params?.sessionId !== 'string' ||
+                    !message.params?.update ||
+                    typeof message.params.update !== 'object' ||
+                    Array.isArray(message.params.update)
+                )
+                    return;
                 const notice = adapter.decode(message.params.update);
                 if (notice) {
                     message.params.update = {
@@ -42,50 +78,49 @@ export function subagentTransport(
                         sessionId: notice.id,
                         _meta: { clowdyV1Subagent: notice },
                     };
-                    text = JSON.stringify(message);
                 }
+                if (!SDK_UPDATES.has(message.params.update.sessionUpdate)) return;
+                const meta = message.params.update._meta;
+                message.params.update._meta = {
+                    ...(meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : {}),
+                    clowdyBarrier: marker,
+                };
+                text = JSON.stringify(message);
             }
         } catch {
-            // Let the SDK reject malformed input as it normally does.
+            // Malformed JSON goes to the SDK's normal parse-error path.
         }
-        controller.enqueue(encoder.encode(`${text}\n`));
-        if (!notification || signal.aborted) return;
-
-        // The SDK dispatches notification handlers asynchronously and can otherwise resolve a following response first. This private,
-        // valid notification crosses the same router after the original, even when the original was malformed and rejected there.
-        const sentinel = {
-            jsonrpc: '2.0',
-            method: 'session/update',
-            params: {
-                sessionId: marker,
-                update: {
-                    sessionUpdate: 'agent_message_chunk',
-                    content: { type: 'text', text: '' },
-                    _meta: { clowdyBarrier: marker },
-                },
-            },
-        };
+        if (!notification || signal.aborted) {
+            controller.enqueue(encoder.encode(`${text}\n`));
+            return;
+        }
         await new Promise<void>((resolve, reject) => {
             const cleanup = () => {
                 clearTimeout(timer);
                 signal.removeEventListener('abort', abort);
-                acknowledge = undefined;
+                routed = undefined;
+                consumed = undefined;
             };
             const abort = () => {
                 cleanup();
                 resolve();
             };
+            // A recognized but malformed update cannot reach the handler. Fail closed rather than let a response overtake it.
             const timer = setTimeout(() => {
                 cleanup();
-                reject(new Error('ACP notification handler did not acknowledge the stream'));
-            }, 10_000);
-            acknowledge = () => {
+                reject(new Error('ACP session update was not acknowledged'));
+            }, 1000);
+            consumed = () => {
                 cleanup();
                 resolve();
             };
+            routed = queued => {
+                clearTimeout(timer);
+                if (!queued) consumed?.();
+            };
             signal.addEventListener('abort', abort, { once: true });
             if (signal.aborted) abort();
-            else controller.enqueue(encoder.encode(`${JSON.stringify(sentinel)}\n`));
+            else controller.enqueue(encoder.encode(`${text}\n`));
         });
     };
     return {
@@ -100,6 +135,8 @@ export function subagentTransport(
                         await writeLine(text, controller);
                         end = pending.indexOf('\n');
                     }
+                    if (Buffer.byteLength(pending) > 32 * 1024 * 1024)
+                        throw new Error('Incoming ACP data exceeds the 32 MiB message limit');
                 },
                 async flush(controller) {
                     pending += decoder.decode();
@@ -107,10 +144,11 @@ export function subagentTransport(
                 },
             })
         ),
-        acknowledge(update) {
-            if (update._meta?.clowdyBarrier !== marker) return false;
-            acknowledge?.();
-            return true;
+        routed(update, queued) {
+            if (update._meta?.clowdyBarrier === marker) routed?.(queued);
+        },
+        consumed(update) {
+            if (update._meta?.clowdyBarrier === marker) consumed?.();
         },
     };
 }

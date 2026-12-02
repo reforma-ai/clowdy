@@ -46,7 +46,23 @@ for await (const line of createInterface({ input: process.stdin })) {
             break;
         case 'session/prompt': {
             const text = request.params.prompt.map((block: { text?: string }) => block.text ?? '').join(' ');
+            if (text.includes('malformed') || text.includes('abort')) {
+                tool('one');
+                spawn('a', 'one');
+                update('a', { sessionUpdate: 'agent_message_chunk' });
+                answer({ stopReason: 'end_turn' });
+                break;
+            }
             update('root', { sessionUpdate: 'not_an_acp_update' });
+            if (text.includes('burst')) {
+                tool('one');
+                spawn('a', 'one');
+                for (let i = 0; i < 250; i++)
+                    update('a', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x' } });
+                state('a', 'one', 'completed');
+                answer({ stopReason: 'end_turn' });
+                break;
+            }
             tool('one');
             tool('two');
             spawn('a', 'one');
