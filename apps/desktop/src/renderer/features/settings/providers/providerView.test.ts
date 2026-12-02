@@ -290,7 +290,7 @@ describe('accountLine', () => {
                     signIn: { status: 'signed-in', checkedAt: 1, account: { email: 'me@x.dev' } },
                 })
             ).text
-        ).toBe('me@x.dev');
+        ).toBe('Signed in as me@x.dev');
         expect(accountLine(agent({ enabled: false, status: 'disabled' })).text).toBe('Turned off in Clowdy');
     });
 });

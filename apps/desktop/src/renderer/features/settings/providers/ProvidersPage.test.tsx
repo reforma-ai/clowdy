@@ -228,8 +228,23 @@ describe('the cards', () => {
                 };
             })
         );
-        expect(card('Codex').textContent).toContain('The program ended before it answered');
+        expect(card('Codex').querySelector('[role=note]')?.textContent).toContain(
+            'The program ended before it answered'
+        );
         expect(card('Codex').textContent).not.toContain('Codex did not say who is signed in');
+    });
+
+    it('explains an account check timeout without repeating the account status', async () => {
+        await start(
+            withAgent('claude', agent => {
+                agent.signIn = {
+                    status: 'unknown',
+                    checkedAt: 1,
+                    detail: 'Claude Code did not say who is signed in in time',
+                };
+            })
+        );
+        expect(card('Claude Code').querySelector('[role=note]')?.textContent).toBe('The sign-in check timed out');
     });
 
     it('shows a note, and no usage or sign-in, for a program that is not installed', async () => {
@@ -245,7 +260,7 @@ describe('the cards', () => {
         const cursor = card('Cursor');
 
         expect(cursor.textContent).toContain('Not installed');
-        expect(cursor.textContent).toContain('no cursor-agent command was found');
+        expect(cursor.textContent).toContain('No cursor-agent command was found');
         expect(cursor.querySelector('code')?.textContent).toBe('cursor-agent');
         expect(cursor.querySelector('[role="progressbar"]')).toBeNull();
         expect(button(cursor, 'Sign in')).toBeUndefined();

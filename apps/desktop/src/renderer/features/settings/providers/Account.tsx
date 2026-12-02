@@ -89,37 +89,50 @@ export function SignInPanel({ agent, commands, className }: AccountProps & { cla
     );
 }
 
-/** Who is signed in to the agent and the plan, or why there is nobody, with the daemon's note on that; a sign-in that failed says why under it. */
+/** Who is signed in to the agent and their plan, on one line. */
 export function AccountLine({ agent }: { agent: AgentInfo }) {
-    const session = agent.signInSession;
+    const line = accountLine(agent);
+
+    return (
+        <div className={styles.who}>
+            <Text variant="sm" color={TONE_COLOR[line.tone]} truncate title={line.text}>
+                {line.text}
+            </Text>
+            {line.plan && (
+                <Badge size="xs" color="secondary" textValue={line.plan} className={styles.plan}>
+                    {line.plan}
+                </Badge>
+            )}
+        </div>
+    );
+}
+
+/** Distinct diagnostics and sign-in failures appear separately from the account line. */
+export function AccountNotice({ agent, className }: { agent: AgentInfo; className?: string }) {
     const line = accountLine(agent);
     const detail = line.detail
-        ?.replace(/^.*?did not say who is signed in:\s*(.)/i, (_, first: string) => first.toUpperCase())
+        ?.replace(/^.*? is not installed:\s*(.)/i, (_, first: string) => first.toUpperCase())
+        .replace(/^.*?did not say who is signed in in time$/i, 'The sign-in check timed out')
+        .replace(/^.*?did not say who is signed in:\s*(.)/i, (_, first: string) => first.toUpperCase())
         .trim();
+    const failure =
+        agent.signInSession?.step === 'failed' ? (agent.signInSession.message ?? 'Sign-in failed') : undefined;
 
     return (
         <>
-            <div className={styles.who}>
-                <Text variant="sm" color={TONE_COLOR[line.tone]} truncate title={line.text}>
-                    {line.text}
-                </Text>
-                {line.plan && (
-                    <Badge size="xs" color="secondary" textValue={line.plan} className={styles.plan}>
-                        {line.plan}
-                    </Badge>
-                )}
-            </div>
             {detail && detail.toLowerCase() !== line.text.toLowerCase() && (
-                <Text variant="xs" color="secondary">
-                    <InlineCode text={detail} />
-                </Text>
+                <Alert color="secondary" role="note" className={className}>
+                    <AlertDescription>
+                        <InlineCode text={detail} />
+                    </AlertDescription>
+                </Alert>
             )}
-            {session?.step === 'failed' && (
-                <Alert color="danger">
+            {failure && (
+                <Alert color="danger" className={className}>
                     <AlertIcon>
                         <AttentionCircle />
                     </AlertIcon>
-                    <AlertDescription>{session.message ?? 'Sign-in failed'}</AlertDescription>
+                    <AlertDescription>{failure}</AlertDescription>
                 </Alert>
             )}
         </>
