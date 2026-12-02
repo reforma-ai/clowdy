@@ -57,6 +57,7 @@ export interface ResolvedAgent {
     sessionMeta?: Record<string, unknown>;
     /** The `_meta` of the client capabilities in `initialize` (see `AgentSpec.clientMeta`). */
     clientMeta?: Record<string, unknown>;
+    v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** The permission preset the agent runs on and what it means for this start: the person's choice, else the provider's default. */
     permission: { preset: PermissionPresetId; mode?: string; answer: 'ask' | 'allow' };
 }
@@ -537,6 +538,7 @@ export class AgentRegistry {
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
             sessionMeta: withToolRules(spec.sessionMeta, applied),
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
+            ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             permission: permit.permission,
         };
 

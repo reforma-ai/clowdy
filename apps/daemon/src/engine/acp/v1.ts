@@ -19,6 +19,7 @@ import { classifyThrown, failureEvent, processEnded } from './failure';
 import { UpdateMapper } from './mapper';
 import { promptImages } from './prompt-images';
 import { PromptSuggestionWindow } from './promptSuggestions';
+import { subagentTransport, V1Subagents } from './v1-subagents';
 
 import type {
     ClientCapabilities,
@@ -48,7 +49,7 @@ export const clientCapabilities = (
 });
 
 type Item =
-    | { kind: 'update'; update: SessionUpdate }
+    | { kind: 'update'; sessionId: string; update: SessionUpdate }
     | { kind: 'stop'; response: PromptResponse }
     | { kind: 'failed'; error: unknown }
     | { kind: 'exited' }
@@ -171,22 +172,47 @@ export class V1Layer implements ProtocolLayer {
         const suggestions = Boolean(agent.promptSuggestions && options.promptSuggestions);
         let prompting = false;
         let reading = true;
+        let children: V1Subagents | undefined;
+        const childSessions = new Set<string>();
+        const rawInput = toWebReadable(proc.child.stdout as Readable);
+        const transport = agent.v1Subagents ? subagentTransport(rawInput, agent.v1Subagents, signal) : undefined;
 
         const app = client({ name: 'clowdy' })
             .onNotification(methods.client.session.update, ({ params }) => {
-                if (!replaying && params.sessionId === current && !isResumeWarningUpdate(params.update)) {
+                let queued = false;
+                try {
                     if (
-                        params.update.sessionUpdate === 'session_info_update' &&
-                        typeof params.update.title === 'string'
+                        !replaying &&
+                        (params.sessionId === current || childSessions.has(params.sessionId)) &&
+                        !isResumeWarningUpdate(params.update)
                     ) {
-                        host.offerTitle(params.update.title);
-                    }
+                        if (
+                            params.sessionId === current &&
+                            params.update.sessionUpdate === 'session_info_update' &&
+                            typeof params.update.title === 'string'
+                        ) {
+                            host.offerTitle(params.update.title);
+                        }
 
-                    if (params.update.sessionUpdate === 'prompt_suggestions_update') {
-                        if (suggestions && prompting) this.prediction.observe(params.update.suggestions);
-                        return;
+                        if (params.update.sessionUpdate === 'prompt_suggestions_update') {
+                            if (params.sessionId === current && suggestions && prompting)
+                                this.prediction.observe(params.update.suggestions);
+                            return;
+                        }
+                        if (params.update.sessionUpdate === 'subagent_update') {
+                            const notice = params.update._meta?.clowdyV1Subagent as
+                                | { id?: unknown; state?: unknown }
+                                | undefined;
+                            if (notice?.state === 'running' && typeof notice.id === 'string')
+                                childSessions.add(notice.id);
+                        }
+                        if (reading && (prompting || !transport)) {
+                            channel.push({ kind: 'update', sessionId: params.sessionId, update: params.update });
+                            queued = true;
+                        }
                     }
-                    if (reading) channel.push({ kind: 'update', update: params.update });
+                } finally {
+                    transport?.routed(params.update, queued);
                 }
             })
             .onRequest(methods.client.session.requestPermission, async ({ params, signal }) => {
@@ -207,7 +233,7 @@ export class V1Layer implements ProtocolLayer {
                 }
             });
 
-        const input = toWebReadable(proc.child.stdout as Readable);
+        const input = transport?.input ?? rawInput;
         const output = Writable.toWeb(proc.child.stdin as Writable) as WritableStream<Uint8Array>;
         const connection = app.connect(ndJsonStream(output, input));
 
@@ -359,6 +385,9 @@ export class V1Layer implements ProtocolLayer {
                 log: deps.log,
             });
 
+            if (agent.v1Subagents)
+                children = new V1Subagents(mapper, { toolNames: options.tools.map(tool => tool.name), log: deps.log });
+
             prompting = true;
             const prompt: ContentBlock[] = await promptImages(
                 `${preface}${options.prompt}`,
@@ -385,9 +414,16 @@ export class V1Layer implements ProtocolLayer {
                 }
 
                 if (item.kind === 'update') {
-                    yield* mapper.update(item.update);
+                    transport?.consumed(item.update);
+                    if (children && (item.sessionId !== id || item.update.sessionUpdate === 'subagent_update')) {
+                        yield* children.update(item.sessionId, item.update, id);
+                    } else {
+                        yield* mapper.update(item.update);
+                    }
                     continue;
                 }
+
+                yield* children?.finish() ?? [];
 
                 // Whatever ended it, the prompt takes no steer any more.
                 host.promptIs('over');

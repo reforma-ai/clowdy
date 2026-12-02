@@ -352,7 +352,7 @@ describe('AgentRegistry', () => {
                 command: cursor,
                 args: ['acp'],
                 env: { CURSOR_CONFIG_DIR: folder },
-                clientMeta: { parameterizedModelPicker: true },
+                clientMeta: { parameterizedModelPicker: true, subagents: {} },
             },
         });
         // The folder exists before the agent starts; it holds the session history, so only its owner reads it.
