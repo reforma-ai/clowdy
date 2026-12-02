@@ -70,7 +70,7 @@ export function SignInPanel({ agent, commands, className }: AccountProps & { cla
                     (url.startsWith('https://') ? (
                         <Button variant="inline" color="primary" href={url} target="_blank" rel="noreferrer">
                             <ArrowUpRight aria-hidden />
-                            Reopen browser
+                            Open sign-in page
                         </Button>
                     ) : (
                         <CopyLinkButton url={url} />
