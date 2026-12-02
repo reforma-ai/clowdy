@@ -307,17 +307,12 @@ describe('the badges', () => {
         expect(badge('Codex').querySelector('[data-week]')).toBeNull();
     });
 
-    it('shows the mark alone, muted, for a provider with no reading', async () => {
+    it('shows the mark alone, muted, for a provider that is signed out or whose read failed', async () => {
         await start(
             agentsWith(providers => {
-                // Nobody signed in, the usage is unavailable and the last read failed: none of them is a number to show.
+                // Neither is a number to show, but each has something to tell the person: to sign in, or that the read can be tried again.
                 providers.claude.signIn = { status: 'signed-out', checkedAt: Date.now() };
                 delete providers.claude.usage;
-                providers.codex.usage = {
-                    state: 'unavailable',
-                    windows: [],
-                    detail: 'Signed in with an API key: there are no plan limits.',
-                };
                 providers.cursor.usage = {
                     state: 'error',
                     windows: [],
@@ -328,30 +323,36 @@ describe('the badges', () => {
 
         expect(badges()).toHaveLength(3);
 
-        for (const element of badges()) {
+        for (const element of [badge('Claude Code'), badge('Cursor')]) {
             expect(element.hasAttribute('data-muted')).toBe(true);
             expect(element.textContent).toBe('');
             expect(element.querySelector('svg')).not.toBeNull();
         }
 
-        expect(badges().map(element => element.getAttribute('aria-label'))).toEqual([
-            'Claude Code usage: not signed in',
-            'Codex usage: not available',
-            'Cursor usage: not available',
-        ]);
+        expect(badge('Codex').hasAttribute('data-muted')).toBe(false);
+        expect(badge('Claude Code').getAttribute('aria-label')).toBe('Claude Code usage: not signed in');
+        expect(badge('Cursor').getAttribute('aria-label')).toBe('Cursor usage: not available');
     });
 
-    it('shows the mark alone while the usage has not been read yet', async () => {
+    it('draws no badge for a provider with nothing to show: not read yet, no plan limits, or nothing to ask', async () => {
         await start(
             agentsWith(providers => {
+                // Not read yet.
                 delete providers.claude.usage;
                 delete providers.claude.signIn;
+                // An API key has no plan.
+                providers.codex.usage = {
+                    state: 'unavailable',
+                    windows: [],
+                    detail: 'Signed in with an API key: there are no plan limits.',
+                };
+                // A provider the daemon cannot read says nothing of who is signed in and has no usage (Grok Build, Pi).
+                providers.cursor.signIn = { status: 'unknown', checkedAt: Date.now() };
+                providers.cursor.usage = { state: 'unavailable', windows: [] };
             })
         );
 
-        expect(badge('Claude Code').hasAttribute('data-muted')).toBe(true);
-        expect(badge('Claude Code').getAttribute('aria-label')).toBe('Claude Code usage: not available');
-        expect(badge('Codex').hasAttribute('data-muted')).toBe(false);
+        expect(badges()).toHaveLength(0);
     });
 
     it('leaves out a provider that is switched off, not installed or needs a runtime', async () => {
@@ -541,21 +542,6 @@ describe('the popover', () => {
         expect(tone('Codex')).toEqual(['warning', 'primary']);
     });
 
-    it('says usage is unavailable while no reading is present', async () => {
-        await start(
-            agentsWith(providers => {
-                delete providers.claude.usage;
-                delete providers.claude.signIn;
-            })
-        );
-        await openPopover();
-
-        expect(section('Claude Code').textContent).toContain('Usage not available yet');
-        expect(bars(section('Claude Code'))).toHaveLength(0);
-        // The account line falls back to the provider's own name when nobody is known.
-        expect(section('Claude Code').textContent).toContain('Claude Code');
-    });
-
     it('says a provider is signed out, and opens Settings on Providers from there', async () => {
         await start(
             agentsWith(providers => {
@@ -565,7 +551,9 @@ describe('the popover', () => {
         );
         await openPopover();
 
-        expect(section('Claude Code').textContent).toContain('Not signed in');
+        expect(section('Claude Code').textContent).toContain('Sign in to see your limits');
+        // The account line falls back to the provider's own name when nobody is known.
+        expect(section('Claude Code').textContent).toContain('Claude Code');
 
         await press(button(section('Claude Code'), 'Open Providers'));
         await vi.waitFor(() => expect(dialog()).toBeNull());
@@ -574,14 +562,9 @@ describe('the popover', () => {
         expect(store.ui.settingsPage).toBe('providers');
     });
 
-    it('says why there is nothing to show, and keeps the last measurement when a later read fails', async () => {
+    it('says why a read failed, and keeps the last measurement when a later read fails', async () => {
         await start(
             agentsWith(providers => {
-                providers.codex.usage = {
-                    state: 'unavailable',
-                    windows: [],
-                    detail: 'Signed in with an API key: there are no plan limits.',
-                };
                 providers.claude.usage = {
                     ...providers.claude.usage!,
                     state: 'error',
@@ -594,12 +577,6 @@ describe('the popover', () => {
                 };
             })
         );
-        await openPopover('Codex');
-
-        expect(section('Codex').textContent).toContain('there are no plan limits');
-        expect(bars(section('Codex'))).toHaveLength(0);
-
-        await close();
         await openPopover('Cursor');
 
         expect(section('Cursor').textContent).toContain('The usage endpoint answered 429.');

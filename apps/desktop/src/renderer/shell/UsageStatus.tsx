@@ -1,4 +1,3 @@
-import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { For } from '@clowdy/components/For';
 import { OverlayTriggerStateContext, Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
@@ -11,6 +10,7 @@ import { perform } from '../features/chats/commands';
 import { ProviderIcon } from '../features/settings/providers/ProviderIcon';
 import {
     accountLine,
+    hasUsageToShow,
     headlineWindow,
     isUsableProvider,
     providerAgents,
@@ -240,20 +240,12 @@ function ProviderUsage({ agent, now, onOpenProviders, isRefreshing, onRefresh }:
             {isSignedOut && (
                 <div className={styles.note}>
                     <Text variant="sm" color="secondary">
-                        Not signed in
+                        Sign in to see your limits
                     </Text>
                     <Button variant="bordered" size="xs" onPress={onOpenProviders}>
                         Open Providers
                     </Button>
                 </div>
-            )}
-
-            {!isSignedOut && !usage && (
-                <Box direction="row" gap="md" align="center" role="status">
-                    <Text variant="sm" color="secondary">
-                        Usage not available yet
-                    </Text>
-                </Box>
             )}
 
             {!isSignedOut && usage && <UsageReading usage={usage} now={now} />}
@@ -323,7 +315,7 @@ function UsageBadges({ providers }: { providers: readonly AgentInfo[] }) {
 }
 
 /**
- * The window header's usage status: a badge for each provider that is switched on and installed, with the percent used of its
+ * The window header's usage status: a badge for each provider that is switched on and installed and has something to show (`hasUsageToShow`), with the percent used of its
  * nearest limit and the time to its reset, a line under that text for the week once it is ahead, and a dot when a model's limit
  * is hot and the plan is not. A press opens a popover with every window of that provider alone. Nothing at all when
  * no provider is usable. It keeps the numbers fresh by reading the agents again every five minutes and when the window gets focus.
@@ -331,7 +323,7 @@ function UsageBadges({ providers }: { providers: readonly AgentInfo[] }) {
 export function UsageStatus() {
     const root = useRootStore();
     const { agents } = useAgents();
-    const providers = providerAgents(agents).filter(isUsableProvider);
+    const providers = providerAgents(agents).filter(agent => isUsableProvider(agent) && hasUsageToShow(agent));
 
     useUsagePolling(root);
 

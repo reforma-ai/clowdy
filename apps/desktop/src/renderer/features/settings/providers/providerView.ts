@@ -10,6 +10,17 @@ export function isUsableProvider(agent: AgentInfo): boolean {
     return agent.enabled && agent.status === 'ready';
 }
 
+/**
+ * Whether the window header has anything to say of a provider: a reading of its plan, a read that failed and can be tried again, or a
+ * sign-in the person has to make before there is a reading. Nothing for a provider the daemon cannot read (Grok Build has no account or
+ * plan to ask), one that has no plan limits (an API key), and one that has not been read yet: a badge of just its mark says nothing.
+ */
+export function hasUsageToShow(agent: AgentInfo): boolean {
+    return (
+        agent.signIn?.status === 'signed-out' || agent.usage?.state === 'error' || readableWindows(agent) !== undefined
+    );
+}
+
 /** From this used percent a bar and a badge turn to the warning tone, and from the next one to the danger tone. */
 export const USAGE_WARNING_PERCENT = 80;
 export const USAGE_DANGER_PERCENT = 90;
