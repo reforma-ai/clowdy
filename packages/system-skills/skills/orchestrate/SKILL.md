@@ -84,7 +84,7 @@ A thread is a chat below yours with an agent of its own, driven with `clowdy thr
 - A cycle ends only when all its tasks are verified Done, or when you reported blocked or failed with the reason and what is needed. Partial work is never reported as done. Finished includes shipped: pushed, with its pull request open where the project's rules call for one.
 - A task you can neither finish nor cancel, because it waits on the user (a decision, a secret, an account), gets the Blocked label and a comment saying exactly what is needed: `clowdy task update <key> --add-labels Blocked`. Take the label off with `--remove-labels Blocked` when it is unblocked. Clowdy sends a stopped orchestrator back to its open tasks that are not Blocked, so this is how you stop.
 - Every turn ends in one state: threads are working (the daemon wakes you when each one stops), a question waits for the user, or the cycle is finished and reported.
-- During long work, end each update to the user with how far the whole task is, in a few words (`almost done`, `about a third`, `only tests left`).
+- In long work, end each update with how far the whole task is, in one or two sentences of the user's language (for example `almost done`, `about a third`, `only tests left`).
 - Resumed after a restart or a new message from the user? Rebuild the picture first: `clowdy task list`, `clowdy task get`, `clowdy thread list`, `git status` and the recent log. Then continue.
 - The third failed attempt at the same thing is the signal to change the approach or stop and report, not to retry.
 - If the user writes while you or your threads work: answer; if the request changed, update the tasks (cancel the dropped ones with a reason), `clowdy thread stop` the threads on dropped work and `clowdy thread tell` the others what changed, then replan.
@@ -121,11 +121,4 @@ When asking is disabled the report adds a `Decided for you` line. When decisions
 
 ## Example
 
-User, with no `ask_user`: "Customers want to export the invoices list as CSV."
-
-1. Search for existing work, read the architecture and run baseline checks. No export exists; the baseline is green.
-2. Tell the user the goal and checks. Choose UTF-8 with BOM so Excel can read accents.
-3. Create tasks for the endpoint and button. Both use the fixed contract `GET /invoices/export.csv?status=`, so neither depends on the other.
-4. Build both, moving each through In progress and Review. Run build, typecheck and tests on the combined result.
-5. Check the download, rows, accents and filter in the app. A name like `Smith, Jo` breaks the columns: reopen the endpoint task, quote the field, add a test and repeat the checks.
-6. Set both tasks Done after verification, record the decision and checks, and report.
+A worked run, from the request to the report: [example](references/example.md).
