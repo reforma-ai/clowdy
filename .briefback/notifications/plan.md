@@ -13,7 +13,8 @@
 - Let each sound be disabled or selected independently; defaults are notification-3 and notification-6.
 - Sounds are independent of the system-notification scope, including when it is set to none.
 - A parent is complete only after its descendant work ends. The yellow unread mark and the completion signal share that underlying completion condition; reading clears the mark, and the open-chat sound switch remains independent.
-- The switch for sound in the focused open chat starts off. System notifications are suppressed there.
+- The switch for alerts in the focused open chat starts off and controls both notifications and sounds.
+- Choose system notifications or in-app toasts. When a system notification fails, show the event as a toast when the window is focused; notification scope still applies.
 - Do not resurrect sounds the user deleted.
 
 ## Stage 1 — Settings and delivery
@@ -37,3 +38,17 @@
 ## Out of scope
 
 - The macOS menu-bar indicator and menu; see CLO-433.
+
+## Stage 2 — In-app delivery and focused chat
+
+- [ ] Complete
+  - [x] Persist a choice of system notification or in-app toast
+  - [x] Fall back to a toast when a system notification fails or the shell cannot report failure details
+  - [x] Apply the focused-chat switch to notifications and sounds
+  - [x] Respect notification scope and provide navigation from the toast
+
+**Verify:** Focused settings, IPC, notification and toast tests; desktop typecheck; affected gate; macOS candidate build. Check actual OS notification behavior when macOS permission permits.
+
+**Commit:** `315b194c`
+
+**Checks:** Focused notification and IPC tests passed (51 tests in independent review); desktop typecheck passed. The affected build, lint, typecheck and test gate exited 0 (10 tasks); the macOS shell package exited 0. The shell build overlapped the final server tests. In-app and real system notification display remain to be exercised in an actual window.
