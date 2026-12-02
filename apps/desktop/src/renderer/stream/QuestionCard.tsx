@@ -27,7 +27,7 @@ export interface QuestionCardProps {
  * answered the answer stands under the question as the person's message, with its files.
  */
 export function QuestionCard({ question, itemId, at, onAnswer }: QuestionCardProps) {
-    const { text, answer, attachments, state } = question;
+    const { title, description, answer, attachments, state } = question;
     const given = use(OwnAnswerContext);
     const cancelledAnswer = use(CancelledAnswerContext);
     // The field of the chat's message box is for the question the chat waits on, not for an old one in the stream.
@@ -35,7 +35,7 @@ export function QuestionCard({ question, itemId, at, onAnswer }: QuestionCardPro
 
     return (
         <div className={styles.question}>
-            <AssistantMessage itemId={itemId} text={text} at={at} question />
+            <AssistantMessage itemId={itemId} questionTitle={title} text={description ?? ''} at={at} />
             {answer !== undefined ? (
                 <UserBubble text={answer} attachments={attachments} at={at} />
             ) : state === 'dismissed' ? (

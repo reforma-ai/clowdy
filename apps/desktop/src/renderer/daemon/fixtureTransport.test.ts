@@ -293,7 +293,12 @@ describe('FixtureTransport', () => {
             runId: 'r-orch-8',
             seq: 100,
             at: Date.now(),
-            body: { kind: 'question', questionId: 'q-order', text: 'Which order?', options: [{ id: 'a', label: 'A' }] },
+            body: {
+                kind: 'question',
+                questionId: 'q-order',
+                title: 'Which order?',
+                options: [{ id: 'a', label: 'A' }],
+            },
         });
 
         const { transport } = await connected({ data });

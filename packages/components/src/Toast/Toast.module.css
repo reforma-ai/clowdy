@@ -16,6 +16,8 @@
         flex-direction: column-reverse;
         gap: var(--spacing-8);
         outline: none;
+        /* A view transition draws its pictures of named elements above the page, and one of them would cover a toast. This layer comes after theirs. */
+        view-transition-name: toast-region;
     }
 
     .region[data-focus-visible] {

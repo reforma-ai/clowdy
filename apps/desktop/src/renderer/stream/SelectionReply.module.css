@@ -4,7 +4,8 @@
  */
 .box {
     position: fixed;
-    z-index: var(--z-popover);
+    /* Over the page, under a dialog and its backdrop (`--z-modal`): the button is no popover that must show above them. */
+    z-index: var(--z-dropdown);
     box-sizing: border-box;
     padding: var(--spacing-xs);
     border: 1px solid var(--color-surface-border);

@@ -32,7 +32,8 @@ afterEach(() => {
 const question = (fields: Partial<Question> = {}): Question => ({
     kind: 'question',
     questionId: 'q1',
-    text: 'Who can export **orders**?\n\nThe orders page is visible to every signed-in user.\n\nMy pick: Admins only.',
+    title: 'Who can export orders?',
+    description: 'The orders page is visible to every signed-in user.\n\nMy pick: **Admins only**.',
     options: [
         { id: 'admins', label: 'Admins only' },
         { id: 'everyone', label: 'Everyone who sees orders' },
@@ -54,7 +55,7 @@ describe('QuestionCard', () => {
     it('draws the question as the words of the agent, in Markdown, with the form under them and no frame', async () => {
         await draw(undefined, vi.fn());
 
-        expect(container.querySelector('[data-streamdown="strong"]')?.textContent).toBe('orders');
+        expect(container.querySelector('[data-streamdown="strong"]')?.textContent).toBe('Admins only');
         expect(container.querySelector('h4')?.textContent).toBe('Who can export orders?');
         expect(container.textContent).toContain('The orders page is visible to every signed-in user.');
         expect(container.textContent).toContain('My pick: Admins only.');
@@ -66,33 +67,15 @@ describe('QuestionCard', () => {
         expect(words.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
-    it('keeps an existing Markdown heading and the following paragraphs', async () => {
-        await draw({ text: '### Choose **one**\n\nSome context' });
+    it('renders complex description independently of the title', async () => {
+        await draw({
+            title: 'Choose one',
+            description: 'First paragraph\n\n- First\n- Second\n\n| A | B |\n| --- | --- |\n| 1 | 2 |',
+        });
 
-        expect(container.querySelector('h3')?.textContent).toBe('Choose one');
-        expect(container.querySelector('h4')).toBeNull();
-        expect(container.textContent).toContain('Some context');
-    });
-
-    it('keeps a list directly after the question as a list', async () => {
-        await draw({ text: 'Which **option**?\n- First\n- Second' });
-
-        expect(container.querySelector('h4')?.textContent).toBe('Which option?');
+        expect(container.querySelector('h4')?.textContent).toBe('Choose one');
         expect([...container.querySelectorAll('li')].map(item => item.textContent)).toEqual(['First', 'Second']);
-    });
-
-    it('keeps a setext Markdown heading at its original level', async () => {
-        await draw({ text: 'Choose one\n==========\n\nSome context' });
-
-        expect(container.querySelector('h1')?.textContent).toBe('Choose one');
-        expect(container.querySelector('h4')).toBeNull();
-    });
-
-    it('keeps a code block after the question', async () => {
-        await draw({ text: 'Use this?\n```text\nexample\n```' });
-
-        expect(container.querySelector('h4')?.textContent).toBe('Use this?');
-        expect(container.querySelector('pre')?.textContent).toContain('example');
+        expect(container.querySelector('table')?.textContent).toContain('12');
     });
 
     it('is a form that does nothing without a way to answer, as a question the run no longer waits on', async () => {

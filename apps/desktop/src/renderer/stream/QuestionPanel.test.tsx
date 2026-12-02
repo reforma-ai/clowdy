@@ -32,7 +32,8 @@ afterEach(() => {
 const question = (fields: Partial<Question> = {}): Question => ({
     kind: 'question',
     questionId: 'q1',
-    text: 'Who can export orders?\n\nThe orders page is visible to every signed-in user.\n\nMy pick: Admins only.',
+    title: 'Who can export orders?',
+    description: 'The orders page is visible to every signed-in user.\n\nMy pick: Admins only.',
     options: [
         { id: 'admins', label: 'Admins only', consequence: 'Nobody gains access to personal data' },
         { id: 'everyone', label: 'Everyone who sees orders' },

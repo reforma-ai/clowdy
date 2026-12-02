@@ -2821,7 +2821,7 @@ export function createFixtureData(now = Date.now()): FixtureData {
             {
                 kind: 'question',
                 questionId: 'q-store',
-                text: 'Where should bookings be stored?',
+                title: 'Where should bookings be stored?',
                 options: [
                     {
                         id: 'sqlite',

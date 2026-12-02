@@ -11,7 +11,7 @@ import type {
 import type { GitRemoteAction } from './git';
 
 /** Version of this contract. The daemon refuses clients that send a different major in `x-clowdy-protocol`. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
 

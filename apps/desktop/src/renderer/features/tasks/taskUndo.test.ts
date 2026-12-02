@@ -104,6 +104,7 @@ describe('what is recorded', () => {
         expect(stack.entries.map(entry => entry.label)).toEqual(['Renamed CAR-24']);
         expect(toasts.show).toHaveBeenCalledWith({
             message: 'Renamed CAR-24',
+            type: 'info',
             timeout: 5000,
             action: { label: 'Undo', onPress: expect.any(Function) },
         });

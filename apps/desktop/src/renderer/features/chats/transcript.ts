@@ -73,7 +73,7 @@ export function turnsOf(items: readonly StreamItem[]): Turn[] {
                 break;
             case 'question':
                 if (body.answer !== undefined) {
-                    add('assistant', `Asked: ${body.text}`);
+                    add('assistant', `Asked: ${[body.title, body.description].filter(Boolean).join('\n\n')}`);
                     add('person', `Answered: ${body.answer}`);
                 }
 

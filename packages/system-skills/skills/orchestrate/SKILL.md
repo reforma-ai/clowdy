@@ -27,7 +27,8 @@ When using `ask_user`, ask one significant question at a time. Give the facts, t
 
 ```js
 ask_user({
-  question: "Where should the app run?\n\nThe brief does not specify a platform.\n\nMy pick: Browser, because it works without installation.",
+  title: "Where should the app run?",
+  description: "The brief does not specify a platform.\n\nMy pick: Browser, because it works without installation.",
   options: [
     { id: "browser", label: "Browser", consequence: "Works without installation." },
     { id: "desktop", label: "Desktop", consequence: "Requires installing the app." }

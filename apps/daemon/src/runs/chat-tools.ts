@@ -35,7 +35,8 @@ function conversationItem({ id, seq, at, body }: StreamItem): Record<string, unk
         return {
             ...common,
             role: 'question',
-            text: body.text,
+            title: body.title,
+            description: body.description,
             options: body.options,
             recommended: body.recommended,
             answer: body.answer,

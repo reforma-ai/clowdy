@@ -341,7 +341,7 @@ describe('a run that waits for background work', () => {
                 finished,
                 report: async function* (turn) {
                     try {
-                        yield* turn.call('ask_user', { question: 'Which one?', options: [{ id: 'a', label: 'A' }] });
+                        yield* turn.call('ask_user', { title: 'Which one?', options: [{ id: 'a', label: 'A' }] });
                     } catch (error) {
                         refusals.push((error as Error).message);
                     }

@@ -395,7 +395,10 @@ export class RunDriver {
     }
 
     /** Stops an ACP turn before making a durable question available to the person. */
-    pauseQuestion(runId: string, question: { text: string; options: QuestionOption[]; recommended?: string }): void {
+    pauseQuestion(
+        runId: string,
+        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string }
+    ): void {
         const live = this.live.get(runId);
         if (!live?.session || !live.turn || live.ended?.aborted || this.deps.runs.statusOf(runId) !== 'running') {
             throw new Error('The agent cannot be paused for a question');
@@ -800,7 +803,7 @@ export class RunDriver {
             ...pendingAnswers.map(question => {
                 const files = (question.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
 
-                return `The previous turn was stopped to ask a question. The question was: ${question.text}\n\nThe user's answer: ${messageWithFiles(question.answer ?? '', files)}\n\nUse this answer in the current work.`;
+                return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\nThe user's answer: ${messageWithFiles(question.answer ?? '', files)}\n\nUse this answer in the current work.`;
             }),
             composed.prompt,
         ].join('\n\n');

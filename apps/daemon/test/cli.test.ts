@@ -504,7 +504,8 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         const question = appendItem(h.store, targetRun.id, {
             kind: 'question',
             questionId: 'question-1',
-            text: 'Which architecture?',
+            title: 'Which architecture?',
+            description: 'For this project',
             options: [{ id: 'local', label: 'Keep it local' }],
             answer: 'Keep it local',
         });
@@ -552,7 +553,8 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             {
                 seq: question.seq,
                 role: 'question',
-                text: 'Which architecture?',
+                title: 'Which architecture?',
+                description: 'For this project',
                 options: [{ id: 'local', label: 'Keep it local' }],
                 answer: 'Keep it local',
             },

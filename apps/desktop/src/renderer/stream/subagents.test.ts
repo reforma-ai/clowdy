@@ -209,9 +209,9 @@ describe("a working agent's activity", () => {
         expect(activityOf({ kind: 'assistant', text: 'Done thinking.', done: true })).toBe('Thinking…');
         // What it thinks is for its own stream, not the card's line.
         expect(activityOf({ kind: 'reasoning', text: 'Hm.', done: false })).toBeUndefined();
-        expect(activityOf({ kind: 'question', questionId: 'q', text: 'Which?', options: [] })).toBe('Waiting for you');
+        expect(activityOf({ kind: 'question', questionId: 'q', title: 'Which?', options: [] })).toBe('Waiting for you');
         expect(
-            activityOf({ kind: 'question', questionId: 'q', text: 'Which?', options: [], answer: 'a' })
+            activityOf({ kind: 'question', questionId: 'q', title: 'Which?', options: [], answer: 'a' })
         ).toBeUndefined();
         expect(activityOf(undefined)).toBeUndefined();
     });

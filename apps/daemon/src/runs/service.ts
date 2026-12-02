@@ -517,7 +517,7 @@ export class RunService {
 
     prepareDurableQuestion(
         runId: string,
-        question: { text: string; options: QuestionOption[]; recommended?: string }
+        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string }
     ): string {
         return this.store.tx(() => {
             for (const item of listOpenQuestions(this.store.db, runId)) {
@@ -580,7 +580,7 @@ export class RunService {
      */
     async ask(
         runId: string,
-        question: { text: string; options: QuestionOption[]; recommended?: string },
+        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string },
         signal: AbortSignal
     ): Promise<QuestionAnswer> {
         if (this.asking.has(runId)) {

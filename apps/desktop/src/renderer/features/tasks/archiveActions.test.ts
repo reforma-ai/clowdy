@@ -138,6 +138,7 @@ describe('a closed task', () => {
         expect(stack.entries.map(entry => entry.label)).toEqual(['Archived CAR-20']);
         expect(toasts.show).toHaveBeenCalledWith({
             message: 'Archived CAR-20',
+            type: 'info',
             timeout: 5000,
             action: { label: 'Undo', onPress: expect.any(Function) },
         });
@@ -420,6 +421,7 @@ describe('restoring', () => {
         expect(stack.entries.map(entry => entry.label)).toEqual(['Restored CAR-38']);
         expect(toasts.show).toHaveBeenCalledWith({
             message: 'Restored CAR-38',
+            type: 'info',
             timeout: 5000,
             action: { label: 'Undo', onPress: expect.any(Function) },
         });

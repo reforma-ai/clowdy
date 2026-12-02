@@ -881,7 +881,8 @@ export type StreamItemBody =
     | {
           kind: 'question';
           questionId: string;
-          text: string;
+          title: string;
+          description?: string;
           options: QuestionOption[];
           recommended?: string;
           /** What the person answered: the option's label or their own words. The line that tells the agent where the files are is not part of it. */

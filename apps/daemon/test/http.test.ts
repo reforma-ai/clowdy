@@ -52,7 +52,7 @@ describe('auth', () => {
         expect(response.status).toBe(200);
         expect(await response.json()).toEqual({
             ok: true,
-            protocol: 1,
+            protocol: 2,
             version: '0.0.1',
             pid: process.pid,
             startedAt: h.daemon.info.startedAt,
@@ -265,15 +265,15 @@ describe('CORS', () => {
 
 describe('protocol header', () => {
     test('the same major passes, another major is refused, none is fine', async () => {
-        expect((await h.fetch('/v1/snapshot', { headers: { 'x-clowdy-protocol': '1' } })).status).toBe(200);
-        expect((await h.fetch('/v1/snapshot', { headers: { 'x-clowdy-protocol': '1.4' } })).status).toBe(200);
+        expect((await h.fetch('/v1/snapshot', { headers: { 'x-clowdy-protocol': '2' } })).status).toBe(200);
+        expect((await h.fetch('/v1/snapshot', { headers: { 'x-clowdy-protocol': '2.4' } })).status).toBe(200);
 
-        const refused = await h.fetch('/v1/snapshot', { headers: { 'x-clowdy-protocol': '2' } });
+        const refused = await h.fetch('/v1/snapshot', { headers: { 'x-clowdy-protocol': '1' } });
 
         expect(refused.status).toBe(400);
         expect(await refused.json()).toMatchObject({
             ok: false,
-            error: { code: 'invalid', details: { supported: 1 } },
+            error: { code: 'invalid', details: { supported: 2 } },
         });
         expect((await h.fetch('/v1/snapshot', { headers: { 'x-clowdy-protocol': 'abc' } })).status).toBe(400);
     });
