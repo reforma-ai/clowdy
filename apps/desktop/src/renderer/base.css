@@ -139,6 +139,18 @@ html[data-space-switch]::view-transition-new(space-panel) {
     inset-inline: auto 0;
 }
 
+/*
+ * A toast is on a layer of its own (`toast-region`), above the plates' pictures, which would otherwise cover it while they fade. It is not part of the
+ * page's picture: it shows as it is now, whole, and does not fade with them.
+ */
+html[data-space-switch]::view-transition-old(toast-region) {
+    display: none;
+}
+
+html[data-space-switch]::view-transition-new(toast-region) {
+    animation: none;
+}
+
 /* The new space has the panel shut: its plate went with the page, so its content goes with it. */
 html[data-space-switch]::view-transition-old(space-panel):only-child {
     display: none;
