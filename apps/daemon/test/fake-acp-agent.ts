@@ -187,14 +187,24 @@ const modelOptions = (model: string, effort = 'high', mode = 'default') => [
 ];
 
 const sessionOptions = () =>
-    process.env.FAKE_ACP_LEGACY_MODES === '1'
+    process.env.FAKE_ACP_LEGACY_MODELS === '1'
         ? {
-              modes: {
-                  currentModeId: 'default',
-                  availableModes: ['default', 'autoEdit', 'plan'].map(id => ({ id, name: id })),
+              models: {
+                  currentModelId: 'fast',
+                  availableModels: [
+                      { modelId: 'fast', name: 'Fast' },
+                      { modelId: 'smart', name: 'Smart' },
+                  ],
               },
           }
-        : { configOptions: modelOptions('fast') };
+        : process.env.FAKE_ACP_LEGACY_MODES === '1'
+          ? {
+                modes: {
+                    currentModeId: 'default',
+                    availableModes: ['default', 'autoEdit', 'plan'].map(id => ({ id, name: id })),
+                },
+            }
+          : { configOptions: modelOptions('fast') };
 
 const app = agent({ name: 'fake-acp-agent' })
     .onRequest(methods.agent.initialize, ({ params }) => {
@@ -296,6 +306,17 @@ const app = agent({ name: 'fake-acp-agent' })
         session.sets++;
         return {};
     })
+    .onRequest(
+        'session/set_model',
+        params => params as { sessionId: string; modelId: string },
+        ({ params }) => {
+            const session = sessions.get(params.sessionId);
+            if (!session || process.env.FAKE_ACP_REFUSE_MODEL === '1') throw new RequestError(-32602, 'Model refused');
+            session.model = params.modelId;
+            session.sets++;
+            return {};
+        }
+    )
     .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
         const session = sessions.get(params.sessionId);
 

@@ -17,6 +17,39 @@ import type { Rig } from './acp-helpers';
 
 const MODES = ['default', 'acceptEdits', 'auto', 'bypassPermissions'];
 
+describe('legacy ACP model selection', () => {
+    test('selects an advertised model on new and resumed sessions and rejects missing or refused models', async () => {
+        for (const scenario of ['new', 'resume', 'load', 'missing', 'refused', 'unchanged'] as const) {
+            const candidate = rig({
+                protocol: 'v1',
+                agentEnv: {
+                    FAKE_ACP_LEGACY_MODELS: '1',
+                    ...(scenario === 'refused' && { FAKE_ACP_REFUSE_MODEL: '1' }),
+                    ...(scenario === 'load' && { FAKE_ACP_RESUME: 'load' }),
+                },
+            });
+            try {
+                const { session } = candidate.start('choice', {
+                    model: scenario === 'missing' ? 'retired' : scenario === 'unchanged' ? 'fast' : 'smart',
+                    strictModel: true,
+                    ...((scenario === 'resume' || scenario === 'load') && { resumeSessionId: 'earlier-7' }),
+                });
+                const events = await collect(session);
+                await session.close();
+                if (scenario === 'missing' || scenario === 'refused') {
+                    expect(events.at(-1)).toMatchObject({ type: 'error' });
+                } else {
+                    expect(JSON.parse(textOf(events))).toMatchObject(
+                        scenario === 'unchanged' ? { model: 'fast', sets: 0 } : { model: 'smart', sets: 1 }
+                    );
+                }
+            } finally {
+                candidate.stop();
+            }
+        }
+    });
+});
+
 describe('legacy ACP permission modes', () => {
     test('applies the provider permission to new and resumed sessions and surfaces refusal', async () => {
         for (const scenario of ['new', 'resume', 'refused', 'generic'] as const) {
@@ -100,6 +133,24 @@ async function sent(
 }
 
 describe('strict model selection', () => {
+    test('a modern model selector takes precedence over a legacy model list', async () => {
+        let legacyCalls = 0;
+        await expect(
+            applyChoices({
+                agent: 'Test agent',
+                options: options(),
+                model: 'retired',
+                strictModel: true,
+                set: async () => undefined,
+                setLegacyModel: async () => {
+                    legacyCalls++;
+                    return true;
+                },
+            })
+        ).rejects.toThrow('retired');
+        expect(legacyCalls).toBe(0);
+    });
+
     test('refuses an acknowledged model change when the agent reports a different selection', async () => {
         await expect(
             applyChoices({
