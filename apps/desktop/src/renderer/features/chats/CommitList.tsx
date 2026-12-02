@@ -1,0 +1,87 @@
+import { Collapsible } from '@clowdy/components/Collapsible';
+import { GridListItem } from '@clowdy/components/List';
+import { Text } from '@clowdy/components/Text';
+import { ChevronDown } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
+import { useState } from 'react';
+
+import { formatElapsed } from '../../shared/time';
+import { useNow } from '../../shared/useNow';
+import { ComposerBannerList } from './ComposerBanner';
+import styles from './SummaryBranchLists.module.css';
+import motionStyles from './SummaryListMotion.module.css';
+import { SummaryGroup, SummaryNote } from './SummaryRow';
+import { useSummaryListMotion } from './useSummaryListMotion';
+
+import type { GitCommit } from '@clowdy/protocol';
+
+/** Commits in Info and in a read-only merge preview. */
+export function CommitList({
+    commits,
+    total,
+    onCommit,
+}: {
+    commits: GitCommit[];
+    total: number;
+    onCommit?: (sha: string) => void;
+}) {
+    const now = useNow();
+    const [all, setAll] = useState(false);
+    const visible = all ? commits : commits.slice(0, 5);
+    const motion = useSummaryListMotion(visible, commit => commit.sha);
+
+    return (
+        <SummaryGroup title="Commits" summary={`${total}`}>
+            {motion.rows.length ? (
+                <Collapsible as="Fragment" defaultOpen>
+                    <ComposerBannerList label="Branch commits" listRef={motion.listRef}>
+                        {motion.rows.map(({ item: commit, phase }, index) => (
+                            <GridListItem
+                                key={commit.sha}
+                                id={commit.sha}
+                                textValue={commit.subject}
+                                aria-label={onCommit ? `Open commit ${commit.subject} in Changes` : commit.subject}
+                                className={cn(styles.commit, phase !== 'stable' && motionStyles[phase])}
+                                data-summary-row-key={commit.sha}
+                                isDisabled={phase === 'exit'}
+                                data-first={index === 0 || undefined}
+                                data-last={index === motion.rows.length - 1 || undefined}
+                                onAction={onCommit ? () => onCommit(commit.sha) : undefined}
+                                icon={<span className={styles.dot} aria-hidden />}
+                                endAffix={
+                                    <Text variant="xs" color="secondary">
+                                        {now - commit.committedAt < 60_000
+                                            ? 'now'
+                                            : `${formatElapsed(now - commit.committedAt)} ago`}
+                                    </Text>
+                                }
+                            >
+                                <Text slot="label" variant="xs" truncate title={commit.subject}>
+                                    {commit.subject}
+                                </Text>
+                            </GridListItem>
+                        ))}
+                        {commits.length > 5 && (
+                            <GridListItem
+                                id="show-all"
+                                plateless="always"
+                                className={styles.reveal}
+                                aria-expanded={all}
+                                textValue="Show commits"
+                                onAction={() => setAll(value => !value)}
+                                icon={<ChevronDown className={styles.chevron} data-expanded={all || undefined} />}
+                            >
+                                <Text slot="label" variant="xs" color="secondary" className={styles.revealLabel}>
+                                    {all ? 'Show fewer commits' : `Show all ${commits.length} commits`}
+                                </Text>
+                            </GridListItem>
+                        )}
+                    </ComposerBannerList>
+                </Collapsible>
+            ) : (
+                <SummaryNote>No branch commits</SummaryNote>
+            )}
+            {commits.length < total && <SummaryNote>Showing the most recent commits</SummaryNote>}
+        </SummaryGroup>
+    );
+}

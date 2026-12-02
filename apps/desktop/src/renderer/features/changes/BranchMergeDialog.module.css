@@ -6,12 +6,9 @@
     padding-inline-end: var(--spacing-24);
 }
 
-.branches {
-    min-block-size: 150px;
-}
-
-.loading {
-    display: flex;
+.branchValue {
+    width: 100%;
+    justify-content: space-between;
 }
 
 .detail {

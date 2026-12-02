@@ -1,24 +1,24 @@
 import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { Card } from '@clowdy/components/Card';
+import { FormField } from '@clowdy/components/FormField';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
-import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { AttentionCircle, Check } from '@clowdy/icons/14';
+import { AttentionCircle, Check, ChevronDown } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Transport, TransportError } from '../../daemon/transport';
-import { tildePath } from '../../shared/displayPath';
-import { homeFolder } from '../../shared/homeFolder';
-import { PickerList, type PickerOption } from '../../shared/PickerPopover';
+import { type PickerOption, PickerPopover } from '../../shared/PickerPopover';
+import { CommitList } from '../chats/CommitList';
 import styles from './BranchMergeDialog.module.css';
-import { commitsWords, SYNC_WORDS } from './changesActions';
+import { SYNC_WORDS } from './changesActions';
 import { confirmAbortMerge } from './confirmAbortMerge';
+import { showGitFailure } from './GitFailureDialog';
 import { type GitPlaceKey, gitFactsOf, placeRef } from './gitFacts';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
@@ -53,6 +53,12 @@ interface MergeOptions {
     hasOrigin: boolean;
     /** Opens the outgoing merge directly on the folder's checkout, using this name until its current branch is read. */
     checkoutBranch?: string;
+    mainBranch?: string;
+    comparisonBase?: string;
+    initialResult?: MergeOutcome;
+    initialPreview?: GitBranchMergePreview;
+    initialStrategy?: DialogStrategy;
+    initialFailure?: Failure;
 }
 
 interface MergeChoice extends PickerOption {
@@ -87,36 +93,6 @@ const failureOf = (error: unknown): Failure => ({
     message: errorMessage(error),
     ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
 });
-
-const MODES: Record<
-    Exclude<GitBranchMergePreview['mode'], 'up-to-date' | 'rebase'>,
-    { preview: string; done: string }
-> = {
-    'fast-forward': {
-        preview: 'Fast-forward without a merge commit',
-        done: 'Fast-forwarded without a merge commit',
-    },
-    'merge-commit': { preview: 'Creates a merge commit', done: 'Created a merge commit' },
-    squash: { preview: 'Creates one new commit', done: 'Created one new commit' },
-};
-
-function mergeSummary(
-    { mode, commits, replayCommits = 0, target, source }: GitBranchMergePreview,
-    done: boolean
-): string {
-    if (mode === 'rebase') {
-        if (replayCommits > 0)
-            return done
-                ? `Replayed ${commitsWords(replayCommits)} onto ${source}`
-                : `${commitsWords(replayCommits)} to replay`;
-
-        return done ? `Fast-forwarded ${target} without replaying commits` : 'Fast-forward without replaying commits';
-    }
-
-    return done
-        ? `${mode === 'squash' ? 'Squashed' : 'Merged'} ${commitsWords(commits)} into ${target}`
-        : `${commitsWords(commits)} to merge`;
-}
 
 const STRATEGIES: Record<DialogStrategy, { label: string; description: string }> = {
     merge: {
@@ -162,6 +138,8 @@ function FailureText({ failure }: { failure: Failure }) {
     );
 }
 
+const runningMerges = new Set<string>();
+
 export function openBranchMergeDialog(options: MergeOptions): void {
     openFormDialog({
         id: 'branch-merge',
@@ -180,6 +158,12 @@ function BranchMergeDialog({
     direction,
     hasOrigin,
     checkoutBranch,
+    mainBranch,
+    comparisonBase,
+    initialResult,
+    initialPreview,
+    initialStrategy,
+    initialFailure,
 }: MergeOptions) {
     const { modal } = useModalContext();
     const [listing, setListing] = useState<GitBranches>();
@@ -187,13 +171,16 @@ function BranchMergeDialog({
     const [fetchFailed, setFetchFailed] = useState<Failure>();
     const [loading, setLoading] = useState(true);
     const [selected, setSelected] = useState<string>();
-    const [strategy, setStrategy] = useState<DialogStrategy>('merge');
-    const [preview, setPreview] = useState<GitBranchMergePreview>();
+    const [strategy, setStrategy] = useState<DialogStrategy>(initialStrategy ?? 'merge');
+    const [preview, setPreview] = useState<GitBranchMergePreview | undefined>(initialPreview);
     const [pending, setPending] = useState<MergeAction['action']>();
     const [syncPhase, setSyncPhase] = useState<GitSyncProgress['phase']>();
-    const [result, setResult] = useState<MergeOutcome>();
-    const [failure, setFailure] = useState<Failure>();
+    const [result, setResult] = useState<MergeOutcome | undefined>(initialResult);
+    const [failure, setFailure] = useState<Failure | undefined>(initialFailure);
     const previewRound = useRef(0);
+    const selectionMade = useRef(false);
+    const pickerAnchor = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
+    const [pickerOpen, setPickerOpen] = useState(false);
 
     const fetchOrigin = direction === 'from' && hasOrigin;
     const autoSync = sourceControlPreferences.autoSync;
@@ -244,6 +231,7 @@ function BranchMergeDialog({
     );
 
     useEffect(() => {
+        if (initialResult) return;
         let active = true;
 
         const load = async () => {
@@ -264,6 +252,7 @@ function BranchMergeDialog({
                     return;
                 }
 
+                let originAvailable = fetchOrigin;
                 if (fetchOrigin) {
                     const wasSyncing = remote.running !== undefined;
                     const fetching = remote.run('fetch', { report: false });
@@ -279,12 +268,29 @@ function BranchMergeDialog({
 
                     if (!active) return;
 
-                    if (!fetch.ok) setFetchFailed({ message: "Couldn't fetch origin", hint: fetch.failure.message });
+                    if (!fetch.ok) {
+                        originAvailable = false;
+                        setFetchFailed({ message: "Couldn't fetch origin", hint: fetch.failure.message });
+                    }
                 }
 
                 const branches = await transport.getGitBranches(projectId, place);
 
-                if (active) setListing(branches);
+                if (active) {
+                    setListing(branches);
+                    if (!selectionMade.current) {
+                        const candidates = choicesOf(branches, current, originAvailable);
+                        const preferred = mainBranch && mainBranch !== current ? mainBranch : comparisonBase;
+                        const picked =
+                            candidates.find(candidate => candidate.label === preferred) ??
+                            candidates.find(candidate => candidate.label === comparisonBase);
+                        if (picked) {
+                            selectionMade.current = true;
+                            setSelected(picked.id);
+                            await compare(picked, 'merge');
+                        }
+                    }
+                }
             } catch (error) {
                 if (active) setFailure(failureOf(error));
             } finally {
@@ -298,7 +304,19 @@ function BranchMergeDialog({
             active = false;
             previewRound.current++;
         };
-    }, [fetchOrigin, placeKey, projectId, remote, transport, checkoutBranch, current, compare]);
+    }, [
+        fetchOrigin,
+        placeKey,
+        projectId,
+        remote,
+        transport,
+        checkoutBranch,
+        current,
+        compare,
+        mainBranch,
+        comparisonBase,
+        initialResult,
+    ]);
 
     const pick = (id: string) => {
         if (pending) return;
@@ -307,6 +325,7 @@ function BranchMergeDialog({
 
         if (!picked) return;
 
+        selectionMade.current = true;
         setSelected(id);
         void compare(picked, strategy);
     };
@@ -404,21 +423,130 @@ function BranchMergeDialog({
 
     const blocked = preview ? mergeBlock(preview, direction) : undefined;
     const upToDate = preview?.mode === 'up-to-date';
-    const canMerge = selection !== undefined && preview !== undefined && !upToDate && !blocked;
+    const canMerge =
+        selection !== undefined && preview !== undefined && preview.commitList !== undefined && !upToDate && !blocked;
 
     const merge = () => {
         if (!selection || !preview || !canMerge) return;
-
-        void run({
-            action: 'merge',
+        const key = `${projectId}/${placeKey.folderId}/${preview.target}`;
+        if (runningMerges.has(key)) return;
+        runningMerges.add(key);
+        const request = {
+            action: 'merge' as const,
             ...selection,
             sourceCommit: preview.sourceCommit,
             targetCommit: preview.targetCommit,
             expectedMode: preview.mode,
-        });
+        };
+        const reopen = (outcome: MergeOutcome, initialFailure?: Failure) =>
+            openBranchMergeDialog({
+                transport,
+                remote,
+                placeKey,
+                current,
+                direction,
+                hasOrigin,
+                checkoutBranch,
+                initialResult: outcome,
+                initialPreview: preview,
+                initialStrategy: strategy,
+                initialFailure,
+            });
+        let phase = strategy === 'rebase' ? 'Rebasing branches' : 'Merging branches';
+        const progress = toast.progress({ title: phase, total: 1, initialValue: null, format: () => phase });
+        modal.cancel();
+        void (async () => {
+            let outcome: MergeOutcome | undefined;
+            let notice: (() => void) | undefined;
+            try {
+                const response = await transport.branchMergeGit(projectId, placeRef(placeKey), request);
+                if (response.state === 'conflicts') {
+                    outcome = response;
+                    const conflicts = response;
+                    notice = () =>
+                        toast.warning({
+                            title: `${strategy === 'rebase' ? 'Rebase' : 'Merge'} needs attention`,
+                            message: conflicts.conflicts
+                                ? `${conflicts.conflicts} ${conflicts.conflicts === 1 ? 'conflict' : 'conflicts'} in ${conflicts.target}`
+                                : `Paused in ${conflicts.target}`,
+                            timeout: 0,
+                            action: { label: 'Details', onPress: () => reopen(conflicts) },
+                        });
+                } else if (response.state === 'done') {
+                    outcome = response;
+                    if (response.canPush && autoSync) {
+                        phase = 'Syncing changes';
+                        progress.update(null);
+                        const synced = await transport.syncGit(
+                            projectId,
+                            placeRef(placeKey),
+                            { branch: response.target, commit: response.commit, destination: true },
+                            next => {
+                                phase = SYNC_WORDS[next.phase];
+                                if (next.phase === 'push') outcome = { ...response, commit: next.commit };
+                                progress.update(null);
+                            }
+                        );
+                        if (synced.state === 'conflicts') {
+                            const conflicts: MergeOutcome = {
+                                state: 'sync-conflicts',
+                                target: synced.branch,
+                                targetPath: synced.path,
+                                conflicts: synced.conflicts,
+                            };
+                            notice = () =>
+                                toast.warning({
+                                    title: 'Sync needs attention',
+                                    message: conflicts.conflicts
+                                        ? `${conflicts.conflicts} ${conflicts.conflicts === 1 ? 'conflict' : 'conflicts'} in ${conflicts.target}`
+                                        : `Paused in ${conflicts.target}`,
+                                    timeout: 0,
+                                    action: { label: 'Details', onPress: () => reopen(conflicts) },
+                                });
+                        } else
+                            notice = () =>
+                                toast.success({
+                                    message: synced.pushed
+                                        ? `Pushed ${response.target} to origin`
+                                        : mergeMessage(response.target),
+                                });
+                    } else if (response.canPush && direction === 'into') {
+                        notice = () =>
+                            toast.success({
+                                message: mergeMessage(response.target),
+                                timeout: 0,
+                                action: { label: 'Sync', onPress: () => reopen(response) },
+                            });
+                    } else notice = () => toast.success({ message: mergeMessage(response.target) });
+                } else throw new Error("Couldn't apply the branch action");
+            } catch (error) {
+                const cause = failureOf(error);
+                const saved = outcome;
+                notice = () =>
+                    toast.error({
+                        title: saved ? 'Sync failed' : strategy === 'rebase' ? 'Rebase failed' : 'Merge failed',
+                        message: cause.message,
+                        timeout: 0,
+                        action: {
+                            label: 'Details',
+                            onPress: () => {
+                                if (saved?.state === 'done')
+                                    reopen(saved, { ...cause, message: `Sync failed: ${cause.message}` });
+                                else showGitFailure(strategy === 'rebase' ? 'Rebase failed' : 'Merge failed', cause);
+                            },
+                        },
+                    });
+            } finally {
+                runningMerges.delete(key);
+                gitFactsOf(transport).refreshFolder(placeKey);
+                progress.close();
+                notice?.();
+            }
+        })();
     };
 
-    const actionLabel = STRATEGIES[strategy].label;
+    const actionLabel =
+        preview?.mode === 'merge-commit' && strategy === 'merge' ? 'Create merge commit' : STRATEGIES[strategy].label;
     const actionStatus = !selection
         ? checkoutBranch
             ? loading
@@ -441,16 +569,6 @@ function BranchMergeDialog({
     // The mode menu is part of the merge button alone: while the merge and the sync after it run, one full-width button carries the spinner, so nothing is dimmed, hidden or resized halfway.
     const showMode = !result && !isWorking;
     const syncLabel = syncPhase ? SYNC_WORDS[syncPhase] : 'Syncing…';
-    const empty = loading ? (
-        <Spinner
-            size="xxs"
-            className={styles.loading}
-            aria-label={fetchOrigin ? 'Fetching branches from origin' : 'Loading branches'}
-        />
-    ) : choices.length === 0 ? (
-        'No branches available'
-    ) : undefined;
-
     // While the merge and the sync after it run, the dialog stays: Escape, an outside click and the close button wait for them.
     useEffect(() => {
         modal.setDismissable(!isWorking);
@@ -509,34 +627,48 @@ function BranchMergeDialog({
             }
         >
             {!result && !checkoutBranch && (loading || listing) && (
-                <div inert={isWorking}>
-                    <PickerList
-                        options={choices}
+                <FormField layout="vertical">
+                    <FormField.Label>{direction === 'from' ? 'Source branch' : 'Destination branch'}</FormField.Label>
+                    <Button
+                        ref={pickerAnchor}
+                        contentClassName={styles.branchValue}
+                        variant="bordered"
+                        fullWidth
                         aria-label={direction === 'from' ? 'Source branch' : 'Destination branch'}
-                        selectedIds={selected ? [selected] : []}
-                        placeholder="Filter branches"
-                        empty={empty}
-                        listClassName={styles.branches}
-                        onPick={pick}
-                    />
-                </div>
+                        aria-haspopup="listbox"
+                        aria-expanded={pickerOpen}
+                        isDisabled={isWorking || choices.length === 0}
+                        onPress={() => setPickerOpen(true)}
+                    >
+                        {choice?.label ?? (loading ? 'Loading branches…' : 'Select a branch')} <ChevronDown />
+                    </Button>
+                    {pickerOpen && (
+                        <PickerPopover
+                            anchor={pickerAnchor.current}
+                            options={choices}
+                            selectedIds={selected ? [selected] : []}
+                            aria-label={direction === 'from' ? 'Source branch' : 'Destination branch'}
+                            placeholder="Filter branches"
+                            onPick={pick}
+                            onClose={() => setPickerOpen(false)}
+                        />
+                    )}
+                </FormField>
             )}
             {!result && fetchFailed && <FailureText failure={fetchFailed} />}
-            {(!result || done) && preview && preview.mode !== 'up-to-date' && (
-                <Card variant="filled" className={styles.detail} role="status">
-                    <Text variant="sm">{mergeSummary(preview, done)}</Text>
-                    {preview.mode !== 'rebase' && !blocked && (
-                        <Text variant="sm" color="secondary">
-                            {MODES[preview.mode][done ? 'done' : 'preview']}
-                        </Text>
-                    )}
-                    {direction === 'into' && preview.targetPath && (
-                        <Text color="secondary" variant="xs" title={preview.targetPath}>
-                            {tildePath(preview.targetPath, homeFolder.path)}
-                        </Text>
-                    )}
-                </Card>
-            )}
+            {!result &&
+                preview &&
+                (preview.commitList ? (
+                    <CommitList
+                        key={`${preview.sourceCommit}/${preview.targetCommit}/${preview.mode}`}
+                        commits={preview.commitList}
+                        total={preview.commitList.length}
+                    />
+                ) : (
+                    <Text variant="sm" color="secondary">
+                        Commit preview unavailable
+                    </Text>
+                ))}
             {!result && blocked && <FailureText failure={blocked} />}
             {(result?.state === 'conflicts' || result?.state === 'sync-conflicts') && (
                 <Card variant="filled" className={styles.detail} role="status">
@@ -553,11 +685,16 @@ function BranchMergeDialog({
                             Resolve the conflicts in this checkout and complete the merge to resume sync
                         </Text>
                     )}
+                    {result.state === 'conflicts' && result.operation !== 'rebase' && (
+                        <Text color="secondary" variant="xs">
+                            Resolve any conflicts and complete the merge in this checkout, or abort it below
+                        </Text>
+                    )}
                     {result.state === 'conflicts' && result.operation === 'rebase' && (
                         <Text color="secondary" variant="xs">
                             {result.conflicts > 0
-                                ? 'Resolve the conflicts and continue the rebase in this chat'
-                                : 'Continue the rebase in this chat'}
+                                ? 'Resolve the conflicts and continue the rebase in this checkout'
+                                : 'Continue the rebase in this checkout'}
                         </Text>
                     )}
                 </Card>
