@@ -190,8 +190,46 @@ describe('the cards', () => {
             })
         );
         const command = vi.spyOn(store, 'command');
-        await press(button(card('Codex'), 'Update'));
+        await press(button(card('Codex'), 'Update available'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+    });
+
+    it('shows update progress instead of an action while an update runs', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.release = { state: 'available', latestVersion: '1.2.3' };
+                agent.maintenance = { state: 'running', action: 'update' };
+            })
+        );
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+        expect(card('Codex').querySelector('[role="status"]')?.textContent).toContain('Updating');
+    });
+
+    it('offers manual instructions when the release is unknown', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = false;
+                agent.release = { state: 'unknown' };
+                agent.updateGuide = 'https://example.org/update';
+            })
+        );
+        expect(button(card('Codex'), 'Update instructions')?.getAttribute('href')).toBe('https://example.org/update');
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+    });
+
+    it('keeps the cause of an unknown account without repeating the status', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.signIn = {
+                    status: 'unknown',
+                    checkedAt: 1,
+                    detail: 'Codex did not say who is signed in: the program ended before it answered',
+                };
+            })
+        );
+        expect(card('Codex').textContent).toContain('The program ended before it answered');
+        expect(card('Codex').textContent).not.toContain('Codex did not say who is signed in');
     });
 
     it('shows a note, and no usage or sign-in, for a program that is not installed', async () => {

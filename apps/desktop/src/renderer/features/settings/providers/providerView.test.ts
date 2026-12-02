@@ -246,13 +246,13 @@ describe('accountLine', () => {
             agent({ signIn: { status: 'signed-in', checkedAt: 1, account: { email: 'me@x.dev', plan: 'Max' } } })
         );
 
-        expect(line).toMatchObject({ text: 'me@x.dev', plan: 'Max' });
+        expect(line).toMatchObject({ text: 'Signed in as me@x.dev', plan: 'Max' });
     });
 
     it('falls back to the name, then to how it is signed in', () => {
         expect(
             accountLine(agent({ signIn: { status: 'signed-in', checkedAt: 1, account: { name: 'Dev' } } })).text
-        ).toBe('Dev');
+        ).toBe('Signed in as Dev');
         expect(
             accountLine(agent({ signIn: { status: 'signed-in', checkedAt: 1, account: { method: 'api-key' } } })).text
         ).toBe('Signed in with an API key');

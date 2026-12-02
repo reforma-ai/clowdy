@@ -89,7 +89,8 @@ export function useAgentCommands(agentId: string) {
         signIn: () => send('signIn', { type: 'agent.signIn', id: agentId }),
         cancelSignIn: () => send('cancelSignIn', { type: 'agent.cancelSignIn', id: agentId }),
         rescan: () => send('rescan', { type: 'agents.refresh' }),
-        maintain: (action: 'install' | 'update') => send('maintain', { type: 'agent.maintain', id: agentId, action }),
+        maintain: (action: 'install' | 'update') =>
+            send(`maintain:${action}`, { type: 'agent.maintain', id: agentId, action }),
         /**
          * The daemon reads in the background and answers at once, so the new numbers are not in the answer. The button spins
          * until the agent's last read (`signIn.checkedAt`, which every read moves, a failed one too) is a newer one.

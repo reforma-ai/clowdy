@@ -1,8 +1,9 @@
+import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { CopyButton, copyWithFeedback, useCopyFeedback } from '@clowdy/components/CopyButton';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
-import { ArrowUpRight } from '@clowdy/icons/14';
+import { ArrowUpRight, AttentionCircle } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import styles from './Account.module.css';
@@ -92,6 +93,9 @@ export function SignInPanel({ agent, commands, className }: AccountProps & { cla
 export function AccountLine({ agent }: { agent: AgentInfo }) {
     const session = agent.signInSession;
     const line = accountLine(agent);
+    const detail = line.detail
+        ?.replace(/^.*?did not say who is signed in:\s*(.)/i, (_, first: string) => first.toUpperCase())
+        .trim();
 
     return (
         <>
@@ -105,15 +109,18 @@ export function AccountLine({ agent }: { agent: AgentInfo }) {
                     </Badge>
                 )}
             </div>
-            {line.detail && (
+            {detail && detail.toLowerCase() !== line.text.toLowerCase() && (
                 <Text variant="xs" color="secondary">
-                    <InlineCode text={line.detail} />
+                    <InlineCode text={detail} />
                 </Text>
             )}
             {session?.step === 'failed' && (
-                <Text variant="sm" color="danger" role="alert">
-                    {session.message ?? 'Sign-in failed'}
-                </Text>
+                <Alert color="danger">
+                    <AlertIcon>
+                        <AttentionCircle />
+                    </AlertIcon>
+                    <AlertDescription>{session.message ?? 'Sign-in failed'}</AlertDescription>
+                </Alert>
             )}
         </>
     );
