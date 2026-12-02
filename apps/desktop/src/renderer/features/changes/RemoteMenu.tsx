@@ -259,9 +259,6 @@ export function RemoteMenu({
                             }
                         />
                         <MenuSeparator />
-                        {update && (
-                            <MenuItem id="update" icon={<Merge />} text={update.label} isDisabled={updateBlocked} />
-                        )}
                         <MenuItem
                             id="merge-from"
                             icon={<ArrowDownRight />}
@@ -274,6 +271,9 @@ export function RemoteMenu({
                             text={MERGE_LABELS.into}
                             isDisabled={current === undefined || facts.switching || creating}
                         />
+                        {update && (
+                            <MenuItem id="update" icon={<Merge />} text={update.label} isDisabled={updateBlocked} />
+                        )}
                         {destination && (
                             <MenuItem
                                 id="merge-into-checkout"
