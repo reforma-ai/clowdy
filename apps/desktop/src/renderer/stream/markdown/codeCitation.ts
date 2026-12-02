@@ -63,7 +63,7 @@ export function isFilePathLike(text: string): boolean {
     }
 
     // An address (`http://localhost:5173/main.ts`) is not a file of the project.
-    if (/^[a-z][a-z\d+.-]*:\/\//i.test(trimmed)) {
+    if (/^[a-z][a-z\d+.-]*(?:\(s\))?:\/\//i.test(trimmed)) {
         return false;
     }
 

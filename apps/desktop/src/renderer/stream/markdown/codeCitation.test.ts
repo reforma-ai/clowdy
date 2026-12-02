@@ -53,6 +53,8 @@ describe('isFilePathLike', () => {
     it('returns false for an address, which is not a file of the project', () => {
         expect(isFilePathLike('http://localhost:5173/main.ts')).toBe(false);
         expect(isFilePathLike('https://example.com/logo.svg')).toBe(false);
+        expect(isFilePathLike('http(s)://')).toBe(false);
+        expect(isFilePathLike('http(s)://example.com/a.ts')).toBe(false);
         expect(isFilePathLike('C:\\work\\main.ts')).toBe(true);
     });
 
