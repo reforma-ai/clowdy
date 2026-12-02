@@ -145,11 +145,19 @@ export function startServer({
             });
         }
 
-        const response = protocolMismatch(request.headers.get(PROTOCOL_HEADER))
-            ? failure('invalid', `This daemon speaks protocol major ${PROTOCOL_VERSION}`, {
-                  supported: PROTOCOL_VERSION,
-              })
-            : await route(request);
+        // The direct listener is reachable off the machine. Until the bearer is present it answers nothing else, not the
+        // protocol it speaks and not whether a path exists. A browser preflight carries no bearer and was answered above.
+        let response: Response;
+
+        if (direct && !tokenMatches(request.headers.get('authorization'), config.token)) {
+            response = unauthorized();
+        } else if (protocolMismatch(request.headers.get(PROTOCOL_HEADER))) {
+            response = failure('invalid', `This daemon speaks protocol major ${PROTOCOL_VERSION}`, {
+                supported: PROTOCOL_VERSION,
+            });
+        } else {
+            response = await route(request);
+        }
 
         for (const [name, value] of Object.entries(cors)) {
             response.headers.set(name, value);

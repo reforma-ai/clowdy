@@ -123,6 +123,31 @@ const inRange = (min: number, max: number) => (value: number) =>
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
+/** Addresses that bind every interface. `::ffff:0:0` is `0.0.0.0` written as IPv6, and Bun listens on `*` for it. */
+const UNSPECIFIED_ADDRESSES = new Set(['0.0.0.0', '::', '::ffff:0:0']);
+
+/**
+ * The host a direct listener may bind, in canonical form, or nothing when it is not one specific address.
+ * A zone id is rejected: it is not a stable address, and the URL parser throws on it.
+ */
+function directHostAddress(host: string): string | undefined {
+    if (host.includes('%')) return undefined;
+
+    const kind = isIP(host);
+
+    if (kind === 4) return UNSPECIFIED_ADDRESSES.has(host) ? undefined : host;
+
+    if (kind !== 6) return undefined;
+
+    try {
+        const canonical = new URL(`http://[${host}]`).hostname.slice(1, -1);
+
+        return UNSPECIFIED_ADDRESSES.has(canonical) ? undefined : canonical;
+    } catch {
+        return undefined;
+    }
+}
+
 function ripgrepFrom(env: Env): Config['ripgrep'] {
     const raw = env.CLOWDY_RG?.trim();
 
@@ -149,14 +174,9 @@ export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = p
     const port = env.CLOWDY_DIRECT_PORT;
     let direct: Config['direct'];
     if (host !== undefined || port !== undefined) {
-        if (
-            !host ||
-            !port ||
-            isIP(host) === 0 ||
-            host.includes('%') ||
-            host === '0.0.0.0' ||
-            (isIP(host) === 6 && new URL(`http://[${host}]`).hostname === '[::]')
-        ) {
+        const bindHost = host ? directHostAddress(host) : undefined;
+
+        if (!host || !port || bindHost === undefined) {
             throw new ConfigError(
                 'CLOWDY_DIRECT_HOST must be a specific IP address and CLOWDY_DIRECT_PORT must be set'
             );
@@ -167,10 +187,7 @@ export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = p
         if (!/^[a-f0-9]{64}$/.test(env.CLOWDY_TOKEN ?? '')) {
             throw new ConfigError('Direct access requires a persistent 32-byte random hex CLOWDY_TOKEN');
         }
-        direct = {
-            host: isIP(host) === 6 ? new URL(`http://[${host}]`).hostname.slice(1, -1) : host,
-            port: Number(port),
-        };
+        direct = { host: bindHost, port: Number(port) };
     }
 
     return {
