@@ -35,20 +35,20 @@ export function usageTone(percent: number): UsageTone {
 }
 
 /**
- * Whether a window is one model's limit, not the plan's: Claude's `weekly:fable` (`Fable`) and Codex's `spark:secondary`.
+ * Prefer the provider's classification. For older daemons, infer whether a window is one model's limit, not the plan's: Claude's `weekly:fable` (`Fable`) and Codex's `spark:secondary`.
  * The plan's own windows have no `:` in their id (`session`, `weekly`, `plan`), except Codex's, which are named after its main
  * limit, `codex:primary` and `codex:secondary`: an id that starts with the agent's own id.
  */
 function isScopedWindow(agent: AgentInfo, window: AgentUsageWindow): boolean {
-    return window.id.includes(':') && !window.id.startsWith(`${agent.id}:`);
+    return window.kind ? window.kind === 'scoped' : window.id.includes(':') && !window.id.startsWith(`${agent.id}:`);
 }
 
 /**
- * Whether a window is money spent past the plan, not a quota of it: Cursor's `on-demand` (`apps/daemon/src/providers/cursor/account.ts`), the
+ * Prefer the provider's classification. For older daemons, infer whether a window is spend: Cursor's `on-demand` (`apps/daemon/src/providers/cursor/account.ts`), the
  * spend against a limit the person set. It is a figure worth showing in the popover, but not the one a badge sums the plan up by.
  */
 function isSpendWindow(window: AgentUsageWindow): boolean {
-    return window.id === 'on-demand';
+    return window.kind ? window.kind === 'spend' : window.id === 'on-demand';
 }
 
 /**

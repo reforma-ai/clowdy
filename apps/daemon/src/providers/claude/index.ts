@@ -24,6 +24,7 @@ export const claude: Provider = {
         runCap: 6,
         foldEffects: foldToolRules,
         programs: ['claude'],
+        installDirs: ['.claude/local'],
         elicitation: true,
         launch: {
             kind: 'package',

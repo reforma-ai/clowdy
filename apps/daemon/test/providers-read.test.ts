@@ -284,10 +284,34 @@ describe('Claude Code', () => {
         ];
 
         expect(claudeWindows(limits)).toEqual([
-            { id: 'session', label: 'Session', usedPercent: 5, resetsAt: Date.parse('2026-11-18T20:00:00Z') },
-            { id: 'weekly', label: 'Week', usedPercent: 22, resetsAt: Date.parse('2026-11-24T15:00:00Z') },
-            { id: 'weekly:fable', label: 'Fable', usedPercent: 0, resetsAt: Date.parse('2026-11-24T15:00:00Z') },
-            { id: 'something_new', label: 'something new', usedPercent: 100 },
+            {
+                id: 'session',
+                label: 'Session',
+                kind: 'quota',
+                usedPercent: 5,
+                resetsAt: Date.parse('2026-11-18T20:00:00Z'),
+            },
+            {
+                id: 'weekly',
+                label: 'Week',
+                kind: 'quota',
+                usedPercent: 22,
+                resetsAt: Date.parse('2026-11-24T15:00:00Z'),
+            },
+            {
+                id: 'weekly:fable',
+                label: 'Fable',
+                kind: 'scoped',
+                usedPercent: 0,
+                resetsAt: Date.parse('2026-11-24T15:00:00Z'),
+            },
+            { id: 'something_new', label: 'something new', kind: 'quota', usedPercent: 100 },
+        ]);
+    });
+
+    test('keeps a model limit scoped when its display name is missing', () => {
+        expect(claudeWindows([{ kind: 'weekly_scoped', percent: 92, scope: { model: {} } }])).toEqual([
+            { id: 'weekly_scoped', label: 'weekly scoped', kind: 'scoped', usedPercent: 92 },
         ]);
     });
 
@@ -328,7 +352,13 @@ describe('Claude Code', () => {
         expect(parseClaudeUsage(stream)).toEqual({
             state: 'ok',
             windows: [
-                { id: 'session', label: 'Session', usedPercent: 8, resetsAt: Date.parse('2026-11-18T20:00:00Z') },
+                {
+                    id: 'session',
+                    label: 'Session',
+                    kind: 'quota',
+                    usedPercent: 8,
+                    resetsAt: Date.parse('2026-11-18T20:00:00Z'),
+                },
             ],
         });
 
@@ -347,9 +377,9 @@ describe('Claude Code', () => {
         expect(parseClaudeUsage(old)).toEqual({
             state: 'ok',
             windows: [
-                { id: 'session', label: 'Session', usedPercent: 5 },
-                { id: 'weekly', label: 'Week', usedPercent: 22 },
-                { id: 'weekly:fable', label: 'Fable', usedPercent: 0 },
+                { id: 'session', label: 'Session', kind: 'quota', usedPercent: 5 },
+                { id: 'weekly', label: 'Week', kind: 'quota', usedPercent: 22 },
+                { id: 'weekly:fable', label: 'Fable', kind: 'scoped', usedPercent: 0 },
             ],
         });
         expect(
@@ -433,7 +463,7 @@ describe('Claude Code', () => {
         expect(read.usage).toMatchObject({
             state: 'ok',
             fetchedAt: 1_000,
-            windows: [{ id: 'weekly', label: 'Week', usedPercent: 20 }],
+            windows: [{ id: 'weekly', label: 'Week', kind: 'quota', usedPercent: 20 }],
         });
 
         const key = program('claude-key', `echo '${JSON.stringify({ loggedIn: true, authMethod: 'api_key' })}'`);
@@ -522,9 +552,15 @@ describe('Codex', () => {
         };
 
         expect(codexWindows(response)).toEqual([
-            { id: 'codex:primary', label: 'Session', usedPercent: 3, resetsAt: 1_795_030_875_000 },
-            { id: 'codex:secondary', label: 'Week', usedPercent: 18, resetsAt: 1_795_102_146_000 },
-            { id: 'spark:secondary', label: 'Codex Spark', usedPercent: 40, resetsAt: 1_795_102_146_000 },
+            { id: 'codex:primary', label: 'Session', kind: 'quota', usedPercent: 3, resetsAt: 1_795_030_875_000 },
+            { id: 'codex:secondary', label: 'Week', kind: 'quota', usedPercent: 18, resetsAt: 1_795_102_146_000 },
+            {
+                id: 'spark:secondary',
+                label: 'Codex Spark',
+                kind: 'scoped',
+                usedPercent: 40,
+                resetsAt: 1_795_102_146_000,
+            },
         ]);
         expect(
             codexWindows({
@@ -534,10 +570,20 @@ describe('Codex', () => {
                 },
             })
         ).toEqual([
-            { id: 'codex:primary', label: 'Session', usedPercent: 9 },
-            { id: 'codex:secondary', label: 'Week', usedPercent: 1 },
+            { id: 'codex:primary', label: 'Session', kind: 'quota', usedPercent: 9 },
+            { id: 'codex:secondary', label: 'Week', kind: 'quota', usedPercent: 1 },
         ]);
         expect(codexWindows({ rateLimits: null, rateLimitsByLimitId: null })).toEqual([]);
+    });
+
+    test('keeps a model bucket scoped when its display name is empty', () => {
+        const windows = codexWindows({
+            rateLimitsByLimitId: {
+                spark: { limitName: '', primary: { usedPercent: 95 } },
+            },
+        });
+
+        expect(windows.map(({ id, kind }) => ({ id, kind }))).toEqual([{ id: 'spark:primary', kind: 'scoped' }]);
     });
 
     test('names a window of a single model for the model when it is the weekly one, and says which window it is otherwise', () => {
@@ -580,7 +626,9 @@ describe('Codex', () => {
         expect(read.usage).toEqual({
             state: 'ok',
             fetchedAt: 1_000,
-            windows: [{ id: 'codex:primary', label: 'Session', usedPercent: 3, resetsAt: 1_795_030_875_000 }],
+            windows: [
+                { id: 'codex:primary', label: 'Session', kind: 'quota', usedPercent: 3, resetsAt: 1_795_030_875_000 },
+            ],
         });
     });
 
@@ -668,7 +716,7 @@ describe('Cursor', () => {
 
     test('turns the dashboard answer into the plan window and, when a limit is set, the on-demand one', () => {
         expect(cursorWindows({ billingCycleEnd: '1796000000000', planUsage: { totalPercentUsed: 9 } })).toEqual([
-            { id: 'plan', label: 'Plan usage', usedPercent: 9, resetsAt: 1_796_000_000_000 },
+            { id: 'plan', label: 'Plan usage', kind: 'quota', usedPercent: 9, resetsAt: 1_796_000_000_000 },
         ]);
         expect(
             cursorWindows({
@@ -677,8 +725,8 @@ describe('Cursor', () => {
                 spendLimitUsage: { individualLimit: 2000, individualUsed: 500 },
             })
         ).toEqual([
-            { id: 'plan', label: 'Plan usage', usedPercent: 9.5, resetsAt: 1_796_000_000_000 },
-            { id: 'on-demand', label: 'On-demand', usedPercent: 25, resetsAt: 1_796_000_000_000 },
+            { id: 'plan', label: 'Plan usage', kind: 'quota', usedPercent: 9.5, resetsAt: 1_796_000_000_000 },
+            { id: 'on-demand', label: 'On-demand', kind: 'spend', usedPercent: 25, resetsAt: 1_796_000_000_000 },
         ]);
         expect(cursorWindows({})).toEqual([]);
     });
@@ -751,7 +799,7 @@ describe('Cursor', () => {
         expect(read.usage).toEqual({
             state: 'ok',
             fetchedAt: 1_000,
-            windows: [{ id: 'plan', label: 'Plan usage', usedPercent: 5, resetsAt: 1_796_000_000_000 }],
+            windows: [{ id: 'plan', label: 'Plan usage', kind: 'quota', usedPercent: 5, resetsAt: 1_796_000_000_000 }],
         });
         expect(calls.map(call => call.url).sort()).toEqual([
             'https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage',

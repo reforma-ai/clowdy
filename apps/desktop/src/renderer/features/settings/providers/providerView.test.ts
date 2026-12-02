@@ -83,6 +83,25 @@ describe('windowPercent', () => {
 });
 
 describe('headlineWindow', () => {
+    it('uses explicit kinds for a new provider even when its ids resemble legacy conventions', () => {
+        const custom = agent({
+            id: 'new-agent',
+            custom: true,
+            usage: usage([
+                { ...meter('on-demand', 5), kind: 'quota' },
+                { ...meter('other:window', 70), kind: 'quota' },
+                { ...meter('new-agent:model', 95), kind: 'scoped' },
+                { ...meter('extra', 99), kind: 'spend' },
+            ]),
+        });
+
+        expect([headlineWindow(custom)?.id, weeklyMark(custom)?.id, scopedHotWindow(custom)?.id]).toEqual([
+            'on-demand',
+            'other:window',
+            'new-agent:model',
+        ]);
+    });
+
     it('is the first window of the plan, the nearest limit, whatever its percent', () => {
         expect(
             headlineWindow(agent({ usage: usage([meter('session', 0), meter('weekly', 78), meter('other', 20)]) }))?.id

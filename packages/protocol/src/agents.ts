@@ -88,6 +88,8 @@ export interface AgentUsageWindow {
     id: string;
     /** Short, as a row label: `Session`, `Week`, `Fable` (the weekly limit of one model), `Plan usage`. */
     label: string;
+    /** How this window contributes to the usage badge. Absent on older daemons. */
+    kind?: 'quota' | 'scoped' | 'spend';
     /** 0-100, how much of the window is used. */
     usedPercent: number;
     /** Epoch milliseconds when the window resets. */
