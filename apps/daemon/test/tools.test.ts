@@ -82,6 +82,7 @@ async function setup(
 }
 
 describe('the tool vocabulary', () => {
+    const coordinationTools = ['board_post', 'board_list', 'lock_acquire', 'lock_release'];
     test('an agent reads the current attribution preference each time it consults the command', async () => {
         const { h, exec, orchestrator } = await setup();
         expect(await exec(orchestrator, 'git_pr_attribution')).toEqual({ enabled: true });
@@ -121,6 +122,7 @@ describe('the tool vocabulary', () => {
 
         expect(names(orchestrator)).toEqual([
             'git_pr_attribution',
+            ...coordinationTools,
             'task_get',
             'task_list',
             'task_comments',
@@ -146,6 +148,7 @@ describe('the tool vocabulary', () => {
 
         expect(asking.toolsOf(asking.orchestrator).map(tool => tool.name)).toEqual([
             'git_pr_attribution',
+            ...coordinationTools,
             'task_get',
             'task_list',
             'task_comments',
@@ -220,9 +223,9 @@ describe('the tool vocabulary', () => {
             'chat_tell',
         ];
 
-        expect(shell()).toEqual(['git_pr_attribution', ...taskTools, ...chatTools]);
-        expect(shell('cli')).toEqual(['git_pr_attribution', ...taskTools, ...chatTools]);
-        expect(shell('mcp')).toEqual(['git_pr_attribution', ...chatTools]);
+        expect(shell()).toEqual(['git_pr_attribution', ...coordinationTools, ...taskTools, ...chatTools]);
+        expect(shell('cli')).toEqual(['git_pr_attribution', ...coordinationTools, ...taskTools, ...chatTools]);
+        expect(shell('mcp')).toEqual(['git_pr_attribution', ...coordinationTools, ...chatTools]);
         expect(tools('mcp').map(tool => tool.name)).toEqual(tools('cli').map(tool => tool.name));
         expect(tools('mcp').find(tool => tool.name === 'task_get')?.cli).toBeUndefined();
 
@@ -250,11 +253,13 @@ describe('the tool vocabulary', () => {
             expect(viaMcp.server).toBeDefined();
             expect(viaShell.cli && (await listed(viaShell.cli.url, viaShell.cli.auth, '/cli/tools'))).toEqual([
                 'git_pr_attribution',
+                ...coordinationTools,
                 ...taskTools,
                 ...chatTools,
             ]);
             expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/cli/tools'))).toEqual([
                 'git_pr_attribution',
+                ...coordinationTools,
                 ...chatTools,
             ]);
             expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/tools'))).toEqual(taskTools);

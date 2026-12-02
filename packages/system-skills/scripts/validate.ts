@@ -42,12 +42,17 @@ const CHAT_COMMANDS = new Set(['read', 'find', 'field', 'search', 'tell']);
 const WORKFLOW_COMMANDS = new Set(['validate', 'run', 'status', 'history', 'list', 'stop']);
 /** The commands of `clowdy git`, the daemon's git tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const GIT_COMMANDS = new Set(['pr-attribution']);
+/** The board commands are public; lock acquire and release are internal to the local wrapper. */
+const BOARD_COMMANDS = new Set(['post', 'list']);
+const LOCAL_COMMANDS = new Set(['with-lock']);
 const COMMANDS: Record<string, ReadonlySet<string>> = {
     task: TASK_COMMANDS,
     thread: THREAD_COMMANDS,
     chat: CHAT_COMMANDS,
     workflow: WORKFLOW_COMMANDS,
     git: GIT_COMMANDS,
+    board: BOARD_COMMANDS,
+    lock: new Set(),
 };
 /** A snake_case word that looks like a tool name but is not one of ours. */
 const TOOL_LIKE =
@@ -114,11 +119,17 @@ function lintText(label: string, text: string) {
             );
     }
 
-    for (const [, group, command] of text.matchAll(/\bclowdy (task|thread|chat|workflow|git) ([a-z][a-z-]*)/g)) {
+    for (const [, group, command] of text.matchAll(
+        /\bclowdy (task|thread|chat|workflow|git|board|lock) ([a-z][a-z-]*)/g
+    )) {
         if (!COMMANDS[group].has(command))
             problems.push(
                 `${label}: \`clowdy ${group} ${command}\` is not a command (${[...COMMANDS[group]].join(', ')})`
             );
+    }
+
+    for (const [, command] of text.matchAll(/\bclowdy (with-[a-z-]+)\b/g)) {
+        if (!LOCAL_COMMANDS.has(command)) problems.push(`${label}: \`clowdy ${command}\` is not a command`);
     }
 }
 
