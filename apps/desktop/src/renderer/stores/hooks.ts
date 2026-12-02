@@ -33,6 +33,14 @@ export function useProjectState(): ProjectState {
     return project;
 }
 
+/** The selected project when a stream is rendered inside the app; standalone previews may have none. */
+export function useOptionalProjectState(): ProjectState | undefined {
+    const override = use(ProjectContext);
+    const root = use(RootStoreContext);
+
+    return override ?? root?.selectedProject;
+}
+
 /** What the selected project's window shows: the section, and what is selected in it. */
 export function useProjectUi(): ProjectUi {
     const root = useRootStore();
