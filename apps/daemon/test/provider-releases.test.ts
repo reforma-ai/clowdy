@@ -142,3 +142,61 @@ describe('Copilot release source', () => {
         expect(url).toBe('https://registry.npmjs.org/@github%2fcopilot/latest');
     });
 });
+
+describe('Pi release source', () => {
+    test('does not check an externally managed Pi installation', () => {
+        const checks = new ReleaseChecks(new Map(PROVIDERS.map(provider => [provider.spec.id, provider])), () => {});
+        const info: AgentInfo = {
+            id: 'pi',
+            name: 'Pi',
+            custom: false,
+            enabled: true,
+            status: 'ready',
+            path: '/external/pi',
+            version: '1.0.0',
+            launch: 'pi',
+        };
+        expect(checks.decorate(info).release).toBeUndefined();
+        checks.stop();
+    });
+    test('refuses an unverified future major release line', async () => {
+        const pi = PROVIDERS.find(provider => provider.spec.id === 'pi')!;
+        await expect(pi.latestRelease!(fetch, AbortSignal.timeout(1000), '2.0.0')).rejects.toThrow();
+    });
+});
+
+describe('Antigravity public release source', () => {
+    test.skipIf(!['darwin', 'win32'].includes(process.platform) || !['x64', 'arm64'].includes(process.arch))(
+        'reports a newer published release on a supported platform',
+        async () => {
+            const fetcher = (async (input: RequestInfo | URL) => {
+                const os = process.platform === 'darwin' ? 'darwin' : 'windows';
+                const arch = process.arch === 'x64' ? 'amd64' : 'arm64';
+                expect(String(input)).toBe(
+                    `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${os}_${arch}.json`
+                );
+                return Response.json({ version: '1.5.22' });
+            }) as typeof fetch;
+            const { service, changed } = checks(fetcher);
+            const agent = { ...installed, id: 'antigravity', version: '1.5.21' };
+            service.decorate(agent);
+            await changed;
+            expect(service.decorate(agent).release).toEqual({ state: 'available', latestVersion: '1.5.22' });
+            service.stop();
+        }
+    );
+
+    test.skipIf(process.platform !== 'linux')('keeps Linux unknown when libc is not established', async () => {
+        let fetched = false;
+        const { service, changed } = checks((async () => {
+            fetched = true;
+            return Response.json({ version: '1.5.22' });
+        }) as unknown as typeof fetch);
+        const agent = { ...installed, id: 'antigravity', version: '1.5.21' };
+        service.decorate(agent);
+        await changed;
+        expect(service.decorate(agent).release).toEqual({ state: 'unknown' });
+        expect(fetched).toBe(false);
+        service.stop();
+    });
+});
