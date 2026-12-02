@@ -11,6 +11,7 @@ import { Lightbox } from '../Lightbox';
 import { Show } from '../Show';
 import { Spinner } from '../Spinner';
 import { Text } from '../Text';
+import { Tooltip } from '../Tooltip';
 import styles from './Attachment.module.css';
 
 /** What a card needs to know about a file. Not tied to any transport or storage. */
@@ -111,8 +112,7 @@ export function Attachment({
     const label = attachmentLabel(data);
     const src = imageSource(data);
     const [failedSrc, setFailedSrc] = useState<string>();
-    const compact = Boolean(src && src !== failedSrc);
-    const interactive = onPress !== undefined && !loading && !error && (!src || compact);
+    const interactive = onPress !== undefined && !loading && !error && (!src || src !== failedSrc);
     const removable = onRemove !== undefined && !loading;
     const size = data.size === undefined ? undefined : formatFileSize(data.size);
 
@@ -153,74 +153,64 @@ export function Attachment({
                     </div>
                 </Show>
             </Show>
-
-            {!compact && (
-                <div className={styles.info}>
-                    <Text variant="label" truncate>
-                        {label}
-                    </Text>
-                    <Show when={size}>
-                        <Text variant="label" truncate className={styles.infoDetail}>
-                            {size}
-                        </Text>
-                    </Show>
-                </div>
-            )}
         </>
     );
 
     return (
-        <div
-            className={cn(
-                styles.attachment,
-                interactive && styles.pressable,
-                error && styles.attachmentError,
-                className
-            )}
-            role="group"
-            aria-label={label}
-            aria-busy={loading || undefined}
-            data-slot="attachment"
-            data-attachment-id={data.id ?? data.filename}
-            data-interactive={interactive || undefined}
-            data-removable={removable || undefined}
-            data-loading={loading || undefined}
-            data-error={error || undefined}
-            data-compact={compact || undefined}
-            {...props}
-        >
-            <Show when={interactive} fallback={content}>
-                <Button
-                    type="button"
-                    variant="transparent"
-                    color="inherit"
-                    size="unset"
-                    fullWidth
-                    truncate
-                    className={styles.attachmentHit}
-                    aria-label={label}
-                    onPress={onPress}
-                >
-                    {content}
-                </Button>
-            </Show>
+        <Tooltip content={size ? `${label} (${size})` : label} placement="top" nonInteractiveTrigger>
+            <div
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: File metadata must be available by keyboard as well as hover.
+                tabIndex={0}
+                className={cn(
+                    styles.attachment,
+                    interactive && styles.pressable,
+                    error && styles.attachmentError,
+                    className
+                )}
+                role="group"
+                aria-label={label}
+                aria-busy={loading || undefined}
+                data-slot="attachment"
+                data-attachment-id={data.id ?? data.filename}
+                data-interactive={interactive || undefined}
+                data-removable={removable || undefined}
+                data-loading={loading || undefined}
+                data-error={error || undefined}
+                {...props}
+            >
+                <Show when={interactive} fallback={content}>
+                    <Button
+                        type="button"
+                        variant="transparent"
+                        color="inherit"
+                        size="unset"
+                        fullWidth
+                        truncate
+                        className={styles.attachmentHit}
+                        aria-label={label}
+                        onPress={onPress}
+                    >
+                        {content}
+                    </Button>
+                </Show>
 
-            <Show when={removable}>
-                <Button
-                    className={styles.removeButton}
-                    type="button"
-                    variant="filled"
-                    size="unset"
-                    iconOnly
-                    aria-label={`Remove ${label}`}
-                    tooltip="Remove"
-                    tooltipPlacement="top"
-                    onPress={onRemove}
-                >
-                    <Close />
-                </Button>
-            </Show>
-        </div>
+                <Show when={removable}>
+                    <Button
+                        className={styles.removeButton}
+                        type="button"
+                        variant="filled"
+                        size="unset"
+                        iconOnly
+                        aria-label={`Remove ${label}`}
+                        tooltip="Remove"
+                        tooltipPlacement="top"
+                        onPress={onRemove}
+                    >
+                        <Close />
+                    </Button>
+                </Show>
+            </div>
+        </Tooltip>
     );
 }
 

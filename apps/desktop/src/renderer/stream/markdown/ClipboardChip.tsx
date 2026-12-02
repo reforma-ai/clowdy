@@ -64,6 +64,7 @@ function copyMessageSelection(event: ClipboardEvent) {
         const original = chips.find(chip => chip.dataset.copyChipId === copy.dataset.copyChipId);
         if (original && whole.has(original)) {
             const mention = JSON.parse(original.dataset.copyMention!) as ComposerMentionAttrs;
+            if (mention.kind === 'file') mention.label = original.textContent ?? mention.label;
             const span = document.createElement('span');
             span.dataset.type = 'composerMention';
             span.dataset.id = mention.id;

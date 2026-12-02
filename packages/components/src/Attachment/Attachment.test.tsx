@@ -49,7 +49,7 @@ afterEach(() => {
 });
 
 describe('Attachment', () => {
-    it('shows file details but only the preview for an image', () => {
+    it('keeps file details accessible without displaying them in the tiles', () => {
         render(
             <Attachments>
                 <Attachment data={report} />
@@ -57,11 +57,37 @@ describe('Attachment', () => {
             </Attachments>
         );
 
-        expect(container.textContent).toContain('report.pdf');
-        expect(container.textContent).toContain('3.0 MB');
+        expect(container.textContent).not.toContain('report.pdf');
+        expect(container.textContent).not.toContain('3.0 MB');
+        expect(container.querySelector('[aria-label="report.pdf"]')).not.toBeNull();
         expect(container.textContent).not.toContain(photo.filename ?? '');
         expect(container.textContent).not.toContain('2 KB');
         expect(container.querySelector('[aria-label="photo.png"]')).not.toBeNull();
+    });
+
+    it.each([report, photo])('shows file details on hover for $filename', async data => {
+        render(<Attachment data={data} />);
+
+        const pointer = { bubbles: true, pointerType: 'mouse', isPrimary: true };
+        act(() => {
+            document.dispatchEvent(new PointerEvent('pointermove', pointer));
+            container.querySelector('[role="group"]')!.dispatchEvent(new PointerEvent('pointerover', pointer));
+        });
+        await act(async () => void (await new Promise(resolve => setTimeout(resolve, 650))));
+        const tooltip = document.querySelector('[role="tooltip"]');
+        expect(tooltip?.textContent).toContain(data.filename);
+        expect(tooltip?.textContent).toContain(data === report ? '3.0 MB' : '2 KB');
+    });
+
+    it('shows file details when focused from the keyboard', async () => {
+        render(<Attachment data={report} />);
+
+        act(() => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            container.querySelector<HTMLElement>('[role="group"]')!.focus();
+        });
+        await act(async () => void (await new Promise(resolve => setTimeout(resolve, 650))));
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('report.pdf');
     });
 
     it('prefers the title over the filename', () => {
@@ -107,8 +133,7 @@ describe('Attachment', () => {
 
         expect(container.querySelector('img')?.getAttribute('src')).not.toBe('blob:http://localhost/preview-1');
         expect(container.querySelector('img')?.getAttribute('alt')).toBe('');
-        expect(container.textContent).toContain('photo.png');
-        expect(container.textContent).toContain('2 KB');
+        expect(container.querySelector('[aria-label="photo.png"]')).not.toBeNull();
     });
 
     it('keeps image preview and removal independent, including retry after an upload failure', () => {
@@ -136,7 +161,7 @@ describe('Attachment', () => {
         render(<Attachment data={photo} onPress={open} />);
         act(() => container.querySelector('img')!.dispatchEvent(new Event('error')));
         expect(button('photo.png')).toBeNull();
-        expect(container.textContent).toContain('photo.png');
+        expect(container.querySelector('[aria-label="photo.png"]')).not.toBeNull();
 
         render(<Attachment data={{ ...photo, preview: 'blob:http://localhost/recovered' }} onPress={open} />);
         expect(container.textContent).not.toContain('photo.png');
