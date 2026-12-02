@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import { toast } from '@clowdy/components/Toast';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -172,6 +173,7 @@ afterEach(async () => {
     stop?.();
     store.dispose();
     document.body.innerHTML = '';
+    toast.queue.clear();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -299,7 +301,7 @@ describe('deleting a branch from the branch picker', () => {
         expect(remove.mock.calls.map(call => call[2].action)).toEqual(['preview']);
     });
 
-    it('shows deletion progress only in the confirmation while keeping the current branch icon', async () => {
+    it('closes confirmation while deletion is pending and reports success', async () => {
         await start({ branches: ['remote'], clean: true });
         await open();
         await ask('dev');
@@ -315,7 +317,8 @@ describe('deleting a branch from the branch picker', () => {
 
         await press(buttonOf('Delete branch')!);
         await settle();
-        expect(buttonOf('Delete branch')?.querySelector('[data-size]')).not.toBeNull();
+        expect(confirmation()).toBeUndefined();
+        expect(toast.queue.visibleToasts.some(item => item.content.title === 'Deleting dev')).toBe(true);
         expect(trigger()?.querySelector('[data-size]')).toBeNull();
         expect(trigger()?.textContent).toBe('main');
         expect(trigger()?.disabled).toBe(true);
@@ -324,6 +327,18 @@ describe('deleting a branch from the branch picker', () => {
         await settle();
         expect(confirmation()).toBeUndefined();
         expect(trigger()?.disabled).toBe(false);
+        expect(toast.queue.visibleToasts.some(item => item.content.message === 'Deleted dev')).toBe(true);
+    });
+
+    it('reports a deletion refusal after closing the confirmation', async () => {
+        await start({ branches: ['remote'], clean: true });
+        await open();
+        await ask('dev');
+        vi.spyOn(transport, 'deleteGitBranch').mockRejectedValueOnce(new Error('Branch changed'));
+        await press(buttonOf('Delete branch')!);
+        await settle();
+        expect(confirmation()).toBeUndefined();
+        expect(toast.queue.visibleToasts.some(item => item.content.message?.includes('Branch changed'))).toBe(true);
     });
 
     it('opens branch actions with the keyboard for the highlighted branch', async () => {

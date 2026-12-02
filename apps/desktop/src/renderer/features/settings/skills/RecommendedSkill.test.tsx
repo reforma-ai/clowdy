@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { openConfirmModal } from '@clowdy/components/modals';
+import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -154,9 +155,41 @@ describe('Briefback recommendation', () => {
         expect(onInstalled).toHaveBeenCalledOnce();
     });
 
+    it('finishes an install after navigation and refreshes a newly mounted recommendation', async () => {
+        let finish!: (value: typeof complete) => void;
+        transport.installBriefback.mockReturnValue(
+            new Promise(resolve => {
+                finish = resolve;
+            })
+        );
+        await press(button());
+        const result = vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
+        expect(result).toBeUndefined();
+        expect(toast.queue.visibleToasts.some(item => item.content.progress)).toBe(true);
+        await act(async () => root.unmount());
+        root = createRoot(container);
+        await act(async () => root.render(<RecommendedSkill onInstalled={onInstalled} revision={0} />));
+        transport.getBriefbackStatus.mockResolvedValue(complete);
+        await act(async () => {
+            finish(complete);
+        });
+        await vi.waitFor(() => expect(status()).toBe('Installed'));
+        expect(toast.queue.visibleToasts.some(item => item.content.type === 'success')).toBe(true);
+    });
+
+    it('reports an actionable installation conflict', async () => {
+        transport.installBriefback.mockRejectedValueOnce(new TransportError('Agents Briefback is a symlink', 409));
+        await press(button());
+        await act(async () => {
+            vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
+        });
+        await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('symlink'));
+        expect(toast.queue.visibleToasts.some(item => item.content.message?.includes('symlink'))).toBe(true);
+    });
+
     it('keeps a failed installation recoverable after checking the current filesystem state', async () => {
         transport.installBriefback.mockRejectedValueOnce(new Error('offline'));
-        transport.getBriefbackStatus.mockResolvedValueOnce({
+        transport.getBriefbackStatus.mockResolvedValue({
             copies: [complete.copies[0], missing.copies[1]],
             fingerprint: 'changed',
             backups: [],

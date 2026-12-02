@@ -81,7 +81,11 @@ export async function openDeleteBranch(
     const place = placeRef(key);
     const display = remote ? `origin/${branch}` : branch;
     const failure = (error: unknown) =>
-        toast.error({ title: "Couldn't delete the branch", message: errorMessage(error) });
+        toast.error({
+            title: "Couldn't delete the branch",
+            message: `${errorMessage(error)} — reopen the branch menu to try again`,
+            timeout: 0,
+        });
 
     try {
         const preview = await transport.deleteGitBranch(key.projectId, place, {
@@ -106,33 +110,48 @@ export async function openDeleteBranch(
                 cancelVariant: 'filled',
                 destructive: true,
                 initialFocus: 'cancel',
-                onConfirm: async () => {
-                    try {
-                        if (model.busy) throw new Error('A branch operation is running');
-                        const result = await model.around(undefined, () =>
-                            transport.deleteGitBranch(key.projectId, place, {
-                                action: 'delete',
-                                branch,
-                                ...(preview.localCommit && { localCommit: preview.localCommit }),
-                                ...(preview.localCommit && preview.localUnmerged && { localUnmerged: true }),
-                                ...(choice.origin && preview.originCommit && { originCommit: preview.originCommit }),
-                                ...(choice.origin &&
-                                    preview.originCommit &&
-                                    preview.originUnmerged && {
-                                        originUnmerged: true,
-                                    }),
-                                ...(preview.switchTo && { switchTo: preview.switchTo }),
-                            })
-                        );
-                        if (result.state !== 'done') throw new Error("Couldn't delete the branch");
-                        if (result.warning) toast.warning({ message: result.warning });
-                        else toast.success({ message: `Deleted ${display}` });
-                    } catch (error) {
-                        failure(error);
-                    } finally {
-                        gitFactsOf(transport).refreshFolder(key);
-                        void model.load();
-                    }
+                onConfirm: () => {
+                    const progress = toast.progress({
+                        title: `Deleting ${display}`,
+                        total: 1,
+                        initialValue: null,
+                        format: () =>
+                            choice.origin && preview.localCommit
+                                ? 'Deleting locally and on origin'
+                                : choice.origin
+                                  ? 'Deleting on origin'
+                                  : 'Deleting the local branch',
+                    });
+                    void (async () => {
+                        try {
+                            if (model.busy) throw new Error('A branch operation is running');
+                            const result = await model.around(undefined, () =>
+                                transport.deleteGitBranch(key.projectId, place, {
+                                    action: 'delete',
+                                    branch,
+                                    ...(preview.localCommit && { localCommit: preview.localCommit }),
+                                    ...(preview.localCommit && preview.localUnmerged && { localUnmerged: true }),
+                                    ...(choice.origin &&
+                                        preview.originCommit && { originCommit: preview.originCommit }),
+                                    ...(choice.origin &&
+                                        preview.originCommit &&
+                                        preview.originUnmerged && {
+                                            originUnmerged: true,
+                                        }),
+                                    ...(preview.switchTo && { switchTo: preview.switchTo }),
+                                })
+                            );
+                            if (result.state !== 'done') throw new Error("Couldn't delete the branch");
+                            if (result.warning) toast.warning({ message: result.warning, timeout: 0 });
+                            else toast.success({ message: `Deleted ${display}` });
+                        } catch (error) {
+                            failure(error);
+                        } finally {
+                            gitFactsOf(transport).refreshFolder(key);
+                            void model.load();
+                            progress.close();
+                        }
+                    })();
                 },
             },
             { width: 440 }
