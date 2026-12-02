@@ -98,29 +98,22 @@ export function ChatPage() {
                 mode={newChatDefaults.mode ?? LAST_USED}
                 onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
                 onModeChange={next => newChatDefaults.setMode(modeOf(next))}
-            />
-
-            <SettingsLayout.Section title="New chat location">
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="Worktree"
-                        description="Where the New chat button and shortcut start a chat"
+            >
+                <SettingsLayout.Row title="Worktree" description="Where the New chat button and shortcut start a chat">
+                    <Select
+                        aria-label="New chat worktree"
+                        size="sm"
+                        items={WORKTREE_CHOICES}
+                        selectedKey={newChatDefaults.worktree}
+                        onSelectionChange={(key: unknown) => {
+                            const choice = WORKTREE_CHOICES.find(option => option.id === key);
+                            if (choice) newChatDefaults.setWorktree(choice.id);
+                        }}
                     >
-                        <Select
-                            aria-label="New chat worktree"
-                            size="sm"
-                            items={WORKTREE_CHOICES}
-                            selectedKey={newChatDefaults.worktree}
-                            onSelectionChange={(key: unknown) => {
-                                const choice = WORKTREE_CHOICES.find(option => option.id === key);
-                                if (choice) newChatDefaults.setWorktree(choice.id);
-                            }}
-                        >
-                            {option => <ListBoxItem id={option.id} text={option.label} />}
-                        </Select>
-                    </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+                        {option => <ListBoxItem id={option.id} text={option.label} />}
+                    </Select>
+                </SettingsLayout.Row>
+            </NewChatChoices>
 
             <SleepSettings />
 
