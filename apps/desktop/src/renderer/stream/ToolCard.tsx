@@ -1,3 +1,4 @@
+import { Chip } from '@clowdy/components/Chip';
 import {
     Collapsible,
     CollapsibleMotionContent,
@@ -436,21 +437,27 @@ function ActivityText({
     activity: ClowdyActivity;
     task?: { id: string; key: string; title: string };
 }) {
+    const { hasChat, onOpenChat } = use(StreamLinksContext);
+    const threadId = activity.threadId;
+    const openThread = threadId && onOpenChat && hasChat?.(threadId) !== false ? () => onOpenChat(threadId) : undefined;
     return (
         <span className={styles.headerText}>
             <Text className={styles.label}>{activity.before}</Text>
             {task ? <TaskKeyChip task={task} /> : activity.task && <code className={styles.chip}>{activity.task}</code>}
-            {activity.after && (
-                <Text className={styles.label} title={activity.after}>
-                    {activity.after}
-                </Text>
+            {activity.after && openThread ? (
+                <Chip onPress={openThread}>{activity.after}</Chip>
+            ) : (
+                activity.after && (
+                    <Text className={styles.label} title={activity.after}>
+                        {activity.after}
+                    </Text>
+                )
             )}
         </span>
     );
 }
 
-/** The disclosure control matches the other tool rows: a chevron, not a second heading. */
-function ActivityChevron() {
+function ActivityDisclosure({ activity }: { activity: ClowdyActivity }) {
     const { state } = useCollapsible();
 
     return (
@@ -458,13 +465,9 @@ function ActivityChevron() {
             as="button"
             asChild={false}
             className={styles.disclosure}
-            aria-label={state.isExpanded ? 'Hide details' : 'Show details'}
+            aria-label={`${state.isExpanded ? 'Hide' : 'Show'} details: ${activity.before}${activity.task ? ` ${activity.task}` : ''}${activity.after ? ` ${activity.after}` : ''}`}
         >
-            <ChevronDown
-                className={cn('chevron', 'next', styles.chevron)}
-                aria-expanded={state.isExpanded}
-                aria-hidden
-            />
+            {null}
         </CollapsibleTrigger>
     );
 }
@@ -477,16 +480,35 @@ export function ToolCard({ call, item }: ToolCardProps) {
     const task = activity?.task ? taskOfKey?.(activity.task) : undefined;
     const commandActivity = clowdyCommand(call.name, call.input);
     const ActivityIcon = activityIcon(commandActivity?.group ?? '');
+    if (
+        activity &&
+        task &&
+        commandActivity?.group === 'task' &&
+        (commandActivity.operation === 'create' ||
+            (commandActivity.operation === 'update' && activity.before === 'Updated task'))
+    ) {
+        return (
+            <div className={styles.root}>
+                <div className={cn(styles.header, styles.staticHeader)}>
+                    <span className={styles.icon} aria-hidden>
+                        <ActivityIcon />
+                    </span>
+                    <ActivityText activity={{ before: activity.before, task: activity.task }} task={task} />
+                </div>
+            </div>
+        );
+    }
     // Without a task link there is no way to inspect the result after hiding it.
     if (activity?.details && activity.before !== 'Read task') {
         return (
             <Collapsible className={styles.root}>
                 <div className={cn(styles.header, styles.staticHeader)}>
+                    <ActivityDisclosure activity={activity} />
                     <span className={styles.icon} aria-hidden>
                         <ActivityIcon />
                     </span>
                     <ActivityText activity={activity} task={task} />
-                    <ActivityChevron />
+                    <ActivityChevronIcon />
                 </div>
                 <CollapsibleMotionContent className={styles.collapse}>
                     <div className={styles.content}>
@@ -552,5 +574,12 @@ export function ToolCard({ call, item }: ToolCardProps) {
                 </CollapsibleMotionContent>
             )}
         </Collapsible>
+    );
+}
+
+function ActivityChevronIcon() {
+    const { state } = useCollapsible();
+    return (
+        <ChevronDown className={cn('chevron', 'next', styles.chevron)} aria-expanded={state.isExpanded} aria-hidden />
     );
 }

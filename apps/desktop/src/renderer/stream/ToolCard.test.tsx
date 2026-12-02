@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../stores';
@@ -50,13 +50,61 @@ const draw = (fields?: Partial<Call>) => act(async () => root.render(<ToolCard c
 const header = () => container.querySelector<HTMLElement>('button')!;
 
 describe('ToolCard', () => {
+    it('opens the spawned child from its title chip', async () => {
+        const open = vi.fn();
+        await act(async () =>
+            root.render(
+                <StreamLinksContext value={{ hasChat: id => id === 'child', onOpenChat: open }}>
+                    <ToolCard
+                        call={call({
+                            name: 'Bash',
+                            input: { command: 'clowdy thread spawn --prompt-file ./brief' },
+                            output: '{"threadId":"child","title":"Review","state":"working"}',
+                        })}
+                    />
+                </StreamLinksContext>
+            )
+        );
+        const chip = [...container.querySelectorAll('button')].find(button => button.textContent === 'Review');
+        await act(async () => chip?.click());
+        expect(open).toHaveBeenCalledWith('child');
+    });
+
+    it('shows a created task through its chip without repeating its description', async () => {
+        const open = vi.fn();
+        const store = new RootStore(new FixtureTransport());
+        await store.load();
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext
+                        value={{ taskOfKey: key => ({ id: 'task-1', key, title: 'Fix' }), onOpenTask: open }}
+                    >
+                        <ToolCard
+                            call={call({
+                                name: 'Bash',
+                                input: { command: 'clowdy task create Fix' },
+                                output: '{"task":{"key":"CLO-12","title":"Fix","description":"More","parent":{"key":"CLO-1"}}}',
+                            })}
+                        />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).toContain('Created task');
+        expect(container.textContent).not.toContain('More');
+        expect(container.querySelector('[aria-label^="Show details:"]')).toBeNull();
+        await act(async () => container.querySelector('button')?.click());
+        expect(open).toHaveBeenCalledWith('task-1');
+        store.dispose();
+    });
     it('shows a Codex shell wrapper as the completed operation', async () => {
         await draw({
             name: 'exec_command',
             input: { command: "/bin/zsh -lc 'clowdy task list'" },
             output: '{"tasks":[]}',
         });
-        expect(container.textContent).toContain('Listed tasks');
+        expect(container.textContent).toContain('Listed 0 tasks');
         expect(container.textContent).not.toContain('/bin/zsh');
     });
 
@@ -151,7 +199,7 @@ describe('ToolCard', () => {
     });
 
     it.each([
-        ['clowdy task list', '{"tasks":[{"key":"CLO-123","title":"Repair"}]}', 'Listed tasks', 'Repair'],
+        ['clowdy task list', '{"tasks":[{"key":"CLO-123","title":"Repair"}]}', 'Listed 1 task', 'Repair'],
         [
             'clowdy chat read cht_123',
             '{"chatId":"cht_123","title":"Design","messages":[{"text":"Hello"}]}',
@@ -376,12 +424,13 @@ describe('ToolCard', () => {
                 </RootStoreProvider>
             )
         );
-        expect(container.textContent).toContain('/work/clowdy');
+        expect(container.textContent).not.toContain('/work/clowdy');
         expect(container.textContent).not.toContain('cht_1');
-        const locationDetails = container.querySelector<HTMLButtonElement>('[aria-label="Show details"]');
+        const locationDetails = container.querySelector<HTMLButtonElement>('[aria-label^="Show details:"]');
         expect(locationDetails?.getAttribute('aria-expanded')).toBe('false');
         await act(async () => locationDetails?.click());
-        expect(container.textContent).toContain('cht_1');
+        expect(container.textContent).toContain('/work/clowdy');
+        expect(container.textContent).not.toContain('cht_1');
         await act(async () => root.render(null));
 
         await act(async () =>
@@ -407,11 +456,7 @@ describe('ToolCard', () => {
             )
         );
         expect(container.textContent).not.toContain('Keep the redirect');
-        const disclosure = container.querySelector<HTMLButtonElement>('[aria-label="Show details"]');
-        expect(disclosure?.getAttribute('aria-expanded')).toBe('false');
-        await act(async () => disclosure?.click());
-        expect(container.textContent).toContain('Keep the redirect');
-        expect(container.querySelector('[aria-label="Hide details"]')?.getAttribute('aria-expanded')).toBe('true');
+        expect(container.querySelector('[aria-label^="Show details:"]')).toBeNull();
         store.dispose();
     });
 

@@ -13,7 +13,7 @@ function containsError(value: unknown, depth = 0): boolean {
     );
 }
 
-export function parseOutput(output: unknown): Record<string, unknown> | undefined {
+export function parseOutput(output: unknown, workflowList = false): Record<string, unknown> | undefined {
     if (typeof output !== 'string') return undefined;
     let value: unknown;
     try {
@@ -26,7 +26,18 @@ export function parseOutput(output: unknown): Record<string, unknown> | undefine
         if (value.ok !== true || !isRecord(value.result)) return undefined;
         value = value.result;
     }
-    if (!isRecord(value) || (value.ok === false && !Array.isArray(value.errors)) || containsError(value))
-        return undefined;
+    if (!isRecord(value) || (value.ok === false && !Array.isArray(value.errors))) return undefined;
+    const checked =
+        workflowList && Array.isArray(value.runs)
+            ? {
+                  ...value,
+                  runs: value.runs.map(run => {
+                      if (!isRecord(run) || typeof run.error !== 'string') return run;
+                      const { error: _error, ...rest } = run;
+                      return rest;
+                  }),
+              }
+            : value;
+    if (containsError(checked)) return undefined;
     return value;
 }

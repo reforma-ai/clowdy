@@ -1,3 +1,4 @@
+import { formatList } from './lists';
 import { detailedResult, requestFlags } from './shared';
 
 import type { FormatContext } from './shared';
@@ -53,6 +54,6 @@ export function formatWorkflow(context: FormatContext): ClowdyActivity | undefin
         (Array.isArray(value.calls) || typeof value.index === 'number')
     )
         return result('Read workflow history', value.runId);
-    if (operation === 'list' && Array.isArray(value.runs)) return result('Listed workflows');
+    if (operation === 'list' && Array.isArray(value.runs)) return formatList(context, 'runs');
     return undefined;
 }

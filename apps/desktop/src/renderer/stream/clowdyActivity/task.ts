@@ -1,6 +1,7 @@
 import { isRecord } from '../toolView';
 import { place } from './detailPrimitives';
 import { content } from './details';
+import { formatList } from './lists';
 import { detailedResult } from './shared';
 
 import type { FormatContext } from './shared';
@@ -56,7 +57,7 @@ function formatTaskDetails(context: FormatContext): ClowdyActivity | undefined {
     const task = isRecord(value.task) ? value.task : undefined;
     const taskKey = typeof task?.key === 'string' ? task.key : key;
     if (operation === 'get' && task && taskKey) return result('Read task', undefined, taskKey);
-    if (operation === 'list' && Array.isArray(value.tasks)) return result('Listed tasks');
+    if (operation === 'list' && Array.isArray(value.tasks)) return formatList(context, 'tasks');
     if (operation === 'comments' && Array.isArray(value.comments)) return result('Read task comments', undefined, key);
     if (operation === 'comment' && isRecord(value.comment) && typeof value.comment.body === 'string') {
         const body = value.comment.body;
@@ -70,22 +71,18 @@ function formatTaskDetails(context: FormatContext): ClowdyActivity | undefined {
         const location = value.location;
         const path = location.path;
         if (typeof path !== 'string' || path.length === 0) return undefined;
-        const details = place(location, 'Location');
-        const onTheLine = path.length <= 80 && !/[\r\n]/.test(path);
-        const extra = ['branch', 'base', 'comparisonBase', 'chatId', 'prUrl'].some(
-            field => typeof location[field] === 'string'
-        );
+        const { chatId: _chatId, ...readable } = location;
+        const details = place(readable, 'Location');
         return {
             before: operation === 'location-add' ? 'Added task location' : 'Updated task location',
             task: taskKey,
-            ...(onTheLine && { after: path }),
-            ...((extra || location.ready === false || !onTheLine) && { details }),
+            details,
         };
     }
     if (operation === 'location-remove' && taskKey) {
         const id = args.filter(arg => arg !== '--json' && !arg.startsWith('-'))[1];
         if (!id) return undefined;
-        return { before: 'Removed task location', task: taskKey, after: id };
+        return { before: 'Removed task location', task: taskKey, details: `Location: ${id}` };
     }
     if (operation === 'archive' && Array.isArray(value.archived)) {
         if (value.canceled !== undefined) return result('Archived tasks');
