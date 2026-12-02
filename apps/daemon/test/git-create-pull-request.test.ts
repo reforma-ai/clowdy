@@ -379,6 +379,30 @@ describe('creating a described PR', () => {
         await expect(action.create(place(), target(), controller.signal)).rejects.toBeDefined();
         expect(existsSync(join(dir, 'created'))).toBe(false);
     });
+    it('stops the writer during generation and never posts the pull request', async () => {
+        const controller = new AbortController();
+        let started!: () => void;
+        const entered = new Promise<void>(resolve => (started = resolve));
+        let seen: AbortSignal | undefined;
+        const action = service(
+            writer(async (value: unknown) => {
+                const input = value as { signal: AbortSignal };
+                seen = input.signal;
+                started();
+                await new Promise<void>(resolve =>
+                    input.signal.addEventListener('abort', () => resolve(), { once: true })
+                );
+                return { title: 'Change', body: 'Checks unknown' };
+            })
+        );
+        const pending = action.create(place(), target(), controller.signal);
+        await entered;
+        controller.abort();
+        await expect(pending).rejects.toBeDefined();
+        expect(seen?.aborted).toBe(true);
+        expect(existsSync(join(dir, 'created'))).toBe(false);
+    });
+
     it('refuses a duplicate opened while writing', async () => {
         const action = service(
             writer(async () => {

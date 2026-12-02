@@ -1461,7 +1461,8 @@ describe('Create PR in the sidebar', () => {
             expect(create).toHaveBeenCalledWith(
                 FIXTURE_PROJECT_ID,
                 { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
-                expect.objectContaining({ attribution: false })
+                expect.objectContaining({ attribution: false }),
+                expect.any(AbortSignal)
             );
             expect(push).not.toHaveBeenCalled();
         } finally {
@@ -1488,20 +1489,170 @@ describe('Create PR in the sidebar', () => {
             return original(...args);
         });
         await press(createPRButton()!);
-        expect(createPRButton()?.textContent).toContain('Creating PR');
+        expect(buttonOf('Stop generating pull request')?.disabled).toBe(false);
         expect(model.facts.creatingPullRequest).toBe(true);
         expect(buttonOf('More pull request actions')?.disabled).toBe(true);
         expect(create).toHaveBeenCalledWith(
             FIXTURE_PROJECT_ID,
             { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
-            expect.objectContaining({ base: { name: 'origin/main', commit: '2'.repeat(40) }, attribution: true })
+            expect.objectContaining({ base: { name: 'origin/main', commit: '2'.repeat(40) }, attribution: true }),
+            expect.any(AbortSignal)
         );
-        await press(createPRButton()!);
         expect(create).toHaveBeenCalledTimes(1);
         await act(async () => release());
         await settle();
         expect(model.facts.creatingPullRequest).toBe(false);
         expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+    });
+
+    it('stops during generation, waits for late completion and refreshes before a retry', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const create = vi
+            .spyOn(transport, 'createGitPullRequest')
+            .mockImplementationOnce(async (_project, _place, _target, signal) => {
+                await gate;
+                expect(signal?.aborted).toBe(true);
+                throw new Error('Cancelled');
+            });
+        await press(createPRButton()!);
+        const stop = buttonOf('Stop generating pull request')!;
+        expect(stop.disabled).toBe(false);
+        await press(stop);
+        expect(stop.disabled).toBe(true);
+        act(() => stop.click());
+        expect(create).toHaveBeenCalledTimes(1);
+        await act(async () => release());
+        await settle();
+        expect(alert()).toBeNull();
+        expect(createPRButton()?.disabled).toBe(false);
+        await press(createPRButton()!);
+        await settle();
+        expect(create).toHaveBeenCalledTimes(2);
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+    });
+
+    it('refreshes a pull request created after cancellation', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const original = transport.createGitPullRequest.bind(transport);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        vi.spyOn(transport, 'createGitPullRequest').mockImplementationOnce(async (project, place, target) => {
+            await gate;
+            return original(project, place, target);
+        });
+        await press(createPRButton()!);
+        await press(buttonOf('Stop generating pull request')!);
+        await act(async () => release());
+        await settle();
+        expect(alert()).toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+    });
+
+    it('keeps the stop action after navigating through other workspaces', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const gate = Promise.withResolvers<{ url: string }>();
+        const create = vi.spyOn(transport, 'createGitPullRequest').mockReturnValueOnce(gate.promise);
+        await press(createPRButton()!);
+        const signal = create.mock.calls[0]![3]!;
+        act(() => root.render(null));
+        stop();
+        stop = () => {};
+        const facts = gitFactsOf(transport);
+        for (let i = 0; i < 10; i++) {
+            const release = facts.observe({ projectId: FIXTURE_PROJECT_ID, folderId: `other-${i}` });
+            release();
+        }
+        model = placeChangesOf(transport, facts.of(WORKTREE));
+        await draw();
+        await press(buttonOf('Stop generating pull request')!);
+        expect(signal.aborted).toBe(true);
+        await act(async () => gate.reject(signal.reason));
+        await settle();
+        expect(alert()).toBeNull();
+        expect(createPRButton()?.disabled).toBe(false);
+    });
+
+    it('stops during push preflight without pushing', async () => {
+        await start({ tweak: noPullRequest });
+        markPushVerified();
+        const original = transport.getGitPullRequest.bind(transport);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementationOnce(async (...args) => {
+            const info = await original(...args);
+            await gate;
+            return info;
+        });
+        const push = vi.spyOn(transport, 'pushGit');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await press(createPRButton()!);
+        await press(buttonOf('Stop generating pull request')!);
+        await act(async () => release());
+        await settle();
+        expect(push).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        expect(alert()).toBeNull();
+    });
+
+    it('stops after a push finishes without starting creation', async () => {
+        await start({ tweak: noPullRequest });
+        markPushVerified();
+        const originalInfo = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await originalInfo(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        const originalPush = transport.pushGit.bind(transport);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        vi.spyOn(transport, 'pushGit').mockImplementation(async (...args) => {
+            const result = await originalPush(...args);
+            await gate;
+            return result;
+        });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await press(createPRButton()!);
+        await press(buttonOf('Stop generating pull request')!);
+        await act(async () => release());
+        await settle();
+        expect(create).not.toHaveBeenCalled();
+        expect(alert()).toBeNull();
+        expect(model.facts.creatingPullRequest).toBe(false);
+    });
+
+    it('keeps browser creation pending without offering to stop generation', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { remote: 'ahead' } });
+        markPushVerified();
+        const originalInfo = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await originalInfo(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        const originalPush = transport.pushGit.bind(transport);
+        const gate = Promise.withResolvers<void>();
+        vi.spyOn(transport, 'pushGit').mockImplementationOnce(async (...args) => {
+            const result = await originalPush(...args);
+            await gate.promise;
+            return result;
+        });
+        await press(buttonOf('More pull request actions')!);
+        await settle();
+        await press(item('Create PR on GitHub'));
+        expect(createPRButton()?.hasAttribute('data-pending')).toBe(true);
+        expect(buttonOf('Stop generating pull request')).toBeUndefined();
+        await act(async () => gate.resolve());
+        await settle();
+        expect(opened).toHaveLength(1);
     });
 
     it('keeps the generation action focused as browser creation becomes available or unavailable', async () => {
@@ -1934,7 +2085,6 @@ describe('Create PR in the sidebar', () => {
         expect(syncButton().disabled).toBe(true);
         expect(dropdown().disabled).toBe(true);
         await press(syncButton());
-        await press(createPRButton()!);
         expect(sync).not.toHaveBeenCalled();
         expect(push).toHaveBeenCalledTimes(1);
         const originalStatus = transport.getGitStatus.bind(transport);
