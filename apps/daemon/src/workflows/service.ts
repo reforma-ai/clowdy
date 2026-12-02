@@ -872,47 +872,50 @@ export class WorkflowService {
 
     /* ----------------------------------- Notices ----------------------------------- */
 
-    /** Tells the origin chat that a run ended, once; a notice the host cannot deliver now is tried again every 30 s, up to five times. */
+    /** Retry direct delivery at most five times, then keep the report in a held queue. */
     private announce(runId: string, tries = 1): void {
-        if (this.closing) {
-            return;
-        }
+        if (this.closing) return;
 
         const run = getWorkflowRun(this.store.db, runId);
+        if (!run || run.notice !== 'pending' || !isFinalRun(run.state)) return;
 
-        if (!run || run.notice !== 'pending' || !isFinalRun(run.state)) {
-            return;
-        }
-
-        let verdict: ReturnType<WorkflowHost['notify']>;
-
+        let verdict: ReturnType<WorkflowHost['notify']> = 'retry';
+        let deliveryError: unknown;
         try {
-            verdict = this.host.notify(
-                run.originChatId,
-                noticeOf(this.store.db, run, this.now(), this.stats.get(runId))
-            );
-        } catch {
-            verdict = 'retry';
-        }
-
-        if (verdict === 'retry' && tries >= NOTICE_MAX_TRIES) {
-            verdict = 'abandoned';
-        }
-
-        if (verdict === 'retry') {
-            this.delay(NOTICE_RETRY_MS, this.lifetime.signal).then(
-                () => this.announce(runId, tries + 1),
-                () => undefined
-            );
-
-            return;
-        }
-
-        try {
-            this.patchRun(runId, { notice: verdict });
+            const notice = noticeOf(this.store.db, run, this.now(), this.stats.get(runId));
+            try {
+                verdict = this.host.notify(run.originChatId, notice);
+            } catch (error) {
+                // A failed direct send may still be safely held in the origin's queue.
+                deliveryError = error;
+            }
+            if (verdict === 'retry' && tries >= NOTICE_MAX_TRIES) {
+                verdict = this.host.notify(run.originChatId, notice, true);
+            }
         } catch (error) {
-            this.report(`Could not record that workflow run ${runId} told its origin`, error);
+            verdict = 'retry';
+            deliveryError = error;
         }
+
+        if (verdict !== 'retry') {
+            try {
+                this.patchRun(runId, { notice: verdict });
+                return;
+            } catch (error) {
+                this.report(`Could not record that workflow run ${runId} told its origin`, error);
+            }
+        }
+        if (tries >= NOTICE_MAX_TRIES) {
+            this.report(
+                `Could not preserve workflow run ${runId}'s notice after ${tries} attempts; it remains pending for recovery`,
+                deliveryError
+            );
+            return;
+        }
+        this.delay(NOTICE_RETRY_MS, this.lifetime.signal).then(
+            () => this.announce(runId, tries + 1),
+            () => undefined
+        );
     }
 
     /* ---------------------------------- Restart ------------------------------------ */

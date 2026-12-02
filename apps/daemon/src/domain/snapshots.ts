@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { readBranchPrefix, readDelegation } from '../db/appSettings';
 import { listArtifactsOfTask } from '../db/artifacts';
 import { chatIdsOfTask, listChats, listChatTaskLinks } from '../db/chats';
-import { clean } from '../db/json';
+import { clean, parseJson } from '../db/json';
 import { listProjects, listStatuses } from '../db/projects';
 import { listRuns, listRunTaskLinks, runIdsOfTask } from '../db/runs';
 import { listLabels } from '../db/taskLabels';
@@ -46,10 +46,10 @@ function activitySnapshot(store: Store): ActivitySnapshot {
             WHERE c.parent_chat_id IS NOT NULL
         )
         SELECT id, project_id AS projectId, title, engine, orchestrator_run_id AS orchestratorRunId,
-               parent_chat_id AS parentChatId, archived_at AS archivedAt
+               parent_chat_id AS parentChatId, archived_at AS archivedAt, completion
         FROM chats WHERE id IN (SELECT id FROM visible)
     `)
-        .all() as ActivityChat[];
+        .all() as (Omit<ActivityChat, 'completion'> & { completion: string | null })[];
     const runs = store.db
         .query(`
         SELECT id, project_id AS projectId, root_run_id AS rootRunId, parent_run_id AS parentRunId,
@@ -63,7 +63,10 @@ function activitySnapshot(store: Store): ActivitySnapshot {
         .all() as ActivityRun[];
 
     return {
-        chats: chats.map(chat => clean(chat)),
+        chatCompletions: true,
+        chats: chats.map(chat =>
+            clean({ ...chat, completion: parseJson<ActivityChat['completion']>(chat.completion) })
+        ),
         runs: runs.map(run => clean({ ...run, awaitingUser: run.awaitingUser ? true : undefined })),
     };
 }

@@ -114,6 +114,10 @@ export class UpdateMapper {
         return this.message.result();
     }
 
+    toolInput(id: string): unknown {
+        return this.tools.get(id)?.input;
+    }
+
     update(update: SessionUpdate): EngineEvent[] {
         const agentId = this.ownerOf(update);
 

@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { COMMIT_MESSAGE_PROVIDERS, COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
+import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 
 import { gitAnswer, gitRead } from '../domain/git';
 import { conflict, invalid, unavailable } from '../errors';
@@ -41,7 +41,7 @@ export class CreatePullRequests {
     readonly #stopper = new AbortController();
 
     constructor(
-        readonly agents: Pick<AgentRegistry, 'setting'>,
+        readonly agents: Pick<AgentRegistry, 'setting' | 'gitTextProviders'>,
         readonly providers: Pick<ProvidersService, 'signedIn'>,
         readonly writer: DescriptionWriter
     ) {}
@@ -67,7 +67,9 @@ export class CreatePullRequests {
         if (this.#running.has(key)) throw conflict('A pull request is already being created for this branch');
         this.#running.add(key);
         try {
-            const provider = COMMIT_MESSAGE_PROVIDERS.find(id => this.agents.setting(id, COMMIT_MESSAGE_SETTING_ID));
+            const provider = this.agents
+                .gitTextProviders()
+                .find(id => this.agents.setting(id, COMMIT_MESSAGE_SETTING_ID));
             if (!provider) throw invalid('Choose a Git text provider in Settings');
             if (!(await this.providers.signedIn(provider))) throw invalid('Sign in to the selected agent');
             const gh =

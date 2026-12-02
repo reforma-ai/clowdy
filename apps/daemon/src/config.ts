@@ -166,7 +166,12 @@ function ripgrepFrom(env: Env): Config['ripgrep'] {
     return raw;
 }
 
-export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = process.platform): Config {
+/** Provider declarations are supplied by the daemon entrypoint, keeping configuration usable without loading runtime providers. */
+export function loadConfig(
+    env: Env = process.env,
+    platform: NodeJS.Platform = process.platform,
+    providers: readonly { spec: { id: string; runCap?: number } }[] = []
+): Config {
     // Any agent id: whether the daemon can run it is decided at start, against the agents it finds.
     const engine = (env.CLOWDY_ENGINE || 'fake').trim();
 
@@ -211,8 +216,20 @@ export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = p
         engine,
         maxRuns: numberFrom(env, 'CLOWDY_MAX_RUNS', 8, v => Number.isInteger(v) && v >= 1, 'a positive integer'),
         engineCaps: {
-            claude: numberFrom(env, 'CLOWDY_MAX_RUNS_CLAUDE', 6, isCap, 'a positive integer'),
-            codex: numberFrom(env, 'CLOWDY_MAX_RUNS_CODEX', 4, isCap, 'a positive integer'),
+            ...Object.fromEntries(
+                providers
+                    .filter(({ spec }) => spec.runCap !== undefined)
+                    .map(({ spec }) => [
+                        spec.id,
+                        numberFrom(
+                            env,
+                            `CLOWDY_MAX_RUNS_${spec.id.toUpperCase().replaceAll('-', '_')}`,
+                            spec.runCap!,
+                            isCap,
+                            'a positive integer'
+                        ),
+                    ])
+            ),
             fake: numberFrom(env, 'CLOWDY_MAX_RUNS_FAKE', 1000, isCap, 'a positive integer'),
         },
         defaultEngineCap: numberFrom(env, 'CLOWDY_MAX_RUNS_AGENT', 4, isCap, 'a positive integer'),

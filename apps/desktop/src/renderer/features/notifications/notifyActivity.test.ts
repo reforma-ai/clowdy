@@ -1,0 +1,188 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { notificationPreferences } from './notificationPreferences';
+import { notifyActivity } from './notifyActivity';
+import { playSound } from './sounds';
+
+import type { Chat, ClowdyEvent, Run } from '@clowdy/protocol';
+import type { RootStore } from '../../stores/RootStore';
+
+vi.mock('./sounds', () => ({ playSound: vi.fn() }));
+
+const oldRun = { id: 'r1', chatId: 'c1', status: 'running' } as Run;
+const chat = { id: 'c1', title: 'A chat', projectId: 'p1' } as Chat;
+const completion = (id = 'generation-1', thread = false) =>
+    event({
+        type: 'chat.upserted',
+        chat: { ...chat, parentChatId: thread ? 'parent' : undefined, completion: { id, at: 100, runId: 'r1' } },
+    });
+const event = (data: ClowdyEvent['data']): ClowdyEvent => ({ projectId: 'p1', cursor: 1, at: 100, data });
+
+function root(thread = false): RootStore {
+    const claimed = new Set<string>();
+    return {
+        activity: {
+            chatCompletions: true,
+            claimCompletion: (id: string) => {
+                if (claimed.has(id)) return false;
+                claimed.add(id);
+                return true;
+            },
+            chats: new Map([['c1', { ...chat, parentChatId: thread ? 'parent' : undefined }]]),
+            runs: new Map([['r1', oldRun]]),
+        },
+        selectedProjectId: 'other',
+    } as unknown as RootStore;
+}
+
+describe('chat notifications', () => {
+    const show = vi.fn().mockResolvedValue(undefined);
+    beforeEach(() => {
+        Object.defineProperty(window, 'desktop', { value: { showNotification: show }, configurable: true });
+        show.mockReset().mockResolvedValue(undefined);
+        vi.mocked(playSound).mockClear();
+        notificationPreferences.setScope('chats');
+        notificationPreferences.setPlayInOpenChat(false);
+    });
+    it('does not play or notify for a historical generation restored on the feed', () => {
+        const state = root();
+        state.activity.chatCompletions = true;
+        notifyActivity(
+            event({
+                type: 'chat.upserted',
+                chat: {
+                    ...chat,
+                    mode: 'default',
+                    createdAt: 0,
+                    updatedAt: 0,
+                    completion: { id: 'old', at: 100, runId: 'r1', legacyFinishedAt: 1 },
+                },
+            }),
+            state
+        );
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).not.toHaveBeenCalled();
+    });
+    it('does not announce a restored archived chat with an existing completion', () => {
+        const state = root();
+        state.activity.chats.set('c1', { ...chat, archivedAt: 10 });
+        notifyActivity(completion(), state);
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).not.toHaveBeenCalled();
+    });
+    it('does not announce a known completion when an archived chat enters the feed after restart', () => {
+        const state = root();
+        state.activity.chats.clear();
+        notifyActivity(completion(), state);
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).not.toHaveBeenCalled();
+    });
+    it('keeps a restored generation silent on later saves but announces a new one', () => {
+        const state = root();
+        state.activity.chats.clear();
+        const restored = { ...chat, completion: { id: 'old', at: 100, runId: 'r1' } };
+        notifyActivity(event({ type: 'chat.upserted', chat: restored }), state);
+        state.activity.chats.set('c1', restored);
+        notifyActivity(event({ type: 'chat.upserted', chat: { ...restored, title: 'Renamed' } }), state);
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).not.toHaveBeenCalled();
+        notifyActivity(completion('new'), state);
+        expect(show).toHaveBeenCalledOnce();
+        expect(playSound).toHaveBeenCalledWith('notification-3');
+    });
+    it('announces completion after background work on an older daemon', () => {
+        const state = root();
+        state.activity.chatCompletions = false;
+        state.activity.runs.set('r1', { ...oldRun, status: 'waiting_background' });
+        notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, status: 'succeeded' } }), state);
+        expect(show).toHaveBeenCalledOnce();
+        expect(playSound).toHaveBeenCalledWith('notification-3');
+    });
+    it('announces a completed chat with its chosen sound', () => {
+        notifyActivity(completion(), root());
+        expect(show).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'c1', projectId: 'p1' }));
+        expect(playSound).toHaveBeenCalledWith('notification-3');
+    });
+    it('supports completion events from an older daemon', () => {
+        const state = root();
+        state.activity.chatCompletions = false;
+        notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, status: 'succeeded' } }), state);
+        expect(playSound).toHaveBeenCalledWith('notification-3');
+    });
+    it('does not repeat a completed turn when its run succeeds', () => {
+        const state = root();
+        state.activity.chatCompletions = true;
+        notifyActivity(completion(), state);
+        notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, status: 'succeeded' } }), state);
+        expect(show).toHaveBeenCalledOnce();
+        expect(playSound).toHaveBeenCalledOnce();
+    });
+    it('announces each generation once when an event is replayed', () => {
+        const state = root();
+        notifyActivity(completion(), state);
+        notifyActivity(completion(), state);
+        notifyActivity(completion('generation-2'), state);
+        expect(show).toHaveBeenCalledTimes(2);
+        expect(playSound).toHaveBeenCalledTimes(2);
+    });
+    it('does not infer completion from run status on a daemon that supplies completion generations', () => {
+        const state = root();
+        state.activity.chatCompletions = true;
+        notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, status: 'succeeded' } }), state);
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).not.toHaveBeenCalled();
+    });
+    it('plays the sound without a notification for a thread when only chats are selected', () => {
+        notifyActivity(completion('generation-1', true), root(true));
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).toHaveBeenCalledWith('notification-3');
+    });
+    it('announces a newly opened question with the attention sound', () => {
+        notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, awaitingUser: true } }), root());
+        expect(show).toHaveBeenCalledOnce();
+        expect(playSound).toHaveBeenCalledWith('notification-6');
+    });
+    it('uses the attention sound when a chat fails', () => {
+        notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, status: 'failed' } }), root());
+        expect(show).toHaveBeenCalledWith(expect.objectContaining({ body: 'Chat failed' }));
+        expect(playSound).toHaveBeenCalledWith('notification-6');
+    });
+    it('does not repeat an already open question', () => {
+        const state = root();
+        state.activity.runs.set('r1', { ...oldRun, awaitingUser: true });
+        notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, awaitingUser: true } }), state);
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).not.toHaveBeenCalled();
+    });
+    it('suppresses an alert for the open chat, unless its sound is enabled', () => {
+        const state = root();
+        Object.assign(state, {
+            selectedProjectId: 'p1',
+            showsProjectScreen: true,
+            selectedProjectUi: { chatId: 'c1', runId: null, chatOrder: [], draft: false, sidePanelCoversChat: false },
+            selectedProject: { chats: new Map([['c1', chat]]), runs: new Map() },
+        });
+        vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+        notifyActivity(completion(), state);
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).not.toHaveBeenCalled();
+        notificationPreferences.setPlayInOpenChat(true);
+        notifyActivity(completion('generation-2'), state);
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).toHaveBeenCalledWith('notification-3');
+        vi.restoreAllMocks();
+    });
+    it('plays completion sounds without a notification in attention-only mode', () => {
+        notificationPreferences.setScope('attention');
+        notifyActivity(completion(), root());
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).toHaveBeenCalledWith('notification-3');
+    });
+    it('plays sounds when notifications are disabled', () => {
+        notificationPreferences.setScope('none');
+        notifyActivity(completion(), root());
+        expect(show).not.toHaveBeenCalled();
+        expect(playSound).toHaveBeenCalledWith('notification-3');
+    });
+});

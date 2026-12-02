@@ -511,9 +511,13 @@ export class PullRequests {
     }
 
     /** The branch, the commit and the repository `origin` names, of the place at `cwd`: what an answer is kept by. */
-    async #target(
-        cwd: string
-    ): Promise<{ branch: string | undefined; commit: string | undefined; repo?: GitHubRepo; githubCom: boolean }> {
+    async #target(cwd: string): Promise<{
+        branch: string | undefined;
+        commit: string | undefined;
+        repo?: GitHubRepo;
+        githubCom: boolean;
+        address?: string;
+    }> {
         const [branch, commit, address] = await Promise.all([
             gitAnswer(cwd, ['branch', '--show-current']),
             gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
@@ -525,6 +529,7 @@ export class PullRequests {
             branch,
             commit,
             ...(repo && { repo }),
+            ...(address !== undefined && { address }),
             githubCom: address !== undefined && isGitHubComRemote(address),
         };
     }
@@ -535,21 +540,18 @@ export class PullRequests {
 
         if (!(await workingTreeRoot(cwd))) return this.#answer(cwd, { isRepository: false });
 
-        const { branch, commit, repo, githubCom } = await this.#target(cwd);
+        const { branch, commit, repo, githubCom, address } = await this.#target(cwd);
 
         if (!repo) return this.#answer(cwd, { isRepository: true, access: 'no_remote' });
         const remoteState = remoteAccess(repo);
-        // The app pushes to origin explicitly. Verify every effective origin push URL,
-        // including Git's URL rewrites, before offering a browser creation link.
-        const push =
-            repo.host === 'github.com' || remoteState === 'unsupported'
-                ? await gitRead(cwd, ['remote', 'get-url', '--push', '--all', 'origin'])
-                : undefined;
+        // The app pushes to origin explicitly. `get-url` applies insteadOf and pushInsteadOf, so compare those
+        // effective addresses before a browser link or an enterprise push.
+        const push = await gitRead(cwd, ['remote', 'get-url', '--push', '--all', 'origin']);
         const addresses = push?.ok && push.stdout.endsWith('\n') ? push.stdout.slice(0, -1).split('\n') : [];
         const same =
             addresses.length > 0 &&
-            addresses.every(address => {
-                const target = parseRemote(address);
+            addresses.every(pushAddress => {
+                const target = parseRemote(pushAddress);
                 return target?.host === repo.host && target.owner === repo.owner && target.name === repo.name;
             });
         const browser = same && githubCom && addresses.every(isGitHubComRemote) ? { gitHubCreate: true as const } : {};
@@ -558,7 +560,7 @@ export class PullRequests {
                 isRepository: true,
                 repo,
                 access: remoteState,
-                ...(same && { gitLabCreate: true as const }),
+                ...(remoteState === 'unsupported' && same && { gitLabCreate: true as const }),
             });
         }
 
@@ -589,7 +591,19 @@ export class PullRequests {
             };
         });
 
-        return this.#answer(cwd, { ...info, ...browser }, branch);
+        // An enterprise host is only identified as GitHub after a successful gh read.
+        // Require exact effective addresses: parsed repository identities discard SSH ports,
+        // and different schemes, accounts or rewrites cannot be assumed equivalent here.
+        const enterprise =
+            repo.host !== 'github.com' &&
+            info.isRepository &&
+            info.access === 'ready' &&
+            address !== undefined &&
+            addresses.length > 0 &&
+            addresses.every(pushAddress => pushAddress === address)
+                ? { gitHubCreate: true as const }
+                : {};
+        return this.#answer(cwd, { ...info, ...browser, ...enterprise }, branch);
     }
 
     /** Remembers the base of the pull request in the answer for the place and its branch (and forgets it when there is none), and gives the answer back. */

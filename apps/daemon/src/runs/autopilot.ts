@@ -76,23 +76,26 @@ export function continueText(keys: readonly string[]): string {
     return `Your tasks ${keys.join(', ')} are still open. Continue, or mark a task Blocked with a comment if it waits on user.`;
 }
 
-/** What the cap counts for one chat: the nudges since the last progress, and the state of the linked tasks when the last one went. */
-interface Streak {
-    sent: number;
-    tasks: string;
-}
-
 /**
  * Nudges an Autopilot orchestrator that stopped with open tasks (`decideContinue`). It hears of each end of a turn through the status hook of the
- * orchestrator's run and sends the nudge as a message from `autopilot`, which starts the next turn at once. The counter lives in memory, per chat: it
- * restarts when the person writes (`personWrote`) or when a linked task changed since the last nudge, and is lost with the daemon.
+ * orchestrator's run and sends the nudge as a message from `autopilot`, which starts the next turn at once. The counter and task fingerprint are stored
+ * with the message. They reset when the person writes (`personWrote`) or when a linked task changed since the last nudge.
  */
 export class Autopilot {
-    private streaks = new Map<string, Streak>();
+    private stopped = false;
 
     /** Built after the thread notices, whose status hook it extends. */
     constructor(private deps: MessageDeps) {
         const previous = deps.runs.onOrchestratorStatus;
+        const previousInTransaction = deps.runs.onOrchestratorStatusInTransaction;
+        deps.runs.onOrchestratorStatusInTransaction = run => {
+            previousInTransaction(run);
+            if (run.chatId) {
+                deps.store.db
+                    .query('UPDATE chats SET autopilot_pending = ? WHERE id = ?')
+                    .run(run.status === 'succeeded' ? 1 : 0, run.chatId);
+            }
+        };
 
         deps.runs.onOrchestratorStatus = run => {
             previous(run);
@@ -106,13 +109,31 @@ export class Autopilot {
         };
     }
 
+    stop(): void {
+        this.stopped = true;
+    }
+
+    /** Reconsider completed turns whose post-commit decision was interrupted by a restart. */
+    recover(): void {
+        const rows = this.deps.store.db
+            .query(
+                'SELECT id, orchestrator_run_id AS runId FROM chats WHERE autopilot_pending = 1 AND orchestrator_run_id IS NOT NULL'
+            )
+            .all() as { id: string; runId: string }[];
+        for (const row of rows) this.consider(row.id, row.runId);
+    }
+
     /** The person wrote to the chat: the count starts over. */
     personWrote(chatId: string): void {
-        this.streaks.delete(chatId);
+        this.deps.store.db
+            .query('UPDATE chats SET autopilot_streak_count = 0, autopilot_streak_tasks = NULL WHERE id = ?')
+            .run(chatId);
     }
 
     private consider(chatId: string, runId: string): void {
+        if (this.stopped) return;
         const { store } = this.deps;
+        let fallback: { text: string; sent: number; state: string } | undefined;
 
         try {
             store.tx(() => {
@@ -122,6 +143,12 @@ export class Autopilot {
                 if (!chat || !run || chat.orchestratorRunId !== runId) {
                     return;
                 }
+                const pending = store.db.query('SELECT autopilot_pending FROM chats WHERE id = ?').get(chatId) as {
+                    autopilot_pending: number;
+                } | null;
+                if (!pending?.autopilot_pending) return;
+                store.db.query('UPDATE chats SET autopilot_pending = 0 WHERE id = ?').run(chatId);
+                store.afterCommit(store.activitySettled);
 
                 const labels = listLabels(store.db, chat.projectId);
                 const blocked = new Set(labels.filter(isBlockedLabel).map(label => label.id));
@@ -140,8 +167,12 @@ export class Autopilot {
                 });
                 // A change of any linked task since the last nudge is progress: the count starts over.
                 const state = tasks.map(task => `${task.key}:${task.category}:${task.blocked}`).join(',');
-                const streak = this.streaks.get(chatId);
-                const sent = streak && streak.tasks === state ? streak.sent : 0;
+                const streak = store.db
+                    .query(
+                        'SELECT autopilot_streak_count AS sent, autopilot_streak_tasks AS tasks FROM chats WHERE id = ?'
+                    )
+                    .get(chatId) as { sent: number; tasks: string | null };
+                const sent = streak.tasks === state ? streak.sent : 0;
                 const decision = decideContinue({
                     mode: chat.mode,
                     thread: Boolean(chat.parentChatId),
@@ -164,15 +195,64 @@ export class Autopilot {
                     return;
                 }
 
-                this.streaks.set(chatId, { sent: sent + 1, tasks: state });
-                sendMessage(this.deps, chatId, {
-                    text: continueText(decision.keys),
-                    mode: 'queue',
-                    from: { kind: 'autopilot' },
-                });
+                store.db
+                    .query('UPDATE chats SET autopilot_streak_count = ?, autopilot_streak_tasks = ? WHERE id = ?')
+                    .run(sent + 1, state, chatId);
+                const text = continueText(decision.keys);
+                fallback = { text, sent: sent + 1, state };
+                if (!this.deps.agents.isEnabled(run.engine)) {
+                    this.deps.queue.enqueue(chat, run, {
+                        text,
+                        content: text,
+                        mode: 'queue',
+                        files: [],
+                        from: { kind: 'autopilot' },
+                    });
+                    this.deps.queue.pause(chatId, 'failed');
+                } else {
+                    sendMessage(this.deps, chatId, { text, mode: 'queue', from: { kind: 'autopilot' } });
+                }
             });
         } catch (error) {
             console.error(`[clowdy] continuing chat ${chatId} failed: ${errorMessage(error)}`);
+            if (!fallback) return;
+            try {
+                const { text, sent, state } = fallback;
+                store.tx(() => {
+                    const chat = getChat(store.db, chatId);
+                    const run = getRun(store.db, runId);
+                    const pending = store.db.query('SELECT autopilot_pending FROM chats WHERE id = ?').get(chatId) as {
+                        autopilot_pending: number;
+                    } | null;
+                    if (
+                        !chat ||
+                        !run ||
+                        chat.orchestratorRunId !== runId ||
+                        run.status !== 'succeeded' ||
+                        chat.archivedAt !== undefined ||
+                        chat.queuePaused ||
+                        queueOf(chat).length ||
+                        !pending?.autopilot_pending
+                    )
+                        return;
+                    this.deps.queue.enqueue(chat, run, {
+                        text,
+                        content: text,
+                        mode: 'queue',
+                        files: [],
+                        from: { kind: 'autopilot' },
+                    });
+                    this.deps.queue.pause(chatId, 'failed');
+                    store.db
+                        .query(
+                            'UPDATE chats SET autopilot_pending = 0, autopilot_streak_count = ?, autopilot_streak_tasks = ? WHERE id = ?'
+                        )
+                        .run(sent, state, chatId);
+                    store.afterCommit(store.activitySettled);
+                });
+            } catch (holdError) {
+                console.error(`[clowdy] preserving continuation for chat ${chatId} failed: ${errorMessage(holdError)}`);
+            }
         }
     }
 }

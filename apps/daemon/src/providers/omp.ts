@@ -1,4 +1,47 @@
-import type { Provider } from './types';
+import { runProgram } from '../process/run';
+import { text } from './parse';
+
+import type { AgentModel, AgentModels } from '@clowdy/protocol';
+import type { ProbeContext, Provider } from './types';
+
+/** The CLI lists models available to the current account without opening a session. */
+export async function ompModels(context: ProbeContext): Promise<AgentModels> {
+    const run = await runProgram(context.program, ['models', '--json'], {
+        env: context.env,
+        cwd: context.cwd,
+        timeoutMs: 30_000,
+        signal: context.signal,
+    });
+    if (run.error || run.timedOut || run.code !== 0) {
+        return { state: 'error', models: [], detail: 'omp could not list its models' };
+    }
+    let data: unknown;
+    try {
+        data = JSON.parse(run.stdout);
+    } catch {
+        return { state: 'error', models: [], detail: 'omp did not return a model list' };
+    }
+    const rows: unknown[] =
+        data && typeof data === 'object' && 'models' in data && Array.isArray(data.models) ? data.models : [];
+    const models = new Map<string, AgentModel>();
+    for (const row of rows) {
+        if (!row || typeof row !== 'object') continue;
+        const id = 'selector' in row ? text(row.selector) : undefined;
+        if (!id || models.has(id)) continue;
+        const efforts =
+            'thinking' in row && Array.isArray(row.thinking)
+                ? [...new Set((row.thinking as unknown[]).map(text).filter((value): value is string => !!value))]
+                : [];
+        models.set(id, {
+            id,
+            name: ('name' in row ? text(row.name) : undefined) ?? id,
+            ...(efforts.length && { efforts }),
+        });
+    }
+    return models.size
+        ? { state: 'ok', models: [...models.values()], fetchedAt: context.now() }
+        : { state: 'error', models: [], detail: 'omp listed no available models' };
+}
 
 export const omp: Provider = {
     spec: {
@@ -7,5 +50,7 @@ export const omp: Provider = {
         programs: ['omp'],
         launch: { kind: 'binary', args: ['acp'] },
         login: 'omp login',
+        compact: '/compact',
     },
+    models: ompModels,
 };

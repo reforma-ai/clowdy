@@ -24,16 +24,18 @@ export interface DiscoveryOptions {
     loginPath?: () => Promise<string | undefined>;
     /** Folders searched after the paths above; the usual install folders by default. */
     installDirs?: string[];
+    /** Provider-declared paths relative to the home directory. */
+    providerInstallDirs?: readonly string[];
 }
 
 /** Folders where agents get installed that a GUI app's `PATH` does not have. */
-function installDirs(home: string): string[] {
+function installDirs(home: string, providerDirs: readonly string[]): string[] {
     return [
         join(home, '.local', 'bin'),
         join(home, '.bun', 'bin'),
         join(home, '.cargo', 'bin'),
         join(home, '.npm-global', 'bin'),
-        join(home, '.claude', 'local'),
+        ...providerDirs.map(dir => join(home, dir)),
         '/opt/homebrew/bin',
         '/usr/local/bin',
     ];
@@ -109,7 +111,7 @@ export class Discovery {
         this.platform = options.platform ?? process.platform;
         this.home = options.home ?? homedir();
         this.readLogin = options.loginPath ?? (() => readLoginPath(this.env));
-        this.extraDirs = options.installDirs ?? installDirs(this.home);
+        this.extraDirs = options.installDirs ?? installDirs(this.home, options.providerInstallDirs ?? []);
     }
 
     /** The folders searched, in order, without repeats. */

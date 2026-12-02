@@ -1,0 +1,10 @@
+/* The facts row caps its own children; this group has to cap the lines inside it the same way. */
+.group {
+    max-width: 100%;
+    min-width: 0;
+}
+
+.group > * {
+    max-width: 100%;
+    min-width: 0;
+}

@@ -350,7 +350,7 @@ describe('the badges', () => {
         );
 
         expect(badge('Claude Code').hasAttribute('data-muted')).toBe(true);
-        expect(badge('Claude Code').getAttribute('aria-label')).toBe('Claude Code usage: being checked');
+        expect(badge('Claude Code').getAttribute('aria-label')).toBe('Claude Code usage: not available');
         expect(badge('Codex').hasAttribute('data-muted')).toBe(false);
     });
 
@@ -541,7 +541,7 @@ describe('the popover', () => {
         expect(tone('Codex')).toEqual(['warning', 'primary']);
     });
 
-    it('says a provider is being checked while its usage has not been read', async () => {
+    it('says usage is unavailable while no reading is present', async () => {
         await start(
             agentsWith(providers => {
                 delete providers.claude.usage;
@@ -550,7 +550,7 @@ describe('the popover', () => {
         );
         await openPopover();
 
-        expect(section('Claude Code').textContent).toContain('Checking…');
+        expect(section('Claude Code').textContent).toContain('Usage not available yet');
         expect(bars(section('Claude Code'))).toHaveLength(0);
         // The account line falls back to the provider's own name when nobody is known.
         expect(section('Claude Code').textContent).toContain('Claude Code');

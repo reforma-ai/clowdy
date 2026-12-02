@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { COMMIT_MESSAGE_PROVIDERS, PERMISSION_PRESETS } from './agents';
+import { PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
 import {
     LAST_USED,
@@ -574,7 +574,10 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('agents.setCommitMessageProvider'),
-        provider: z.enum(COMMIT_MESSAGE_PROVIDERS).nullable(),
+        provider: z
+            .string()
+            .regex(/^[a-z0-9][a-z0-9-]{0,31}$/)
+            .nullable(),
     }),
 
     z.object({ ...base, type: z.literal('settings.setDelegation'), settings: delegationSettingsSchema }),

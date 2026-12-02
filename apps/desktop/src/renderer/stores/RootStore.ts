@@ -49,6 +49,7 @@ export interface RootStoreOptions {
     storage?: KeyValueStorage;
     /** Shows a daemon notice to the person. */
     notify?: (notice: Notice) => void;
+    activityEvent?: (event: ClowdyEvent, root: RootStore) => void;
     /** Selections every project's window starts with (fixtures mode reads them from the page URL). */
     initialUi?: InitialProjectUi;
 }
@@ -82,6 +83,7 @@ export class RootStore {
     readonly #states = observable.map<ProjectId, ProjectState>({}, { deep: false });
     readonly #storage: KeyValueStorage | undefined;
     readonly #notify: ((notice: Notice) => void) | undefined;
+    readonly #activityEvent: ((event: ClowdyEvent, root: RootStore) => void) | undefined;
     #unsubscribe: (() => void) | undefined;
     #agentsSeq = 0;
     #agentsInflight: Promise<void> | undefined;
@@ -98,10 +100,11 @@ export class RootStore {
 
     constructor(
         readonly transport: Transport,
-        { storage = browserStorage(), notify, initialUi }: RootStoreOptions = {}
+        { storage = browserStorage(), notify, initialUi, activityEvent }: RootStoreOptions = {}
     ) {
         this.#storage = storage;
         this.#notify = notify;
+        this.#activityEvent = activityEvent;
         this.ui = new UiStore(storage, initialUi, projectId => this.projectState(projectId)?.tasks);
         this.activity = new ActivityStore({
             projects: () => this.projects,
@@ -404,6 +407,14 @@ export class RootStore {
         const { data } = event;
 
         this.#activityQueue?.push(event);
+        if (
+            this.activity.supported &&
+            event.cursor > this.activity.cursor &&
+            this.syncStatus === 'connected' &&
+            !this.activity.resyncing
+        ) {
+            this.#activityEvent?.(event, this);
+        }
         this.activity.applyEvent(event);
 
         if (data.type === 'project.upserted') {
@@ -497,7 +508,11 @@ export class RootStore {
             runInAction(() => {
                 this.#activityQueue = undefined;
                 this.activity.applySnapshot(snapshot.activity, snapshot.projects, snapshot.cursor);
-                for (const event of events) this.activity.applyEvent(event);
+                for (const event of events) {
+                    if (this.activity.supported && event.cursor > this.activity.cursor)
+                        this.#activityEvent?.(event, this);
+                    this.activity.applyEvent(event);
+                }
                 if (this.#feedCursor < snapshot.cursor) {
                     // The snapshot may include Spaces whose upsert/delete has not reached the root store yet.
                     this.#activityTargetCursor = snapshot.cursor;

@@ -6,7 +6,7 @@
 .band {
     display: grid;
     flex-shrink: 0;
-    grid-template-columns: minmax(max-content, 1fr) minmax(0, 28rem) minmax(max-content, 1fr);
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, 28rem) minmax(0, 1fr);
     align-items: center;
     column-gap: var(--spacing-md);
     height: var(--title-band-height);
@@ -35,6 +35,8 @@
     grid-column: 3;
     align-items: center;
     justify-self: end;
+    min-width: 0;
+    max-width: 100%;
     padding-right: max(
         0px,
         calc(var(--titlebar-inset-end) - var(--side-rail-width) + var(--spacing-lg) * sign(var(--titlebar-inset-end)))

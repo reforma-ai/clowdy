@@ -4,7 +4,7 @@ import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
-import { COMMIT_MESSAGE_PROVIDERS, commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
+import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -18,16 +18,6 @@ import { BranchPrefixRow } from './BranchPrefixRow';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
 
-const PROVIDER_NAMES: Record<CommitMessageProvider, string> = {
-    codex: 'Codex',
-    claude: 'Claude Code',
-    cursor: 'Cursor',
-};
-const PROVIDER_OPTIONS = [
-    { id: 'off', label: 'Off', provider: null },
-    ...COMMIT_MESSAGE_PROVIDERS.map(id => ({ id, label: PROVIDER_NAMES[id], provider: id })),
-];
-
 export const SourceControlPage = observer(function SourceControlPage() {
     const root = useRootStore();
     const { agents, status, refresh } = useAgents();
@@ -38,6 +28,14 @@ export const SourceControlPage = observer(function SourceControlPage() {
     const attributionEpoch = useRef(0);
     const savingAttributionRef = useRef(false);
     const selected = commitMessageAgent(agents);
+    const options = [
+        { id: '$off', label: 'Off', provider: null },
+        ...agents
+            .filter(agent => agent.gitTextPriority !== undefined)
+            .slice()
+            .sort((a, b) => a.gitTextPriority! - b.gitTextPriority! || a.name.localeCompare(b.name))
+            .map(agent => ({ id: agent.id, label: agent.name, provider: agent.id })),
+    ];
 
     useEffect(() => {
         let active = true;
@@ -120,10 +118,10 @@ export const SourceControlPage = observer(function SourceControlPage() {
                             aria-busy={saving || undefined}
                             size="sm"
                             isDisabled={saving || status !== 'ready'}
-                            items={PROVIDER_OPTIONS}
-                            selectedKey={selected?.id ?? 'off'}
+                            items={options}
+                            selectedKey={selected?.id ?? '$off'}
                             onSelectionChange={(key: unknown) => {
-                                const choice = PROVIDER_OPTIONS.find(option => option.id === key);
+                                const choice = options.find(option => option.id === key);
 
                                 if (choice) void selectProvider(choice.provider);
                             }}

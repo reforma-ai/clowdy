@@ -4,10 +4,12 @@ import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { docMentions, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
+import { Message } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -306,12 +308,17 @@ describe('the list', () => {
         expect(rowKeys()).toEqual([MAIN_GROUP, 'c-4', 'c-5', 'c-3', 'c-6', 'c-1', 'c-2']);
     });
 
-    it('marks a chat that started with the provider it runs on, and one that has not with the speech bubble', async () => {
+    it('marks a started chat with its provider and an unstarted chat with the speech bubble', async () => {
         const providerOf = (key: string) => rowOf(key).querySelector('[data-provider]')?.getAttribute('data-provider');
 
         // c-1 has an orchestrator on Claude; c-4 never got a message.
         expect(providerOf('c-1')).toBe('claude');
         expect(providerOf('c-4')).toBeUndefined();
+        const bubble = document.createElement('div');
+        bubble.innerHTML = renderToStaticMarkup(<Message width={14} height={14} />);
+        expect([...rowOf('c-4').querySelectorAll('svg')].some(svg => svg.isEqualNode(bubble.firstElementChild))).toBe(
+            true
+        );
 
         // A chat on another agent shows that agent's mark: the chat's own choice, else its orchestrator's.
         await draw(() => {
@@ -319,11 +326,16 @@ describe('the list', () => {
         });
         expect(providerOf('c-1')).toBe('codex');
 
-        // An agent with no mark of its own keeps the speech bubble.
+        // An agent without a brand mark gets the generic provider ring.
         await draw(() => {
             project().chats.set('c-1', { ...project().chats.get('c-1')!, engine: 'fake' });
         });
-        expect(providerOf('c-1')).toBeUndefined();
+        expect(providerOf('c-1')).toBe('fake');
+        const ring = rowOf('c-1').querySelector('[data-provider="fake"] circle');
+        expect({ fill: ring?.getAttribute('fill'), stroke: ring?.getAttribute('stroke') }).toEqual({
+            fill: 'none',
+            stroke: 'currentColor',
+        });
     });
 
     it('previews an expanded chat as a block and restores its position on cancellation', async () => {

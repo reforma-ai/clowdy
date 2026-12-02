@@ -19,8 +19,7 @@ import type { StreamLinks } from './StreamLinks';
 
 /*
  * The agent cards in a stream, on the fixture project: the orchestrator r-orch-1 has a finished `Agent` call (tc-agent-1, native child r-na-01), two running
- * ones (tc-agent-2, native child r-na-02, which is searching, and tc-agent-3) and a failed one (tc-agent-4, r-na-04). The test build has no MobX observer
- * plugin, so the view is drawn again by hand after a change.
+ * ones (tc-agent-2, native child r-na-02, which is searching, and tc-agent-3) and a failed one (tc-agent-4, r-na-04).
  */
 
 const memoryStorage = (): KeyValueStorage => {
@@ -124,6 +123,52 @@ async function draw(calls: StreamItemBody[], active = true, given: StreamLinks =
 }
 
 describe("the card of an agent's own sub-agent", () => {
+    it('promotes a linked tool into a card when its child arrives, including in finished work', async () => {
+        const project = store.selectedProject!;
+        const child = project.runs.get('r-na-01')!;
+        const call: ToolBody = {
+            ...fixtureCall('tc-agent-1'),
+            name: 'Task: read hello.txt',
+            input: { _toolName: 'task', prompt: 'Read hello.txt' },
+        };
+        const items: StreamItem[] = [
+            { id: 'question', runId: 'r-orch-1', seq: 0, at: 0, body: { kind: 'user', text: 'Read it' } },
+            {
+                id: 'other',
+                runId: 'r-orch-1',
+                seq: 1,
+                at: 1,
+                body: { ...call, toolCallId: 'other', name: 'Task: unrelated' },
+            },
+            { id: 'call', runId: 'r-orch-1', seq: 2, at: 2, body: call },
+            { id: 'answer', runId: 'r-orch-1', seq: 3, at: 3, body: { kind: 'assistant', text: 'Done', done: true } },
+        ];
+        runInAction(() => project.runs.delete(child.id));
+        const opened = vi.fn();
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <StreamView items={items} links={{ onOpenRun: opened }} />
+                </RootStoreProvider>
+            )
+        );
+        const worked = [...container.querySelectorAll('button')].find(button =>
+            button.textContent?.startsWith('Worked')
+        )!;
+        await act(async () => worked.click());
+        expect(cards()).toHaveLength(0);
+
+        await act(async () => {
+            runInAction(() => project.runs.set(child.id, child));
+        });
+        expect(cards()).toHaveLength(1);
+        expect(card().getAttribute('data-outcome')).toBe('finished');
+        expect(text()).toContain(child.result);
+        await act(async () => opener()!.click());
+        expect(opened).toHaveBeenCalledWith(child.id);
+        expect(container.textContent).toContain('Task: unrelated');
+    });
+
     it('keeps the sub-agent card and its link when an image result cannot be displayed', async () => {
         await draw([{ ...fixtureCall('tc-agent-1'), imageError: 'Image unavailable' }]);
 
@@ -162,6 +207,19 @@ describe("the card of an agent's own sub-agent", () => {
     });
 
     it('shimmers what the sub-agent was asked to do while the call runs, with what the child does now as its one live line', async () => {
+        const runs = store.selectedProject!.runs;
+        const child = runs.get('r-na-02')!;
+        // Another parent reused the call id; it must not supply this card's status, activity or navigation.
+        runInAction(() =>
+            runs.set('other-child', {
+                ...child,
+                id: 'other-child',
+                parentRunId: 'other-parent',
+                status: 'succeeded',
+                summary: 'Other task',
+                createdAt: child.createdAt + 1,
+            })
+        );
         await draw([fixtureCall('tc-agent-2')]);
 
         expect(text()).toBe('Find where the price is computedSearching useBookingPrice');
@@ -203,9 +261,10 @@ describe("the card of an agent's own sub-agent", () => {
     });
 
     it("says the agent was interrupted when the stream's run is over and the call never ended", async () => {
+        runInAction(() => store.selectedProject!.runs.delete('r-na-02'));
         await draw([fixtureCall('tc-agent-2')], false);
 
-        expect(text()).toBe('Find where the price is computed was interrupted');
+        expect(text()).toBe('Explore agent was interrupted');
         expect(card().getAttribute('data-outcome')).toBe('interrupted');
         expect(card().getAttribute('aria-busy')).toBeNull();
     });
@@ -243,6 +302,20 @@ describe("the card of an agent's own sub-agent", () => {
 
         expect(text()).toBe('Find where the price is computedSearching useBookingPrice');
         expect(card().getAttribute('aria-busy')).toBe('true');
+    });
+
+    it('keeps a child waiting for background work live when the parent and its call have ended', async () => {
+        const runs = store.selectedProject!.runs;
+        runInAction(() => runs.set('r-na-02', { ...runs.get('r-na-02')!, status: 'waiting_background' }));
+        await draw([{ ...fixtureCall('tc-agent-2'), state: 'done' }], false);
+
+        expect(card().getAttribute('data-outcome')).toBeNull();
+        expect(card().getAttribute('aria-busy')).toBe('true');
+        expect(described()).toBe('Waiting for background work');
+        await act(async () => runInAction(() => runs.set('r-na-02', { ...runs.get('r-na-02')!, awaitingUser: true })));
+        expect(described()).toBe('Waiting for you');
+        await act(async () => opener()!.click());
+        expect(ui().runId).toBe('r-na-02');
     });
 
     it('says what its child says when the call returned: stopped alone is interrupted, failed is failed with its reason', async () => {

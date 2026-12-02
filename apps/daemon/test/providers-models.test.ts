@@ -8,7 +8,10 @@ import { PROVIDERS } from '../src/providers/builtin';
 import { claudeModelsError, parseClaudeModels } from '../src/providers/claude/models';
 import { codexModel } from '../src/providers/codex/models';
 import { cursorModels, parseCursorFamilies, parseCursorModels } from '../src/providers/cursor/models';
+import { geminiModels } from '../src/providers/gemini';
 import { ModelCatalog } from '../src/providers/models';
+import { ompModels } from '../src/providers/omp';
+import { openCodeModels } from '../src/providers/opencode';
 import { FAKE_AGENT } from './acp-helpers';
 import { cleanTempDirs, Harness, testAgents, testConfig, testSpec } from './helpers';
 
@@ -39,6 +42,119 @@ const response = (models: unknown[]) =>
         type: 'control_response',
         response: { subtype: 'success', request_id: 'clowdy-models', response: { models } },
     });
+
+describe('Gemini models', () => {
+    test('reads the CLI model list and rejects failed or malformed responses', async () => {
+        const executable = program(
+            'gemini',
+            `
+            [ "$1 $2 $3" = "--list-models --output-format json" ] || exit 2
+            [ "$FAIL" = yes ] && exit 3
+            [ "$BAD" = yes ] && { printf 'invalid'; exit 0; }
+            printf '[{"modelId":"auto","name":"Auto"},{"modelId":"model-a","name":"A"},{"modelId":"auto","name":"duplicate"}]'
+        `
+        );
+        const context = {
+            program: executable,
+            env: { PATH: process.env.PATH ?? '' },
+            cwd: root,
+            home: root,
+            platform: process.platform,
+            fetch,
+            now: () => 42,
+        };
+        expect(await geminiModels(context)).toEqual({
+            state: 'ok',
+            models: [
+                { id: 'auto', name: 'Auto' },
+                { id: 'model-a', name: 'A' },
+            ],
+            fetchedAt: 42,
+        });
+        for (const flag of ['FAIL', 'BAD']) {
+            expect(await geminiModels({ ...context, env: { ...context.env, [flag]: 'yes' } })).toMatchObject({
+                state: 'error',
+                models: [],
+            });
+        }
+    });
+});
+
+describe('omp models', () => {
+    test('reads account model selectors and reasoning levels and rejects failed or malformed output', async () => {
+        const executable = program(
+            'omp',
+            `
+            [ "$1 $2" = "models --json" ] || exit 2
+            [ "$FAIL" = yes ] && exit 3
+            [ "$BAD" = yes ] && { printf 'invalid'; exit 0; }
+            [ "$EMPTY" = yes ] && { printf '{"models":[]}'; exit 0; }
+            printf '{"models":[{"selector":"vendor/model","name":"Model","thinking":["low","high","low"]},{"selector":"other/model","name":"Other","thinking":[]},{"selector":"vendor/model"},{}]}'
+        `
+        );
+        const context = {
+            program: executable,
+            env: { PATH: process.env.PATH ?? '' },
+            cwd: root,
+            home: root,
+            platform: process.platform,
+            fetch,
+            now: () => 42,
+        };
+        expect(await ompModels(context)).toEqual({
+            state: 'ok',
+            models: [
+                { id: 'vendor/model', name: 'Model', efforts: ['low', 'high'] },
+                { id: 'other/model', name: 'Other' },
+            ],
+            fetchedAt: 42,
+        });
+        for (const flag of ['FAIL', 'BAD', 'EMPTY']) {
+            expect(await ompModels({ ...context, env: { ...context.env, [flag]: 'yes' } })).toMatchObject({
+                state: 'error',
+                models: [],
+            });
+        }
+        const stopped = new AbortController();
+        stopped.abort();
+        expect(await ompModels({ ...context, signal: stopped.signal })).toMatchObject({ state: 'error', models: [] });
+    });
+});
+
+describe('OpenCode models', () => {
+    test('lists selectable IDs and rejects a failed command even when it printed rows', async () => {
+        const executable = program(
+            'opencode',
+            `
+            [ "$1" = models ] || exit 2
+            printf 'vendor/model-one\nvendor/org/model-two\nvendor/model-one\n'
+            [ "$FAIL" != yes ]
+        `
+        );
+        const context = {
+            program: executable,
+            env: { PATH: process.env.PATH ?? '' },
+            cwd: root,
+            home: root,
+            platform: process.platform,
+            fetch,
+            now: () => 42,
+        };
+
+        expect(await openCodeModels(context)).toEqual({
+            state: 'ok',
+            models: [
+                { id: 'vendor/model-one', name: 'vendor/model-one' },
+                { id: 'vendor/org/model-two', name: 'vendor/org/model-two' },
+            ],
+            fetchedAt: 42,
+        });
+        expect(await openCodeModels({ ...context, env: { ...context.env, FAIL: 'yes' } })).toMatchObject({
+            state: 'error',
+            models: [],
+        });
+    });
+});
 
 describe('Claude Code models', () => {
     const rows = [
@@ -670,7 +786,7 @@ describe('ModelCatalog', () => {
     test('is unavailable for an agent it has no way to read or that is not installed', async () => {
         const catalog = new ModelCatalog({ registry: registryOf({}) });
 
-        expect(await catalog.get('opencode')).toMatchObject({
+        expect(await catalog.get('quiet')).toMatchObject({
             state: 'unavailable',
             detail: expect.stringContaining('cannot list the models'),
         });
@@ -682,6 +798,9 @@ describe('ModelCatalog', () => {
             'claude',
             'codex',
             'cursor',
+            'opencode',
+            'gemini',
+            'omp',
         ]);
     });
 });

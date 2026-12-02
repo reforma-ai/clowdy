@@ -85,29 +85,23 @@ export interface NoticeDeps extends MessageDeps {
 
 /** The notices one parent has not been told yet, and the end of their window. */
 interface Pending {
-    notices: Map<string, ThreadNotice>;
     timer: ReturnType<typeof setTimeout>;
 }
 
 /**
  * Tells a parent chat that threads below it stopped. Every turn end of a thread's orchestrator that has something to tell (`RunDriver.onTurnEnd`: it said
  * something, left background work open, or ended the work an earlier notice said was open) is a notice, and so is a thread that failed or was interrupted
- * by a restart (the status hook); a Stop, a turn ended to send a message and a compact turn say nothing. Notices wait in memory for `noticeWindowMs` after the first one of a parent, the same thread's latest
+ * by a restart (the status hook); a Stop, a turn ended to send a message and a compact turn say nothing. Notices wait for `noticeWindowMs` after the first one of a parent, the same thread's latest
  * replacing its earlier one, and then go out as one message: a parent at rest with nothing waiting in its queue starts a turn on it, any other gets it
- * in its queue (`ChatQueue.enqueueNotice`), merged with the notice already waiting there. A daemon stop inside the window loses what waits.
+ * in its queue (`ChatQueue.enqueueNotice`), merged with the notice already waiting there. The batch is stored with the outcome and recovered after a restart.
  */
 export class ThreadNotices {
     private pending = new Map<string, Pending>();
     private stopped = false;
 
-    /** Built after the chat's queue, whose status hook it extends, and before the recovery, whose interrupted threads it announces. */
+    /** Built before recovery, whose interrupted threads it announces. */
     constructor(private deps: NoticeDeps) {
-        const queueStatus = deps.runs.onOrchestratorStatus;
-
-        deps.runs.onOrchestratorStatus = run => {
-            queueStatus(run);
-            this.statusChanged(run);
-        };
+        deps.runs.onOrchestratorStatusInTransaction = run => this.statusChanged(run);
         deps.driver.onTurnEnd = (run, text) => this.turnEnded(run, text);
     }
 
@@ -116,11 +110,16 @@ export class ThreadNotices {
      * and from its queue.
      */
     consume(parentChatId: string, threadId: string): void {
-        this.pending.get(parentChatId)?.notices.delete(threadId);
-        this.deps.queue.dropNotice(parentChatId, threadId);
+        this.deps.store.tx(() => {
+            this.deps.store.db
+                .query('DELETE FROM thread_notices WHERE parent_chat_id = ? AND thread_id = ?')
+                .run(parentChatId, threadId);
+            this.deps.queue.dropNotice(parentChatId, threadId);
+            this.deps.store.afterCommit(this.deps.store.activitySettled);
+        });
     }
 
-    /** Drop queued notices transactionally and forget the in-memory notice only after commit. */
+    /** Replace pending and queued notices transactionally when a thread moves. */
     detach(parentChatId: string, threadId: string): void {
         const { store, queue } = this.deps;
         const parent = getChat(store.db, parentChatId);
@@ -128,7 +127,7 @@ export class ThreadNotices {
         const queued = parent?.queue
             ?.flatMap(item => (item.from?.kind === 'threadNotice' ? item.from.threads : []))
             .find(item => item.chatId === threadId);
-        const previous = this.pending.get(parentChatId)?.notices.get(threadId) ?? queued;
+        const previous = this.read(parentChatId).find(notice => notice.chatId === threadId) ?? queued;
         const run = parent?.orchestratorRunId ? getRun(store.db, parent.orchestratorRunId) : undefined;
         if (parent && thread && run) {
             const pause = parent.queuePaused ?? (parent.archivedAt !== undefined ? 'stopped' : undefined);
@@ -143,10 +142,12 @@ export class ThreadNotices {
         } else {
             queue.dropNotice(parentChatId, threadId);
         }
-        store.afterCommit(() => this.pending.get(parentChatId)?.notices.delete(threadId));
+        store.db
+            .query('DELETE FROM thread_notices WHERE parent_chat_id = ? AND thread_id = ?')
+            .run(parentChatId, threadId);
     }
 
-    /** The daemon stops: what waits in a window is lost, and nothing new is taken. */
+    /** The daemon stops: timers are cleared; their stored batches remain. */
     stop(): void {
         this.stopped = true;
 
@@ -203,24 +204,36 @@ export class ThreadNotices {
 
     /* -------------------------------- Delivery -------------------------------- */
 
-    /** Keeps the notice until the parent's window ends, which the first notice of a parent opens; the same thread's latest replaces its earlier one. */
+    /** Save the latest report atomically with the outcome that produced it. */
     private add(parentChatId: string, notice: ThreadNotice): void {
-        if (this.stopped) {
-            return;
-        }
+        const { store } = this.deps;
+        store.db
+            .query(`
+            INSERT INTO thread_notices (parent_chat_id, thread_id, notice, created_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT(parent_chat_id, thread_id) DO UPDATE SET notice = excluded.notice
+        `)
+            .run(parentChatId, notice.chatId, JSON.stringify(notice), Date.now());
+        store.afterCommit(() => this.schedule(parentChatId));
+    }
 
-        const pending = this.pending.get(parentChatId);
+    private read(parentChatId: string): ThreadNotice[] {
+        const rows = this.deps.store.db
+            .query('SELECT notice FROM thread_notices WHERE parent_chat_id = ? ORDER BY created_at, rowid')
+            .all(parentChatId) as { notice: string }[];
+        return rows.map(row => JSON.parse(row.notice) as ThreadNotice);
+    }
 
-        if (pending) {
-            pending.notices.set(notice.chatId, notice);
+    private schedule(parentChatId: string, delay = this.deps.config.timings.noticeWindowMs): void {
+        if (this.stopped || this.pending.has(parentChatId)) return;
+        this.pending.set(parentChatId, { timer: setTimeout(() => this.flush(parentChatId), delay) });
+    }
 
-            return;
-        }
-
-        this.pending.set(parentChatId, {
-            notices: new Map([[notice.chatId, notice]]),
-            timer: setTimeout(() => this.flush(parentChatId), this.deps.config.timings.noticeWindowMs),
-        });
+    /** Recover undelivered batches after the run and workflow recovery. */
+    recover(): void {
+        const rows = this.deps.store.db.query('SELECT DISTINCT parent_chat_id FROM thread_notices').all() as {
+            parent_chat_id: string;
+        }[];
+        for (const row of rows) this.schedule(row.parent_chat_id, 0);
     }
 
     /**
@@ -231,26 +244,26 @@ export class ThreadNotices {
      */
     private flush(parentChatId: string): void {
         const { store, queue } = this.deps;
-        const threads = [...(this.pending.get(parentChatId)?.notices.values() ?? [])];
-
         this.pending.delete(parentChatId);
-
-        if (threads.length === 0) {
-            return;
-        }
 
         try {
             store.tx(() => {
+                const threads = this.read(parentChatId);
+                if (threads.length === 0) return;
                 const chat = getChat(store.db, parentChatId);
                 const run = chat?.orchestratorRunId ? getRun(store.db, chat.orchestratorRunId) : undefined;
 
                 if (!chat || !run || chat.archivedAt !== undefined) {
+                    store.db.query('DELETE FROM thread_notices WHERE parent_chat_id = ?').run(parentChatId);
+                    store.afterCommit(store.activitySettled);
                     return;
                 }
 
                 const atRest = run.status === 'succeeded' || run.status === 'waiting_background';
 
-                if (atRest && chat.queuePaused === undefined && queueOf(chat).length === 0) {
+                if (!this.deps.agents.isEnabled(run.engine)) {
+                    queue.enqueueNotice({ ...chat, queuePaused: chat.queuePaused ?? 'failed' }, run, threads);
+                } else if (atRest && chat.queuePaused === undefined && queueOf(chat).length === 0) {
                     // A notice has no words of its own: the stream draws it from `from`, and the agent reads `content`.
                     sendMessage(this.deps, chat.id, {
                         text: '',
@@ -261,11 +274,27 @@ export class ThreadNotices {
                 } else {
                     queue.enqueueNotice(chat, run, threads);
                 }
+                store.db.query('DELETE FROM thread_notices WHERE parent_chat_id = ?').run(parentChatId);
             });
         } catch (error) {
             console.error(
                 `[clowdy] telling chat ${parentChatId} that its threads stopped failed: ${errorMessage(error)}`
             );
+            try {
+                store.tx(() => {
+                    const chat = getChat(store.db, parentChatId);
+                    const run = chat?.orchestratorRunId ? getRun(store.db, chat.orchestratorRunId) : undefined;
+                    const threads = this.read(parentChatId);
+                    if (!chat || !run || chat.archivedAt !== undefined || threads.length === 0) return;
+                    queue.enqueueNotice({ ...chat, queuePaused: chat.queuePaused ?? 'failed' }, run, threads);
+                    store.db.query('DELETE FROM thread_notices WHERE parent_chat_id = ?').run(parentChatId);
+                });
+            } catch (holdError) {
+                console.error(
+                    `[clowdy] preserving chat ${parentChatId}'s thread notice failed: ${errorMessage(holdError)}`
+                );
+                this.schedule(parentChatId, Math.max(1000, this.deps.config.timings.noticeWindowMs));
+            }
         }
     }
 }

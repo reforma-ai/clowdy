@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -81,6 +81,7 @@ class ScriptedHost implements WorkflowHost {
     readonly executed: WorkerRequest[] = [];
     readonly aborted: string[] = [];
     readonly notices: RunNotice[] = [];
+    readonly noticeHolds: boolean[] = [];
     readonly selected: unknown[] = [];
     /** What `notify` answers, in turn; `delivered` when it runs out. */
     verdicts: ('delivered' | 'abandoned' | 'retry')[] = [];
@@ -145,8 +146,9 @@ class ScriptedHost implements WorkflowHost {
         return this.folders.get(originChatId);
     }
 
-    notify(_originChatId: string, notice: RunNotice): 'delivered' | 'abandoned' | 'retry' {
+    notify(_originChatId: string, notice: RunNotice, hold = false): 'delivered' | 'abandoned' | 'retry' {
         this.notices.push(notice);
+        this.noticeHolds.push(hold);
 
         return this.verdicts.shift() ?? 'delivered';
     }
@@ -963,6 +965,37 @@ describe('restart (check 6)', () => {
         expect(third.host.executed).toHaveLength(0);
     });
 
+    test('holds a workflow report when direct delivery throws on every attempt', async () => {
+        const w = world();
+        const attempts: boolean[] = [];
+        spyOn(w.host, 'notify').mockImplementation((_chatId, _notice, hold = false) => {
+            attempts.push(hold);
+            if (!hold) throw new Error('delivery failed');
+            return 'delivered';
+        });
+        const runId = await begin(w, script(`return 'done'`));
+        await waitFor(() => getWorkflowRun(w.db, runId)?.notice === 'delivered', 'the report to be held');
+        expect(attempts).toEqual([false, false, false, false, false, true]);
+    });
+
+    test('keeps the reason when the final attempt to hold a report fails', async () => {
+        const w = world();
+        const error = new Error('queue unavailable');
+        const log = spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            spyOn(w.host, 'notify').mockImplementation((_chatId, _notice, hold = false) => {
+                if (hold) throw error;
+                return 'retry';
+            });
+            const runId = await begin(w, script(`return 'done'`));
+            await waitFor(() => log.mock.calls.length > 0, 'the failure to be reported');
+            expect(log).toHaveBeenCalledWith(expect.stringContaining('remains pending for recovery'), error);
+            expect(getWorkflowRun(w.db, runId)?.notice).toBe('pending');
+        } finally {
+            log.mockRestore();
+        }
+    });
+
     test('a run that ended without its origin being told tells it after a restart', async () => {
         const first = world();
 
@@ -1086,7 +1119,22 @@ describe('restart (check 6)', () => {
         expect(w.host.executed).toHaveLength(0);
     });
 
-    test('a notice that cannot be delivered is tried again every 30 s, five times, and then given up', async () => {
+    test('retries recording a delivered notice after the write fails', async () => {
+        const w = world();
+        w.host.holdDelays = true;
+        w.db.run(`CREATE TRIGGER fail_delivered_notice BEFORE UPDATE OF notice ON workflow_runs
+            WHEN NEW.notice = 'delivered' BEGIN SELECT RAISE(ABORT, 'temporary failure'); END`);
+        const runId = await begin(w, script('return 1'));
+        await waitFor(() => w.host.delays.length === 1, 'the retry to be scheduled');
+        expect(w.service.status(runId).notice).toBe('pending');
+        expect(w.host.delays[0].ms).toBe(30_000);
+        w.db.run('DROP TRIGGER fail_delivered_notice');
+        w.host.delays[0].release();
+        await waitFor(() => w.service.status(runId).notice === 'delivered', 'the delivery to be recorded');
+        expect(w.host.notices).toHaveLength(2);
+    });
+
+    test('a notice that cannot be delivered is retried until delivered or explicitly abandoned', async () => {
         const w = world();
 
         w.host.verdicts = ['retry', 'retry', 'delivered'];
@@ -1099,12 +1147,23 @@ describe('restart (check 6)', () => {
 
         const hopeless = world();
 
-        hopeless.host.verdicts = Array(10).fill('retry');
+        hopeless.host.verdicts = [...Array(5).fill('retry'), 'delivered'];
 
         const other = await begin(hopeless, script(`return 1`));
 
-        await waitFor(() => hopeless.service.status(other).notice === 'abandoned', 'the notice to be given up');
-        expect(hopeless.host.notices).toHaveLength(5);
+        await waitFor(() => hopeless.service.status(other).notice === 'delivered', 'the notice to be held');
+        expect(hopeless.host.notices).toHaveLength(6);
+        expect(hopeless.host.noticeHolds).toEqual([false, false, false, false, false, true]);
+        expect(hopeless.host.delays).toHaveLength(4);
+
+        const unavailable = world();
+        unavailable.host.verdicts = [...Array(6).fill('retry')];
+        const stuck = await begin(unavailable, script(`return 1`));
+        await waitFor(() => unavailable.host.notices.length === 6, 'the held delivery attempt');
+        await Bun.sleep(20);
+        expect(unavailable.service.status(stuck).notice).toBe('pending');
+        expect(unavailable.host.delays).toHaveLength(4);
+        expect(unavailable.host.noticeHolds).toEqual([false, false, false, false, false, true]);
 
         const gone = world();
 

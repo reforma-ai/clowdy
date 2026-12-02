@@ -23,6 +23,7 @@ import {
 import {
     cleanTempDirs,
     latch,
+    restartHarness,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -1327,6 +1328,31 @@ describe('notify', () => {
         expect(engine.turns).toHaveLength(turns);
     });
 
+    test('holds a report after direct delivery repeatedly fails', async () => {
+        const { workers, notice, origin, chatOf, engine } = await setup();
+        const turns = engine.turns.length;
+        expect(workers.notify(origin.id, notice(), true)).toBe('delivered');
+        expect(chatOf(origin.id).queuePaused).toBe('failed');
+        expect(chatOf(origin.id).queue?.[0].from).toMatchObject({ kind: 'workflow' });
+        expect(engine.turns).toHaveLength(turns);
+        expect(workers.notify(origin.id, notice(), true)).toBe('delivered');
+        expect(chatOf(origin.id).queue).toHaveLength(1);
+    });
+
+    test('holds a workflow report when the provider is disabled', async () => {
+        const { h, workers, notice, origin, chatOf, engine } = await setup();
+        const turns = engine.turns.length;
+        h.daemon.services.agents.isEnabled = () => false;
+        expect(workers.notify(origin.id, notice())).toBe('delivered');
+        const chat = chatOf(origin.id);
+        expect(chat.queuePaused).toBe('failed');
+        expect(chat.queue?.[0].from).toMatchObject({ kind: 'workflow' });
+        expect(chat.completion).toBeUndefined();
+        expect(engine.turns).toHaveLength(turns);
+        expect(workers.notify(origin.id, notice())).toBe('delivered');
+        expect(chatOf(origin.id).queue).toHaveLength(1);
+    });
+
     test('says retry when the origin cannot take the message now, and delivers it once it can', async () => {
         const { h, workers, notice, origin, store, engine, workflowMessages } = await setup();
         const turns = engine.turns.length;
@@ -1437,6 +1463,63 @@ describe('notify, as the origin reads it and as a restart repeats it', () => {
         await Bun.sleep(100);
         expect(engine.turns).toHaveLength(turns + 2);
         expect(workflowMessages(chat.id)).toHaveLength(2);
+    });
+
+    test('does not leave a queued notice if saving its receipt fails', async () => {
+        const { h, on, workers, notice, runOf, chatOf, project } = await setup();
+        on('Keep busy', held(latch()));
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        h.ok('chat.send', { chatId: chat.id, text: 'Keep busy' });
+        await waitFor(() => runOf(chat.id).status === 'running', 'the origin to be busy');
+        h.store.db.run(`CREATE TRIGGER fail_workflow_receipt BEFORE INSERT ON workflow_notice_receipts
+            BEGIN SELECT RAISE(ABORT, 'temporary failure'); END`);
+        const quiet = spyOn(console, 'error').mockImplementation(() => undefined);
+        expect(workers.notify(chat.id, notice())).toBe('retry');
+        quiet.mockRestore();
+        expect(chatOf(chat.id).queue).toBeUndefined();
+        h.store.db.run('DROP TRIGGER fail_workflow_receipt');
+        expect(workers.notify(chat.id, notice())).toBe('delivered');
+        expect(chatOf(chat.id).queue).toHaveLength(1);
+    });
+
+    test('recognizes a legacy queued notice and remembers it after removal', async () => {
+        const { h, on, workers, notice, runOf, chatOf, project } = await setup();
+        on('Keep busy', held(latch()));
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        h.ok('chat.send', { chatId: chat.id, text: 'Keep busy' });
+        await waitFor(() => runOf(chat.id).status === 'running', 'the origin to be busy');
+        expect(workers.notify(chat.id, notice())).toBe('delivered');
+        h.store.db.query('DELETE FROM workflow_notice_receipts WHERE origin_chat_id = ?').run(chat.id);
+        expect(workers.notify(chat.id, notice())).toBe('delivered');
+        const queued = chatOf(chat.id).queue!;
+        expect(queued).toHaveLength(1);
+        h.ok('chat.removeQueued', { chatId: chat.id, itemId: queued[0].id });
+        expect(workers.notify(chat.id, notice())).toBe('delivered');
+        expect(chatOf(chat.id).queue).toBeUndefined();
+    });
+
+    test('does not resend a removed queued notice after a restart', async () => {
+        const { h, engine, on, workers, notice, runOf, chatOf, project } = await setup();
+        const gate = latch();
+        on('Keep busy', held(gate));
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        h.ok('chat.send', { chatId: chat.id, text: 'Keep busy' });
+        await waitFor(() => runOf(chat.id).status === 'running', 'the origin to be busy');
+        expect(workers.notify(chat.id, notice())).toBe('delivered');
+        const queued = chatOf(chat.id).queue!;
+        expect(queued).toHaveLength(1);
+        h.ok('chat.removeQueued', { chatId: chat.id, itemId: queued[0].id });
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        const { store, config, runs, driver, queue, attachments, agents, threads, autopilot } =
+            restarted.daemon.services;
+        const retry = new WorkflowWorkers(
+            { store, config, runs, driver, queue, attachments, agents, threads, autopilot },
+            { validate }
+        );
+        expect(retry.notify(chat.id, notice())).toBe('delivered');
+        expect(getChat(store.db, chat.id)?.queue).toBeUndefined();
     });
 
     test('is abandoned, not sent, for an origin whose chat is being removed', async () => {

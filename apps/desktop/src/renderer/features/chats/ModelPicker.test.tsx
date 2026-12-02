@@ -782,7 +782,7 @@ describe('when the models are not there', () => {
         const note = listLayer().querySelector<HTMLElement>('[data-provider="codex"]')!;
 
         expect(note.textContent).toContain('The models could not be read. The daemon is away');
-        expect(options()).toEqual([]);
+        expect(options().map(option => option.getAttribute('data-engine'))).toEqual(['codex']);
 
         fail = false;
         await press(note.querySelector('button'));
@@ -805,7 +805,9 @@ describe('when the models are not there', () => {
 
         expect(note.textContent).toContain('Cursor is not signed in');
         expect(note.querySelector('button')!.textContent).toBe('Retry');
-        expect(options()).toEqual([]);
+        expect(options().map(option => option.getAttribute('data-engine'))).toEqual(['cursor']);
+        await press(options()[0]);
+        expect(picks).toEqual([{ engine: 'cursor' }]);
     });
 
     it('reads a list again each time it opens while the last read gave no models, and reads nothing else', async () => {

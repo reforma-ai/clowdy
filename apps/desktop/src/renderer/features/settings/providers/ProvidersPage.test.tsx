@@ -102,6 +102,20 @@ describe('the cards', () => {
         expect(card('Cursor').textContent).toContain('Pro+');
     });
 
+    it('shows registered built-in and custom agents in the daemon order', async () => {
+        const data = createFixtureData();
+        data.agents = [
+            { id: 'gemini', name: 'Gemini', custom: false, enabled: true, status: 'ready', launch: 'gemini' },
+            { id: 'local', name: 'Local', custom: true, enabled: true, status: 'ready', launch: 'local' },
+        ];
+        await start(new FixtureTransport({ data }));
+
+        expect(
+            [...container.querySelectorAll('section[aria-label]')].map(section => section.getAttribute('aria-label'))
+        ).toEqual(['Gemini', 'Local']);
+        expect(switchOf(card('Local'), 'Use Local in Clowdy').checked).toBe(true);
+    });
+
     it('draws a bar for every window of the usage, with the percent used and the time to reset', async () => {
         await start();
 
@@ -680,10 +694,10 @@ describe('before and without the agents', () => {
         expect(card('Codex').textContent).not.toContain('codex login ended without signing in.');
     });
 
-    it('says so when the daemon lists none of the three', async () => {
+    it('says so when the daemon lists no agents', async () => {
         await start(overrideTransport(transport, { getAgents: async () => [] }));
 
-        expect(container.textContent).toContain('lists none of Claude Code, Codex or Cursor');
+        expect(container.textContent).toContain('The daemon lists no agents');
     });
 });
 

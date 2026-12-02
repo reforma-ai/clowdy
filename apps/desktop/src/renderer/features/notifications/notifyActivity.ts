@@ -1,0 +1,103 @@
+import { shownRunStatus } from '@clowdy/protocol';
+
+import { resolveSelection, visibleChats } from '../agents/agentTree';
+import { reportNotificationFailure } from './notificationErrors';
+import { notificationPreferences } from './notificationPreferences';
+import { playSound } from './sounds';
+
+import type { ClowdyEvent } from '@clowdy/protocol';
+import type { RootStore } from '../../stores/RootStore';
+
+/** Notify only about new transitions, using the activity snapshot before this event is applied. */
+export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
+    const { data } = event;
+    let kind: 'completion' | 'attention';
+    let chatId: string | undefined;
+    let failed = false;
+    if (data.type === 'chat.upserted') {
+        const completion = data.chat.completion;
+        const before = root.activity.chats.get(data.chat.id);
+        if (!root.activity.chatCompletions || !completion || completion.legacyFinishedAt !== undefined) return;
+        // Restores and ordinary saves can carry an already completed generation. Remember it so a later update cannot announce it.
+        if (!before || before.archivedAt !== undefined || before.completion?.id === completion.id) {
+            root.activity.claimCompletion(completion.id);
+            return;
+        }
+        if (!root.activity.claimCompletion(completion.id)) return;
+        kind = 'completion';
+        chatId = data.chat.id;
+    } else if (data.type === 'run.upserted') {
+        const run = data.run;
+        const before = root.activity.runs.get(run.id);
+        if (
+            !root.activity.chatCompletions &&
+            run.chatId &&
+            !run.parentRunId &&
+            before &&
+            run.status === 'succeeded' &&
+            before.status !== 'succeeded'
+        ) {
+            kind = 'completion';
+            chatId = run.chatId;
+        } else if (run.chatId && !run.parentRunId && before && before.status !== 'failed' && run.status === 'failed') {
+            kind = 'attention';
+            chatId = run.chatId;
+            failed = true;
+        } else if (
+            !run.chatId ||
+            run.parentRunId ||
+            !before ||
+            shownRunStatus(before) === 'waiting_user' ||
+            shownRunStatus(run) !== 'waiting_user'
+        ) {
+            return;
+        } else {
+            kind = 'attention';
+            chatId = run.chatId;
+        }
+    } else return;
+
+    const chat = data.type === 'chat.upserted' ? data.chat : root.activity.chats.get(chatId);
+    if (!chat || chat.archivedAt !== undefined) return;
+    const scope = notificationPreferences.scope;
+    const notify =
+        scope !== 'none' &&
+        (scope !== 'attention' || kind === 'attention') &&
+        (scope !== 'chats' || !chat.parentChatId);
+
+    const ui = root.selectedProjectUi;
+    const project = root.selectedProject;
+    const visible =
+        root.selectedProjectId === event.projectId &&
+        !!ui &&
+        !!project &&
+        root.showsProjectScreen &&
+        !ui.sidePanelCoversChat &&
+        !ui.draft &&
+        document.visibilityState === 'visible' &&
+        document.hasFocus() &&
+        resolveSelection(
+            project.chats,
+            visibleChats([...project.chats.values()], ui.chatOrder),
+            project.runs,
+            ui.chatId,
+            ui.runId,
+            ui.draft
+        ).chat?.id === chatId &&
+        !ui.runId;
+    if (!visible && notify) {
+        void window.desktop
+            ?.showNotification?.({
+                title: chat.title.slice(0, 512) || 'Chat',
+                body: failed ? 'Chat failed' : kind === 'attention' ? 'Waiting for you' : 'Chat finished',
+                projectId: event.projectId,
+                chatId,
+            })
+            .catch(reportNotificationFailure);
+    }
+    if (!visible || notificationPreferences.playInOpenChat) {
+        playSound(
+            kind === 'attention' ? notificationPreferences.attentionSound : notificationPreferences.completionSound
+        );
+    }
+}

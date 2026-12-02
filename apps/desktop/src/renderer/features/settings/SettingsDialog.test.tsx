@@ -67,6 +67,7 @@ describe('the Settings window', () => {
         expect(pages()).toEqual([
             'Appearance',
             'Chat',
+            'Notifications',
             'Files',
             'Source Control',
             'Shortcuts',

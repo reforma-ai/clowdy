@@ -24,7 +24,11 @@ const writer = (generate = async (_input: unknown) => ({ title: 'Change', body: 
     stop() {},
 });
 const service = (write = writer()) =>
-    new CreatePullRequests({ setting: id => id === 'codex' }, { signedIn: async () => true }, write);
+    new CreatePullRequests(
+        { setting: id => id === 'codex', gitTextProviders: () => ['codex'] },
+        { signedIn: async () => true },
+        write
+    );
 
 beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'clowdy-pr-'));

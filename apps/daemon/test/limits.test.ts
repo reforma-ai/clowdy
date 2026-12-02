@@ -1,5 +1,6 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 
+import { AgentRegistry } from '../src/engine/acp/registry';
 import { backoffDelay, EngineLimits, parseLimit } from '../src/runs/limits';
 import { CONTINUE_MESSAGE } from '../src/runs/prompts';
 import {
@@ -346,9 +347,9 @@ describe('subscription limits', () => {
     });
 
     test('every live run of the engine stops at once, not only the one that saw the rejection', async () => {
-        const resets = resetIn(300);
+        let now = Date.now();
         const never = latch();
-        const { h, engine, start } = await setup(async function* ({ options, signal, number }) {
+        const { h, engine, start, limits } = await setup(async function* ({ options, signal, number }) {
             yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
 
             if (options.resumeSessionId) {
@@ -358,11 +359,13 @@ describe('subscription limits', () => {
             }
 
             if (number === 3) {
-                yield { type: 'limit', status: 'rejected', resetsAt: resets };
+                yield { type: 'limit', status: 'rejected', resetsAt: now + 300 };
             }
 
             await never.wait(signal);
         });
+        // Hold the limit clock until every run has entered the blocked state.
+        spyOn(limits, 'now').mockImplementation(() => now);
         const runs = [start('A'), start('B')];
 
         await waitFor(() => engine.turns.length === 2, 'two live runs');
@@ -373,12 +376,52 @@ describe('subscription limits', () => {
             () => runs.every(id => h.run(id).status === 'blocked') && h.run(third).status === 'blocked',
             'all three to wait for the reset'
         );
+        now += 301;
         await waitFor(
             () => [...runs, third].every(id => h.run(id).status === 'succeeded'),
             'all three to continue',
             5000
         );
         expect(engine.turns.filter(options => options.resumeSessionId)).toHaveLength(3);
+    });
+
+    test('custom agent names appear in live and queued usage limit messages', async () => {
+        const resets = Date.now() + 60_000;
+        const engine = new ScriptEngine(async function* ({ signal }) {
+            yield { type: 'session', sessionId: 's1' };
+            yield { type: 'limit', status: 'rejected', resetsAt: resets };
+            await untilAborted(signal);
+        });
+        const agents = new AgentRegistry({ providers: [] });
+        agents.add({ id: 'mine', name: 'My Agent', command: 'my-agent', args: [] });
+        const h = await startHarness(
+            {},
+            {
+                agents,
+                engines: new Map([
+                    ['fake', engine],
+                    ['mine', engine],
+                ]),
+            }
+        );
+        harnesses.push(h);
+        const project = h.openRepo();
+        const start = () => {
+            const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'mine', mode: 'default' });
+            return h.ok('chat.send', { chatId: chat.id, text: 'go' }).runId as string;
+        };
+        const first = start();
+        await waitFor(() => h.run(first).status === 'blocked', 'the custom agent to pause');
+        expect(h.run(first).statusReason).toContain('My Agent is at its usage limit');
+        expect(h.events().find(event => event.data.type === 'notice')?.data).toMatchObject({
+            text: expect.stringContaining('My Agent reached its usage limit'),
+        });
+        const second = start();
+        await waitFor(
+            () => h.run(second).statusReason?.includes('My Agent is at its usage limit') === true,
+            'the next run to queue'
+        );
+        expect(h.run(second).statusReason).toContain('My Agent is at its usage limit');
     });
 
     test('a reset more than a day away pauses the engine, says so with an error notice, and the pause survives a restart', async () => {

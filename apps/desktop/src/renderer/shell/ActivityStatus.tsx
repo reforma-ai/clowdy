@@ -128,7 +128,8 @@ function ActivityPopover() {
                                                                                 activity.markSeen(
                                                                                     project.id,
                                                                                     entry.id,
-                                                                                    entry.finishedAt
+                                                                                    entry.finishedAt,
+                                                                                    entry.completionId
                                                                                 );
                                                                             }, 0);
                                                                         }}

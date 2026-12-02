@@ -234,6 +234,17 @@ describe('handoffAgents', () => {
         expect(named(agents(), chat({ engine: 'codex' }))).toEqual(['claude', 'cursor']);
     });
 
+    it('offers ready registered and custom agents while keeping the existing availability gates', () => {
+        const list = agents();
+        list.push(
+            { ...list[0]!, id: 'gemini', name: 'Gemini', custom: false },
+            { ...list[0]!, id: 'local', name: 'Local', custom: true },
+            { ...list[0]!, id: 'missing', status: 'missing' }
+        );
+
+        expect(named(list)).toEqual(['codex', 'cursor', 'gemini', 'local']);
+    });
+
     it("takes the chat's own from its orchestrator for a chat from before chats kept an agent", () => {
         expect(named(agents(), chat({ engine: undefined }), run({ engine: 'claude' }))).toEqual(['codex', 'cursor']);
     });

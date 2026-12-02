@@ -460,7 +460,12 @@ export type GitPullRequestInfo =
           pullRequest?: GitPullRequest;
           /** All effective origin push URLs name the same GitLab.com project as its fetch URL. */
           gitLabCreate?: true;
-          /** All effective origin push URLs name the same GitHub.com repository as its fetch URL. */
+          /**
+           * Whether the app may push to origin before creating a pull request. On GitHub.com, every effective push URL names
+           * that repository and is a documented github.com remote. On an enterprise host, a signed-in read succeeded and every
+           * effective push URL is exactly the fetch URL. `repo` drops credentials and SSH ports, so it is not a remote address.
+           * The flag opens no browser form.
+           */
           gitHubCreate?: true;
       };
 

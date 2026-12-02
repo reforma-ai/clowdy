@@ -129,7 +129,10 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
         chats: query => {
             const ui = root.ui.forProject(projectId);
 
-            return foundChats(project, query).map(found => ({ ...found, unread: ui.hasUnreadCompletion(found.run) }));
+            return foundChats(project, query).map(found => ({
+                ...found,
+                unread: ui.hasUnreadChatCompletion(found.chat, found.run, root.activity.chatCompletions),
+            }));
         },
         files: async query => {
             if (!ready) return [];

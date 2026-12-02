@@ -3,7 +3,6 @@ import { Button } from '@clowdy/components/Button';
 import { For } from '@clowdy/components/For';
 import { OverlayTriggerStateContext, Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
-import { Spinner } from '@clowdy/components/Spinner';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { use, useEffect, useRef, useState } from 'react';
@@ -139,7 +138,7 @@ function badgeLabel(agent: AgentInfo, now: number): string {
 
     if (agent.signIn?.status === 'signed-out') return `${agent.name} usage: not signed in`;
 
-    return `${agent.name} usage: ${agent.usage ? 'not available' : 'being checked'}`;
+    return `${agent.name} usage: not available`;
 }
 
 /**
@@ -251,9 +250,8 @@ function ProviderUsage({ agent, now, onOpenProviders, isRefreshing, onRefresh }:
 
             {!isSignedOut && !usage && (
                 <Box direction="row" gap="md" align="center" role="status">
-                    <Spinner size="xs" />
                     <Text variant="sm" color="secondary">
-                        Checking…
+                        Usage not available yet
                     </Text>
                 </Box>
             )}

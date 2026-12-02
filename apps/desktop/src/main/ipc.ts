@@ -1,11 +1,12 @@
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { THEMES, type Theme } from '@clowdy/constants';
-import { BrowserWindow, dialog } from 'electron';
+import { BrowserWindow, dialog, Notification } from 'electron';
 
 import {
     type ClipboardFile,
     type DesktopBridge,
+    type DesktopNotification,
     type FindOptions,
     type FindRect,
     type FindResult,
@@ -21,6 +22,30 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { RemoteActions } from './remote';
 
 type Sender = Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>;
+
+/** Keep notifications alive until the system dismisses them or the user selects them. */
+const activeNotifications = new Set<Notification>();
+
+function parseNotification(value: unknown): DesktopNotification {
+    if (typeof value !== 'object' || value === null) throw new Error('Invalid notification');
+    const { title, body, projectId, chatId } = value as Record<string, unknown>;
+    if (
+        typeof title !== 'string' ||
+        title.length === 0 ||
+        title.length > 512 ||
+        typeof body !== 'string' ||
+        body.length > 2048 ||
+        typeof projectId !== 'string' ||
+        projectId.length === 0 ||
+        projectId.length > 256 ||
+        typeof chatId !== 'string' ||
+        chatId.length === 0 ||
+        chatId.length > 256
+    )
+        throw new Error('Invalid notification');
+
+    return { title, body, projectId, chatId };
+}
 
 function isTrustedSender({ sender, senderFrame }: Sender, trustedOrigin: string): boolean {
     return senderFrame !== null && senderFrame === sender.mainFrame && isTrustedUrl(senderFrame.url, trustedOrigin);
@@ -109,6 +134,39 @@ export function registerIpc(
         }
 
         setThemeSource(theme as Theme);
+    });
+
+    ipcMain.handle(IPC_CHANNELS.showNotification, (event, input: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        const { title, body, projectId, chatId } = parseNotification(input);
+        if (!Notification.isSupported()) throw new Error('Notifications unavailable');
+
+        const notification = new Notification({ title, body, silent: true });
+        activeNotifications.add(notification);
+        const forget = () => activeNotifications.delete(notification);
+        notification.once('close', forget);
+        notification.once('failed', () => {
+            forget();
+            if (!event.sender.isDestroyed() && isTrustedUrl(event.sender.getURL(), trustedOrigin)) {
+                event.sender.send(IPC_CHANNELS.notificationFailed);
+            }
+        });
+        notification.once('click', () => {
+            forget();
+            if (event.sender.isDestroyed() || !isTrustedUrl(event.sender.getURL(), trustedOrigin)) return;
+            const window = BrowserWindow.fromWebContents(event.sender);
+            if (!window || window.isDestroyed()) return;
+            if (window.isMinimized()) window.restore();
+            window.show();
+            window.focus();
+            event.sender.send(IPC_CHANNELS.notificationClicked, { projectId, chatId });
+        });
+        try {
+            notification.show();
+        } catch (error) {
+            forget();
+            throw error;
+        }
     });
 
     ipcMain.handle(IPC_CHANNELS.ready, async event => {

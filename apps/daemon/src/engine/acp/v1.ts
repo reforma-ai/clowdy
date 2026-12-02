@@ -19,6 +19,7 @@ import { classifyThrown, failureEvent, processEnded } from './failure';
 import { UpdateMapper } from './mapper';
 import { promptImages } from './prompt-images';
 import { PromptSuggestionWindow } from './promptSuggestions';
+import { subagentTransport, V1Subagents } from './v1-subagents';
 
 import type {
     ClientCapabilities,
@@ -27,6 +28,7 @@ import type {
     NewSessionRequest,
     PromptResponse,
     SessionConfigOption,
+    SessionModeState,
     SessionUpdate,
 } from '@agentclientprotocol/sdk/unstable';
 import type { AgentFile } from '../../attachments/message';
@@ -48,7 +50,7 @@ export const clientCapabilities = (
 });
 
 type Item =
-    | { kind: 'update'; update: SessionUpdate }
+    | { kind: 'update'; sessionId: string; update: SessionUpdate }
     | { kind: 'stop'; response: PromptResponse }
     | { kind: 'failed'; error: unknown }
     | { kind: 'exited' }
@@ -79,6 +81,31 @@ function selectsOf(options: SessionConfigOption[] | null | undefined): SelectOpt
               ]
             : []
     );
+}
+
+/** Older ACP agents return model state outside the SDK's current session response type. */
+function legacyModelsOf(
+    response: unknown
+): { current?: string; choices: { value: string; name: string }[] } | undefined {
+    if (!response || typeof response !== 'object' || !('models' in response)) return undefined;
+    const models = response.models;
+    if (
+        !models ||
+        typeof models !== 'object' ||
+        !('availableModels' in models) ||
+        !Array.isArray(models.availableModels)
+    )
+        return undefined;
+    const choices = models.availableModels.flatMap((row: unknown) => {
+        if (!row || typeof row !== 'object' || !('modelId' in row) || typeof row.modelId !== 'string' || !row.modelId)
+            return [];
+        return [{ value: row.modelId, name: 'name' in row && typeof row.name === 'string' ? row.name : row.modelId }];
+    });
+    return {
+        current:
+            'currentModelId' in models && typeof models.currentModelId === 'string' ? models.currentModelId : undefined,
+        choices,
+    };
 }
 
 function isResumeWarningUpdate(update: SessionUpdate): boolean {
@@ -171,22 +198,47 @@ export class V1Layer implements ProtocolLayer {
         const suggestions = Boolean(agent.promptSuggestions && options.promptSuggestions);
         let prompting = false;
         let reading = true;
+        let children: V1Subagents | undefined;
+        const childSessions = new Set<string>();
+        const rawInput = toWebReadable(proc.child.stdout as Readable);
+        const transport = agent.v1Subagents ? subagentTransport(rawInput, agent.v1Subagents, signal) : undefined;
 
         const app = client({ name: 'clowdy' })
             .onNotification(methods.client.session.update, ({ params }) => {
-                if (!replaying && params.sessionId === current && !isResumeWarningUpdate(params.update)) {
+                let queued = false;
+                try {
                     if (
-                        params.update.sessionUpdate === 'session_info_update' &&
-                        typeof params.update.title === 'string'
+                        !replaying &&
+                        (params.sessionId === current || childSessions.has(params.sessionId)) &&
+                        !isResumeWarningUpdate(params.update)
                     ) {
-                        host.offerTitle(params.update.title);
-                    }
+                        if (
+                            params.sessionId === current &&
+                            params.update.sessionUpdate === 'session_info_update' &&
+                            typeof params.update.title === 'string'
+                        ) {
+                            host.offerTitle(params.update.title);
+                        }
 
-                    if (params.update.sessionUpdate === 'prompt_suggestions_update') {
-                        if (suggestions && prompting) this.prediction.observe(params.update.suggestions);
-                        return;
+                        if (params.update.sessionUpdate === 'prompt_suggestions_update') {
+                            if (params.sessionId === current && suggestions && prompting)
+                                this.prediction.observe(params.update.suggestions);
+                            return;
+                        }
+                        if (params.update.sessionUpdate === 'subagent_update') {
+                            const notice = params.update._meta?.clowdyV1Subagent as
+                                | { id?: unknown; state?: unknown }
+                                | undefined;
+                            if (notice?.state === 'running' && typeof notice.id === 'string')
+                                childSessions.add(notice.id);
+                        }
+                        if (reading && (prompting || !transport)) {
+                            channel.push({ kind: 'update', sessionId: params.sessionId, update: params.update });
+                            queued = true;
+                        }
                     }
-                    if (reading) channel.push({ kind: 'update', update: params.update });
+                } finally {
+                    transport?.routed(params.update, queued);
                 }
             })
             .onRequest(methods.client.session.requestPermission, async ({ params, signal }) => {
@@ -207,7 +259,7 @@ export class V1Layer implements ProtocolLayer {
                 }
             });
 
-        const input = toWebReadable(proc.child.stdout as Readable);
+        const input = transport?.input ?? rawInput;
         const output = Writable.toWeb(proc.child.stdin as Writable) as WritableStream<Uint8Array>;
         const connection = app.connect(ndJsonStream(output, input));
 
@@ -264,6 +316,8 @@ export class V1Layer implements ProtocolLayer {
             };
 
             let configOptions: SessionConfigOption[] | null | undefined;
+            let modes: SessionModeState | null | undefined;
+            let legacyModels: ReturnType<typeof legacyModelsOf>;
             let resumed = false;
 
             if (options.resumeSessionId) {
@@ -271,11 +325,12 @@ export class V1Layer implements ProtocolLayer {
 
                 try {
                     if (capabilities.sessionCapabilities?.resume) {
-                        configOptions = (
-                            await request(
-                                connection.agent.request(methods.agent.session.resume, { sessionId: id, ...shared })
-                            )
-                        ).configOptions;
+                        const response = await request(
+                            connection.agent.request(methods.agent.session.resume, { sessionId: id, ...shared })
+                        );
+                        configOptions = response.configOptions;
+                        modes = response.modes;
+                        legacyModels = legacyModelsOf(response);
                         resumed = true;
                     } else if (capabilities.loadSession) {
                         // The agent replays the whole conversation as updates before it answers; none of it is news.
@@ -283,11 +338,12 @@ export class V1Layer implements ProtocolLayer {
                         current = id;
 
                         try {
-                            configOptions = (
-                                await request(
-                                    connection.agent.request(methods.agent.session.load, { sessionId: id, ...shared })
-                                )
-                            ).configOptions;
+                            const response = await request(
+                                connection.agent.request(methods.agent.session.load, { sessionId: id, ...shared })
+                            );
+                            configOptions = response.configOptions;
+                            modes = response.modes;
+                            legacyModels = legacyModelsOf(response);
                         } finally {
                             replaying = false;
                         }
@@ -314,6 +370,8 @@ export class V1Layer implements ProtocolLayer {
 
                 current = created.sessionId;
                 configOptions = created.configOptions;
+                modes = created.modes;
+                legacyModels = legacyModelsOf(created);
                 deps.costs.set(created.sessionId, 0);
             }
 
@@ -330,6 +388,7 @@ export class V1Layer implements ProtocolLayer {
                 strictModel: options.strictModel,
                 effort: options.effort,
                 mode: agent.permission.mode,
+                strictMode: agent.permission.strictMode,
                 set: async ({ configId, value }) => {
                     const answer = await request(
                         connection.agent.request(methods.agent.session.setConfigOption, {
@@ -340,6 +399,29 @@ export class V1Layer implements ProtocolLayer {
                     );
 
                     return answer.configOptions ? selectsOf(answer.configOptions) : undefined;
+                },
+                setLegacyMode: async wanted => {
+                    const match = modes?.availableModes.find(mode => mode.id === wanted);
+                    if (!match) return false;
+                    if (modes?.currentModeId !== match.id) {
+                        await request(
+                            connection.agent.request(methods.agent.session.setMode, { sessionId: id, modeId: match.id })
+                        );
+                    }
+                    return true;
+                },
+                setLegacyModel: async wanted => {
+                    const lower = wanted.toLowerCase();
+                    const match =
+                        legacyModels?.choices.find(choice => choice.value.toLowerCase() === lower) ??
+                        legacyModels?.choices.find(choice => choice.name.toLowerCase() === lower);
+                    if (!match) return false;
+                    if (legacyModels?.current !== match.value) {
+                        await request(
+                            connection.agent.request('session/set_model', { sessionId: id, modelId: match.value })
+                        );
+                    }
+                    return true;
                 },
             });
 
@@ -358,6 +440,9 @@ export class V1Layer implements ProtocolLayer {
                 costBefore: deps.costs.get(id),
                 log: deps.log,
             });
+
+            if (agent.v1Subagents)
+                children = new V1Subagents(mapper, { toolNames: options.tools.map(tool => tool.name), log: deps.log });
 
             prompting = true;
             const prompt: ContentBlock[] = await promptImages(
@@ -385,9 +470,16 @@ export class V1Layer implements ProtocolLayer {
                 }
 
                 if (item.kind === 'update') {
-                    yield* mapper.update(item.update);
+                    transport?.consumed(item.update);
+                    if (children && (item.sessionId !== id || item.update.sessionUpdate === 'subagent_update')) {
+                        yield* children.update(item.sessionId, item.update, id);
+                    } else {
+                        yield* mapper.update(item.update);
+                    }
                     continue;
                 }
+
+                yield* children?.finish() ?? [];
 
                 // Whatever ended it, the prompt takes no steer any more.
                 host.promptIs('over');

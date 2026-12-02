@@ -1424,6 +1424,195 @@ const finished = (chatId: string, title: string, text: string): ThreadNotice => 
     text,
 });
 
+describe('chat completion', () => {
+    test('does not publish completion for a stopped root', async () => {
+        const { h, root, chatOf } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('run.cancel', { runId: parent.run.id });
+        await waitFor(() => h.run(parent.run.id).status === 'cancelled', 'the root to stop');
+        await Bun.sleep(QUIET_MS);
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+    });
+
+    test('removing a held message after stopping does not publish completion', async () => {
+        const { h, root, chatOf } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('chat.send', { chatId: parent.chat.id, text: 'Queued', mode: 'queue' });
+        h.ok('run.cancel', { runId: parent.run.id });
+        await waitFor(() => h.run(parent.run.id).status === 'cancelled', 'the root to stop');
+        const queued = chatOf(parent.chat.id).queue;
+        expect(queued).toHaveLength(1);
+        h.ok('chat.removeQueued', { chatId: parent.chat.id, itemId: queued![0].id });
+        await Bun.sleep(QUIET_MS);
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+    });
+
+    test('does not publish completion for a failed root', async () => {
+        const { h, project, on, chatOf } = await setup();
+        on('Fail', async function* () {
+            yield { type: 'session', sessionId: 's' };
+            yield { type: 'error', message: 'Failed' };
+        });
+        const { chat } = h.ok('chat.create', { projectId: project.id }) as { chat: Chat };
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Fail' }) as { runId: string };
+        await waitFor(() => h.run(runId).status === 'failed', 'the root to fail');
+        await Bun.sleep(QUIET_MS);
+        expect(chatOf(chat.id).completion).toBeUndefined();
+    });
+
+    test('does not publish completion for a root interrupted by restart', async () => {
+        const { h, engine, root } = await setup();
+        const parent = await root('Plan the release', latch());
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        expect(restarted.run(parent.run.id).status).toBe('interrupted');
+        await Bun.sleep(QUIET_MS);
+        expect(getChat(restarted.store.db, parent.chat.id)?.completion).toBeUndefined();
+    });
+
+    test('an archived stopped descendant with a held queue does not prevent completion', async () => {
+        const { h, root, spawn, chatOf } = await setup();
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        const child = await spawn(parent.run, 'Archived job', held(latch()));
+        h.ok('chat.send', { chatId: child.threadId, text: 'Queued for later', mode: 'queue' });
+        gate.release();
+        await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'parent to rest');
+        h.ok('run.cancel', { runId: child.run().id });
+        await waitFor(() => child.run().status === 'cancelled', 'child to stop');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        h.ok('chat.setArchived', { chatId: child.threadId, archived: true });
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion after archive');
+        expect(completion.runId).toBe(parent.run.id);
+        expect(chatOf(child.threadId).queue).toHaveLength(1);
+    });
+
+    test('waits for a silent descendant, publishes once and survives a restart', async () => {
+        const { h, engine, root, spawn, chatOf } = await setup();
+        const rootGate = latch();
+        const childGate = latch();
+        const parent = await root('Plan the release', rootGate);
+        const child = await spawn(parent.run, 'Silent job', async function* ({ number, signal }) {
+            yield { type: 'session', sessionId: `s-${number}` };
+            await childGate.wait(signal);
+            yield { type: 'done' };
+        });
+        rootGate.release();
+        await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'parent turn to end');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        childGate.release();
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'parent completion');
+        expect(typeof completion.id).toBe('string');
+        expect(completion.runId).toBe(parent.run.id);
+        expect(completion.at).toBeGreaterThanOrEqual(child.run().finishedAt!);
+        const events = h.store
+            .eventsAfter(0, parent.chat.projectId, 10000)
+            .filter(
+                event =>
+                    event.data.type === 'chat.upserted' &&
+                    event.data.chat.id === parent.chat.id &&
+                    event.data.chat.completion?.id === completion.id
+            );
+        expect(events).toHaveLength(1);
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        expect(getChat(restarted.store.db, parent.chat.id)?.completion).toEqual(completion);
+        const snapshot = (await (await restarted.fetch('/v1/snapshot')).json()) as { activity: { chats: Chat[] } };
+        expect(snapshot.activity.chats.find(chat => chat.id === parent.chat.id)?.completion).toEqual(completion);
+    });
+
+    test('waits for a nested thread stopped after its silent parent has finished', async () => {
+        const { h, root, spawn, chatOf } = await setup();
+        const rootGate = latch();
+        const childGate = latch();
+        const parent = await root('Plan the release', rootGate);
+        const child = await spawn(parent.run, 'Silent parent', async function* (turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            await childGate.wait(turn.signal);
+            yield { type: 'done' };
+        });
+        const grandchild = await spawn(child.run(), 'Nested job', held(latch()));
+        rootGate.release();
+        childGate.release();
+        await waitFor(
+            () => h.run(parent.run.id).status === 'succeeded' && child.run().status === 'succeeded',
+            'the parent turns to finish'
+        );
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        h.ok('run.cancel', { runId: grandchild.run().id });
+        await waitFor(() => grandchild.run().status === 'cancelled', 'the nested thread to stop');
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion after the nested stop');
+        expect(completion.at).toBeGreaterThanOrEqual(grandchild.run().finishedAt!);
+    });
+
+    test('a descendant with no run does not prevent completion', async () => {
+        const { h, root, chatOf } = await setup();
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        createChat(h.store, { projectId: parent.chat.projectId, parentChatId: parent.chat.id, title: 'Not started' });
+        gate.release();
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion with a new thread');
+        expect(completion.runId).toBe(parent.run.id);
+    });
+
+    test('a detached stopped thread no longer holds its former parent', async () => {
+        const { h, root, spawn, chatOf } = await setup();
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        const child = await spawn(parent.run, 'Detached job', held(latch()));
+        h.ok('chat.send', { chatId: child.threadId, text: 'Queued for later', mode: 'queue' });
+        gate.release();
+        await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'parent to rest');
+        h.ok('run.cancel', { runId: child.run().id });
+        await waitFor(() => child.run().status === 'cancelled', 'child to stop');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        h.ok('chat.promote', { chatId: child.threadId });
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion after moving the thread');
+        expect(completion.runId).toBe(parent.run.id);
+        expect(chatOf(child.threadId).parentChatId).toBeUndefined();
+    });
+
+    test('waits for a buffered report and the parent turn it starts', async () => {
+        const { h, root, spawn, onPrompt, chatOf } = await setup({
+            timings: { ...SHORT_TIMINGS, noticeWindowMs: 200 },
+        });
+        const parentGate = latch();
+        const childGate = latch();
+        const reportGate = latch();
+        const parent = await root('Plan the release', parentGate);
+        const child = await spawn(parent.run, 'Report job', answers(childGate, 'Report ready'));
+        onPrompt(prompt => prompt.includes('[Thread "Report job"'), held(reportGate, 'Reviewed'));
+        parentGate.release();
+        await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'parent to rest');
+        childGate.release();
+        await waitFor(() => child.run().status === 'succeeded', 'child to finish');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        await waitFor(() => h.run(parent.run.id).status === 'running', 'parent to receive report');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        reportGate.release();
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion after report');
+        expect(completion.at).toBeGreaterThanOrEqual(h.run(parent.run.id).finishedAt!);
+    });
+
+    test('invalidates a previous completion as soon as another turn begins', async () => {
+        const { h, root, on, chatOf } = await setup();
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        gate.release();
+        const first = await waitFor(() => chatOf(parent.chat.id).completion, 'first completion');
+        const again = latch();
+        on('Continue', held(again));
+        h.ok('chat.send', { chatId: parent.chat.id, text: 'Continue' });
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        again.release();
+        const next = await waitFor(() => chatOf(parent.chat.id).completion, 'next completion');
+        expect(next.id).not.toBe(first.id);
+        expect(next.runId).toBe(parent.run.id);
+    });
+});
+
 describe('notices to the parent', () => {
     test("a thread's turn that ends tells its parent at rest once, with its final answer, and the parent starts a turn on it", async () => {
         const { h, engine, chatOf, exec, root, spawn, noticesTo, bodies } = await setup();
@@ -1865,6 +2054,83 @@ describe('notices to the parent', () => {
         await Bun.sleep(QUIET_MS);
         expect(notices(third)).toHaveLength(1);
         expect(engine.prompts.filter(prompt => prompt === withAttribution(content))).toHaveLength(1);
+    });
+
+    test('a restart interruption notice survives another restart before delivery', async () => {
+        const { h, engine, root, spawn } = await setup({ timings: { ...SHORT_TIMINGS, noticeWindowMs: 10000 } });
+        const parentGate = latch();
+        const parent = await root('Plan the release', parentGate);
+        const thread = await spawn(parent.run, 'Long job', held(latch()));
+        parentGate.release();
+        await waitFor(
+            () => h.run(parent.run.id).status === 'succeeded' && thread.run().status === 'running',
+            'parent rests and thread works'
+        );
+        const threadRunId = thread.run().id;
+        await h.stop();
+        const second = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(second);
+        expect(second.run(threadRunId).status).toBe('interrupted');
+        await second.stop();
+        const third = await restartHarness(second, { engines: scriptEngines(engine) });
+        harnesses.push(third);
+        const notices = () =>
+            listItems(third.store.db, parent.run.id, 0).filter(
+                item => item.body.kind === 'user' && item.body.from?.kind === 'threadNotice'
+            );
+        await waitFor(() => notices().length === 1, 'the recovered interruption notice');
+        expect(notices().map(item => item.body)).toEqual([
+            {
+                kind: 'user',
+                text: '',
+                from: {
+                    kind: 'threadNotice',
+                    threads: [{ chatId: thread.threadId, title: 'Long job', outcome: 'interrupted' }],
+                },
+            },
+        ]);
+    });
+
+    test('a notice in the batching window survives a restart', async () => {
+        const { h, engine, root, spawn } = await setup({ timings: { ...SHORT_TIMINGS, noticeWindowMs: 10000 } });
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        const thread = await spawn(parent.run, 'Quick job', says('Quick answer'));
+        gate.release();
+        await waitFor(
+            () => h.run(parent.run.id).status === 'succeeded' && thread.run().status === 'succeeded',
+            'both turns to finish'
+        );
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        const notices = () =>
+            listItems(restarted.store.db, parent.run.id, 0).filter(
+                item => item.body.kind === 'user' && item.body.from?.kind === 'threadNotice'
+            );
+        await waitFor(
+            () => notices().length === 1 && restarted.run(parent.run.id).status === 'succeeded',
+            'the recovered notice to be answered'
+        );
+        expect(notices().map(item => item.body)).toEqual([
+            {
+                kind: 'user',
+                text: '',
+                from: {
+                    kind: 'threadNotice',
+                    threads: [finished(thread.threadId, 'Quick job', 'Quick answer')],
+                },
+            },
+        ]);
+        await restarted.stop();
+        const again = await restartHarness(restarted, { engines: scriptEngines(engine) });
+        harnesses.push(again);
+        await Bun.sleep(QUIET_MS);
+        expect(
+            listItems(again.store.db, parent.run.id, 0).filter(
+                item => item.body.kind === 'user' && item.body.from?.kind === 'threadNotice'
+            )
+        ).toHaveLength(1);
     });
 
     test('a notice that waits in the queue survives a restart, held with the queue of the parent the restart interrupted', async () => {

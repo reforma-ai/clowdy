@@ -1,16 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import {
-    COMMIT_MESSAGE_PROVIDERS,
-    COMMIT_MESSAGE_SETTING_ID,
-    PERMISSION_PRESET_NAMES,
-    PERMISSION_PRESETS,
-} from '@clowdy/protocol';
+import { COMMIT_MESSAGE_SETTING_ID, PERMISSION_PRESET_NAMES, PERMISSION_PRESETS } from '@clowdy/protocol';
 
 import { errorMessage } from '../../errors';
 import { PROVIDERS } from '../../providers/builtin';
 import { clientPermissions } from '../../providers/permissions';
-import { AGENT_ID } from './catalog';
+import { AGENT_ID, commitMessageSetting } from './catalog';
 import { Discovery } from './discovery';
 import { buildAgentEnv } from './env';
 
@@ -62,8 +57,9 @@ export interface ResolvedAgent {
     sessionMeta?: Record<string, unknown>;
     /** The `_meta` of the client capabilities in `initialize` (see `AgentSpec.clientMeta`). */
     clientMeta?: Record<string, unknown>;
+    v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** The permission preset the agent runs on and what it means for this start: the person's choice, else the provider's default. */
-    permission: { preset: PermissionPresetId; mode?: string; answer: 'ask' | 'allow' };
+    permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
 
 export type Resolution = { ok: true; agent: ResolvedAgent } | { ok: false; message: string };
@@ -114,8 +110,20 @@ export class AgentRegistry {
 
     constructor(options: AgentRegistryOptions = {}) {
         this.providers = options.providers ?? PROVIDERS;
-        this.specs = this.providers.map(provider => provider.spec);
-        this.discovery = options.discovery ?? new Discovery();
+        this.specs = this.providers.map(provider => {
+            const spec = provider.spec;
+            if (
+                provider.gitTextPriority === undefined ||
+                !provider.commitMessage ||
+                !provider.pullRequest ||
+                spec.settings?.some(setting => setting.id === COMMIT_MESSAGE_SETTING_ID)
+            )
+                return spec;
+            return { ...spec, settings: [...(spec.settings ?? []), commitMessageSetting(spec.name)] };
+        });
+        this.discovery =
+            options.discovery ??
+            new Discovery({ providerInstallDirs: this.specs.flatMap(spec => spec.installDirs ?? []) });
         this.now = options.now ?? Date.now;
         this.platform = options.platform ?? process.platform;
         this.runtime =
@@ -190,6 +198,10 @@ export class AgentRegistry {
     /** Whether Fork and Edit may be offered for chats of the agent (`AgentSpec.fork`); a custom agent has neither. */
     canFork(id: string): boolean {
         return this.spec(id)?.fork === true;
+    }
+
+    questionToolTitles(id: string): readonly string[] {
+        return this.spec(id)?.questionToolTitles ?? [];
     }
 
     nameOf(id: string): string {
@@ -332,10 +344,28 @@ export class AgentRegistry {
         });
     }
 
+    /** Provider declarations for services that execute and inspect these same agents. */
+    providerDeclarations(): readonly Provider[] {
+        return this.providers;
+    }
+
+    gitTextProviders(): string[] {
+        return this.providers
+            .filter(
+                provider => provider.gitTextPriority !== undefined && provider.commitMessage && provider.pullRequest
+            )
+            .slice()
+            .sort((a, b) => a.gitTextPriority! - b.gitTextPriority! || a.spec.id.localeCompare(b.spec.id))
+            .map(provider => provider.spec.id);
+    }
+
     /** Writes one choice using the existing settings file, so a failed save cannot leave two choices active. */
     setCommitMessageProvider(provider: CommitMessageProvider | null): void {
+        const ids = this.gitTextProviders();
+        if (provider !== null && !ids.includes(provider))
+            throw new AgentRegistryError('invalid', 'The selected agent cannot generate Git text');
         this.change(() => {
-            for (const id of COMMIT_MESSAGE_PROVIDERS) {
+            for (const id of ids) {
                 if (this.setting(id, COMMIT_MESSAGE_SETTING_ID) === undefined) continue;
 
                 const override = this.stored.overrides[id];
@@ -384,9 +414,12 @@ export class AgentRegistry {
     ): { permission: ResolvedAgent['permission']; effect: SettingEffect } {
         const support = this.permissionsOf(id);
         const preset = chosenPreset(support, override) ?? support.default;
-        const { mode, effect, answer } = support.apply(preset);
+        const { mode, strictMode, effect, answer } = support.apply(preset);
 
-        return { permission: { preset, ...(mode !== undefined && { mode }), answer }, effect: effect ?? {} };
+        return {
+            permission: { preset, ...(mode !== undefined && { mode }), ...(strictMode && { strictMode }), answer },
+            effect: effect ?? {},
+        };
     }
 
     private entries(): Entry[] {
@@ -503,6 +536,7 @@ export class AgentRegistry {
         }
 
         const applied = appliedSettings(spec, override, permit.effect);
+        const folded = spec.foldEffects?.(applied.effects, spec.sessionMeta);
         const base = {
             promptSuggestions: settingValue(PROMPT_SUGGESTIONS_SETTING, override),
             id: spec.id,
@@ -512,8 +546,9 @@ export class AgentRegistry {
             protocol: spec.protocol ?? 'v1',
             ...(spec.elicitation && { elicitation: true }),
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
-            sessionMeta: withToolRules(spec.sessionMeta, applied),
+            sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
+            ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             permission: permit.permission,
         };
 
@@ -529,7 +564,7 @@ export class AgentRegistry {
                         ...spec.env,
                         ...apart?.env,
                         ...applied.env,
-                        ...codexConfigEnv(applied.codexConfig),
+                        ...folded?.env,
                         ...override.env,
                     }),
                 },
@@ -557,7 +592,7 @@ export class AgentRegistry {
                     ...spec.env,
                     ...apart?.env,
                     ...applied.env,
-                    ...codexConfigEnv(applied.codexConfig),
+                    ...folded?.env,
                     [spec.launch.pathEnv]: program,
                     ...override.env,
                 }),
@@ -590,6 +625,9 @@ export class AgentRegistry {
             ...(spec?.compact && { canCompact: true }),
             ...(spec?.promptCacheTtlMs !== undefined && { promptCacheTtlMs: spec.promptCacheTtlMs }),
             settings: settingsOf(spec, override),
+            ...(this.gitTextProviders().includes(entry.id) && {
+                gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
+            }),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override),
             ...((override.path || override.env) && {
                 overrides: {
@@ -773,64 +811,19 @@ function permissionsInfo(support: PermissionSupport, override: AgentOverride): A
 }
 
 /** What the settings, at their values, do to the environment and the tools of the agent, then what the chosen permission preset does. A later one wins over an earlier one. */
-function appliedSettings(
-    spec: AgentSpec,
-    override: AgentOverride,
-    permission: SettingEffect = {}
-): Required<SettingEffect> {
-    const applied: Required<SettingEffect> = { env: {}, disallowedTools: [], allowedTools: [], codexConfig: {} };
+function appliedSettings(spec: AgentSpec, override: AgentOverride, permission: SettingEffect = {}) {
     const effects = [
         ...(spec.settings ?? []).map(setting => setting.effect?.(settingValue(setting, override)) ?? {}),
         permission,
     ];
-
-    for (const effect of effects) {
-        Object.assign(applied.env, effect.env);
-        Object.assign(applied.codexConfig, effect.codexConfig);
-        applied.disallowedTools.push(...(effect.disallowedTools ?? []));
-        applied.allowedTools.push(...(effect.allowedTools ?? []));
-    }
-
-    return applied;
-}
-
-/** The variable Codex's adapter reads its session config from, when a setting gave it keys. */
-function codexConfigEnv(config: Record<string, boolean | number | string>): Record<string, string> {
-    return Object.keys(config).length > 0 ? { CODEX_CONFIG: JSON.stringify(config) } : {};
+    const env: Record<string, string | null> = {};
+    for (const effect of effects) Object.assign(env, effect.env);
+    return { env, effects };
 }
 
 /** The environment with the variables a setting removed (`null`) taken out. */
 function withoutRemoved(env: Record<string, string | null>): Record<string, string> {
     return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== null));
-}
-
-/** The agent's `_meta` for `session/new`, with the tools its settings take away added to the ones the spec already withholds, and the tools a preset lets it use without asking. */
-function withToolRules(
-    meta: Record<string, unknown> | undefined,
-    { disallowedTools, allowedTools }: Pick<Required<SettingEffect>, 'disallowedTools' | 'allowedTools'>
-): Record<string, unknown> | undefined {
-    if (disallowedTools.length === 0 && allowedTools.length === 0) {
-        return meta;
-    }
-
-    const claudeCode = isRecord(meta?.claudeCode) ? meta.claudeCode : {};
-    const options = isRecord(claudeCode.options) ? claudeCode.options : {};
-    const union = (key: 'disallowedTools' | 'allowedTools', extra: string[]) =>
-        extra.length > 0
-            ? { [key]: [...new Set([...(Array.isArray(options[key]) ? (options[key] as string[]) : []), ...extra])] }
-            : {};
-
-    return {
-        ...meta,
-        claudeCode: {
-            ...claudeCode,
-            options: {
-                ...options,
-                ...union('disallowedTools', disallowedTools),
-                ...union('allowedTools', allowedTools),
-            },
-        },
-    };
 }
 
 /** How an agent starts, as a person would type it. */

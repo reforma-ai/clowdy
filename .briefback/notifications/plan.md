@@ -1,0 +1,39 @@
+# Notifications
+
+> Keep the plan current through verification, review and commit.
+
+**Goal:** Let people choose where activity appears, which chat events notify them and which sounds play.
+
+**Approach:** Keep preferences on this computer, detect committed turn and attention transitions on the global feed, and deliver native notifications through a narrow desktop bridge. Bundle only the sounds retained by the user.
+
+**Decisions**
+
+- Show activity in the header or hide it. The macOS menu bar is a later task, CLO-433.
+- Offer notifications for chats, chats and threads, attention only, or none.
+- Let each sound be disabled or selected independently; defaults are notification-3 and notification-6.
+- Sounds are independent of the system-notification scope, including when it is set to none.
+- A parent is complete only after its descendant work ends. The yellow unread mark and the completion signal share that underlying completion condition; reading clears the mark, and the open-chat sound switch remains independent.
+- The switch for sound in the focused open chat starts off. System notifications are suppressed there.
+- Do not resurrect sounds the user deleted.
+
+## Stage 1 — Settings and delivery
+
+**Depends on:** None.
+
+- [ ] Complete
+  - [x] Settings persist and apply without restart
+  - [x] Completion state is shared with the yellow unread indicator and waits for descendant work, including silent and cancelled children
+  - [ ] Completions and attention requests produce the configured notification and sound once
+  - [x] Focus, thread filtering, reconnect and disabled settings behave correctly
+  - [ ] Native notifications open the relevant chat
+
+**Files:** desktop settings, activity feed, native IPC, protocol event and daemon turn completion; the user-selected sounds under `assets/notification`.
+
+**Done when:** A checked candidate supports the settings and real user flow on macOS.
+**Verify:** Focused tests, affected gate, candidate build and isolated app flow; record limitations.
+**Verification:** The affected build, lint, typecheck and test gate passed. The macOS candidate built successfully. Synthetic Electron navigation and sound were checked, but macOS denied native notifications for the scratch Electron identity, so delivery and clicks in the packaged app remain to be checked.
+**Commits:** `9ddf1df4`, `5e062022`, `2e30cada`, plus the merged completion foundation.
+
+## Out of scope
+
+- The macOS menu-bar indicator and menu; see CLO-433.

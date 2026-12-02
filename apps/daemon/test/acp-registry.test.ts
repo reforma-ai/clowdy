@@ -71,6 +71,23 @@ describe('shared agent settings', () => {
         const stored = JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8'));
         expect(stored.overrides.codex.settings.subagents).toBe(true);
     });
+    test('persists a registered Git text provider and rejects unsupported agents without changing the choice', () => {
+        const dataDir = join(root, 'additional-provider');
+        const additional = {
+            spec: { id: 'other', name: 'Other', programs: ['other'], launch: { kind: 'binary' as const, args: [] } },
+            gitTextPriority: 3,
+            commitMessage: { kind: 'custom' as const, run: async () => 'fix: example' },
+            pullRequest: { kind: 'repository' as const, run: async () => '{"title":"Example","body":"Details"}' },
+        };
+        const providers = [...PROVIDERS, additional];
+        const reg = new AgentRegistry({ discovery: discovery(), dataDir, providers });
+        reg.setCommitMessageProvider('other');
+        expect(() => reg.setCommitMessageProvider('opencode')).toThrow(AgentRegistryError);
+        const reloaded = new AgentRegistry({ discovery: discovery(), dataDir, providers });
+        expect(reloaded.gitTextProviders()).toEqual(['codex', 'claude', 'cursor', 'other']);
+        expect(reloaded.setting('other', 'commitMessage')).toBe(true);
+        expect(reloaded.setting('codex', 'commitMessage')).toBe(false);
+    });
     test('persists a Cursor choice and Off without retaining earlier choices', () => {
         const dataDir = join(root, 'provider-data');
         const reg = new AgentRegistry({ discovery: discovery(), dataDir });
@@ -139,6 +156,58 @@ describe('buildAgentEnv', () => {
 });
 
 describe('Discovery', () => {
+    test('registered provider directories discover its program and a custom agent', () => {
+        const home = join(root, 'home');
+        const extra = join(home, '.vendor', 'bin');
+        mkdirSync(extra, { recursive: true });
+        for (const name of ['vendor-agent', 'custom-agent']) {
+            writeFileSync(join(extra, name), '#!/bin/sh\n', { mode: 0o755 });
+        }
+        const script = `
+            import { AgentRegistry } from ${JSON.stringify(join(import.meta.dir, '../src/engine/acp/registry.ts'))};
+            const registry = new AgentRegistry({ providers: [{ spec: {
+                id: 'vendor', name: 'Vendor', programs: ['vendor-agent'],
+                installDirs: ['.vendor/bin'], launch: { kind: 'binary', args: [] }
+            } }] });
+            registry.add({ id: 'custom', name: 'Custom', command: 'custom-agent', args: [] });
+            const a = await registry.resolve('vendor');
+            const b = await registry.resolve('custom');
+            console.log(JSON.stringify([a.ok && a.agent.program, b.ok && b.agent.program]));
+        `;
+        const child = Bun.spawnSync([process.execPath, '-e', script], {
+            env: { ...process.env, HOME: home, PATH: '/nowhere', SHELL: '/no-such-shell' },
+        });
+        expect([child.exitCode, child.stdout.toString().trim()]).toEqual([
+            0,
+            JSON.stringify([join(extra, 'vendor-agent'), join(extra, 'custom-agent')]),
+        ]);
+    });
+
+    test('searches provider-declared directories after common home directories and before system directories', async () => {
+        const home = join(root, 'home');
+        const extra = join(home, '.new-agent', 'bin');
+        mkdirSync(extra, { recursive: true });
+        writeFileSync(join(extra, 'new-agent'), '#!/bin/sh\n', { mode: 0o755 });
+        const found = new Discovery({
+            env: { PATH: '/nowhere' },
+            home,
+            loginPath: async () => undefined,
+            providerInstallDirs: ['.new-agent/bin'],
+        });
+
+        expect(await found.find(['new-agent'])).toEqual({ path: join(extra, 'new-agent'), name: 'new-agent' });
+        expect(await found.dirs()).toEqual([
+            '/nowhere',
+            join(home, '.local/bin'),
+            join(home, '.bun/bin'),
+            join(home, '.cargo/bin'),
+            join(home, '.npm-global/bin'),
+            extra,
+            '/opt/homebrew/bin',
+            '/usr/local/bin',
+        ]);
+    });
+
     test('finds a program on the search path, and the first of several names', async () => {
         const path = program('cursor-agent', 'x');
 
@@ -233,6 +302,7 @@ describe('AgentRegistry', () => {
         expect(await byId(reg, 'cursor')).toEqual({
             id: 'cursor',
             name: 'Cursor',
+            gitTextPriority: 2,
             custom: false,
             enabled: true,
             status: 'ready',
@@ -294,6 +364,59 @@ describe('AgentRegistry', () => {
         expect(() => reg.add({ id: 'plain', name: 'Again', command: 'x', args: [] })).toThrow(AgentRegistryError);
     });
 
+    test('a provider folds its own settings and permission data before user environment overrides', async () => {
+        program('policy-agent', 'policy 1.0.0');
+        const reg = new AgentRegistry({
+            discovery: discovery(),
+            providers: [
+                {
+                    spec: {
+                        id: 'policy',
+                        name: 'Policy',
+                        programs: ['policy-agent'],
+                        launch: { kind: 'binary', args: [] },
+                        env: { POLICY: 'base', REMOVE: 'base' },
+                        sessionMeta: { initial: true },
+                        settings: [
+                            {
+                                id: 'feature',
+                                label: 'Feature',
+                                description: 'Feature',
+                                default: true,
+                                effect: () => ({ env: { REMOVE: null }, providerData: 'setting' }),
+                            },
+                        ],
+                        foldEffects: (effects, meta) => ({
+                            env: {
+                                POLICY: effects
+                                    .map(effect => effect.providerData)
+                                    .filter(Boolean)
+                                    .join(','),
+                            },
+                            sessionMeta: { ...meta, folded: true },
+                        }),
+                    },
+                    permissions: {
+                        presets: [{ id: 'full', description: 'Full' }],
+                        default: 'full',
+                        apply: () => ({ answer: 'allow', effect: { providerData: 'permission' } }),
+                    },
+                },
+            ],
+        });
+        const resolve = async () => {
+            const result = await reg.resolve('policy');
+            if (!result.ok) throw new Error(result.message);
+            return result.agent;
+        };
+        const agent = await resolve();
+        expect(agent.env.POLICY).toBe('setting,permission');
+        expect(agent.env).not.toHaveProperty('REMOVE');
+        expect(agent.sessionMeta).toEqual({ initial: true, folded: true });
+        reg.update('policy', { env: { POLICY: 'user', REMOVE: 'restored' } });
+        expect((await resolve()).env).toMatchObject({ POLICY: 'user', REMOVE: 'restored' });
+    });
+
     test('the task tools reach an agent through the shell unless its spec says it uses MCP; a custom agent says it in agents.json', () => {
         const reg = registry();
 
@@ -334,7 +457,7 @@ describe('AgentRegistry', () => {
                 command: cursor,
                 args: ['acp'],
                 env: { CURSOR_CONFIG_DIR: folder },
-                clientMeta: { parameterizedModelPicker: true },
+                clientMeta: { parameterizedModelPicker: true, subagents: {} },
             },
         });
         // The folder exists before the agent starts; it holds the session history, so only its owner reads it.
@@ -439,6 +562,7 @@ describe('AgentRegistry', () => {
         expect(await byId(reg, 'claude')).toEqual({
             id: 'claude',
             name: 'Claude Code',
+            gitTextPriority: 1,
             custom: false,
             enabled: true,
             status: 'ready',

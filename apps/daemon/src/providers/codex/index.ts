@@ -1,14 +1,26 @@
 import { chatTitleSetting, commitMessageSetting } from '../../engine/acp/catalog';
 import { modePermissions } from '../permissions';
 import { codexAccount } from './account';
+import { codexCommitRecipe } from './commitRecipe';
 import { codexModels } from './models';
+import { codexPullRequest } from './prRecipe';
 
 import type { Provider } from '../types';
 
 export const codex: Provider = {
+    gitTextPriority: 0,
+    pullRequest: { kind: 'repository', run: codexPullRequest },
+    commitMessage: { kind: 'process', recipe: codexCommitRecipe },
     spec: {
         id: 'codex',
         name: 'Codex',
+        runCap: 4,
+        foldEffects: effects => {
+            const config = Object.assign({}, ...effects.map(effect => effect.providerData ?? {}));
+            const env: Record<string, string> = {};
+            if (Object.keys(config).length) env.CODEX_CONFIG = JSON.stringify(config);
+            return { env };
+        },
         programs: ['codex'],
         launch: { kind: 'package', package: '@agentclientprotocol/codex-acp@2.8.0', pathEnv: 'CODEX_PATH' },
         // ACP v2: `codex-acp` 2.8.0 reports a command that outlives its call and a sub-agent as `background` (`terminal/cancel` stops a command, `session/cancel`
@@ -38,7 +50,7 @@ export const codex: Provider = {
                 description: 'Let Codex recall its memories and save new ones from your runs',
                 default: false,
                 effect: on => ({
-                    codexConfig: {
+                    providerData: {
                         'features.memories': on,
                         'memories.use_memories': on,
                         'memories.generate_memories': on,
@@ -53,7 +65,7 @@ export const codex: Provider = {
                     'Let Codex start sub-agents inside a run. Off turns them off, so agents delegate through Clowdy only.',
                 default: true,
                 effect: on =>
-                    on ? {} : { codexConfig: { 'agents.enabled': false, 'features.multi_agent_v2': false } },
+                    on ? {} : { providerData: { 'agents.enabled': false, 'features.multi_agent_v2': false } },
             },
             chatTitleSetting('Codex'),
             commitMessageSetting('Codex'),

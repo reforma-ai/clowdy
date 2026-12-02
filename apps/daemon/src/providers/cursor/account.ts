@@ -142,6 +142,7 @@ export function cursorWindows(usage: Record<string, unknown>): AgentUsageWindow[
     if (percent !== undefined) {
         windows.push({
             id: 'plan',
+            kind: 'quota',
             label: 'Plan usage',
             usedPercent: Math.min(100, Math.max(0, percent)),
             ...(resetsAt !== undefined && { resetsAt }),
@@ -156,6 +157,7 @@ export function cursorWindows(usage: Record<string, unknown>): AgentUsageWindow[
     if (cap > 0) {
         windows.push({
             id: 'on-demand',
+            kind: 'spend',
             label: 'On-demand',
             usedPercent: Math.min(100, Math.max(0, (spent / cap) * 100)),
             ...(resetsAt !== undefined && { resetsAt }),

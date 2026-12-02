@@ -57,7 +57,7 @@ export function ProvidersPage() {
                 />
             )}
             {providers.length === 0 ? (
-                <PanelEmptyState fill={false} label="The daemon lists none of Claude Code, Codex or Cursor" />
+                <PanelEmptyState fill={false} label="The daemon lists no agents" />
             ) : (
                 <div className={styles.cards}>
                     {providers.map(agent => (
