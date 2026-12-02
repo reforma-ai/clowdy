@@ -1,3 +1,14 @@
-.note {
-    padding-inline: var(--spacing-sm);
+.root {
+    min-width: 0;
+}
+
+.words {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.command {
+    composes: header from './ToolCard.module.css';
+    width: auto;
+    flex: 0 1 auto;
 }
