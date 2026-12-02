@@ -388,39 +388,29 @@ describe('Remove in Manage worktrees', () => {
     });
 
     describe('while the command runs', () => {
-        it('sends it once for two presses, and keeps Cancel off until it answers', async () => {
+        it('closes while removal is pending and reports its completion', async () => {
             let answer!: () => void;
             const slow = vi.fn(
-                (input: CommandInput) =>
+                () =>
                     new Promise<CommandResult>(resolve => {
                         answer = () =>
-                            void resolve({
-                                ok: true,
-                                requestId: 'r',
-                                data: {
-                                    path: input.type === 'workspace.remove' ? input.path : '',
-                                    branchDeleted: false,
-                                },
-                            });
+                            resolve({ ok: true, requestId: 'r', data: { path: CLEAN_MERGED, branchDeleted: false } });
                     })
             );
-
             await open({ overrides: { command: slow } });
             await askToRemove(CLEAN_MERGED);
-
-            const button = textButton(confirmation(), 'Remove worktree')!;
-
-            await click(button);
-            await click(button);
-
+            await confirm('Remove worktree');
+            expect(isConfirming()).toBe(false);
+            expect(toast.queue.visibleToasts.some(item => item.content.title?.includes('Removing'))).toBe(true);
+            await click(await removeItem(CLEAN_MERGED));
+            await settle();
+            expect(isConfirming()).toBe(false);
             expect(slow).toHaveBeenCalledTimes(1);
-            expect(cancelButton().disabled).toBe(true);
-            expect(isConfirming()).toBe(true);
-
             await act(async () => answer());
             await settle();
-
-            expect(isConfirming()).toBe(false);
+            expect(toast.queue.visibleToasts.some(item => item.content.message?.includes('Removed worktree'))).toBe(
+                true
+            );
         });
     });
 
@@ -735,7 +725,9 @@ describe('Remove in Manage worktrees', () => {
             archived.archivedAt = undefined;
             await confirm('Remove worktree');
             expect(removals()).toEqual([]);
-            expect(confirmation().textContent).toContain('The linked chats changed');
+            expect(
+                toast.queue.visibleToasts.some(item => item.content.message?.includes('The linked chats changed'))
+            ).toBe(true);
         });
 
         it('still removes when a linked chat is only renamed after confirmation', async () => {
@@ -890,11 +882,12 @@ describe('Remove in Manage worktrees', () => {
             await confirm('Remove worktree');
 
             expect(refuse).toHaveBeenCalledTimes(1);
-            expect(confirmation().querySelector('[role="alert"]')?.textContent).toContain(
-                'The chat "Fix the login" works in this worktree'
-            );
-            expect(textButton(confirmation(), 'Remove worktree')!.disabled).toBe(true);
-            expect(isConfirming()).toBe(true);
+            expect(
+                toast.queue.visibleToasts.some(item =>
+                    item.content.message?.includes('The chat "Fix the login" works in this worktree')
+                )
+            ).toBe(true);
+            expect(isConfirming()).toBe(false);
             expect(getProjectWorktrees).toHaveBeenCalledTimes(4);
             expect(row(CLEAN_MERGED)).not.toBeNull();
         });
@@ -908,12 +901,11 @@ describe('Remove in Manage worktrees', () => {
             data.worktrees![CAR_RENTAL]!.find(worktree => worktree.path === CLEAN_MERGED)!.changes = 2;
             await confirm('Remove worktree');
 
-            expect(confirmation().querySelector('[role="alert"]')?.textContent).toContain(
-                'The worktree has changes that are not committed'
-            );
-            expect(textButton(confirmation(), 'Remove worktree')!.disabled).toBe(true);
-            await click(cancelButton());
-            await settle();
+            expect(
+                toast.queue.visibleToasts.some(item =>
+                    item.content.message?.includes('The worktree has changes that are not committed')
+                )
+            ).toBe(true);
             expect(isConfirming()).toBe(false);
             expect(row(CLEAN_MERGED)!.textContent).toContain('2 changes');
 
