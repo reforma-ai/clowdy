@@ -79,7 +79,14 @@ export const NotificationsPage = observer(function NotificationsPage({
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title="Show notifications as">
+                    <SettingsLayout.Row
+                        title="Show notifications as"
+                        description={
+                            preferences.delivery === 'system'
+                                ? 'Allow notifications in your system settings; if delivery fails, an in-app toast appears'
+                                : 'Toasts appear in the bottom-right corner of the app'
+                        }
+                    >
                         <Select
                             aria-label="Show notifications as"
                             size="sm"

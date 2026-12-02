@@ -13,6 +13,7 @@ let root: Root;
 const playSound = vi.fn();
 
 beforeEach(() => {
+    notificationPreferences.setDelivery('system');
     notificationPreferences.setCompletionSound('notification-3');
     notificationPreferences.setAttentionSound('notification-6');
     notificationPreferences.setPlayInOpenChat(false);
@@ -31,6 +32,14 @@ function draw() {
 }
 
 describe('notification settings', () => {
+    it('updates the delivery guidance when the notification type changes', async () => {
+        await draw();
+        expect(element.textContent).toContain('Allow notifications in your system settings');
+        await act(async () => notificationPreferences.setDelivery('toast'));
+        expect(element.textContent).toContain('bottom-right corner of the app');
+        expect(element.textContent).not.toContain('Allow notifications in your system settings');
+    });
+
     it('previews the selected sounds', async () => {
         await draw();
         const button = element.querySelector<HTMLButtonElement>('[aria-label="Play chat completed sound"]')!;
