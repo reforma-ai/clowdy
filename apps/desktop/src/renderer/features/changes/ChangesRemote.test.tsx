@@ -99,7 +99,7 @@ const dropdown = () => container.querySelector<HTMLButtonElement>('button[aria-l
 const items = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
 const item = (label: string) => items().find(candidate => candidate.textContent?.startsWith(label))!;
 const isOff = (label: string) => item(label).getAttribute('aria-disabled') === 'true';
-const alert = () => container.querySelector('[role="alert"]');
+const alert = () => container.querySelector('[role="alert"]') ?? document.querySelector('[role="alertdialog"]');
 const status = () => container.querySelector('[role="status"]:not([aria-label])');
 const updateLabel = 'Update from main';
 const mergeLabels = ['Merge from branch…', 'Merge into branch…', 'Merge into main worktree…'];
@@ -529,6 +529,7 @@ describe('the sync button in the sidebar', () => {
         expect(alert()?.textContent).toContain('error: No private key found for public key');
         expect(alert()?.textContent).toContain("The signing agent couldn't be reached");
 
+        await press([...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Close')!);
         await openMenu();
         await press(item('Fetch origin'));
         await settle();
@@ -545,14 +546,82 @@ describe('the sync button in the sidebar', () => {
         await press(syncButton());
         await settle();
         expect(alert()?.textContent).toContain('(fetch first)');
-        expect(alert()?.querySelector('button')?.textContent).toBe('Retry Sync');
+        const retry = [...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Retry Sync');
+        expect(retry).toBeDefined();
 
-        await press(alert()!.querySelector('button')!);
+        await press(retry!);
         await settle();
 
         expect(sync).toHaveBeenCalledTimes(2);
         expect(alert()).toBeNull();
         expect(await read()).toMatchObject({ upstream: { ahead: 0, behind: 0 } });
+    });
+
+    it('shows a new failure when a sync retry also fails', async () => {
+        await start({ gitWrites: { remote: 'ahead' } });
+        vi.spyOn(transport, 'syncGit')
+            .mockRejectedValueOnce(new TransportError('! [rejected] (fetch first)', 409))
+            .mockRejectedValueOnce(new TransportError('Network offline', 503));
+        await press(syncButton());
+        await settle();
+        const retry = [...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Retry Sync');
+        await press(retry!);
+        await settle();
+        expect(alert()?.textContent).toContain('Network offline');
+    });
+
+    it('shows a failed operation after returning to Changes', async () => {
+        await start({ gitWrites: { remote: 'ahead' } });
+        const pending = Promise.withResolvers<GitSyncResult>();
+        vi.spyOn(transport, 'syncGit').mockReturnValueOnce(pending.promise);
+
+        await press(syncButton());
+        act(() => root.render(null));
+        await act(async () => pending.reject(new TransportError('Connection lost', 503)));
+        await draw();
+        expect(alert()?.textContent).toContain('Connection lost');
+        await press([...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Close')!);
+        await draw();
+        expect(alert()).toBeNull();
+    });
+
+    it('retries the branch that failed even if the checkout changes', async () => {
+        await start({ gitWrites: { remote: 'ahead' } });
+        const pending = Promise.withResolvers<GitSyncResult>();
+        const sync = vi.spyOn(transport, 'syncGit').mockReturnValueOnce(pending.promise);
+
+        await press(syncButton());
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (!current?.isRepository || current.head.kind !== 'branch') throw new Error('Expected branch');
+                model.facts.status.value = { ...current, head: { ...current.head, name: 'other' } };
+            })
+        );
+        await act(async () => pending.reject(new TransportError('! [rejected] (fetch first)', 409)));
+        await settle();
+        const retry = [...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Retry Sync');
+        await press(retry!);
+        expect(sync.mock.calls[1]?.[2]).toEqual({ branch });
+    });
+
+    it('explains why a retry cannot run while the branch is changing', async () => {
+        await start({ gitWrites: { remote: 'ahead' } });
+        const sync = vi
+            .spyOn(transport, 'syncGit')
+            .mockRejectedValueOnce(new TransportError('! [rejected] (fetch first)', 409));
+        await press(syncButton());
+        await settle();
+        act(() =>
+            runInAction(() => {
+                model.facts.switching = true;
+            })
+        );
+        const retry = [...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Retry Sync');
+        await press(retry!);
+        await settle();
+        expect(sync).toHaveBeenCalledTimes(1);
+        expect(alert()?.textContent).toContain('checkout is busy');
     });
 
     it('shows each phase without replacing the button or blocking merge choices', async () => {

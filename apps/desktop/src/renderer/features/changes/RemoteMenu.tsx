@@ -1,10 +1,9 @@
-import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Merge, MergeInto, Refresh, Version } from '@clowdy/icons/14';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
@@ -12,6 +11,7 @@ import { MERGE_LABELS, openBranchMergeDialog } from './BranchMergeDialog';
 import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBasePicker } from './ComparisonBasePicker';
 import { commitsWords, isFetchFirst, remoteActions, type SyncView, syncButton, updateFromBase } from './changesActions';
+import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import styles from './RemoteMenu.module.css';
 import { useRemoteActions } from './useRemoteActions';
 
@@ -117,11 +117,25 @@ export function RemoteMenu({
     const status = facts.status.value;
     const view = syncButton(status, remote.running, now, remote.syncPhase);
 
+    const failure = remote.failure;
+    useEffect(() => {
+        if (!failure || remote.failure !== failure) return;
+        const branch = failure.syncBranch;
+        const retry =
+            failure.action === 'sync' && isFetchFirst(failure.message) && branch
+                ? () => {
+                      retryGitSync(remote, branch);
+                  }
+                : undefined;
+        showGitFailure('Git operation failed', failure, retry);
+        remote.dismiss();
+    }, [facts, failure, remote]);
+
     if (!view) return null;
 
     const actions = remoteActions(status, facts.switching);
     const update = updateFromBase(status);
-    const { running, failure, notice } = remote;
+    const { running, notice } = remote;
     const creating = facts.creatingPullRequest;
     const off = running === undefined && (creating || view.action === undefined || facts.switching);
     const offHint = creating
@@ -291,31 +305,7 @@ export function RemoteMenu({
                 </span>
             )}
 
-            {failure && (
-                <div className={styles.failure} role="alert">
-                    <Text variant="xs" color="danger" select="text">
-                        {failure.message}
-                    </Text>
-                    {failure.hint && (
-                        <Text variant="xs" color="secondary" select="text">
-                            {failure.hint}
-                        </Text>
-                    )}
-                    {failure.action === 'sync' && view.action === 'sync' && isFetchFirst(failure.message) && (
-                        <Button
-                            variant="bordered"
-                            color="secondary"
-                            size="xs"
-                            className={styles.retry}
-                            isDisabled={facts.switching || creating || remote.isPending('sync')}
-                            onPress={sync}
-                        >
-                            Retry Sync
-                        </Button>
-                    )}
-                </div>
-            )}
-            {!failure && notice && !(notice.tone === 'warning' && status?.isRepository && status.merging) && (
+            {notice && !(notice.tone === 'warning' && status?.isRepository && status.merging) && (
                 <Text
                     variant="xs"
                     color={notice.tone === 'warning' ? 'warning' : 'secondary'}

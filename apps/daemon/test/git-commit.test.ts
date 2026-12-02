@@ -134,8 +134,11 @@ describe('failureLine', () => {
         expect(
             failureLine('[STARTED] Preparing\n[COMPLETED] Preparing\nhusky - pre-commit script failed (code 1)', '')
         ).toBe('husky - pre-commit script failed (code 1)');
-        // Progress alone is still better than nothing.
-        expect(failureLine('[STARTED] Preparing\n[COMPLETED] Preparing', '')).toBe('[STARTED] Preparing');
+        // Progress alone is not a useful cause.
+        expect(failureLine('[STARTED] Preparing\n[COMPLETED] Preparing', '')).toBe('git could not make the commit');
+        expect(failureLine('[STARTED] Preparing\nhusky failed', '✖ subject may not be empty')).toBe(
+            '✖ subject may not be empty'
+        );
         // Git's own line still comes first.
         expect(failureLine('✖ lint failed\nfatal: cannot do a partial commit during a merge.', '')).toBe(
             'fatal: cannot do a partial commit during a merge.'
@@ -617,7 +620,7 @@ withScripts('POST /v1/projects/:id/git/commit', () => {
             'commit-msg',
             'case "$(head -1 "$1")" in chore:*) exit 0;; esac',
             'echo "⧗   input: $(head -1 "$1")" >&2',
-            'echo "✖   type must be one of [chore, feat, fix] [type-enum]" >&2',
+            'echo "✖   type must be one of [chore, feat, fix] [type-enum]"',
             'exit 1'
         );
         git(path, 'merge', '-q', '--no-commit', '--no-ff', 'side');

@@ -15,8 +15,7 @@
 }
 
 /* What git and the agent say is the person's to copy. */
-.root,
-.failure {
+.root {
     user-select: text;
 }
 
@@ -116,17 +115,4 @@
     justify-content: center;
     min-width: 0;
     text-align: center;
-}
-
-/* Git's line, its hint, and for a push turned down for newer commits the Fetch origin button, which goes under the line where there is no room beside it. */
-.failure {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--spacing-xxs);
-    overflow-wrap: anywhere;
-}
-
-.fetch {
-    margin-top: var(--spacing-xxs);
 }
