@@ -55,11 +55,12 @@ describe('GET /v1/agents', () => {
             'codex',
             'cursor',
             'opencode',
-            'gemini',
+            'antigravity',
             'copilot',
             'grok',
             'omp',
             'hermes',
+            'pi',
         ]);
         // The test daemon finds nothing on this machine, so every built-in agent is missing whatever is installed here.
         expect(
@@ -76,7 +77,10 @@ describe('GET /v1/agents', () => {
             name: 'Claude Code',
             login: 'claude auth login',
         });
-        expect(agents.find(agent => agent.id === 'codex')?.fetches).toBe(codexPackage);
+        expect(agents.find(agent => agent.id === 'codex')).toMatchObject({
+            fetches: codexPackage,
+            installGuide: 'https://developers.openai.com/codex/cli/',
+        });
         expect((await fetch(`${h.url}/v1/agents`)).status).toBe(401);
     });
 });
@@ -108,6 +112,15 @@ describe('agent commands', () => {
         expect(changed).toHaveLength(8);
         expect(changed.filter(event => event.projectId === project.id)).toHaveLength(4);
         expect(changed.filter(event => event.projectId === h.personal.id)).toHaveLength(4);
+    });
+
+    test('an invalid selected path does not offer installation as a fix', async () => {
+        const { h, list } = await setup();
+        h.ok('agent.update', { id: 'codex', path: '/nonexistent/codex' });
+
+        const codex = (await list()).find(agent => agent.id === 'codex');
+        expect(codex).toMatchObject({ status: 'missing', overrides: { path: '/nonexistent/codex' } });
+        expect(codex).not.toHaveProperty('installGuide');
     });
 
     test('a path the user chose replaces the search, and null goes back to searching', async () => {

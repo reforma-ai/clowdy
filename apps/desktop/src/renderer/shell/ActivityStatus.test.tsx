@@ -177,7 +177,7 @@ describe('agent activity in the title band', () => {
             action.click();
             await new Promise(resolve => setTimeout(resolve, 0));
         });
-        expect(state.store.activity.markSeen).toHaveBeenCalledWith('one', 'done', 10);
+        expect(state.store.activity.markSeen).toHaveBeenCalledWith('one', 'done', 10, undefined);
         expect(state.store.activity.open).not.toHaveBeenCalled();
         expect(document.querySelector('[role="menu"]')).not.toBeNull();
         entries.pop();

@@ -169,22 +169,53 @@ const modelOptions = (model: string, effort = 'high', mode = 'default') => [
           ]
         : []),
     // `FAKE_ACP_MODES=1`: the permission modes Claude's adapter offers, as one option of category `mode`.
-    ...(process.env.FAKE_ACP_MODES === '1'
+    ...(process.env.FAKE_ACP_HERMES_MODES === '1'
         ? [
               {
-                  id: 'mode',
-                  name: 'Mode',
+                  id: 'edit_approval_policy',
+                  name: 'Edits',
                   category: 'mode',
                   type: 'select' as const,
-                  currentValue: mode,
-                  options: ['default', 'acceptEdits', 'auto', 'bypassPermissions'].map(value => ({
-                      value,
-                      name: value,
-                  })),
+                  currentValue: mode === 'default' ? 'session' : mode,
+                  options: ['ask', 'workspace_session', 'session'].map(value => ({ value, name: value })),
               },
           ]
-        : []),
+        : process.env.FAKE_ACP_MODES === '1'
+          ? [
+                {
+                    id: 'mode',
+                    name: 'Mode',
+                    category: 'mode',
+                    type: 'select' as const,
+                    currentValue: mode,
+                    options: ['default', 'acceptEdits', 'auto', 'bypassPermissions'].map(value => ({
+                        value,
+                        name: value,
+                    })),
+                },
+            ]
+          : []),
 ];
+
+const sessionOptions = () =>
+    process.env.FAKE_ACP_LEGACY_MODELS === '1'
+        ? {
+              models: {
+                  currentModelId: 'fast',
+                  availableModels: [
+                      { modelId: 'fast', name: 'Fast' },
+                      { modelId: 'smart', name: 'Smart' },
+                  ],
+              },
+          }
+        : process.env.FAKE_ACP_LEGACY_MODES === '1'
+          ? {
+                modes: {
+                    currentModeId: 'default',
+                    availableModes: ['default', 'autoEdit', 'plan'].map(id => ({ id, name: id })),
+                },
+            }
+          : { configOptions: modelOptions('fast') };
 
 const app = agent({ name: 'fake-acp-agent' })
     .onRequest(methods.agent.initialize, ({ params }) => {
@@ -240,7 +271,7 @@ const app = agent({ name: 'fake-acp-agent' })
 
         open(id, params);
 
-        return { sessionId: id, configOptions: modelOptions('fast') };
+        return { sessionId: id, ...sessionOptions() };
     })
     .onRequest(methods.agent.session.resume, ({ params, client }) => {
         lose();
@@ -263,7 +294,7 @@ const app = agent({ name: 'fake-acp-agent' })
             );
         }
 
-        return { configOptions: modelOptions('fast') };
+        return sessionOptions();
     })
     .onRequest(methods.agent.session.load, async ({ params, client }) => {
         lose();
@@ -276,8 +307,27 @@ const app = agent({ name: 'fake-acp-agent' })
             });
         }
 
-        return { configOptions: modelOptions('fast') };
+        return sessionOptions();
     })
+    .onRequest(methods.agent.session.setMode, ({ params }) => {
+        const session = sessions.get(params.sessionId);
+        if (!session || params.modeId !== 'autoEdit') throw new RequestError(-32602, 'Mode refused');
+        if (process.env.FAKE_ACP_REFUSE_MODE === '1') throw new RequestError(-32603, 'Untrusted folder');
+        session.mode = params.modeId;
+        session.sets++;
+        return {};
+    })
+    .onRequest(
+        'session/set_model',
+        params => params as { sessionId: string; modelId: string },
+        ({ params }) => {
+            const session = sessions.get(params.sessionId);
+            if (!session || process.env.FAKE_ACP_REFUSE_MODEL === '1') throw new RequestError(-32602, 'Model refused');
+            session.model = params.modelId;
+            session.sets++;
+            return {};
+        }
+    )
     .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
         const session = sessions.get(params.sessionId);
 
@@ -292,12 +342,17 @@ const app = agent({ name: 'fake-acp-agent' })
                 session.effort = (LEVELS[session.model] ?? LEVELS.fast).includes(session.effort)
                     ? session.effort
                     : 'high';
-            } else if (params.configId === 'mode') {
+            } else if (params.configId === 'mode' || params.configId === 'edit_approval_policy') {
                 session.mode = params.value;
             }
         }
 
-        return { configOptions: modelOptions(session?.model ?? 'fast', session?.effort, session?.mode) };
+        return {
+            configOptions:
+                process.env.FAKE_ACP_HERMES_MODES === '1'
+                    ? []
+                    : modelOptions(session?.model ?? 'fast', session?.effort, session?.mode),
+        };
     })
     .onRequest(methods.agent.session.setTitle, async ({ params, client }) => {
         const session = sessions.get(params.sessionId);
@@ -525,7 +580,10 @@ const app = agent({ name: 'fake-acp-agent' })
                                     properties: {
                                         clowdy_answer: {
                                             type: 'string',
-                                            description: JSON.stringify({ question: 'Choose?' }),
+                                            description: JSON.stringify({
+                                                title: 'Choose?',
+                                                options: [{ id: 'a', label: 'A' }],
+                                            }),
                                         },
                                     },
                                     required: ['clowdy_answer'],
@@ -555,6 +613,27 @@ const app = agent({ name: 'fake-acp-agent' })
                             ],
                         });
 
+                        await say(
+                            `permission: ${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome}`
+                        );
+                        break;
+                    }
+                    case 'pi-select': {
+                        const count = Number(rest[0]);
+                        const answer = (await client.request(methods.client.session.requestPermission, {
+                            sessionId,
+                            toolCall: {
+                                toolCallId: 'pi-ui-select',
+                                title: 'Select an option',
+                                kind: 'other',
+                                rawInput: { method: 'select' },
+                            },
+                            options: Array.from({ length: count }, (_, index) => ({
+                                optionId: `choice-${index}`,
+                                name: `Choice ${index}`,
+                                kind: 'allow_once' as const,
+                            })),
+                        })) as { outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' } };
                         await say(
                             `permission: ${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome}`
                         );

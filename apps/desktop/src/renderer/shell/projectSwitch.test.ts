@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { PROJECT_SLOTS, projectAtSlot, slotOfProject } from './projectSwitch';
+import { PROJECT_SLOTS, projectAtSlot, projectKeysMayRun, slotOfProject } from './projectSwitch';
 
 import type { Project } from '@clowdy/protocol';
 
@@ -40,5 +41,25 @@ describe('slotOfProject', () => {
 
     it('gives a project that is not in the list no slot', () => {
         expect(slotOfProject(own(2), project('prj_gone'))).toBeUndefined();
+    });
+});
+
+describe('projectKeysMayRun', () => {
+    afterEach(() => document.body.replaceChildren());
+    const show = (attributes: Record<string, string>) => {
+        const element = document.createElement('div');
+        for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+        document.body.append(element);
+    };
+
+    it('runs with nothing in front of the window, and while a toast is on the screen', () => {
+        expect(projectKeysMayRun(false)).toBe(true);
+        show({ role: 'alertdialog', 'data-toast': '' });
+        expect(projectKeysMayRun(false)).toBe(true);
+    });
+
+    it('stays off behind a dialog', () => {
+        show({ role: 'alertdialog' });
+        expect(projectKeysMayRun(false)).toBe(false);
     });
 });

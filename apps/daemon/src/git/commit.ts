@@ -22,6 +22,12 @@ const MAX_PRINTED_CHARS = 256 * 1024;
 /** The longest line of git's that is shown. */
 const MAX_LINE_CHARS = 300;
 
+/** The lines a hook prints about its own progress, which say nothing of a cause: lint-staged's `[STARTED] Backing up original state...` and its kin. */
+const HOOK_PROGRESS = /^\[(?:STARTED|COMPLETED|SKIPPED|TITLE|DATA|SUCCESS|FAILED|ROLLING_BACK|ROLLED_BACK)\]/;
+
+/** The mark a hook puts in front of a line that names a problem it found: commitlint's and lint-staged's `✖`. */
+const PROBLEM_MARK = /^[✖✗✘×]/u;
+
 /** What git says when there is nothing to commit, on its standard output. */
 const NOTHING_TO_COMMIT = /nothing (?:added )?to commit|no changes added to commit/i;
 
@@ -53,18 +59,26 @@ export function shownLine(line: string): string {
     return plain.length > MAX_LINE_CHARS ? `${plain.slice(0, MAX_LINE_CHARS - 1)}…` : plain;
 }
 
+/** Whether a hook printed the line about its progress, not about what it found. */
+export const isHookProgress = (line: string): boolean => HOOK_PROGRESS.test(line);
+
+/** Whether a hook marked the line as a problem it found. */
+export const isHookProblem = (line: string): boolean => PROBLEM_MARK.test(line);
+
 /**
  * The first line of what git and its hooks printed that says what went wrong: the line that names the signing key when there is one, else git's own `fatal:` or `error:` line, else
- * the first line of what was printed on its error stream (a hook's), else of its output. One line, cut, without colour codes and without a credential in an address: never the whole of it, since a hook may print anything.
+ * the first problem a hook marked (`✖`), else the first line of what was printed on its error stream (a hook's) that is not about its progress, else of its output. One line, cut, without colour codes and without a credential in an address: never the whole of it, since a hook may print anything.
  */
 export function failureLine(stderr: string, stdout: string, fallback = 'git could not make the commit'): string {
-    const printed = printedLines(stderr);
-    // The line that names the signing key comes first: git adds its own `fatal: failed to write commit object` after what the signing program said.
+    const errors = printedLines(stderr);
+    const output = printedLines(stdout);
+    const printed = [...errors, ...output];
+    // Hook errors may be on stdout while stderr only contains progress or a wrapper failure.
     const line =
         printed.find(namesSigningKey) ??
         printed.find(candidate => /^(?:fatal|error):/i.test(candidate)) ??
-        printed[0] ??
-        printedLines(stdout)[0] ??
+        printed.find(isHookProblem) ??
+        printed.find(candidate => !isHookProgress(candidate)) ??
         fallback;
 
     return shownLine(line);

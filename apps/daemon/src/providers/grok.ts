@@ -6,5 +6,7 @@ export const grok: Provider = {
         name: 'Grok Build',
         programs: ['grok'],
         launch: { kind: 'binary', args: ['agent', 'stdio'] },
+        login: 'grok login --device-auth',
     },
+    login: { args: ['login', '--device-auth'] },
 };

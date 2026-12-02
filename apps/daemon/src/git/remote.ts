@@ -4,7 +4,7 @@ import { gitAnswer, gitRead } from '../domain/git';
 import { exclusive } from '../domain/workspaces';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
-import { printedLines, shownLine, writeLine } from './commit';
+import { isHookProblem, isHookProgress, printedLines, shownLine, writeLine } from './commit';
 import { rememberFetch } from './lastFetch';
 import { checkoutOf, defaultBranchOf, workingTreeRoot } from './state';
 import { commitAt, mergeBaseOf, parseStatus } from './status';
@@ -57,6 +57,9 @@ const FAILURE: Record<GitRemoteAction, string> = {
     abort: 'abort the merge',
 };
 
+/** What the person is told beside the hook's line when a hook refused to commit a merge: the merge is still there, with its files staged. */
+const MERGE_OPEN_HINT = 'The merge is still open. Change its message and complete it, or abort the merge.';
+
 /**
  * What git says around the line that matters, and says in every failure: the summary after the cause of a failed push, the second line of a failed connection, and the page a fetch
  * and a push name their remote on. These are never the line shown while a more particular one is there. So are the lines that say nothing of a cause: a `warning:`, a `remote:` with
@@ -71,12 +74,17 @@ const SUMMARY_LINE =
  */
 const REJECTED_REF = /^!\s*\[rejected\]/i;
 
-/** What git says first that is the cause: the line that names the signing key, else the refused ref, else the first line that is not a summary (a hook's line, ssh's, a remote's `remote:` line), else git's own first `fatal:` or `error:`. */
+/**
+ * What git says first that is the cause: the line that names the signing key, else the refused ref, else the first problem a hook marked (`✖`), else the first line that is not a summary and not a hook's progress
+ * (a hook's line, ssh's, a remote's `remote:` line), else the first that is not a summary, else git's own first `fatal:` or `error:`.
+ */
 export function remoteFailureLine(stderr: string, stdout: string, fallback: string): string {
     const printed = printedLines(stderr);
     const line =
         printed.find(namesSigningKey) ??
         printed.find(candidate => REJECTED_REF.test(candidate))?.replace(/\s+/g, ' ') ??
+        printed.find(isHookProblem) ??
+        printed.find(candidate => !SUMMARY_LINE.test(candidate) && !isHookProgress(candidate)) ??
         printed.find(candidate => !SUMMARY_LINE.test(candidate)) ??
         printed.find(candidate => /^(?:fatal|error):/i.test(candidate)) ??
         printedLines(stdout)[0] ??
@@ -107,7 +115,13 @@ export function runGitWrite(
 }
 
 /** Report the cause of a failed write and reset the cached signing agent when necessary. */
-export function checkGitWrite(run: RunResult, environment: WriteEnvironment, action: string, failure: string): void {
+export function checkGitWrite(
+    run: RunResult,
+    environment: WriteEnvironment,
+    action: string,
+    failure: string,
+    hint?: string
+): void {
     if (run.error === 'stopped') throw unavailable('The daemon is stopping');
 
     if (run.timedOut) throw unavailable(`The ${action} did not finish in time`);
@@ -124,7 +138,7 @@ export function checkGitWrite(run: RunResult, environment: WriteEnvironment, act
         throw conflict(line, { hint: SIGNING_HINT } satisfies GitErrorDetails);
     }
 
-    throw conflict(line);
+    throw conflict(line, hint === undefined ? undefined : ({ hint } satisfies GitErrorDetails));
 }
 
 /** Where the place's HEAD is, as far as the actions need to know it, and where the branch is set to go. */
@@ -773,7 +787,8 @@ export class GitRemote {
 
     /**
      * `git merge --no-edit <ref>` in the place. A clean merge (a fast-forward or a merge commit) is nothing; a merge that stops on conflicts is how many paths are unmerged, and the merge is
-     * left in progress. A refusal before a merge starts (a local change in the way) is thrown, and nothing was started.
+     * left in progress. A refusal before a merge starts (a local change in the way) is thrown, and nothing was started. So is a merge that a hook refused to commit (`commit-msg` rejecting the
+     * message): it has no path unmerged, so it is no conflict, but git leaves it open, and the hook's line is the error, with a hint that the merge can be completed with another message.
      */
     async #merge(
         place: Place,
@@ -788,9 +803,15 @@ export class GitRemote {
 
         const conflicts = await this.#conflictCount(place);
 
-        if (conflicts !== undefined) return { conflicts };
+        if (conflicts !== undefined && conflicts > 0) return { conflicts };
 
-        this.#check(run, action);
+        checkGitWrite(
+            run,
+            this.environment,
+            action,
+            FAILURE[action],
+            conflicts === undefined ? undefined : MERGE_OPEN_HINT
+        );
 
         return undefined;
     }

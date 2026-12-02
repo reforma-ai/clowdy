@@ -1,6 +1,6 @@
 import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/SettingsLayout';
 import { Book, Cloud, Folder, Info, Message, Page, PaintBucket, RobotMessage, Version } from '@clowdy/icons/14';
-import { AiProviders, Keyboard } from '@clowdy/icons/16';
+import { AiProviders, Keyboard, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
 import { type SettingsPage, useRootStore } from '../../stores';
@@ -10,6 +10,7 @@ import { AppearancePage } from './AppearancePage';
 import { ChatPage } from './ChatPage';
 import { DelegationPage } from './DelegationPage';
 import { FilesPage } from './FilesPage';
+import { NotificationsPage } from './NotificationsPage';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
 import { ShortcutsPage } from './ShortcutsPage';
@@ -33,6 +34,13 @@ const PAGES: readonly PageView[] = [
         render: () => <AppearancePage />,
     },
     { id: 'chat', label: 'Chat', group: 'General', icon: <Message />, render: () => <ChatPage /> },
+    {
+        id: 'notifications',
+        label: 'Notifications',
+        group: 'General',
+        icon: <Notifications size={14} />,
+        render: () => <NotificationsSettings />,
+    },
     { id: 'files', label: 'Files', group: 'General', icon: <Page />, render: () => <FilesPage /> },
     {
         id: 'source-control',
@@ -73,6 +81,11 @@ const PAGES: readonly PageView[] = [
     { id: 'skills', label: 'Skills', group: 'Agents', icon: <Book />, render: () => <SkillsSection /> },
     { id: 'about', label: 'About', group: 'Clowdy', icon: <Info />, render: () => <AboutPage /> },
 ];
+
+function NotificationsSettings() {
+    const { activity } = useRootStore();
+    return <NotificationsPage activitySupported={!activity.loaded || activity.supported} />;
+}
 
 /** The main action of a page, drawn at the end of the title's line. */
 function headerAction(page: SettingsPage, projectOpen: boolean): ReactNode {

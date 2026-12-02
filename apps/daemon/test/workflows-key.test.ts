@@ -153,12 +153,11 @@ describe('call key', () => {
     test('is a SHA-256 hex of the canonical JSON of the request and the protocol version, and of nothing else', () => {
         const expected = createHash('sha256')
             .update(
-                '{"isolation":null,"prompt":"Review the change","protocol":1,"schema":null,' +
+                `{"isolation":null,"prompt":"Review the change","protocol":${WORKER_PROTOCOL_VERSION},"schema":null,` +
                     '"selection":{"effort":"high","engine":"claude","mode":"autopilot","model":"opus"},"version":"workflow-call-v2"}'
             )
             .digest('hex');
 
-        expect(WORKER_PROTOCOL_VERSION).toBe(1);
         expect(key()).toBe(expected);
         expect(key()).toMatch(/^[0-9a-f]{64}$/);
     });

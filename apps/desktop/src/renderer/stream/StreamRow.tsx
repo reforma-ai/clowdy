@@ -36,6 +36,7 @@ export interface StreamRowContext {
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     errorAction?: (item: StreamItem) => ReactNode;
     active: boolean;
+    childCalls?: ReadonlySet<string>;
 }
 
 /** One item of the stream. `show` is when the row of actions under a message shows; none for an item that has no row. */
@@ -112,13 +113,17 @@ export function StreamRow({
             return <ReasoningLine body={body} />;
         case 'tool':
             // A call that started a sub-agent is that agent's card, a compaction is a quiet line of its own; every other call is a tool line.
-            if (body.name === COMPACT_TOOL || isSubagentTool(body.name)) {
+            if (
+                body.name === COMPACT_TOOL ||
+                isSubagentTool(body.name) ||
+                context.childCalls?.has(`${item.runId}:${body.toolCallId}`)
+            ) {
                 return (
                     <>
                         {body.name === COMPACT_TOOL ? (
                             <CompactionLine call={body} active={active} />
                         ) : (
-                            <SubagentCard call={body} active={active} />
+                            <SubagentCard call={body} active={active} parentRunId={item.runId} />
                         )}
                         <ToolImages call={body} item={item} />
                     </>
@@ -159,7 +164,10 @@ export function WorkedRow({
 }) {
     return (
         <Worked label={block.label}>
-            {groupToolRuns(block.items.map((item): ItemBlock => ({ kind: 'item', item }))).map(part =>
+            {groupToolRuns(
+                block.items.map((item): ItemBlock => ({ kind: 'item', item })),
+                context.childCalls
+            ).map(part =>
                 part.kind === 'imageViews' ? (
                     <ViewedImages key={part.key} items={part.items} />
                 ) : part.kind === 'tools' ? (

@@ -37,6 +37,7 @@ import {
     upsertRun,
 } from '../db/runs';
 import { getTask } from '../db/tasks';
+import { resolvedAgent } from '../domain/agentChoice';
 import { appendItem, updateItem } from '../domain/items';
 import { categoryOf, linkRunTask, requireTask } from '../domain/tasks';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
@@ -65,6 +66,7 @@ import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { AttachmentRecord } from '../db/attachments';
 import type { RunProcess } from '../db/runs';
+import type { AgentRegistry } from '../engine/acp/registry';
 import type { ApprovalRequest, EngineRegistry } from '../engine/types';
 import type { Store } from '../store';
 import type { WorkerResults } from './worker-tools';
@@ -117,6 +119,8 @@ const attached = (files: readonly AttachmentRecord[]) =>
 /** Everything about a run's life that is not the engine conversation: creation, the status machine, slots, waiting, cancelling. */
 export class RunService {
     readonly limits: EngineLimits;
+    /** Records dependent state inside the status transaction. */
+    onOrchestratorStatusInTransaction: (run: Run) => void = () => undefined;
     /** Called after the commit in which a chat's orchestrator changed status, with the run as it is now. */
     onOrchestratorStatus: (run: Run) => void = () => undefined;
     /** Takes what a workflow worker submits with `workflow_result` (`worker-tools.ts`); set by `WorkflowWorkers`, which owns the calls the workers answer. Absent where no workflow host is built. */
@@ -157,7 +161,8 @@ export class RunService {
         private store: Store,
         private config: Config,
         private engines: EngineRegistry,
-        private attachments: AttachmentsService
+        private attachments: AttachmentsService,
+        agents: AgentRegistry
     ) {
         this.limits = new EngineLimits(config.engineCaps, {
             defaultCap: config.defaultEngineCap,
@@ -171,6 +176,7 @@ export class RunService {
             store,
             config,
             this.limits,
+            agents,
             runId => this.setStatus(runId, 'running'),
             (runId, reason, usageLimitUntil) => this.setStatus(runId, 'queued', { reason, usageLimitUntil })
         );
@@ -221,8 +227,12 @@ export class RunService {
             const id = newId('run');
             const number = countRunsWithRole(this.store.db, project.id, input.role) + 1;
             const engine = this.resolveEngine(project, input.engine);
-            // The project's model belongs to the project's agent: another agent has other models.
-            const model = input.model ?? (engine === this.resolveEngine(project) ? project.settings.model : undefined);
+            // The project's model and level belong to its agent. A named model does not take the project's level.
+            // No model, on that agent, takes the model and the level.
+            const projectAgent = resolvedAgent(project.settings.engine, this.config.engine) === engine;
+            const model = input.model ?? (projectAgent ? project.settings.model : undefined);
+            const effort =
+                input.effort ?? (input.model === undefined && projectAgent ? project.settings.effort : undefined);
             const run: Run = {
                 id,
                 projectId: project.id,
@@ -235,7 +245,7 @@ export class RunService {
                 statusReason: blockers.length > 0 ? blockedReason(blockers) : QUEUE_REASON,
                 engine,
                 ...(model && { model }),
-                ...(input.effort && { effort: input.effort }),
+                ...(effort && { effort }),
                 createdAt: Date.now(),
             };
 
@@ -381,6 +391,7 @@ export class RunService {
 
             // Only a chat's orchestrator has a chat of its own, and with it the queue of what the person wrote while it worked.
             if (run.chatId) {
+                this.onOrchestratorStatusInTransaction(next);
                 this.store.afterCommit(() => this.onOrchestratorStatus(next));
             }
 
@@ -506,7 +517,7 @@ export class RunService {
 
     prepareDurableQuestion(
         runId: string,
-        question: { text: string; options: QuestionOption[]; recommended?: string }
+        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string }
     ): string {
         return this.store.tx(() => {
             for (const item of listOpenQuestions(this.store.db, runId)) {
@@ -569,7 +580,7 @@ export class RunService {
      */
     async ask(
         runId: string,
-        question: { text: string; options: QuestionOption[]; recommended?: string },
+        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string },
         signal: AbortSignal
     ): Promise<QuestionAnswer> {
         if (this.asking.has(runId)) {

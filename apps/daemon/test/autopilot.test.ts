@@ -2,10 +2,21 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
+import { listStatuses } from '../src/db/projects';
+import { listTasks } from '../src/db/tasks';
 import { insertWorkflowRun, updateWorkflowRun } from '../src/db/workflowRuns';
 import { createChat } from '../src/domain/chats';
 import { continueText, decideContinue, MAX_CONTINUES } from '../src/runs/autopilot';
-import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, untilAborted, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    latch,
+    restartHarness,
+    ScriptEngine,
+    scriptEngines,
+    startHarness,
+    untilAborted,
+    waitFor,
+} from './helpers';
 
 import type { Chat, TaskStatusCategory, WorkflowRun, WorkflowRunState } from '@clowdy/protocol';
 import type { EngineEvent } from '../src/engine/types';
@@ -164,6 +175,162 @@ describe('a stopped Autopilot orchestrator', () => {
         expect(nudges(made.id)).toEqual(Array(MAX_CONTINUES).fill(continueText([FIRST])));
     });
 
+    test('recovers the continuation decision before publishing completion', async () => {
+        const gate = latch();
+        const { h, engine, chat, send } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* (turn) {
+                if (turn.number > 1) await gate.wait(turn.signal);
+                yield* [];
+            })
+        );
+        const made = chat();
+        // Simulate a process lost after committing the terminal status and before its post-commit callback.
+        h.daemon.services.runs.onOrchestratorStatus = () => undefined;
+        const { runId } = send(made.id, 'Go');
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn to finish');
+        expect(getChat(h.store.db, made.id)?.completion).toBeUndefined();
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        await waitFor(() => engine.turns.length >= 2, 'the recovered continuation');
+        expect(getChat(restarted.store.db, made.id)?.completion).toBeUndefined();
+        expect(
+            listItems(restarted.store.db, runId, 0).some(
+                item => item.body.kind === 'user' && item.body.from?.kind === 'autopilot'
+            )
+        ).toBe(true);
+        gate.release();
+        await waitFor(
+            () => engine.turns.length === 1 + MAX_CONTINUES && restarted.run(runId).status === 'succeeded',
+            'continuations to settle'
+        );
+    });
+
+    test('holds a continuation when preparing its message fails', async () => {
+        const gate = latch();
+        const { h, project, chat, send } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* (turn) {
+                await gate.wait(turn.signal);
+                yield* [];
+            })
+        );
+        const made = chat();
+        const { runId } = send(made.id, 'Go');
+        await waitFor(() => listTasks(h.store.db, project.id).length > 0, 'the task to be created');
+        const attachments = h.daemon.services.attachments;
+        const claim = attachments.claim;
+        attachments.claim = () => {
+            throw new Error('attachment setup failed');
+        };
+        gate.release();
+        const held = await waitFor(() => {
+            const current = getChat(h.store.db, made.id);
+            return current?.queuePaused === 'failed' && current.queue?.[0];
+        }, 'the continuation to be held');
+        expect(held.from).toEqual({ kind: 'autopilot' });
+        expect(h.run(runId).status).toBe('succeeded');
+        expect(getChat(h.store.db, made.id)?.completion).toBeUndefined();
+        attachments.claim = claim;
+        h.ok('chat.sendQueued', { chatId: made.id, itemId: held.id });
+        await waitFor(
+            () => h.run(runId).status === 'succeeded' && !getChat(h.store.db, made.id)?.queue,
+            'the held continuation to run'
+        );
+    });
+
+    test('holds a continuation when the provider is disabled before the decision', async () => {
+        const gate = latch();
+        const { h, chat, send } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* (turn) {
+                await gate.wait(turn.signal);
+                yield* [];
+            })
+        );
+        const made = chat();
+        const { runId } = send(made.id, 'Go');
+        await waitFor(() => h.run(runId).status === 'running', 'the turn to start');
+        h.daemon.services.agents.isEnabled = () => false;
+        gate.release();
+        const held = await waitFor(() => {
+            const current = getChat(h.store.db, made.id);
+            return current?.queuePaused === 'failed' && current.queue?.[0];
+        }, 'the continuation to be held');
+        expect(held.from).toEqual({ kind: 'autopilot' });
+        expect(getChat(h.store.db, made.id)?.completion).toBeUndefined();
+    });
+
+    test('keeps the continuation cap when the daemon restarts before the decision', async () => {
+        const gate = latch();
+        const { h, engine, chat, send } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* (turn) {
+                if (turn.number === 1 + MAX_CONTINUES) await gate.wait(turn.signal);
+                yield* [];
+            })
+        );
+        const made = chat();
+        const { runId } = send(made.id, 'Go');
+        await waitFor(() => engine.turns.length === 1 + MAX_CONTINUES, 'the final allowed continuation');
+        h.daemon.services.runs.onOrchestratorStatus = () => undefined;
+        gate.release();
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the capped turn to finish');
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        await waitFor(() => getChat(restarted.store.db, made.id)?.completion, 'the recovered decision');
+        const continuations = listItems(restarted.store.db, runId, 0).filter(
+            item => item.body.kind === 'user' && item.body.from?.kind === 'autopilot'
+        );
+        expect({ turns: engine.turns.length, continuations: continuations.length }).toEqual({
+            turns: 1 + MAX_CONTINUES,
+            continuations: MAX_CONTINUES,
+        });
+    });
+
+    test('task progress before recovery resets the persisted continuation cap', async () => {
+        const gate = latch();
+        const { h, engine, project, chat, send } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* (turn) {
+                if (turn.number === 1 + MAX_CONTINUES) await gate.wait(turn.signal);
+                yield* [];
+            })
+        );
+        const made = chat();
+        const { runId } = send(made.id, 'Go');
+        await waitFor(() => engine.turns.length === 1 + MAX_CONTINUES, 'the final allowed continuation');
+        h.daemon.services.runs.onOrchestratorStatus = () => undefined;
+        gate.release();
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the capped turn to finish');
+        const task = listTasks(h.store.db, project.id)[0];
+        const active = listStatuses(h.store.db, project.id).find(status => status.category === 'active')!;
+        h.ok('task.update', { taskId: task.id, statusId: active.id });
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        await waitFor(() => engine.turns.length === 1 + 2 * MAX_CONTINUES, 'continuations after task progress');
+        await waitFor(() => getChat(restarted.store.db, made.id)?.completion, 'the new capped turn to complete');
+        const continuations = listItems(restarted.store.db, runId, 0).filter(
+            item => item.body.kind === 'user' && item.body.from?.kind === 'autopilot'
+        );
+        expect(continuations).toHaveLength(2 * MAX_CONTINUES);
+    });
+
+    test('a person writing after a restart resets the persisted continuation cap', async () => {
+        const { h, engine, chat, send } = await setup(stopsWith([{ title: 'Build it' }]));
+        const made = chat();
+        const { runId } = send(made.id, 'Go');
+        await waitFor(() => getChat(h.store.db, made.id)?.completion, 'the capped turn to complete');
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        restarted.ok('chat.send', { chatId: made.id, text: 'Keep going' });
+        await waitFor(() => engine.turns.length === 2 * (1 + MAX_CONTINUES), 'the new continuations');
+        await waitFor(() => getChat(restarted.store.db, made.id)?.completion, 'the new capped turn to complete');
+        const continuations = listItems(restarted.store.db, runId, 0).filter(
+            item => item.body.kind === 'user' && item.body.from?.kind === 'autopilot'
+        );
+        expect(continuations).toHaveLength(2 * MAX_CONTINUES);
+    });
+
     test('is continued again after the person writes', async () => {
         const { engine, chat, send, nudges, settle } = await setup(stopsWith([{ title: 'Build it' }]));
         const made = chat();
@@ -281,7 +448,7 @@ describe('a stopped Autopilot orchestrator', () => {
             stopsWith([{ title: 'Build it' }], async function* (turn) {
                 if (turn.number === 1) {
                     yield* turn.call('ask_user', {
-                        question: 'Which colour?',
+                        title: 'Which colour?',
                         options: [{ id: 'blue', label: 'Blue' }],
                     });
                 }

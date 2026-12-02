@@ -3,6 +3,7 @@ import { getRun, runningCounts } from '../db/runs';
 import { engineName, formatMoment } from './limits';
 
 import type { Config } from '../config';
+import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
 import type { EngineLimits } from './limits';
 
@@ -30,6 +31,7 @@ export class Scheduler {
         private store: Store,
         private config: Config,
         private limits: EngineLimits,
+        private agents: AgentRegistry,
         /** Moves a queued run to `running`. */
         private promote: (runId: string) => void,
         /** Says why a queued run still waits. */
@@ -112,7 +114,7 @@ export class Scheduler {
                 const reason =
                     pausedUntil === undefined
                         ? QUEUE_REASON
-                        : `${engineName(run.engine)} is at its usage limit until ${formatMoment(pausedUntil, this.limits.now())}`;
+                        : `${engineName(run.engine, this.agents)} is at its usage limit until ${formatMoment(pausedUntil, this.limits.now())}`;
 
                 this.hold(waiter.runId, reason, pausedUntil);
                 continue;

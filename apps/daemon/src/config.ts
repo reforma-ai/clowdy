@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { daemonDataDir, type EngineId } from '@clowdy/protocol';
@@ -14,6 +15,7 @@ export interface Config {
     /** 0 picks a random free port. */
     port: number;
     token: string;
+    direct?: { host: string; port: number };
     /** Origins besides `app://clowdy` that may call the API from a browser page, for development tools: a Vite dev server, say. */
     corsOrigins: string[];
     engine: EngineId;
@@ -121,6 +123,31 @@ const inRange = (min: number, max: number) => (value: number) =>
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
+/** Addresses that bind every interface. `::ffff:0:0` is `0.0.0.0` written as IPv6, and Bun listens on `*` for it. */
+const UNSPECIFIED_ADDRESSES = new Set(['0.0.0.0', '::', '::ffff:0:0']);
+
+/**
+ * The host a direct listener may bind, in canonical form, or nothing when it is not one specific address.
+ * A zone id is rejected: it is not a stable address, and the URL parser throws on it.
+ */
+function directHostAddress(host: string): string | undefined {
+    if (host.includes('%')) return undefined;
+
+    const kind = isIP(host);
+
+    if (kind === 4) return UNSPECIFIED_ADDRESSES.has(host) ? undefined : host;
+
+    if (kind !== 6) return undefined;
+
+    try {
+        const canonical = new URL(`http://[${host}]`).hostname.slice(1, -1);
+
+        return UNSPECIFIED_ADDRESSES.has(canonical) ? undefined : canonical;
+    } catch {
+        return undefined;
+    }
+}
+
 function ripgrepFrom(env: Env): Config['ripgrep'] {
     const raw = env.CLOWDY_RG?.trim();
 
@@ -139,11 +166,37 @@ function ripgrepFrom(env: Env): Config['ripgrep'] {
     return raw;
 }
 
-export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = process.platform): Config {
+/** Provider declarations are supplied by the daemon entrypoint, keeping configuration usable without loading runtime providers. */
+export function loadConfig(
+    env: Env = process.env,
+    platform: NodeJS.Platform = process.platform,
+    providers: readonly { spec: { id: string; runCap?: number } }[] = []
+): Config {
     // Any agent id: whether the daemon can run it is decided at start, against the agents it finds.
     const engine = (env.CLOWDY_ENGINE || 'fake').trim();
 
+    const host = env.CLOWDY_DIRECT_HOST;
+    const port = env.CLOWDY_DIRECT_PORT;
+    let direct: Config['direct'];
+    if (host !== undefined || port !== undefined) {
+        const bindHost = host ? directHostAddress(host) : undefined;
+
+        if (!host || !port || bindHost === undefined) {
+            throw new ConfigError(
+                'CLOWDY_DIRECT_HOST must be a specific IP address and CLOWDY_DIRECT_PORT must be set'
+            );
+        }
+        if (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+            throw new ConfigError('CLOWDY_DIRECT_PORT must be a fixed port from 1 to 65535');
+        }
+        if (!/^[a-f0-9]{64}$/.test(env.CLOWDY_TOKEN ?? '')) {
+            throw new ConfigError('Direct access requires a persistent 32-byte random hex CLOWDY_TOKEN');
+        }
+        direct = { host: bindHost, port: Number(port) };
+    }
+
     return {
+        direct,
         dataDir: daemonDataDir({ platform, home: homedir(), env }),
         projectsDir: env.CLOWDY_PROJECTS_DIR || join(homedir(), 'Clowdy', 'projects'),
         personalDir: env.CLOWDY_PERSONAL_DIR || join(homedir(), 'Clowdy', 'Personal'),
@@ -163,8 +216,20 @@ export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = p
         engine,
         maxRuns: numberFrom(env, 'CLOWDY_MAX_RUNS', 8, v => Number.isInteger(v) && v >= 1, 'a positive integer'),
         engineCaps: {
-            claude: numberFrom(env, 'CLOWDY_MAX_RUNS_CLAUDE', 6, isCap, 'a positive integer'),
-            codex: numberFrom(env, 'CLOWDY_MAX_RUNS_CODEX', 4, isCap, 'a positive integer'),
+            ...Object.fromEntries(
+                providers
+                    .filter(({ spec }) => spec.runCap !== undefined)
+                    .map(({ spec }) => [
+                        spec.id,
+                        numberFrom(
+                            env,
+                            `CLOWDY_MAX_RUNS_${spec.id.toUpperCase().replaceAll('-', '_')}`,
+                            spec.runCap!,
+                            isCap,
+                            'a positive integer'
+                        ),
+                    ])
+            ),
             fake: numberFrom(env, 'CLOWDY_MAX_RUNS_FAKE', 1000, isCap, 'a positive integer'),
         },
         defaultEngineCap: numberFrom(env, 'CLOWDY_MAX_RUNS_AGENT', 4, isCap, 'a positive integer'),

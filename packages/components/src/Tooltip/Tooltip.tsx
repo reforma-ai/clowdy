@@ -1,6 +1,6 @@
 import { cn } from '@clowdy/lib';
-import { isValidElement, type ReactNode, useRef } from 'react';
-import { useTooltipTrigger } from 'react-aria';
+import { cloneElement, isValidElement, type ReactElement, type ReactNode, type Ref, useRef } from 'react';
+import { mergeProps, useTooltipTrigger } from 'react-aria';
 import { FocusableProvider } from 'react-aria/private/interactions/useFocusable';
 import {
     Focusable as AriaFocusable,
@@ -13,6 +13,7 @@ import {
     TooltipTriggerStateContext,
 } from 'react-aria-components';
 
+import { useMergedRef } from '../hooks/useMergedRef';
 import { Show } from '../Show';
 import styles from './Tooltip.module.css';
 import { useTooltipTriggerState } from './useTooltipTriggerState';
@@ -35,6 +36,8 @@ export interface TooltipTriggerProps extends TooltipTriggerComponentProps {
      * hover waits the full delay (better for dense rows like chips).
      */
     warmUp?: boolean;
+    /** A focusable native element that is not an interactive control. */
+    nonInteractiveTrigger?: ReactElement<Record<string, unknown>>;
 }
 
 export interface TooltipProps extends TooltipContentProps, TooltipTriggerOptions {
@@ -42,6 +45,8 @@ export interface TooltipProps extends TooltipContentProps, TooltipTriggerOptions
     warmUp?: boolean;
     /** Wrap custom triggers that do not consume React Aria focusable context themselves. */
     wrapTrigger?: boolean;
+    /** A focusable, non-interactive native element such as a file information group. */
+    nonInteractiveTrigger?: boolean;
 }
 
 /**
@@ -75,6 +80,7 @@ export function TooltipTrigger({
     delay = tooltipTriggerDefaults.delay,
     closeDelay = tooltipTriggerDefaults.closeDelay,
     shouldCloseOnPress = tooltipTriggerDefaults.shouldCloseOnPress,
+    nonInteractiveTrigger,
     ...rest
 }: TooltipTriggerProps) {
     const state = useTooltipTriggerState({
@@ -85,6 +91,7 @@ export function TooltipTrigger({
         ...rest,
     });
     const ref = useRef<HTMLElement>(null);
+    const mergedRef = useMergedRef(ref, nonInteractiveTrigger?.props.ref as Ref<HTMLElement> | undefined);
     const { triggerProps, tooltipProps } = useTooltipTrigger(
         {
             delay,
@@ -103,9 +110,19 @@ export function TooltipTrigger({
                 [TooltipContext, { ...tooltipProps, triggerRef: ref }],
             ]}
         >
-            <FocusableProvider {...triggerProps} ref={ref}>
-                {children}
-            </FocusableProvider>
+            {nonInteractiveTrigger ? (
+                <>
+                    {cloneElement(nonInteractiveTrigger, {
+                        ...mergeProps(nonInteractiveTrigger.props, triggerProps),
+                        ref: mergedRef,
+                    })}
+                    {children}
+                </>
+            ) : (
+                <FocusableProvider {...triggerProps} ref={ref}>
+                    {children}
+                </FocusableProvider>
+            )}
         </Provider>
     );
 }
@@ -121,8 +138,14 @@ export function Tooltip({
     trigger,
     warmUp = false,
     wrapTrigger = false,
+    nonInteractiveTrigger = false,
     ...props
 }: TooltipProps) {
+    const nativeTrigger =
+        nonInteractiveTrigger && isValidElement(children) && typeof children.type === 'string'
+            ? (children as ReactElement<Record<string, unknown>>)
+            : undefined;
+
     return (
         <TooltipTrigger
             closeDelay={closeDelay}
@@ -132,8 +155,9 @@ export function Tooltip({
             shouldCloseOnPress={shouldCloseOnPress}
             trigger={trigger}
             warmUp={warmUp}
+            nonInteractiveTrigger={nativeTrigger}
         >
-            {makeFocusable(children, wrapTrigger)}
+            {nativeTrigger ? null : makeFocusable(children, wrapTrigger)}
             <Show when={content != null}>
                 <TooltipContent {...props}>{content}</TooltipContent>
             </Show>

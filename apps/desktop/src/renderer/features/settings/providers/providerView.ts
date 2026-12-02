@@ -1,11 +1,8 @@
 import type { AgentInfo, AgentSignInSession, AgentUsageWindow } from '@clowdy/protocol';
 
-/** The agents the page has a card for, in this order. Others the daemon knows are not shown yet. */
-export const PROVIDER_IDS = ['claude', 'codex', 'cursor'] as const;
-
-/** The agents that have a card, in the card order. */
+/** The daemon's registered agents, in the order it returns them. */
 export function providerAgents(agents: readonly AgentInfo[]): AgentInfo[] {
-    return PROVIDER_IDS.flatMap(id => agents.find(agent => agent.id === id) ?? []);
+    return [...agents];
 }
 
 /** A provider the person can use now: switched on in Clowdy and installed. The window header shows only these. */
@@ -38,20 +35,20 @@ export function usageTone(percent: number): UsageTone {
 }
 
 /**
- * Whether a window is one model's limit, not the plan's: Claude's `weekly:fable` (`Fable`) and Codex's `spark:secondary`.
+ * Prefer the provider's classification. For older daemons, infer whether a window is one model's limit, not the plan's: Claude's `weekly:fable` (`Fable`) and Codex's `spark:secondary`.
  * The plan's own windows have no `:` in their id (`session`, `weekly`, `plan`), except Codex's, which are named after its main
  * limit, `codex:primary` and `codex:secondary`: an id that starts with the agent's own id.
  */
 function isScopedWindow(agent: AgentInfo, window: AgentUsageWindow): boolean {
-    return window.id.includes(':') && !window.id.startsWith(`${agent.id}:`);
+    return window.kind ? window.kind === 'scoped' : window.id.includes(':') && !window.id.startsWith(`${agent.id}:`);
 }
 
 /**
- * Whether a window is money spent past the plan, not a quota of it: Cursor's `on-demand` (`apps/daemon/src/providers/cursor/account.ts`), the
+ * Prefer the provider's classification. For older daemons, infer whether a window is spend: Cursor's `on-demand` (`apps/daemon/src/providers/cursor/account.ts`), the
  * spend against a limit the person set. It is a figure worth showing in the popover, but not the one a badge sums the plan up by.
  */
 function isSpendWindow(window: AgentUsageWindow): boolean {
-    return window.id === 'on-demand';
+    return window.kind ? window.kind === 'spend' : window.id === 'on-demand';
 }
 
 /**
@@ -153,7 +150,11 @@ export interface AccountLine {
 /** Who is signed in to `agent`, or what is wrong, as one line for a person. */
 export function accountLine(agent: AgentInfo): AccountLine {
     if (agent.status === 'missing') {
-        return { text: 'Not installed', tone: 'warning', detail: agent.detail };
+        return {
+            text: agent.overrides?.path ? 'Program not found' : 'Not installed',
+            tone: 'warning',
+            detail: agent.detail,
+        };
     }
 
     if (agent.status === 'needs-runtime') {
@@ -165,8 +166,8 @@ export function accountLine(agent: AgentInfo): AccountLine {
     if (signIn?.status === 'signed-in') {
         const { account } = signIn;
         const text =
-            account?.email ??
-            account?.name ??
+            (account?.email ? `Signed in as ${account.email}` : undefined) ??
+            (account?.name ? `Signed in as ${account.name}` : undefined) ??
             (account?.method === 'api-key' ? 'Signed in with an API key' : 'Signed in');
 
         return { text, plan: account?.plan, tone: 'default', detail: signIn.detail };
@@ -177,7 +178,7 @@ export function accountLine(agent: AgentInfo): AccountLine {
     }
 
     if (!signIn) {
-        return { text: 'Checking who is signed in…', tone: 'muted' };
+        return { text: 'Sign-in status unavailable', tone: 'muted' };
     }
 
     if (signIn.status === 'signed-out') {

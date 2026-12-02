@@ -107,21 +107,3 @@
         display: none;
     }
 }
-
-/* The retry moves below Git's error when there is no room beside it. */
-.failure {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: var(--spacing-2) var(--spacing-8);
-    overflow-wrap: anywhere;
-}
-
-.failure > * {
-    flex: 1 1 100%;
-}
-
-.failure > .retry {
-    flex: 0 0 auto;
-    margin-top: var(--spacing-2);
-}

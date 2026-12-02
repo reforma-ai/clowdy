@@ -102,6 +102,20 @@ describe('the cards', () => {
         expect(card('Cursor').textContent).toContain('Pro+');
     });
 
+    it('shows registered built-in and custom agents in the daemon order', async () => {
+        const data = createFixtureData();
+        data.agents = [
+            { id: 'gemini', name: 'Gemini', custom: false, enabled: true, status: 'ready', launch: 'gemini' },
+            { id: 'local', name: 'Local', custom: true, enabled: true, status: 'ready', launch: 'local' },
+        ];
+        await start(new FixtureTransport({ data }));
+
+        expect(
+            [...container.querySelectorAll('section[aria-label]')].map(section => section.getAttribute('aria-label'))
+        ).toEqual(['Gemini', 'Local']);
+        expect(switchOf(card('Local'), 'Use Local in Clowdy').checked).toBe(true);
+    });
+
     it('draws a bar for every window of the usage, with the percent used and the time to reset', async () => {
         await start();
 
@@ -124,6 +138,115 @@ describe('the cards', () => {
         expect(named(card('Cursor'), 'input', 'Suggest next messages')).toBeNull();
     });
 
+    it('offers the supplied installation guide for a missing provider', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.installGuide = 'https://example.org/setup';
+                delete agent.signIn;
+                delete agent.usage;
+            })
+        );
+
+        expect(button(card('Codex'), 'Open installation guide')?.getAttribute('href')).toBe(
+            'https://example.org/setup'
+        );
+        expect(card('Codex').textContent).toContain('selected environment');
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Check again'));
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+    });
+
+    it('starts installation and refreshes after the managed client is ready', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                delete agent.path;
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Install'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'install' });
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.status).toBe('ready'));
+    });
+
+    it('shows a provider-declared managed installation consequence', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.maintenanceNote = 'Managed installation changes plugin updates';
+            })
+        );
+        expect(card('Codex').textContent).toContain('Managed installation changes plugin updates');
+    });
+
+    it('starts an update only when the daemon offers a managed update', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.release = { state: 'available', latestVersion: '1.2.3' };
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Update available'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+    });
+
+    it('shows update progress instead of an action while an update runs', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.release = { state: 'available', latestVersion: '1.2.3' };
+                agent.maintenance = { state: 'running', action: 'update' };
+            })
+        );
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+        expect(card('Codex').querySelector('[role="status"]')?.textContent).toContain('Updating');
+    });
+
+    it('offers manual instructions when the release is unknown', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = false;
+                agent.release = { state: 'unknown' };
+                agent.updateGuide = 'https://example.org/update';
+            })
+        );
+        expect(button(card('Codex'), 'Update instructions')?.getAttribute('href')).toBe('https://example.org/update');
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+    });
+
+    it('keeps the cause of an unknown account without repeating the status', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.signIn = {
+                    status: 'unknown',
+                    checkedAt: 1,
+                    detail: 'Codex did not say who is signed in: the program ended before it answered',
+                };
+            })
+        );
+        expect(card('Codex').querySelector('[role=note]')?.textContent).toContain(
+            'The program ended before it answered'
+        );
+        expect(card('Codex').textContent).not.toContain('Codex did not say who is signed in');
+    });
+
+    it('explains an account check timeout without repeating the account status', async () => {
+        await start(
+            withAgent('claude', agent => {
+                agent.signIn = {
+                    status: 'unknown',
+                    checkedAt: 1,
+                    detail: 'Claude Code did not say who is signed in in time',
+                };
+            })
+        );
+        expect(card('Claude Code').querySelector('[role=note]')?.textContent).toBe('The sign-in check timed out');
+    });
+
     it('shows a note, and no usage or sign-in, for a program that is not installed', async () => {
         await start(
             withAgent('cursor', agent => {
@@ -137,7 +260,7 @@ describe('the cards', () => {
         const cursor = card('Cursor');
 
         expect(cursor.textContent).toContain('Not installed');
-        expect(cursor.textContent).toContain('no cursor-agent command was found');
+        expect(cursor.textContent).toContain('No cursor-agent command was found');
         expect(cursor.querySelector('code')?.textContent).toBe('cursor-agent');
         expect(cursor.querySelector('[role="progressbar"]')).toBeNull();
         expect(button(cursor, 'Sign in')).toBeUndefined();
@@ -321,7 +444,7 @@ describe('signing in', () => {
         expect(button(card('Claude Code'), 'Sign in')).toBeUndefined();
     });
 
-    it("follows the daemon's sign-in on a plate with Reopen browser and Cancel, then shows the account", async () => {
+    it("follows the daemon's sign-in on a plate with Open sign-in page and Cancel, then shows the account", async () => {
         await start(signedOut());
         await press(button(card('Codex'), 'Sign in'));
         await act(async () => {
@@ -333,7 +456,7 @@ describe('signing in', () => {
         await draw();
 
         const codex = card('Codex');
-        const open = button(codex, 'Reopen browser') as HTMLAnchorElement;
+        const open = button(codex, 'Open sign-in page') as HTMLAnchorElement;
 
         expect(codex.textContent).toContain('Continue in your browser');
         expect(button(codex, 'Copy link')).toBeUndefined();
@@ -416,7 +539,7 @@ describe('signing in', () => {
         );
 
         expect(button(card('Codex'), 'Copy link')).toBeDefined();
-        expect(button(card('Codex'), 'Reopen browser')).toBeUndefined();
+        expect(button(card('Codex'), 'Open sign-in page')).toBeUndefined();
     });
 
     it("shows the vendor's command when the daemon cannot run the sign-in", async () => {
@@ -680,10 +803,10 @@ describe('before and without the agents', () => {
         expect(card('Codex').textContent).not.toContain('codex login ended without signing in.');
     });
 
-    it('says so when the daemon lists none of the three', async () => {
+    it('says so when the daemon lists no agents', async () => {
         await start(overrideTransport(transport, { getAgents: async () => [] }));
 
-        expect(container.textContent).toContain('lists none of Claude Code, Codex or Cursor');
+        expect(container.textContent).toContain('The daemon lists no agents');
     });
 });
 

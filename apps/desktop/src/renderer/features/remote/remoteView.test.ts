@@ -5,10 +5,7 @@ import {
     failureAdvice,
     fingerprintCommand,
     hostKeyFile,
-    installCommandOf,
-    loginOf,
     STATUS_COMMAND,
-    setupTargetOf,
     statusView,
     thisComputerName,
     unreachableTextOf,
@@ -35,63 +32,6 @@ describe('addressOf', () => {
 
     it('puts an IPv6 address in brackets', () => {
         expect(addressOf({ host: '::1', user: 'max', port: 22 })).toBe('max@[::1]:22');
-    });
-});
-
-describe('loginOf', () => {
-    it('is user@host without the port, or the host alone', () => {
-        expect(loginOf(environment)).toBe('deploy@build.example.com');
-        expect(loginOf({ host: 'lab' })).toBe('lab');
-    });
-});
-
-describe('installCommandOf', () => {
-    it('is the login alone for a host on the default port with the default key', () => {
-        expect(installCommandOf(environment)).toBe('./clowdy server install deploy@build.example.com');
-        expect(installCommandOf({ host: 'lab', port: 22 })).toBe('./clowdy server install lab');
-    });
-
-    it('adds the port and the identity file the environment connects with', () => {
-        expect(
-            installCommandOf({ host: '127.0.0.1', user: 'clowdy', port: 2722, identityFile: '/keys/id_ed25519' })
-        ).toBe('./clowdy server install clowdy@127.0.0.1 --port 2722 --identity /keys/id_ed25519');
-    });
-
-    it('quotes an identity file path that has a space or a quote in it', () => {
-        expect(installCommandOf({ host: 'lab', identityFile: '/my keys/id' })).toBe(
-            "./clowdy server install lab --identity '/my keys/id'"
-        );
-        expect(installCommandOf({ host: 'lab', identityFile: "/it's/id" })).toBe(
-            "./clowdy server install lab --identity '/it'\\''s/id'"
-        );
-    });
-});
-
-describe('setupTargetOf', () => {
-    const lab: RemoteEnvironment = { id: 'env_2', name: 'Lab', host: 'lab', port: 2222 };
-    const idle: RemoteStatus = { state: 'idle' };
-    const connected: RemoteStatus = { state: 'connected', serverVersion: '0.1.0', protocol: 4 };
-    const statuses = (byId: Record<string, RemoteStatus>) => (id: string) => byId[id] ?? idle;
-
-    it('is the environment that waits for its server, or has one of another version', () => {
-        const target = (status: RemoteStatus) =>
-            setupTargetOf([environment, lab], statuses({ env_1: connected, env_2: status }));
-
-        expect(target({ state: 'failed', failure: 'no-daemon', message: '' })).toBe(lab);
-        expect(target({ state: 'failed', failure: 'protocol-mismatch', message: '' })).toBe(lab);
-    });
-
-    it('prefers a missing server to an environment that is only not connected', () => {
-        const status = statuses({ env_2: { state: 'failed', failure: 'no-daemon', message: '' } });
-
-        expect(setupTargetOf([environment, lab], status)).toBe(lab);
-    });
-
-    it('is the first environment that is not connected otherwise, and nothing when all are or there is none', () => {
-        expect(setupTargetOf([environment, lab], statuses({ env_1: connected }))).toBe(lab);
-        expect(setupTargetOf([environment, lab], statuses({}))).toBe(environment);
-        expect(setupTargetOf([environment], statuses({ env_1: connected }))).toBeUndefined();
-        expect(setupTargetOf([], statuses({}))).toBeUndefined();
     });
 });
 

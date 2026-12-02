@@ -73,6 +73,8 @@ static napi_value start(napi_env env, napi_callback_info info) {
         number(env, value, "x", point.x);
         number(env, value, "y", point.y);
         number(env, value, "timestamp", event.timestamp * 1000);
+        napi_get_boolean(env, event.isDirectionInvertedFromDevice, &precise);
+        napi_set_named_property(env, value, "directionInverted", precise);
         napi_get_boolean(env, event.hasPreciseScrollingDeltas, &precise);
         napi_set_named_property(env, value, "precise", precise);
         napi_get_reference_value(env, monitor->callback, &fn);

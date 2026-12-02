@@ -6,6 +6,16 @@ import { root } from './root';
 import { useColorScheme } from './shared/useColorScheme';
 import { Shell } from './shell/Shell';
 import { RootStoreProvider } from './stores';
+import { toastWheelInversion } from './toastWheelInversion';
+
+/** Read the device setting for the latest native scroll event when available. */
+function wheelInversion(event: WheelEvent): boolean | undefined {
+    try {
+        return toastWheelInversion(event, window.desktop?.nativeScroll?.snapshot?.());
+    } catch {
+        return undefined;
+    }
+}
 
 export function App() {
     const scheme = useColorScheme();
@@ -17,7 +27,7 @@ export function App() {
         <RootStoreProvider value={root}>
             <FileIconColorScheme value={scheme}>
                 <Shell />
-                <ToastRegion />
+                <ToastRegion wheelInversion={wheelInversion} />
             </FileIconColorScheme>
         </RootStoreProvider>
     );

@@ -3,3 +3,11 @@
     min-width: 0;
     padding-inline: var(--spacing-sm);
 }
+
+.questionTitle {
+    margin: 0 0 var(--spacing-md);
+    font-size: calc(16px * var(--streamdown-font-factor, 1));
+    font-weight: 600;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}

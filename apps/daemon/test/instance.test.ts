@@ -58,7 +58,7 @@ describe('daemon lifecycle', () => {
             pid: process.pid,
             port: daemon.info.port,
             token: 'test-token',
-            protocol: 1,
+            protocol: 2,
             startedAt: daemon.info.startedAt,
         });
         expect(daemon.info.port).toBeGreaterThan(0);

@@ -156,7 +156,17 @@ export interface ProjectSettings {
      * chats it opens itself (a started task) and for `chat.create` without one, which then default to autopilot.
      */
     chatMode?: ChatMode | typeof LAST_USED;
+    /**
+     * The model of a new chat that runs on this project's agent, in that agent's own spelling. It belongs to the agent
+     * `projectEngine` names when a daemon starts a chat. The app resolves an omitted engine and `LAST_USED` separately on each computer.
+     * Changing the selection drops the model unless the same update names it again. A started chat keeps its own model.
+     */
     model?: string;
+    /**
+     * The reasoning level of that model, in the agent's own spelling. It belongs to the model above, so a different agent or a
+     * different model drops it unless the same update names the level again. A chat that already has its own level is left as it is.
+     */
+    effort?: string;
     /**
      * The picture the person uploaded for the project, as the app made it: a small square PNG as a `data:image/png;base64,` URL. The project
      * menu and the project list show it in place of the folder icon. `NO_PROJECT_ICON` keeps the folder icon. Left out, they show the icon
@@ -251,8 +261,19 @@ export interface Chat {
      * changes nothing, one it could not measure and a chat that never ran in a repository leave absent. Set by the daemon when the turn ends and never by a command.
      */
     lastRun?: ChatLastRun;
+    /** The durable generation produced when this chat and its descendant work become ready. */
+    completion?: ChatCompletion;
     createdAt: number;
     updatedAt: number;
+}
+
+/** A readiness generation; snapshots carry it without implying a new live completion. */
+export interface ChatCompletion {
+    id: string;
+    at: number;
+    runId: RunId;
+    /** Original turn finish time for a historical completion bootstrapped during upgrade. */
+    legacyFinishedAt?: number;
 }
 
 /**
@@ -860,7 +881,8 @@ export type StreamItemBody =
     | {
           kind: 'question';
           questionId: string;
-          text: string;
+          title: string;
+          description?: string;
           options: QuestionOption[];
           recommended?: string;
           /** What the person answered: the option's label or their own words. The line that tells the agent where the files are is not part of it. */

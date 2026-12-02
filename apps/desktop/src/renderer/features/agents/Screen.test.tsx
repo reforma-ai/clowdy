@@ -4,10 +4,12 @@ import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { docMentions, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
+import { Message } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -28,6 +30,7 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
+import { newChatDefaults } from '../chats/newChatDefaults';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { chatListPreferences } from './chatListPreferences';
@@ -306,12 +309,17 @@ describe('the list', () => {
         expect(rowKeys()).toEqual([MAIN_GROUP, 'c-4', 'c-5', 'c-3', 'c-6', 'c-1', 'c-2']);
     });
 
-    it('marks a chat that started with the provider it runs on, and one that has not with the speech bubble', async () => {
+    it('marks a started chat with its provider and an unstarted chat with the speech bubble', async () => {
         const providerOf = (key: string) => rowOf(key).querySelector('[data-provider]')?.getAttribute('data-provider');
 
         // c-1 has an orchestrator on Claude; c-4 never got a message.
         expect(providerOf('c-1')).toBe('claude');
         expect(providerOf('c-4')).toBeUndefined();
+        const bubble = document.createElement('div');
+        bubble.innerHTML = renderToStaticMarkup(<Message width={14} height={14} />);
+        expect([...rowOf('c-4').querySelectorAll('svg')].some(svg => svg.isEqualNode(bubble.firstElementChild))).toBe(
+            true
+        );
 
         // A chat on another agent shows that agent's mark: the chat's own choice, else its orchestrator's.
         await draw(() => {
@@ -319,11 +327,16 @@ describe('the list', () => {
         });
         expect(providerOf('c-1')).toBe('codex');
 
-        // An agent with no mark of its own keeps the speech bubble.
+        // An agent without a brand mark gets the generic provider ring.
         await draw(() => {
             project().chats.set('c-1', { ...project().chats.get('c-1')!, engine: 'fake' });
         });
-        expect(providerOf('c-1')).toBeUndefined();
+        expect(providerOf('c-1')).toBe('fake');
+        const ring = rowOf('c-1').querySelector('[data-provider="fake"] circle');
+        expect({ fill: ring?.getAttribute('fill'), stroke: ring?.getAttribute('stroke') }).toEqual({
+            fill: 'none',
+            stroke: 'currentColor',
+        });
     });
 
     it('previews an expanded chat as a block and restores its position on cancellation', async () => {
@@ -709,6 +722,18 @@ describe('the new-chat row', () => {
         expect(rowKeys()).toEqual([`@draft:${draft}`]);
         expect(isSelected(`@draft:${draft}`)).toBe(true);
         expect(field()).not.toBeNull();
+    });
+
+    it('uses the new worktree default for the first draft in an empty project', async () => {
+        newChatDefaults.setWorktree('new');
+        try {
+            store.selectProject(FIXTURE_EMPTY_PROJECT_ID);
+            await vi.waitFor(() => expect(store.selectedProject?.status).toBe('ready'));
+            await draw();
+            expect(store.ui.forProject(FIXTURE_EMPTY_PROJECT_ID).draftWorkspace).toEqual({ mode: 'new' });
+        } finally {
+            newChatDefaults.setWorktree('current');
+        }
     });
 });
 
@@ -2316,6 +2341,23 @@ describe('a chat that works in a worktree', () => {
         }
     );
 
+    it.each([
+        ['main', null],
+        ['new', { mode: 'new' }],
+    ] as const)('uses the %s setting for the general New chat action', async (choice, expected) => {
+        await restart();
+        await draw(() => {
+            ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
+            newChatDefaults.setWorktree(choice);
+        });
+        try {
+            await press(buttonNamed('New chat'));
+            expect(ui().draftWorkspace).toEqual(expected);
+        } finally {
+            newChatDefaults.setWorktree('current');
+        }
+    });
+
     it('returns to the active worktree chat after closing the shortcut draft', async () => {
         await restart();
         await draw(() => {
@@ -3896,6 +3938,14 @@ describe('worktree cards', () => {
         await draw(() => buttons[0].click());
         expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
         expect(navigation.querySelector('button[aria-current]')?.getAttribute('aria-label')).toBe(ordered[0].name);
+    });
+
+    it('has no sidebar dots when there is only one space', async () => {
+        expect(container.querySelector('nav[aria-label="Switch space"]')).not.toBeNull();
+        await draw(() => {
+            store.projects = store.projects.filter(candidate => candidate.id === FIXTURE_PROJECT_ID);
+        });
+        expect(container.querySelector('nav[aria-label="Switch space"]')).toBeNull();
     });
 
     it('keeps the project until a horizontal gesture settles and ignores its inertia', async () => {

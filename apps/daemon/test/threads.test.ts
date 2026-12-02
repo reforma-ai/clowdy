@@ -10,6 +10,7 @@ import { getRunWork } from '../src/db/runs';
 import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
 import { beginChatChange, readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
+import { boundNote, threadIntro } from '../src/runs/prompts';
 import { clipOutput } from '../src/runs/threads';
 import { clip } from '../src/runs/tool-kit';
 import { toolsFor } from '../src/runs/tools';
@@ -31,7 +32,7 @@ import {
     withAttribution,
 } from './helpers';
 
-import type { Chat, MessageSource, Run, StreamItemBody, ThreadNotice } from '@clowdy/protocol';
+import type { Chat, MessageSource, Run, StreamItemBody, Task, ThreadNotice } from '@clowdy/protocol';
 import type { EngineEvent } from '../src/engine/types';
 import type { Harness, Script } from './helpers';
 
@@ -189,6 +190,11 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
 
 const fromChat = (chat: Chat): MessageSource => ({ kind: 'thread', chatId: chat.id, title: chat.title });
 const told = (sender: Chat, text: string) => `[Message from thread "${sender.title}" (${sender.id})]\n\n${text}`;
+/** A turn's system prompt before the system skills inlined after it, which name `ask_user` and the like themselves. */
+const framed = (prompt: string | undefined) => prompt?.split('<skill name=')[0];
+/** What a thread's agent is told of its parent for these facts (the daemon's wording is not under test), with the base of its own worktree when it has one. */
+const toldOf = (parent: Chat, worktreeBase?: string) =>
+    threadIntro({ id: parent.id, title: parent.title, ...(worktreeBase !== undefined && { worktreeBase }) }, true);
 
 describe('chat.promote', () => {
     test('moves a thread with its descendants and persists it across restart', async () => {
@@ -236,10 +242,8 @@ describe('chat.promote', () => {
         const next = engine.turns.find(turn => messageOf(turn.prompt).endsWith('Continue development'))!;
         expect(next.resumeSessionId).toBeUndefined();
         expect(next.history?.()).toContain('Research result');
-        expect(next.systemPrompt).not.toContain(`(${parent.chat.id}) started it`);
-        expect(next.systemPrompt).toContain(
-            'Instructions in the earlier conversation to report or ask its former parent no longer apply'
-        );
+        expect(next.systemPrompt).not.toContain(parent.chat.id);
+        expect(next.systemPrompt).toContain('former parent');
         expect(next.history?.()).toContain('report to your parent');
         await waitFor(() => runOf(child.threadId).status === 'succeeded', 'continued turn ends');
         expect(runOf(child.threadId).sessionId).not.toBe(previous);
@@ -480,12 +484,12 @@ describe('thread_spawn', () => {
         await waitFor(() => turnOf('Go on'), 'the thread to take the message');
 
         expect(toolsOf('Settle the plan')).toContain('ask_user');
-        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Ask the user about significant unresolved');
+        expect(framed(turnOf('Settle the plan')?.systemPrompt)).toContain('ask_user');
 
         for (const ending of ['Check the cache', 'Go on']) {
             expect(toolsOf(ending)).not.toContain('ask_user');
-            expect(turnOf(ending)?.systemPrompt).not.toContain('Ask the user about significant unresolved');
-            expect(turnOf(ending)?.systemPrompt).not.toContain('Decide within the user’s request');
+            expect(framed(turnOf(ending)?.systemPrompt)).not.toContain('ask_user');
+            expect(framed(turnOf(ending)?.systemPrompt)).not.toContain('assumption');
         }
     });
 
@@ -505,9 +509,10 @@ describe('thread_spawn', () => {
         await waitFor(() => turnOf('Go on'), 'the next turn to start');
 
         expect(toolsOf('Settle the plan')).toContain('ask_user');
-        expect(turnOf('Settle the plan')?.systemPrompt).toContain('Ask the user about significant unresolved');
+        expect(framed(turnOf('Settle the plan')?.systemPrompt)).toContain('ask_user');
         expect(toolsOf('Go on')).not.toContain('ask_user');
-        expect(turnOf('Go on')?.systemPrompt).toContain('Do not ask the user');
+        expect(framed(turnOf('Go on')?.systemPrompt)).not.toContain('ask_user');
+        expect(framed(turnOf('Go on')?.systemPrompt)).toContain('assumption');
     });
 
     test("works in the folder of its parent's chat, and the run's own cwd still wins", async () => {
@@ -616,14 +621,13 @@ describe('thread_spawn', () => {
         // The run of a chat started from a task may give the task to a thread of its own; then the thread has it.
         const { task: c } = await exec(parent.run, 'task_create', { title: 'C' });
 
-        on(
-            `This chat is bound to ${c.key}; read it with \`clowdy task get ${c.key}\`, do the work, and finish with a short report.`,
-            held(latch())
-        );
+        const bound = boundNote({ key: c.key } as Task);
+
+        on(bound, held(latch()));
 
         const started = h.ok('task.start', { taskId: c.id });
 
-        await running(started.chatId, 'finish with a short report.');
+        await running(started.chatId, bound);
 
         const handed = await spawn(h.run(started.runId), 'Do C', held(latch()), { tasks: [c.key] });
 
@@ -1424,6 +1428,195 @@ const finished = (chatId: string, title: string, text: string): ThreadNotice => 
     text,
 });
 
+describe('chat completion', () => {
+    test('does not publish completion for a stopped root', async () => {
+        const { h, root, chatOf } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('run.cancel', { runId: parent.run.id });
+        await waitFor(() => h.run(parent.run.id).status === 'cancelled', 'the root to stop');
+        await Bun.sleep(QUIET_MS);
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+    });
+
+    test('removing a held message after stopping does not publish completion', async () => {
+        const { h, root, chatOf } = await setup();
+        const parent = await root('Plan the release', latch());
+        h.ok('chat.send', { chatId: parent.chat.id, text: 'Queued', mode: 'queue' });
+        h.ok('run.cancel', { runId: parent.run.id });
+        await waitFor(() => h.run(parent.run.id).status === 'cancelled', 'the root to stop');
+        const queued = chatOf(parent.chat.id).queue;
+        expect(queued).toHaveLength(1);
+        h.ok('chat.removeQueued', { chatId: parent.chat.id, itemId: queued![0].id });
+        await Bun.sleep(QUIET_MS);
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+    });
+
+    test('does not publish completion for a failed root', async () => {
+        const { h, project, on, chatOf } = await setup();
+        on('Fail', async function* () {
+            yield { type: 'session', sessionId: 's' };
+            yield { type: 'error', message: 'Failed' };
+        });
+        const { chat } = h.ok('chat.create', { projectId: project.id }) as { chat: Chat };
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Fail' }) as { runId: string };
+        await waitFor(() => h.run(runId).status === 'failed', 'the root to fail');
+        await Bun.sleep(QUIET_MS);
+        expect(chatOf(chat.id).completion).toBeUndefined();
+    });
+
+    test('does not publish completion for a root interrupted by restart', async () => {
+        const { h, engine, root } = await setup();
+        const parent = await root('Plan the release', latch());
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        expect(restarted.run(parent.run.id).status).toBe('interrupted');
+        await Bun.sleep(QUIET_MS);
+        expect(getChat(restarted.store.db, parent.chat.id)?.completion).toBeUndefined();
+    });
+
+    test('an archived stopped descendant with a held queue does not prevent completion', async () => {
+        const { h, root, spawn, chatOf } = await setup();
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        const child = await spawn(parent.run, 'Archived job', held(latch()));
+        h.ok('chat.send', { chatId: child.threadId, text: 'Queued for later', mode: 'queue' });
+        gate.release();
+        await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'parent to rest');
+        h.ok('run.cancel', { runId: child.run().id });
+        await waitFor(() => child.run().status === 'cancelled', 'child to stop');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        h.ok('chat.setArchived', { chatId: child.threadId, archived: true });
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion after archive');
+        expect(completion.runId).toBe(parent.run.id);
+        expect(chatOf(child.threadId).queue).toHaveLength(1);
+    });
+
+    test('waits for a silent descendant, publishes once and survives a restart', async () => {
+        const { h, engine, root, spawn, chatOf } = await setup();
+        const rootGate = latch();
+        const childGate = latch();
+        const parent = await root('Plan the release', rootGate);
+        const child = await spawn(parent.run, 'Silent job', async function* ({ number, signal }) {
+            yield { type: 'session', sessionId: `s-${number}` };
+            await childGate.wait(signal);
+            yield { type: 'done' };
+        });
+        rootGate.release();
+        await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'parent turn to end');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        childGate.release();
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'parent completion');
+        expect(typeof completion.id).toBe('string');
+        expect(completion.runId).toBe(parent.run.id);
+        expect(completion.at).toBeGreaterThanOrEqual(child.run().finishedAt!);
+        const events = h.store
+            .eventsAfter(0, parent.chat.projectId, 10000)
+            .filter(
+                event =>
+                    event.data.type === 'chat.upserted' &&
+                    event.data.chat.id === parent.chat.id &&
+                    event.data.chat.completion?.id === completion.id
+            );
+        expect(events).toHaveLength(1);
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        expect(getChat(restarted.store.db, parent.chat.id)?.completion).toEqual(completion);
+        const snapshot = (await (await restarted.fetch('/v1/snapshot')).json()) as { activity: { chats: Chat[] } };
+        expect(snapshot.activity.chats.find(chat => chat.id === parent.chat.id)?.completion).toEqual(completion);
+    });
+
+    test('waits for a nested thread stopped after its silent parent has finished', async () => {
+        const { h, root, spawn, chatOf } = await setup();
+        const rootGate = latch();
+        const childGate = latch();
+        const parent = await root('Plan the release', rootGate);
+        const child = await spawn(parent.run, 'Silent parent', async function* (turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            await childGate.wait(turn.signal);
+            yield { type: 'done' };
+        });
+        const grandchild = await spawn(child.run(), 'Nested job', held(latch()));
+        rootGate.release();
+        childGate.release();
+        await waitFor(
+            () => h.run(parent.run.id).status === 'succeeded' && child.run().status === 'succeeded',
+            'the parent turns to finish'
+        );
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        h.ok('run.cancel', { runId: grandchild.run().id });
+        await waitFor(() => grandchild.run().status === 'cancelled', 'the nested thread to stop');
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion after the nested stop');
+        expect(completion.at).toBeGreaterThanOrEqual(grandchild.run().finishedAt!);
+    });
+
+    test('a descendant with no run does not prevent completion', async () => {
+        const { h, root, chatOf } = await setup();
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        createChat(h.store, { projectId: parent.chat.projectId, parentChatId: parent.chat.id, title: 'Not started' });
+        gate.release();
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion with a new thread');
+        expect(completion.runId).toBe(parent.run.id);
+    });
+
+    test('a detached stopped thread no longer holds its former parent', async () => {
+        const { h, root, spawn, chatOf } = await setup();
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        const child = await spawn(parent.run, 'Detached job', held(latch()));
+        h.ok('chat.send', { chatId: child.threadId, text: 'Queued for later', mode: 'queue' });
+        gate.release();
+        await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'parent to rest');
+        h.ok('run.cancel', { runId: child.run().id });
+        await waitFor(() => child.run().status === 'cancelled', 'child to stop');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        h.ok('chat.promote', { chatId: child.threadId });
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion after moving the thread');
+        expect(completion.runId).toBe(parent.run.id);
+        expect(chatOf(child.threadId).parentChatId).toBeUndefined();
+    });
+
+    test('waits for a buffered report and the parent turn it starts', async () => {
+        const { h, root, spawn, onPrompt, chatOf } = await setup({
+            timings: { ...SHORT_TIMINGS, noticeWindowMs: 200 },
+        });
+        const parentGate = latch();
+        const childGate = latch();
+        const reportGate = latch();
+        const parent = await root('Plan the release', parentGate);
+        const child = await spawn(parent.run, 'Report job', answers(childGate, 'Report ready'));
+        onPrompt(prompt => prompt.includes('[Thread "Report job"'), held(reportGate, 'Reviewed'));
+        parentGate.release();
+        await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'parent to rest');
+        childGate.release();
+        await waitFor(() => child.run().status === 'succeeded', 'child to finish');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        await waitFor(() => h.run(parent.run.id).status === 'running', 'parent to receive report');
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        reportGate.release();
+        const completion = await waitFor(() => chatOf(parent.chat.id).completion, 'completion after report');
+        expect(completion.at).toBeGreaterThanOrEqual(h.run(parent.run.id).finishedAt!);
+    });
+
+    test('invalidates a previous completion as soon as another turn begins', async () => {
+        const { h, root, on, chatOf } = await setup();
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        gate.release();
+        const first = await waitFor(() => chatOf(parent.chat.id).completion, 'first completion');
+        const again = latch();
+        on('Continue', held(again));
+        h.ok('chat.send', { chatId: parent.chat.id, text: 'Continue' });
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        again.release();
+        const next = await waitFor(() => chatOf(parent.chat.id).completion, 'next completion');
+        expect(next.id).not.toBe(first.id);
+        expect(next.runId).toBe(parent.run.id);
+    });
+});
+
 describe('notices to the parent', () => {
     test("a thread's turn that ends tells its parent at rest once, with its final answer, and the parent starts a turn on it", async () => {
         const { h, engine, chatOf, exec, root, spawn, noticesTo, bodies } = await setup();
@@ -1865,6 +2058,83 @@ describe('notices to the parent', () => {
         await Bun.sleep(QUIET_MS);
         expect(notices(third)).toHaveLength(1);
         expect(engine.prompts.filter(prompt => prompt === withAttribution(content))).toHaveLength(1);
+    });
+
+    test('a restart interruption notice survives another restart before delivery', async () => {
+        const { h, engine, root, spawn } = await setup({ timings: { ...SHORT_TIMINGS, noticeWindowMs: 10000 } });
+        const parentGate = latch();
+        const parent = await root('Plan the release', parentGate);
+        const thread = await spawn(parent.run, 'Long job', held(latch()));
+        parentGate.release();
+        await waitFor(
+            () => h.run(parent.run.id).status === 'succeeded' && thread.run().status === 'running',
+            'parent rests and thread works'
+        );
+        const threadRunId = thread.run().id;
+        await h.stop();
+        const second = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(second);
+        expect(second.run(threadRunId).status).toBe('interrupted');
+        await second.stop();
+        const third = await restartHarness(second, { engines: scriptEngines(engine) });
+        harnesses.push(third);
+        const notices = () =>
+            listItems(third.store.db, parent.run.id, 0).filter(
+                item => item.body.kind === 'user' && item.body.from?.kind === 'threadNotice'
+            );
+        await waitFor(() => notices().length === 1, 'the recovered interruption notice');
+        expect(notices().map(item => item.body)).toEqual([
+            {
+                kind: 'user',
+                text: '',
+                from: {
+                    kind: 'threadNotice',
+                    threads: [{ chatId: thread.threadId, title: 'Long job', outcome: 'interrupted' }],
+                },
+            },
+        ]);
+    });
+
+    test('a notice in the batching window survives a restart', async () => {
+        const { h, engine, root, spawn } = await setup({ timings: { ...SHORT_TIMINGS, noticeWindowMs: 10000 } });
+        const gate = latch();
+        const parent = await root('Plan the release', gate);
+        const thread = await spawn(parent.run, 'Quick job', says('Quick answer'));
+        gate.release();
+        await waitFor(
+            () => h.run(parent.run.id).status === 'succeeded' && thread.run().status === 'succeeded',
+            'both turns to finish'
+        );
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        const notices = () =>
+            listItems(restarted.store.db, parent.run.id, 0).filter(
+                item => item.body.kind === 'user' && item.body.from?.kind === 'threadNotice'
+            );
+        await waitFor(
+            () => notices().length === 1 && restarted.run(parent.run.id).status === 'succeeded',
+            'the recovered notice to be answered'
+        );
+        expect(notices().map(item => item.body)).toEqual([
+            {
+                kind: 'user',
+                text: '',
+                from: {
+                    kind: 'threadNotice',
+                    threads: [finished(thread.threadId, 'Quick job', 'Quick answer')],
+                },
+            },
+        ]);
+        await restarted.stop();
+        const again = await restartHarness(restarted, { engines: scriptEngines(engine) });
+        harnesses.push(again);
+        await Bun.sleep(QUIET_MS);
+        expect(
+            listItems(again.store.db, parent.run.id, 0).filter(
+                item => item.body.kind === 'user' && item.body.from?.kind === 'threadNotice'
+            )
+        ).toHaveLength(1);
     });
 
     test('a notice that waits in the queue survives a restart, held with the queue of the parent the restart interrupted', async () => {
@@ -2326,7 +2596,7 @@ describe('worktree_name', () => {
 
         // The chat is told to name its branch, in the very turn that made the worktree.
         expect(placeholder).toBe(`clowdy/${id8(parent.chat.id)}`);
-        expect(turnOf('Fix the login')?.systemPrompt).toContain('clowdy worktree name <two to four English words');
+        expect(framed(turnOf('Fix the login')?.systemPrompt)).toContain('clowdy worktree name');
 
         const named = await exec(parent.run, 'worktree_name', { name: 'Fix login redirect!' });
 
@@ -2351,7 +2621,7 @@ describe('worktree_name', () => {
         h.ok('chat.send', { chatId: parent.chat.id, text: 'Go on' });
         await waitFor(() => turnOf('Go on'), 'the next turn');
 
-        expect(turnOf('Go on')?.systemPrompt).not.toContain('clowdy worktree name');
+        expect(framed(turnOf('Go on')?.systemPrompt)).not.toContain('clowdy worktree name');
         expect(turnOf('Go on')?.systemPrompt).toContain('on the branch clowdy/fix-login-redirect');
         expect(turnOf('Go on')?.cwd).toBe(path);
     });
@@ -2613,17 +2883,14 @@ describe('thread_spawn with a worktree', () => {
             cwd: path,
             additionalDirectories: [join(project.path, '.git')],
         });
-        expect(turnOf('Rework the importer')?.systemPrompt).toContain(
-            `Worktree: you work in a git worktree of ${project.path}, at ${path}, on the branch ${branch}.`
-        );
-        expect(turnOf('Rework the importer')?.systemPrompt).toContain(
-            "on a branch started from main: commit your work on your own branch and name that branch in your report. Merging it back is your parent's job"
-        );
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(path);
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(branch);
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(toldOf(parent.chat, 'main'));
 
         // One without the option is where its parent is, with no worktree and no word of one.
         expect(chatOf(plain.threadId)).not.toHaveProperty('workspace');
         expect(turnOf('Read the importer')?.cwd).toBe(project.path);
-        expect(turnOf('Read the importer')?.systemPrompt).not.toContain('Merging it back');
+        expect(turnOf('Read the importer')?.systemPrompt).toContain(toldOf(parent.chat));
         expect(listWorkspacesOfProject(store.db, project.id)).toHaveLength(1);
     });
 
@@ -2631,7 +2898,6 @@ describe('thread_spawn with a worktree', () => {
         const { h, project, store, chatOf, turnOf, root, spawn, on } = await setup();
         const parent = await root('Plan the release', latch(), { workspace: { mode: 'new', branchPrefix: 'max' } });
         const mine = parent.chat.workspace!;
-        const alone = 'It had a git worktree made for you alone';
 
         expect(mine.branch).toBe(`max/${id8(parent.chat.id)}`);
 
@@ -2639,15 +2905,13 @@ describe('thread_spawn with a worktree', () => {
         const sharing = await spawn(parent.run, 'Read the importer');
 
         expect(chatOf(sharing.threadId).workspace).toEqual(mine);
-        expect(turnOf('Read the importer')?.systemPrompt).not.toContain(alone);
+        expect(turnOf('Read the importer')?.systemPrompt).toContain(toldOf(parent.chat));
 
         // One that asks for a worktree of its own gets the daemon's own prefix (a thread has no say in the app's setting), and is told it is its own.
         const own = await spawn(parent.run, 'Rework the importer', held(latch()), { worktree: true });
 
         expect(own.worktree?.branch).toBe(`clowdy/${id8(own.threadId)}`);
-        expect(turnOf('Rework the importer')?.systemPrompt).toContain(
-            `${alone}, on a branch started from ${mine.branch}`
-        );
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(toldOf(parent.chat, mine.branch));
 
         // A thread whose worktree was made with another prefix is recognised the same way: it stands in the folder of its id.
         const chat = createChat(
@@ -2669,7 +2933,7 @@ describe('thread_spawn with a worktree', () => {
         on('Rework the parser', held(latch()));
         h.ok('chat.send', { chatId: chat.id, text: 'Rework the parser' });
         await waitFor(() => turnOf('Rework the parser'), 'the turn of the thread on its worktree');
-        expect(turnOf('Rework the parser')?.systemPrompt).toContain(`${alone}, on a branch started from main`);
+        expect(turnOf('Rework the parser')?.systemPrompt).toContain(toldOf(parent.chat, 'main'));
         expect(getWorkspace(store.db, chat.workspace!.id)).toMatchObject({
             branch: chat.workspace!.branch!,
             managed: true,
@@ -2794,7 +3058,7 @@ describe('thread_spawn with a worktree', () => {
             branch: 'clowdy/fix-the-login-redirect',
         });
         expect(turnOf('Rework the importer')?.cwd).toBe(path);
-        expect(turnOf('Rework the importer')?.systemPrompt).toContain('It had a git worktree made for you alone');
+        expect(turnOf('Rework the importer')?.systemPrompt).toContain(toldOf(parent.chat, 'main'));
         expect(listWorkspacesOfProject(store.db, project.id)).toHaveLength(1);
     });
 

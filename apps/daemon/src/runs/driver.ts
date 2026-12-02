@@ -51,6 +51,7 @@ import type {
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { RunWork } from '../db/runs';
+import type { AgentRegistry } from '../engine/acp/registry';
 import type { EngineRegistry, EngineSession, LatePromptSuggestion, ToolDefinition } from '../engine/types';
 import type { Store } from '../store';
 import type { LimitSignal } from './limits';
@@ -65,6 +66,7 @@ export interface DriverDeps {
     config: Config;
     runs: RunService;
     engines: EngineRegistry;
+    agents: AgentRegistry;
     /** Where the files an answer to a question carries are: the turn a durable answer starts reads them. */
     attachments: AttachmentsService;
     /** The tools a run gets: a chat orchestrator's. */
@@ -249,8 +251,8 @@ export class RunDriver {
     /** Called once a turn's engine session has started, with the run's id: messages steered while the run had no session can go to it now. */
     onTurnStarted: (runId: string) => void = () => undefined;
     /**
-     * Called after the commit in which a turn of a chat's orchestrator ended at a `done` and left the run `succeeded` or `waiting_background` (also a turn
-     * the agent started by itself while its session waits), with the run as that commit left it and the turn's final text (see `turnEnded`). A Stop, a
+     * Called inside the transaction in which a turn of a chat's orchestrator ended at a `done` and left the run `succeeded` or `waiting_background` (also a turn
+     * the agent started by itself while its session waits), with the run as that transaction left it and the turn's final text (see `turnEnded`). A Stop, a
      * failure, a turn ended to send a message and a compact turn are not turn ends here, and neither is one with nothing to tell: no text, nothing open,
      * and no earlier word that work was still open.
      */
@@ -283,6 +285,7 @@ export class RunDriver {
      */
     launch(runId: string): void {
         this.deps.store.afterCommit(() => {
+            if (this.stopping.signal.aborted) return;
             // A newly accepted turn wins over the previous turn's optional prediction,
             // even if its flight still waits for a slot or workspace preparation.
             this.deps.store.forgetPromptSuggestion(runId);
@@ -392,7 +395,10 @@ export class RunDriver {
     }
 
     /** Stops an ACP turn before making a durable question available to the person. */
-    pauseQuestion(runId: string, question: { text: string; options: QuestionOption[]; recommended?: string }): void {
+    pauseQuestion(
+        runId: string,
+        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string }
+    ): void {
         const live = this.live.get(runId);
         if (!live?.session || !live.turn || live.ended?.aborted || this.deps.runs.statusOf(runId) !== 'running') {
             throw new Error('The agent cannot be paused for a question');
@@ -573,6 +579,7 @@ export class RunDriver {
     /* ---------------------------------- Driving --------------------------------- */
 
     private async drive(runId: string, live: LiveRun): Promise<void> {
+        if (this.stopping.signal.aborted) return;
         const { runs } = this.deps;
         const signal = runs.register(runId);
         let failures = 0;
@@ -796,7 +803,7 @@ export class RunDriver {
             ...pendingAnswers.map(question => {
                 const files = (question.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
 
-                return `The previous turn was stopped to ask a question. The question was: ${question.text}\n\nThe user's answer: ${messageWithFiles(question.answer ?? '', files)}\n\nUse this answer in the current work.`;
+                return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\nThe user's answer: ${messageWithFiles(question.answer ?? '', files)}\n\nUse this answer in the current work.`;
             }),
             composed.prompt,
         ].join('\n\n');
@@ -1249,7 +1256,7 @@ export class RunDriver {
                     (event.type === 'tool' &&
                         event.state === 'running' &&
                         event.agentId === undefined &&
-                        !isQuestionTool(event.name));
+                        !isQuestionTool(event.name, this.deps.agents.questionToolTitles(run.engine)));
                 if (advances && !live.questionPause && runs.statusOf(run.id) === 'waiting_user') {
                     const questionId = runs.prepareLiveQuestion(run.id);
                     if (questionId) {
@@ -1300,7 +1307,7 @@ export class RunDriver {
                         break;
                     case 'tool':
                         // `ask_user` shows as a question card instead. Cursor reports that call as `MCP: tool` and the turn stops before its name arrives.
-                        if (isQuestionTool(event.name)) {
+                        if (isQuestionTool(event.name, this.deps.agents.questionToolTitles(run.engine))) {
                             break;
                         }
 
@@ -1533,7 +1540,7 @@ export class RunDriver {
             const current = this.deps.runs.require(run.id);
 
             if (current.status === 'waiting_background') {
-                this.turnEnded(current, live, result);
+                this.deps.store.tx(() => this.turnEnded(current, live, result));
             }
 
             return true;
@@ -1626,7 +1633,7 @@ export class RunDriver {
                 store.emit(run.projectId, {
                     type: 'notice',
                     level: far ? 'error' : 'warn',
-                    text: `${engineName(run.engine)} reached its usage limit${far ? ` and is paused until ${formatMoment(until, now)}, more than a day from now` : `; its runs continue at ${formatMoment(until, now)}`}`,
+                    text: `${engineName(run.engine, this.deps.agents)} reached its usage limit${far ? ` and is paused until ${formatMoment(until, now)}, more than a day from now` : `; its runs continue at ${formatMoment(until, now)}`}`,
                 })
             );
         }
@@ -1641,7 +1648,7 @@ export class RunDriver {
                 live.turn?.abort();
             } else if (current.status === 'blocked' && current.usageLimitUntil !== undefined) {
                 runs.setStatus(runId, 'blocked', {
-                    reason: `${engineName(run.engine)} is at its usage limit until ${formatMoment(until, now)}; this run continues then`,
+                    reason: `${engineName(run.engine, this.deps.agents)} is at its usage limit until ${formatMoment(until, now)}; this run continues then`,
                     usageLimitUntil: until,
                 });
             }
@@ -1668,8 +1675,8 @@ export class RunDriver {
                 usageLimitUntil: until,
                 reason:
                     retry.kind === 'limit'
-                        ? `${engineName(run.engine)} is at its usage limit until ${formatMoment(until!, now)}; this run continues then`
-                        : `${engineName(run.engine)} is busy (${firstLine(retry.message)}); trying again in ${Math.ceil(retry.delayMs / 1000)} s`,
+                        ? `${engineName(run.engine, this.deps.agents)} is at its usage limit until ${formatMoment(until!, now)}; this run continues then`
+                        : `${engineName(run.engine, this.deps.agents)} is busy (${firstLine(retry.message)}); trying again in ${Math.ceil(retry.delayMs / 1000)} s`,
             });
         });
 
@@ -1730,8 +1737,8 @@ export class RunDriver {
     }
 
     /**
-     * A turn of `run` ended at a `done` (`settle`, or `onDone` for a turn the agent started by itself): `onTurnEnd` hears of it once the transaction
-     * commits, with the turn's final text: the engine's result, else the turn's last message (`lastTurnText`, after the turn told before it in this
+     * A turn of `run` ended at a `done` (`settle`, or `onDone` for a turn the agent started by itself): `onTurnEnd` records it inside the transaction,
+     * with the turn's final text: the engine's result, else the turn's last message (`lastTurnText`, after the turn told before it in this
      * session: a turn the agent started answers no message), read now, before the chat's queue can give the run its next message. A turn that says nothing
      * and leaves nothing open has nothing to tell, unless the turn told before it left work open: the thread is done then, with no report. The agent's
      * compact command only compacted the context: it is not told.
@@ -1747,11 +1754,12 @@ export class RunDriver {
         const text = result?.trim() || lastTurnText(store.db, run.id, live.told?.seq);
         const tells = text !== undefined || open || live.told?.open === true;
 
-        live.told = { open, seq: nextSeq(store.db, run.id) - 1 };
+        const told = { open, seq: nextSeq(store.db, run.id) - 1 };
 
         if (tells) {
-            store.afterCommit(() => this.onTurnEnd(run, text));
+            this.onTurnEnd(run, text);
         }
+        live.told = told;
     }
 
     private fail(runId: string, error: unknown): void {

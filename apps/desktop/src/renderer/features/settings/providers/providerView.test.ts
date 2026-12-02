@@ -27,10 +27,10 @@ const agent = (patch: Partial<AgentInfo> = {}): AgentInfo => ({
 });
 
 describe('providerAgents', () => {
-    it('keeps Claude, Codex and Cursor in that order and leaves the others out', () => {
+    it('keeps registered built-in and custom agents in daemon order', () => {
         const all = ['gemini', 'cursor', 'mine', 'claude', 'codex'].map(id => agent({ id }));
 
-        expect(providerAgents(all).map(item => item.id)).toEqual(['claude', 'codex', 'cursor']);
+        expect(providerAgents(all).map(item => item.id)).toEqual(['gemini', 'cursor', 'mine', 'claude', 'codex']);
         expect(providerAgents([agent({ id: 'codex' })]).map(item => item.id)).toEqual(['codex']);
     });
 });
@@ -83,6 +83,25 @@ describe('windowPercent', () => {
 });
 
 describe('headlineWindow', () => {
+    it('uses explicit kinds for a new provider even when its ids resemble legacy conventions', () => {
+        const custom = agent({
+            id: 'new-agent',
+            custom: true,
+            usage: usage([
+                { ...meter('on-demand', 5), kind: 'quota' },
+                { ...meter('other:window', 70), kind: 'quota' },
+                { ...meter('new-agent:model', 95), kind: 'scoped' },
+                { ...meter('extra', 99), kind: 'spend' },
+            ]),
+        });
+
+        expect([headlineWindow(custom)?.id, weeklyMark(custom)?.id, scopedHotWindow(custom)?.id]).toEqual([
+            'on-demand',
+            'other:window',
+            'new-agent:model',
+        ]);
+    });
+
     it('is the first window of the plan, the nearest limit, whatever its percent', () => {
         expect(
             headlineWindow(agent({ usage: usage([meter('session', 0), meter('weekly', 78), meter('other', 20)]) }))?.id
@@ -227,13 +246,13 @@ describe('accountLine', () => {
             agent({ signIn: { status: 'signed-in', checkedAt: 1, account: { email: 'me@x.dev', plan: 'Max' } } })
         );
 
-        expect(line).toMatchObject({ text: 'me@x.dev', plan: 'Max' });
+        expect(line).toMatchObject({ text: 'Signed in as me@x.dev', plan: 'Max' });
     });
 
     it('falls back to the name, then to how it is signed in', () => {
         expect(
             accountLine(agent({ signIn: { status: 'signed-in', checkedAt: 1, account: { name: 'Dev' } } })).text
-        ).toBe('Dev');
+        ).toBe('Signed in as Dev');
         expect(
             accountLine(agent({ signIn: { status: 'signed-in', checkedAt: 1, account: { method: 'api-key' } } })).text
         ).toBe('Signed in with an API key');
@@ -245,7 +264,7 @@ describe('accountLine', () => {
             text: 'Not signed in',
             tone: 'warning',
         });
-        expect(accountLine(agent())).toMatchObject({ text: 'Checking who is signed in…', tone: 'muted' });
+        expect(accountLine(agent())).toMatchObject({ text: 'Sign-in status unavailable', tone: 'muted' });
         expect(
             accountLine(agent({ signIn: { status: 'unknown', checkedAt: 1, detail: 'The program did not answer' } }))
         ).toMatchObject({ text: 'Could not tell who is signed in', detail: 'The program did not answer' });
@@ -271,7 +290,7 @@ describe('accountLine', () => {
                     signIn: { status: 'signed-in', checkedAt: 1, account: { email: 'me@x.dev' } },
                 })
             ).text
-        ).toBe('me@x.dev');
+        ).toBe('Signed in as me@x.dev');
         expect(accountLine(agent({ enabled: false, status: 'disabled' })).text).toBe('Turned off in Clowdy');
     });
 });

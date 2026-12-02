@@ -52,6 +52,23 @@ describe('parseRemoteState', () => {
         expect(parsed?.status).toEqual({ state: 'idle' });
     });
 
+    test('preserves direct connection type while withholding the credential', () => {
+        const environment = {
+            id: 'env_aaaaaaaaaaaaaaaa',
+            name: 'Server',
+            host: '10.0.0.1',
+            port: 49152,
+            transport: 'direct',
+        };
+        const state = {
+            environments: [{ ...environment, token: 'secret' }],
+            activeId: null,
+            status: { state: 'idle' },
+        };
+
+        expect(parseRemoteState(state)).toEqual({ ...state, environments: [environment] });
+    });
+
     test.each([
         null,
         'x',

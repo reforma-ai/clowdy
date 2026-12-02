@@ -10,15 +10,9 @@ import type { ToolDeps } from './tool-kit';
 
 export const ASK_USER = 'ask_user';
 
-/**
- * Cursor's title for the question call. It never sends the tool's name, only this, with empty input, and the turn stops
- * for the card before a later update could name it. Left in the stream, that update is closed as a failed tool.
- */
-export const CURSOR_QUESTION_TOOL = 'MCP: tool';
-
-/** A call that is the question card, not a tool in the stream: `ask_user`, or Cursor's unnamed report of it. */
-export function isQuestionTool(name: string): boolean {
-    return name === ASK_USER || name === CURSOR_QUESTION_TOOL;
+/** A question tool's canonical name or a title declared by the provider. */
+export function isQuestionTool(name: string, titles: readonly string[] = []): boolean {
+    return name === ASK_USER || titles.includes(name);
 }
 
 /** Orchestrators in the default mode ask the user through a question card and wait for the answer. */
@@ -27,7 +21,13 @@ export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDe
         ASK_USER,
         'Asks the user one question and waits for the answer. Offer concrete options the user can weigh, and mark the one you recommend. Only for significant forks; decide routine things yourself.',
         z.object({
-            question: z.string().min(1),
+            title: z
+                .string()
+                .trim()
+                .min(1)
+                .regex(/^[^\r\n]+$/)
+                .describe('A short, plain-text question title'),
+            description: z.string().optional().describe('Context in Markdown, when needed'),
             options: z
                 .array(z.object({ id: z.string(), label: z.string(), consequence: z.string().optional() }))
                 .min(1),
@@ -35,7 +35,12 @@ export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDe
         }),
         async (input, signal) => {
             if (pauseQuestion) {
-                pauseQuestion(run.id, { text: input.question, options: input.options, recommended: input.recommended });
+                pauseQuestion(run.id, {
+                    title: input.title,
+                    description: input.description,
+                    options: input.options,
+                    recommended: input.recommended,
+                });
                 return await new Promise<never>((_, reject) => {
                     if (signal.aborted) reject(signal.reason);
                     else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
@@ -43,7 +48,12 @@ export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDe
             }
             const { words, files } = await runs.ask(
                 run.id,
-                { text: input.question, options: input.options, recommended: input.recommended },
+                {
+                    title: input.title,
+                    description: input.description,
+                    options: input.options,
+                    recommended: input.recommended,
+                },
                 signal
             );
             const option = input.options.find(candidate => candidate.id === words);

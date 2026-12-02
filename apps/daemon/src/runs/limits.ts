@@ -1,4 +1,5 @@
 import type { EngineId } from '@clowdy/protocol';
+import type { AgentRegistry } from '../engine/acp/registry';
 import type { EngineEvent } from '../engine/types';
 
 type LimitEvent = Extract<EngineEvent, { type: 'limit' }>;
@@ -51,17 +52,9 @@ export function backoffDelay(attempt: number, baseMs: number, random = Math.rand
     return Math.min(MAX_BACKOFF_MS, baseMs * 2 ** (attempt - 1)) * (0.5 + random() / 2);
 }
 
-const NAMES: Record<string, string> = {
-    claude: 'Claude',
-    codex: 'Codex',
-    cursor: 'Cursor',
-    opencode: 'OpenCode',
-    gemini: 'Gemini',
-    fake: 'The fake engine',
-};
-
-/** What a person calls an engine in a message: a known name, else the id as the person typed it. */
-export const engineName = (engine: EngineId) => NAMES[engine] ?? engine;
+/** What a person calls an engine in a message, falling back to its id. */
+export const engineName = (engine: EngineId, agents: AgentRegistry) =>
+    engine === 'fake' ? 'The fake engine' : agents.nameOf(engine);
 
 /** A moment for a person: the time today, the date and time on another day. */
 export function formatMoment(at: number, now: number): string {

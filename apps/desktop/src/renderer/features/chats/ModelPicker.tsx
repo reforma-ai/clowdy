@@ -439,6 +439,7 @@ interface ListProps {
     onBack?: () => void;
     alternatives?: ModelPickerProps['alternatives'];
     onPickModel: (provider: PickerProvider, model: AgentModel) => void;
+    onPickDefault: (provider: PickerProvider) => void;
 }
 
 /**
@@ -446,7 +447,17 @@ interface ListProps {
  * row that opens a flyout with the rest, or what that provider says instead (it is being read, or why it gives no models). The strip's first
  * tab is the models picked last, across the providers; it opens first when the model in force is one of them.
  */
-function ModelList({ choice, held, providers, recent, active, onBack, onPickModel, alternatives }: ListProps) {
+function ModelList({
+    choice,
+    held,
+    providers,
+    recent,
+    active,
+    onBack,
+    onPickModel,
+    onPickDefault,
+    alternatives,
+}: ListProps) {
     const [viewed, setViewed] = useState<string>();
     const [flyoutFor, setFlyoutFor] = useState<string>();
     const [wasActive, setWasActive] = useState(active);
@@ -487,10 +498,14 @@ function ModelList({ choice, held, providers, recent, active, onBack, onPickMode
         : shown
           ? noteOf(shown)
           : undefined;
+    const defaultSelected =
+        shown && shown.id === choice.engine && !choice.model && rows.length === 0 && note && !note.busy;
     const selected =
         held.provider && held.model && (recentView || held.provider.id === shown?.id)
             ? rowKey(held.provider.id, held.model.id)
-            : undefined;
+            : defaultSelected
+              ? 'default-provider'
+              : undefined;
     const byKey = new Map(
         [...main, ...moreRows].map(entry => [rowKey(entry.provider.id, entry.model.id), entry] as const)
     );
@@ -523,6 +538,12 @@ function ModelList({ choice, held, providers, recent, active, onBack, onPickMode
     }, [flyoutOpen]);
 
     const pickKey = (key: unknown) => {
+        if (key === 'default-provider' && shown) {
+            onPickDefault(shown);
+
+            return;
+        }
+
         if (key === MORE_KEY) {
             openFlyout();
 
@@ -610,7 +631,7 @@ function ModelList({ choice, held, providers, recent, active, onBack, onPickMode
                         <Text className={styles.noteText}>No available provider</Text>
                     </div>
                 )}
-                <Show when={main.length > 0}>
+                <Show when={main.length > 0 || (shown !== undefined && note !== undefined && !note.busy)}>
                     {/* One list per provider: the rows of another provider would otherwise be matched to the key the old list had focused, and Tab would land on its last row. */}
                     <ListBox
                         key={shown?.id ?? RECENT_TAB}
@@ -619,12 +640,30 @@ function ModelList({ choice, held, providers, recent, active, onBack, onPickMode
                         size="sm"
                         selectionMode="single"
                         disallowEmptySelection
-                        selectedKeys={selected !== undefined && byKey.has(selected) ? [selected] : []}
+                        selectedKeys={
+                            selected !== undefined && (byKey.has(selected) || selected === 'default-provider')
+                                ? [selected]
+                                : []
+                        }
                         onSelectionChange={keys => {
                             if (keys !== 'all') pickKey([...keys][0]);
                         }}
                     >
                         <For each={main}>{entry => renderRow(entry)}</For>
+                        {shown && main.length === 0 && note && !note.busy && (
+                            <ListBoxItem
+                                id="default-provider"
+                                data-engine={shown.id}
+                                text="Use provider default"
+                                icon={<ProviderIcon agentId={shown.id} size={16} aria-hidden="true" />}
+                                endAffix={
+                                    choice.engine === shown.id && !choice.model ? (
+                                        <Check aria-hidden="true" />
+                                    ) : undefined
+                                }
+                                onPointerUp={primary(() => pickKey('default-provider'))}
+                            />
+                        )}
 
                         <Show when={moreRows.length > 0}>
                             <ListBoxItem
@@ -803,6 +842,18 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
         if (!direct) setPicking(false);
     };
 
+    const pickDefault = (provider: PickerProvider) => {
+        if (settled.current) return;
+
+        settled.current = true;
+        if (direct)
+            queueMicrotask(() => {
+                settled.current = false;
+            });
+        if (provider.id !== choice.engine || choice.model) onPick({ engine: provider.id });
+        if (!direct) setPicking(false);
+    };
+
     // Escape in the list goes back to the face first; on the face it closes the popover, as ever. Enter or Space on the model in force
     // does the same: the listbox reports no change when its selected row is chosen again, so nothing else would answer the key. It is
     // read in the capture phase because a row's press handling stops its own Enter and Space before they bubble.
@@ -873,6 +924,7 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
                             }
                         }
                         onPickModel={pickModel}
+                        onPickDefault={pickDefault}
                     />
                 </div>
             </div>

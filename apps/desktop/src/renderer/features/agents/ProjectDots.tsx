@@ -4,9 +4,11 @@ import { ProjectIcon } from '../../shared/ProjectIcon';
 import { useRootStore } from '../../stores';
 import styles from './ProjectDots.module.css';
 
-/** A dot per space under the chat list, in menu order. It stays put while the lists slide past above it. */
+/** A dot per space under the chat list, in menu order. It stays put while the lists slide past above it. With one space there is nothing to switch to, so it has no dots. */
 export function ProjectDots() {
     const root = useRootStore();
+
+    if (root.projects.length < 2) return null;
 
     return (
         <nav className={styles.dots} aria-label="Switch space">

@@ -114,7 +114,7 @@ export interface RootSnapshot {
 
 export type ActivityChat = Pick<
     Chat,
-    'id' | 'projectId' | 'title' | 'engine' | 'orchestratorRunId' | 'parentChatId' | 'archivedAt'
+    'id' | 'projectId' | 'title' | 'engine' | 'orchestratorRunId' | 'parentChatId' | 'archivedAt' | 'completion'
 >;
 export type ActivityRun = Pick<
     Run,
@@ -132,6 +132,8 @@ export type ActivityRun = Pick<
 > &
     Partial<Pick<Run, 'engine'>>;
 export interface ActivitySnapshot {
+    /** The daemon emits durable whole-chat completion generations. */
+    chatCompletions?: boolean;
     chats: ActivityChat[];
     runs: ActivityRun[];
 }

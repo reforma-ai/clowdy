@@ -196,7 +196,7 @@ class FakeSession implements EngineSession {
 
         if (this.has('ask_user')) {
             const { answer } = yield* this.call<{ answer: string }>('ask_user', {
-                question: `How should I split "${topic}"?`,
+                title: `How should I split "${topic}"?`,
                 options: [
                     { id: 'small', label: 'Small, focused tasks', consequence: 'Easier to review, one at a time' },
                     { id: 'single', label: 'One larger task', consequence: 'Fewer moving parts, harder to review' },

@@ -1,6 +1,6 @@
 import { isKnownFileExtension } from '@clowdy/lib';
 
-import type { FsKind, ProjectId } from '@clowdy/protocol';
+import type { ProjectId, ResolvedPath } from '@clowdy/protocol';
 import type { PlaceRef, Transport } from '../../daemon/transport';
 
 /** An @-prefixed path has explicit file-reference semantics, including punctuation. */
@@ -25,7 +25,7 @@ export function isSpacedPathCandidate(text: string): boolean {
 const MAX_ACTIVE = 4;
 const MAX_PENDING = 64;
 interface Entry {
-    promise: Promise<FsKind | null>;
+    promise: Promise<ResolvedPath | null>;
     controller: AbortController;
     users: number;
     started: boolean;
@@ -38,13 +38,13 @@ interface Queue {
 }
 const queues = new WeakMap<Transport, Queue>();
 
-export function pathExists(
+export function resolveCandidate(
     transport: Transport,
     projectId: ProjectId,
     place: PlaceRef,
     path: string,
     signal?: AbortSignal
-): Promise<FsKind | null | undefined> {
+): Promise<ResolvedPath | null | undefined> {
     let state = queues.get(transport);
     if (!state) {
         state = { active: 0, pending: new Map(), waiting: [] };
@@ -56,8 +56,8 @@ export function pathExists(
     if (!entry && queue.pending.size >= MAX_PENDING) return Promise.resolve(undefined);
     if (!entry) {
         const controller = new AbortController();
-        let settle!: (value: FsKind | null) => void;
-        const promise = new Promise<FsKind | null>(resolve => {
+        let settle!: (value: ResolvedPath | null) => void;
+        const promise = new Promise<ResolvedPath | null>(resolve => {
             settle = resolve;
         });
         const current: Entry = {
@@ -69,13 +69,13 @@ export function pathExists(
                 current.started = true;
                 queue.active++;
                 const timer = setTimeout(() => controller.abort(), 5000);
-                const aborted = new Promise<FsKind | null>(resolve =>
+                const aborted = new Promise<ResolvedPath | null>(resolve =>
                     controller.signal.addEventListener('abort', () => resolve(null), { once: true })
                 );
                 const read = Promise.resolve()
                     .then(() => transport.resolvePath(projectId, place, path, controller.signal))
                     .then(
-                        result => result.kind,
+                        result => result,
                         () => null
                     );
                 void Promise.race([read, aborted])
@@ -112,4 +112,15 @@ export function pathExists(
     else signal?.addEventListener('abort', release, { once: true });
     void subscribed.promise.then(release);
     return subscribed.promise;
+}
+
+export async function pathExists(
+    transport: Transport,
+    projectId: ProjectId,
+    place: PlaceRef,
+    path: string,
+    signal?: AbortSignal
+) {
+    const result = await resolveCandidate(transport, projectId, place, path, signal);
+    return result === undefined ? undefined : (result?.kind ?? null);
 }

@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { type RootStore, RootStoreProvider } from '../../stores';
+import { type RootStore, RootStoreProvider, UiStore } from '../../stores';
 import { Composer } from './Composer';
 import { readRememberedMode, writeRememberedMode } from './chatModeMemory';
 import { newChatDraftKey, saveDraft } from './composerDrafts';
@@ -46,6 +46,7 @@ let started: string[];
 let chatNumber = 0;
 let draw: () => Promise<void>;
 let store: Awaited<ReturnType<typeof modelStore>>;
+let ui: UiStore;
 
 interface Page {
     /** The chat the composer is on; without one it is the new-chat page. */
@@ -75,6 +76,7 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
     let current = page;
 
     store = await modelStore(options);
+    ui = new UiStore();
 
     const command = vi.fn(async (input: CommandInput) => {
         sent.push(input);
@@ -88,6 +90,7 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
         command,
         transport,
         skillsRevision: 0,
+        ui,
         selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
         ...store,
     } as unknown as RootStore;
@@ -331,6 +334,36 @@ describe('where a new chat starts', () => {
         await send('Build the thing');
 
         expect(create()).toMatchObject({ engine: 'claude', model: 'opus' });
+    });
+
+    it('keeps the draft and changes to an available provider when the picked one is switched off', async () => {
+        const page = await mount({ defaults: { engine: 'claude' } });
+        await openPicker();
+        await pickModel('GPT-6.2 Sol', 'Codex');
+        type('Build the thing');
+
+        store.agents.find(agent => agent.id === 'codex')!.enabled = false;
+        await page.update({});
+        await pressEnter();
+
+        expect(create()).toMatchObject({ engine: 'claude' });
+        expect(sent.find(input => input.type === 'chat.send')).toMatchObject({ text: 'Build the thing' });
+    });
+
+    it('keeps a picked provider while agents are loading', async () => {
+        const page = await mount({ defaults: { engine: 'claude' } });
+        await openPicker();
+        await pickModel('GPT-6.2 Sol', 'Codex');
+        const agents = store.agents;
+        store.agentsStatus = 'loading';
+        store.agents = [];
+        await page.update({});
+        store.agents = agents;
+        store.agentsStatus = 'ready';
+        await page.update({});
+        await send('Build the thing');
+
+        expect(create()).toMatchObject({ engine: 'codex', model: 'gpt-6.2-sol' });
     });
 
     it('starts with the handoff model and effort without changing remembered defaults', async () => {
@@ -663,12 +696,35 @@ describe('on the new-chat page', () => {
             },
         };
 
-        it('shows a disabled pill in the place of the picker, and says what to do', async () => {
-            await mount({}, allOff);
+        it('opens provider settings when no provider is available', async () => {
+            const { update } = await mount({}, allOff);
 
             expect(trigger()).toBeNull();
             expect(container.querySelector<HTMLButtonElement>('button[aria-label="No provider"]')!.disabled).toBe(true);
             expect(container.querySelector('[role="button"][aria-disabled][aria-label="Model"]')).not.toBeNull();
+            await press(
+                [...container.querySelectorAll('button')].find(button => button.textContent === 'Set up a provider')
+            );
+            expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
+
+            const codex = store.agents.find(agent => agent.id === 'codex')!;
+            codex.enabled = true;
+            codex.status = 'ready';
+            codex.signIn = { status: 'signed-out', checkedAt: 1 };
+            await update({});
+
+            expect(container.querySelector('button[aria-label="No provider"]')).toBeNull();
+            expect(
+                [...container.querySelectorAll('button')].some(button => button.textContent === 'Sign in to Codex')
+            ).toBe(true);
+
+            codex.signIn = { status: 'signed-in', checkedAt: 2 };
+            await update({});
+
+            expect(
+                [...container.querySelectorAll('button')].some(button => button.textContent === 'Sign in to Codex')
+            ).toBe(false);
+            expect(trigger()).not.toBeNull();
         });
 
         it('says nothing of it while the agents are still being read', async () => {
@@ -697,6 +753,22 @@ describe('on the new-chat page', () => {
 
             expect(trigger()!.getAttribute('aria-label')).toBe('Model: Opus 5.5, High');
         });
+    });
+
+    it('offers provider settings for the selected signed-out provider', async () => {
+        await mount(
+            { defaults: { engine: 'codex' } },
+            {
+                change: data => {
+                    data.agents.find(agent => agent.id === 'codex')!.signIn = { status: 'signed-out', checkedAt: 1 };
+                },
+            }
+        );
+
+        await press(
+            [...container.querySelectorAll('button')].find(button => button.textContent === 'Sign in to Codex')
+        );
+        expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
     });
 
     describe('after a first message failed', () => {
@@ -962,6 +1034,24 @@ describe('in a chat', () => {
         expect(sent).toEqual([
             { type: 'chat.setModel', chatId: chat.id, engine: 'codex', model: 'gpt-6.2-sol', effort: 'high' },
         ]);
+    });
+
+    it('clears the model when choosing the provider default in an existing chat', async () => {
+        const chat = chatOn();
+
+        await mount(
+            { chat, run: runOf() },
+            {
+                change: data => {
+                    data.agentModels.claude = { state: 'unavailable', models: [] };
+                },
+            }
+        );
+        await openPicker();
+        await press(selectModel());
+        await press(options().find(option => option.getAttribute('data-engine') === 'claude'));
+
+        expect(sent).toEqual([{ type: 'chat.setModel', chatId: chat.id, model: null, effort: null }]);
     });
 
     it('allows changing the model while the orchestrator works', async () => {

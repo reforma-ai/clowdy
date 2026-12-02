@@ -22,6 +22,18 @@ export interface AgentInfo {
     /** The agent's program, as found on this machine. */
     path?: string;
     version?: string;
+    /** Official setup instructions, when the provider supplies them. */
+    installGuide?: string;
+    /** Provider instructions for updating an existing client. */
+    updateGuide?: string;
+    /** Latest stable release check in the selected environment. */
+    release?: AgentRelease;
+    canInstall?: boolean;
+    installLabel?: string;
+    maintenanceUnavailable?: string;
+    maintenanceNote?: string;
+    canUpdate?: boolean;
+    maintenance?: AgentMaintenance;
     /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.8.0`. */
     launch: string;
     /** The package fetched on first start (an adapter), when there is one. Needs network once. */
@@ -45,11 +57,21 @@ export interface AgentInfo {
     signInSession?: AgentSignInSession;
     /** The agent's own settings Clowdy can control, with their current values. Empty or absent when there are none. */
     settings?: AgentSetting[];
+    /** Priority of a provider that supports Git text generation; lower is preferred for legacy multi-selection. */
+    gitTextPriority?: number;
     /** The permission presets the agent's provider offers and the person's choice among them. Every agent has them (an agent with no declaration of its own offers `ask` and `full`). */
     permissions?: AgentPermissions;
     /** What the person changed about how the agent starts: a program they chose, variables they added. Absent when nothing was changed. */
     overrides?: AgentOverrides;
 }
+
+export type AgentMaintenance =
+    | { state: 'running' | 'done'; action: 'install' | 'update' }
+    | { state: 'failed'; action: 'install' | 'update'; message: string };
+
+export type AgentRelease =
+    | { state: 'checking' | 'unknown' }
+    | { state: 'available' | 'current'; latestVersion: string };
 
 export interface AgentOverrides {
     path?: string;
@@ -86,6 +108,8 @@ export interface AgentUsageWindow {
     id: string;
     /** Short, as a row label: `Session`, `Week`, `Fable` (the weekly limit of one model), `Plan usage`. */
     label: string;
+    /** How this window contributes to the usage badge. Absent on older daemons. */
+    kind?: 'quota' | 'scoped' | 'spend';
     /** 0-100, how much of the window is used. */
     usedPercent: number;
     /** Epoch milliseconds when the window resets. */
@@ -166,17 +190,17 @@ export interface AgentSetting {
 /** The stored setting behind the commit message provider choice. Older profiles may have it on for both agents. */
 export const COMMIT_MESSAGE_SETTING_ID = 'commitMessage';
 
-/** Codex was tried first when both providers were enabled. Keep that selection for older profiles. */
-export const COMMIT_MESSAGE_PROVIDERS = ['codex', 'claude', 'cursor'] as const;
-export type CommitMessageProvider = (typeof COMMIT_MESSAGE_PROVIDERS)[number];
+export type CommitMessageProvider = string;
 
 /** The selected provider, regardless of whether it is ready to generate a message. */
 export function commitMessageAgent(agents: readonly AgentInfo[]): AgentInfo | undefined {
-    for (const id of COMMIT_MESSAGE_PROVIDERS) {
-        const agent = agents.find(candidate => candidate.id === id);
-
-        if (agent?.settings?.some(setting => setting.id === COMMIT_MESSAGE_SETTING_ID && setting.value)) return agent;
-    }
+    return agents
+        .filter(
+            agent =>
+                agent.gitTextPriority !== undefined &&
+                agent.settings?.some(setting => setting.id === COMMIT_MESSAGE_SETTING_ID && setting.value)
+        )
+        .sort((a, b) => a.gitTextPriority! - b.gitTextPriority! || a.id.localeCompare(b.id))[0];
 }
 
 /**

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
@@ -20,6 +21,7 @@ import { openEffects, refreshFolderGit } from '../openWith';
 import { branchPullRequestsOf } from './branchPullRequests';
 import { ChangesSidebar } from './ChangesSidebar';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
+import { resetGitHubSetupAttempts } from './githubSetupAttempt';
 import { placeChangesOf } from './PlaceChanges';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
@@ -97,7 +99,7 @@ const dropdown = () => container.querySelector<HTMLButtonElement>('button[aria-l
 const items = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
 const item = (label: string) => items().find(candidate => candidate.textContent?.startsWith(label))!;
 const isOff = (label: string) => item(label).getAttribute('aria-disabled') === 'true';
-const alert = () => container.querySelector('[role="alert"]');
+const alert = () => container.querySelector('[role="alert"]') ?? document.querySelector('[role="alertdialog"]');
 const status = () => container.querySelector('[role="status"]:not([aria-label])');
 const updateLabel = 'Update from main';
 const mergeLabels = ['Merge from branch…', 'Merge into branch…', 'Merge into main worktree…'];
@@ -158,6 +160,17 @@ const noPullRequest = (data: FixtureData) => {
     data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'none' };
 };
 
+/** The daemon verified that every origin push URL is this GitHub.com repository. */
+function markPushVerified() {
+    act(() =>
+        runInAction(() => {
+            const current = model.facts.pullRequest.value;
+            if (!current?.isRepository) throw new Error('Expected a repository');
+            model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+        })
+    );
+}
+
 const historyBranch = 'clowdy/ab12cd34';
 const historyPr = (number: number, state: GitPullRequestSummary['state'], title: string): GitPullRequestSummary => ({
     number,
@@ -170,6 +183,7 @@ const historyPr = (number: number, state: GitPullRequestSummary['state'], title:
 });
 
 beforeEach(() => {
+    resetGitHubSetupAttempts();
     const create = Modal.create.bind(Modal);
 
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
@@ -190,6 +204,7 @@ afterEach(async () => {
     stop?.();
     store.dispose();
     sourceControlPreferences.setAutoSync(true);
+    resetGitHubSetupAttempts();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -514,6 +529,7 @@ describe('the sync button in the sidebar', () => {
         expect(alert()?.textContent).toContain('error: No private key found for public key');
         expect(alert()?.textContent).toContain("The signing agent couldn't be reached");
 
+        await press([...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Close')!);
         await openMenu();
         await press(item('Fetch origin'));
         await settle();
@@ -530,14 +546,82 @@ describe('the sync button in the sidebar', () => {
         await press(syncButton());
         await settle();
         expect(alert()?.textContent).toContain('(fetch first)');
-        expect(alert()?.querySelector('button')?.textContent).toBe('Retry Sync');
+        const retry = [...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Retry Sync');
+        expect(retry).toBeDefined();
 
-        await press(alert()!.querySelector('button')!);
+        await press(retry!);
         await settle();
 
         expect(sync).toHaveBeenCalledTimes(2);
         expect(alert()).toBeNull();
         expect(await read()).toMatchObject({ upstream: { ahead: 0, behind: 0 } });
+    });
+
+    it('shows a new failure when a sync retry also fails', async () => {
+        await start({ gitWrites: { remote: 'ahead' } });
+        vi.spyOn(transport, 'syncGit')
+            .mockRejectedValueOnce(new TransportError('! [rejected] (fetch first)', 409))
+            .mockRejectedValueOnce(new TransportError('Network offline', 503));
+        await press(syncButton());
+        await settle();
+        const retry = [...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Retry Sync');
+        await press(retry!);
+        await settle();
+        expect(alert()?.textContent).toContain('Network offline');
+    });
+
+    it('shows a failed operation after returning to Changes', async () => {
+        await start({ gitWrites: { remote: 'ahead' } });
+        const pending = Promise.withResolvers<GitSyncResult>();
+        vi.spyOn(transport, 'syncGit').mockReturnValueOnce(pending.promise);
+
+        await press(syncButton());
+        act(() => root.render(null));
+        await act(async () => pending.reject(new TransportError('Connection lost', 503)));
+        await draw();
+        expect(alert()?.textContent).toContain('Connection lost');
+        await press([...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Close')!);
+        await draw();
+        expect(alert()).toBeNull();
+    });
+
+    it('retries the branch that failed even if the checkout changes', async () => {
+        await start({ gitWrites: { remote: 'ahead' } });
+        const pending = Promise.withResolvers<GitSyncResult>();
+        const sync = vi.spyOn(transport, 'syncGit').mockReturnValueOnce(pending.promise);
+
+        await press(syncButton());
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (!current?.isRepository || current.head.kind !== 'branch') throw new Error('Expected branch');
+                model.facts.status.value = { ...current, head: { ...current.head, name: 'other' } };
+            })
+        );
+        await act(async () => pending.reject(new TransportError('! [rejected] (fetch first)', 409)));
+        await settle();
+        const retry = [...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Retry Sync');
+        await press(retry!);
+        expect(sync.mock.calls[1]?.[2]).toEqual({ branch });
+    });
+
+    it('explains why a retry cannot run while the branch is changing', async () => {
+        await start({ gitWrites: { remote: 'ahead' } });
+        const sync = vi
+            .spyOn(transport, 'syncGit')
+            .mockRejectedValueOnce(new TransportError('! [rejected] (fetch first)', 409));
+        await press(syncButton());
+        await settle();
+        act(() =>
+            runInAction(() => {
+                model.facts.switching = true;
+            })
+        );
+        const retry = [...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Retry Sync');
+        await press(retry!);
+        await settle();
+        expect(sync).toHaveBeenCalledTimes(1);
+        expect(alert()?.textContent).toContain('checkout is busy');
     });
 
     it('shows each phase without replacing the button or blocking merge choices', async () => {
@@ -1439,6 +1523,7 @@ describe('Create PR in the sidebar', () => {
     it('sends the disabled attribution preference when generating a PR', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         const create = vi.spyOn(transport, 'createGitPullRequest');
+        const push = vi.spyOn(transport, 'pushGit');
         try {
             await transport.setPullRequestAttribution(false);
             await press(createPRButton()!);
@@ -1447,6 +1532,7 @@ describe('Create PR in the sidebar', () => {
                 { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
                 expect.objectContaining({ attribution: false })
             );
+            expect(push).not.toHaveBeenCalled();
         } finally {
             await transport.setPullRequestAttribution(true);
         }
@@ -1577,6 +1663,18 @@ describe('Create PR in the sidebar', () => {
         setBrowser(false);
         await settle();
         expect(document.activeElement).toBe(outside);
+    });
+
+    it('does not create while the pull request read is stale', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        act(() =>
+            runInAction(() => {
+                model.facts.pullRequest.stale = true;
+            })
+        );
+        expect(createPRButton()?.disabled).toBe(true);
+        expect(create).not.toHaveBeenCalled();
     });
 
     it('does not create from a stale comparison', async () => {
@@ -1853,88 +1951,212 @@ describe('Create PR in the sidebar', () => {
         expect(pr.querySelector('[data-check]')).toBeNull();
     });
 
-    it('shows a single Publish action for a clean unpublished branch and offers Create PR after publishing', async () => {
-        await start({ tweak: noPullRequest, gitWrites: { clean: true } });
-
-        expect(createPRButton()).toBeUndefined();
-        expect(buttonOf('Commit 0 files')?.disabled).toBe(true);
-        expect(
-            [...sidebar().querySelectorAll('button')].filter(button => /publish/i.test(button.textContent ?? ''))
-        ).toEqual([syncButton()]);
-
-        await press(syncButton());
-        await settle();
-        await settle();
-
-        // The branch is on origin now, and nothing was opened: the page is the second step.
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.pullRequest.value;
-                if (!current?.isRepository) throw new Error('Expected a repository');
-                model.facts.pullRequest.value = { ...current, gitHubCreate: true };
-            })
-        );
-        expect(createPRButton()?.querySelector('[data-commit-count="up"]')?.textContent).toBe('2');
-        expect(document.getElementById(createPRButton()?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
-            '2 commits to include in the pull request'
-        );
-        expect(opened).toEqual([]);
-        expect(buttonOf('Publish first')).toBeUndefined();
-        expect(createPRButton()?.disabled).toBe(false);
-
+    it.each(['unpublished', 'ahead'] as const)('pushes committed work before generating a PR when %s', async state => {
+        await start({ tweak: noPullRequest, gitWrites: state === 'ahead' ? { remote: 'ahead' } : {} });
+        markPushVerified();
+        const head = model.facts.status.value;
+        if (!head?.isRepository || head.head.kind !== 'branch') throw new Error('Expected a branch');
+        const original = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await original(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        const push = vi.spyOn(transport, 'pushGit');
+        const commit = vi.spyOn(transport, 'commitGit');
+        const pull = vi.spyOn(transport, 'pullGit');
+        const sync = vi.spyOn(transport, 'syncGit');
         await press(createPRButton()!);
-        expect(opened).toEqual([]);
         await settle();
+        expect(push).toHaveBeenCalledExactlyOnceWith(
+            FIXTURE_PROJECT_ID,
+            { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
+            { branch: head.head.name, commit: head.head.commit }
+        );
+        expect(commit).not.toHaveBeenCalled();
+        expect(pull).not.toHaveBeenCalled();
+        expect(sync).not.toHaveBeenCalled();
         expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
     });
 
-    it("never opens the page for a branch GitHub does not have: a failed publish leaves it where it was, with git's line", async () => {
+    it('refuses creation if the branch changes during the push and blocks competing actions', async () => {
         await start({ tweak: noPullRequest });
-        vi.spyOn(transport, 'syncGit').mockRejectedValue(
-            new TransportError('git@github.com: Permission denied (publickey).', 409)
-        );
+        markPushVerified();
+        const originalInfo = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await originalInfo(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        const originalPush = transport.pushGit.bind(transport);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const push = vi.spyOn(transport, 'pushGit').mockImplementation(async (...args) => {
+            const result = await originalPush(...args);
+            await gate;
+            return result;
+        });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await press(createPRButton()!);
+        await settle();
+        const sync = vi.spyOn(transport, 'syncGit');
+        expect(syncButton().disabled).toBe(true);
+        expect(dropdown().disabled).toBe(true);
         await press(syncButton());
+        await press(createPRButton()!);
+        expect(sync).not.toHaveBeenCalled();
+        expect(push).toHaveBeenCalledTimes(1);
+        const originalStatus = transport.getGitStatus.bind(transport);
+        vi.spyOn(transport, 'getGitStatus').mockImplementation(async (...args) => {
+            const current = await originalStatus(...args);
+            return current.isRepository && current.head.kind === 'branch'
+                ? { ...current, head: { ...current.head, name: 'other' } }
+                : current;
+        });
+        await act(async () => release());
         await settle();
-        await settle();
-
-        expect(opened).toEqual([]);
-        expect(syncCopy()).toContain('Publish this branch to origin');
-        expect(createPRButton()).toBeUndefined();
-        expect(alert()?.textContent).toBe('git@github.com: Permission denied (publickey).');
+        expect(create).not.toHaveBeenCalled();
+        expect(alert()).not.toBeNull();
     });
 
-    it('offers Create PR after pushing the remaining commits through the sync button', async () => {
-        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'ahead' } });
-
-        expect(createPRButton()).toBeUndefined();
-        expect(buttonOf('Push first')).toBeUndefined();
-        expect(syncKind()).toBe('push');
-
-        await press(syncButton());
+    it.each(['github', 'gitlab'] as const)('publishes before opening %s creation', async host => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = {
+                    checkout: 'none',
+                    worktree: host === 'gitlab' ? 'unsupported' : 'no_gh',
+                };
+                if (host === 'gitlab')
+                    data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@gitlab.com:acme/app.git' };
+            },
+        });
+        const info =
+            host === 'gitlab'
+                ? {
+                      isRepository: true as const,
+                      access: 'unsupported' as const,
+                      repo: { host: 'gitlab.com', owner: 'acme', name: 'app' },
+                      gitLabCreate: true as const,
+                  }
+                : {
+                      isRepository: true as const,
+                      access: 'no_gh' as const,
+                      repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                      gitHubCreate: true as const,
+                  };
+        act(() =>
+            runInAction(() => {
+                model.facts.pullRequest.value = info;
+            })
+        );
+        vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(info);
+        const push = vi.spyOn(transport, 'pushGit');
+        await press(buttonOf(host === 'gitlab' ? 'Create merge request' : 'Create pull request on GitHub')!);
         await settle();
-        await settle();
+        expect(push).toHaveBeenCalledTimes(1);
+        expect(opened).toEqual([
+            host === 'gitlab'
+                ? 'https://gitlab.com/acme/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34'
+                : 'https://github.com/acme/app/compare/clowdy%2Fab12cd34?quick_pull=1',
+        ]);
+    });
 
+    it('does not open the browser after a push failure', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+            },
+        });
+        const info = {
+            isRepository: true as const,
+            access: 'no_gh' as const,
+            repo: { host: 'github.com', owner: 'acme', name: 'app' },
+            gitHubCreate: true as const,
+        };
+        act(() =>
+            runInAction(() => {
+                model.facts.pullRequest.value = info;
+            })
+        );
+        vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(info);
+        vi.spyOn(transport, 'pushGit').mockRejectedValueOnce(new TransportError('Push rejected', 409, 'Fetch first'));
+        await press(buttonOf('Create pull request on GitHub')!);
+        await settle();
         expect(opened).toEqual([]);
-        expect(createPRButton()?.disabled).toBe(false);
+        expect(alert()?.textContent).toContain('Push rejected');
+    });
+
+    it('stops before pushing when the verified destination changes', async () => {
+        await start({ tweak: noPullRequest });
+        markPushVerified();
+        const info = model.facts.pullRequest.value;
+        if (!info?.isRepository || !info.repo) throw new Error('Expected a repository');
+        vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue({
+            ...info,
+            repo: { ...info.repo, name: 'other' },
+            gitHubCreate: true,
+        });
+        const push = vi.spyOn(transport, 'pushGit');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await press(createPRButton()!);
+        await settle();
+        expect(push).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        expect(alert()).not.toBeNull();
+    });
+
+    it('stops and reports a rejected push', async () => {
+        await start({ tweak: noPullRequest });
+        markPushVerified();
+        const original = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await original(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        vi.spyOn(transport, 'pushGit').mockRejectedValueOnce(new TransportError('Push rejected', 409, 'Fetch first'));
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await press(createPRButton()!);
+        await settle();
+        expect(create).not.toHaveBeenCalled();
+        expect(alert()?.textContent).toContain('Push rejected');
+        expect(alert()?.textContent).toContain('Fetch first');
+    });
+
+    it('pushes, then stops when a pull request already exists', async () => {
+        await start({ tweak: noPullRequest });
+        markPushVerified();
+        const original = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await original(...args);
+            if (!info.isRepository) return info;
+            return {
+                ...info,
+                gitHubCreate: true as const,
+                pullRequest: {
+                    number: 9,
+                    title: 'Already open',
+                    url: 'https://github.com/acme/car-rental/pull/9',
+                    state: 'open' as const,
+                    base: 'main',
+                    head: historyBranch,
+                    headCommit: 'b7'.padEnd(40, '4'),
+                    updatedAt: Date.UTC(2026, 10, 22, 9, 30),
+                    checks: { state: 'pending' as const, passing: 0, failing: 0, pending: 0, skipped: 0 },
+                },
+            };
+        });
+        const push = vi.spyOn(transport, 'pushGit');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await press(createPRButton()!);
+        await settle();
+        expect(push).toHaveBeenCalledTimes(1);
+        expect(create).not.toHaveBeenCalled();
+        expect(opened).toEqual([]);
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 9"]')).not.toBeNull();
     });
 
     it('creates a PR for a branch that is level with its upstream, or only behind it', async () => {
         await start({ tweak: noPullRequest, gitWrites: { remote: 'behind' } });
-        await press(createPRButton()!);
-
-        expect(opened).toEqual([]);
-        await settle();
-        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
-    });
-
-    it('offers Create PR once a branch tracking another branch is published under its own name', async () => {
-        await start({ tweak: noPullRequest, gitWrites: { remote: 'renamed' } });
-        expect(createPRButton()).toBeUndefined();
-        expect(syncCopy()).toBe('Publish branchTracks origin/main');
-
-        await press(syncButton());
-        await settle();
-        expect(opened).toEqual([]);
         await press(createPRButton()!);
 
         expect(opened).toEqual([]);
@@ -1988,6 +2210,92 @@ describe('Create PR in the sidebar', () => {
         expect(opened).toEqual(['https://git.example.com/acme/app']);
     });
 
+    it('does not publish an enterprise branch from Generate', async () => {
+        await start({
+            tweak: data => {
+                noPullRequest(data);
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@ghe.example.com:team/service.git' };
+            },
+            gitWrites: { remote: 'ahead' },
+        });
+        const push = vi.spyOn(transport, 'pushGit');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        expect(createPRButton()?.disabled).toBe(true);
+        await press(createPRButton()!);
+        await settle();
+        expect(push).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        expect(opened).toEqual([]);
+    });
+
+    it('pushes a verified enterprise branch and does not open a browser form', async () => {
+        await start({
+            tweak: data => {
+                noPullRequest(data);
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@ghe.example.com:team/service.git' };
+            },
+        });
+        markPushVerified();
+        const original = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await original(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        const push = vi.spyOn(transport, 'pushGit');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+
+        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+        expect(buttonOf('Create merge request')).toBeUndefined();
+        expect(createPRButton()?.disabled).toBe(false);
+        await press(createPRButton()!);
+        await settle();
+        expect(push).toHaveBeenCalledTimes(1);
+        expect(create).toHaveBeenCalledTimes(1);
+        expect(opened).toEqual([]);
+    });
+
+    it.each(['no_gh', 'not_signed_in'] as const)('offers setup on GitHub when access is %s', async access => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: access };
+            },
+        });
+        expect(buttonOf('Ask an agent to set up GitHub CLI')).toBeDefined();
+        expect(buttonOf('Recheck GitHub')).toBeDefined();
+    });
+
+    it('keeps an existing new-chat draft when starting setup', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+            },
+        });
+        const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
+        const doc = plainTextToDoc('An unfinished message');
+        act(() => {
+            ui.openDraft();
+            ui.newChatDrafts.updateDoc(ui.draftId!, doc);
+        });
+        const draftId = ui.draftId!;
+        const chat = store.selectedProject!.chats.get('c-9')!;
+        vi.spyOn(store, 'command')
+            .mockResolvedValueOnce({ ok: true, requestId: 'created', data: { chat } })
+            .mockResolvedValueOnce({ ok: true, requestId: 'sent', data: {} });
+        await press(buttonOf('Ask an agent to set up GitHub CLI')!);
+        expect(store.command).toHaveBeenCalledTimes(2);
+        expect(ui.newChatDrafts.get(draftId)?.doc).toEqual(doc);
+    });
+
+    it.each(['gitlab.com', 'git.example.com'] as const)('does not offer GitHub setup for %s', async host => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: `git@${host}:acme/app.git` };
+            },
+        });
+        expect(buttonOf('Ask an agent to set up GitHub CLI')).toBeUndefined();
+    });
+
     it('opens GitLab creation for the published branch without starting GitHub creation', async () => {
         await start({
             tweak: data => {
@@ -2011,7 +2319,9 @@ describe('Create PR in the sidebar', () => {
                 };
             })
         );
+        vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(model.facts.pullRequest.value!);
         await press(buttonOf('Create merge request')!);
+        await settle();
         expect(opened).toEqual([
             'https://gitlab.com/acme/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34',
         ]);
@@ -2039,6 +2349,7 @@ describe('Create PR in the sidebar', () => {
                     };
                 })
             );
+            vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(model.facts.pullRequest.value!);
             if (access === 'ready') {
                 expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
                 await press(buttonOf('More pull request actions')!);
@@ -2047,6 +2358,7 @@ describe('Create PR in the sidebar', () => {
             } else {
                 await press(buttonOf('Create pull request on GitHub')!);
             }
+            await settle();
             expect(opened).toEqual(['https://github.com/acme/app/compare/clowdy%2Fab12cd34?quick_pull=1']);
             expect(create).not.toHaveBeenCalled();
             if (access === 'ready') expect(createPRButton()).toBeDefined();

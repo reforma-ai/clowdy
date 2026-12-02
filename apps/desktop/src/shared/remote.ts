@@ -8,6 +8,11 @@
 export interface RemoteEnvironment {
     /** `env_` and a random suffix, set when the environment is saved. */
     id: string;
+    transport?: 'direct';
+    /** Destination address captured when a direct server is saved. */
+    pinnedAddress?: string;
+    /** Direct credential must carry a matching destination binding. */
+    secretBound?: boolean;
     /** What the person calls it: `Build server`. */
     name: string;
     /** A host name, an address, or an alias of the person's `~/.ssh/config`. */
@@ -22,7 +27,7 @@ export interface RemoteEnvironment {
 }
 
 /** What the person fills in. */
-export type RemoteEnvironmentInput = Omit<RemoteEnvironment, 'id'> & { id?: string };
+export type RemoteEnvironmentInput = Omit<RemoteEnvironment, 'id'> & { id?: string; token?: string };
 
 /** Why a connection is not up. The message beside it says what the person can do. */
 export type RemoteFailure =

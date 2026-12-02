@@ -9,6 +9,7 @@ import { placeQueued, queueOf, settleSteers, userItemOf, withQueue } from '../do
 import { assertChatAvailable, chatRemovalReserved } from '../domain/workspaces';
 import { conflict, errorMessage, notFound } from '../errors';
 import { newId } from '../ids';
+import { requireEnabled } from './messages';
 import { mergeNotices, noticeContent, noticeSummary } from './notices';
 import { STOPPED_TURN_MESSAGE } from './prompts';
 import { STOPPED_TO_SEND_REASON } from './transitions';
@@ -24,6 +25,7 @@ import type {
 } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { AttachmentRecord } from '../db/attachments';
+import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
 import type { RunDriver } from './driver';
 import type { RunService } from './service';
@@ -33,6 +35,7 @@ export interface QueueDeps {
     runs: RunService;
     driver: RunDriver;
     attachments: AttachmentsService;
+    agents: AgentRegistry;
 }
 
 /** A message for a busy orchestrator, as `sendMessage` read it. */
@@ -94,6 +97,12 @@ function holdFor(run: Run): QueuePause | undefined {
 export class ChatQueue {
     /** Queued messages whose steer is with the agent: nothing else may hand them over, or drop them, until it answers. */
     private steering = new Set<string>();
+    private steeringChats = new Set<string>();
+
+    /** Whether a steer is still being handed over to the agent. */
+    hasSteerInFlight(chatId: string): boolean {
+        return this.steeringChats.has(chatId);
+    }
     /** The steering of each chat, one pass after another, so steers reach the agent in their order and none goes twice. */
     private passes = new Map<string, Promise<void>>();
 
@@ -306,6 +315,7 @@ export class ChatQueue {
             const chat = requireChat(store, chatId);
             const item = this.requireItem(chat, itemId);
             const run = runs.require(chat.orchestratorRunId as string);
+            requireEnabled(this.deps.agents, run.engine);
 
             if (!isAtRest(run)) {
                 if (isCompact(item)) {
@@ -427,7 +437,11 @@ export class ChatQueue {
             // A run that ended on an error, or that the daemon lost in a restart, did not do what the queue was written after: the person decides.
             const paused =
                 chat.queuePaused ??
-                (current.status === 'failed' || current.status === 'interrupted' ? 'failed' : undefined);
+                (current.status === 'failed' ||
+                current.status === 'interrupted' ||
+                !this.deps.agents.isEnabled(current.engine)
+                    ? 'failed'
+                    : undefined);
 
             // A steer still with the agent settles the queue again when it is answered. The hold is written now all the same, or a message the person
             // sends meanwhile would start a turn that the held messages (and that steer) then flow into.
@@ -539,6 +553,7 @@ export class ChatQueue {
 
             tried.add(item.id);
             this.steering.add(item.id);
+            this.steeringChats.add(chatId);
 
             let taken = false;
             const target = runId;
@@ -552,6 +567,8 @@ export class ChatQueue {
                 );
             } finally {
                 this.steering.delete(item.id);
+                this.steeringChats.delete(chatId);
+                store.activitySettled();
             }
 
             if (!taken) {

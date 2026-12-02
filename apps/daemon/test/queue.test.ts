@@ -395,6 +395,37 @@ describe('steering', () => {
         expect(queue().map(brief)).toEqual([['queue', 'queued first']]);
     });
 
+    test('does not publish completion while an accepted steer is still being handed over', async () => {
+        const { h, engine, chat, send, chatNow, start, release } = await setup();
+        let answer!: (taken: boolean) => void;
+        engine.steerAnswer = () =>
+            new Promise<boolean>(resolve => {
+                answer = resolve;
+            });
+        const runId = await start();
+        send('steer me', { mode: 'steer' });
+        await waitFor(() => engine.steered.length === 1, 'the steer to reach the agent');
+        release(1);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+        expect(chatNow().completion).toBeUndefined();
+        const inFlightAtCompletion: boolean[] = [];
+        const unsubscribe = h.store.subscribe(events => {
+            for (const event of events) {
+                if (
+                    event.data.type === 'chat.upserted' &&
+                    event.data.chat.id === chat.id &&
+                    event.data.chat.completion
+                ) {
+                    inFlightAtCompletion.push(h.daemon.services.queue.hasSteerInFlight(chat.id));
+                }
+            }
+        });
+        answer(true);
+        await waitFor(() => chatNow().completion, 'completion after steering settles');
+        unsubscribe();
+        expect(inFlightAtCompletion).toEqual([false]);
+    });
+
     describe('a steer still with the agent when the turn ends', () => {
         /** Steers `steer me` behind a queued message and ends the turn while the agent has not answered the steer yet. */
         async function steerOutAtTurnEnd() {
@@ -497,7 +528,7 @@ describe('steering', () => {
         const gate = latch();
         const engine = new ScriptEngine(async function* (turn) {
             yield { type: 'session', sessionId: 's1' };
-            yield* turn.call('ask_user', { question: 'Which colour?', options: [{ id: 'blue', label: 'Blue' }] });
+            yield* turn.call('ask_user', { title: 'Which colour?', options: [{ id: 'blue', label: 'Blue' }] });
             await gate.wait(turn.signal);
             yield { type: 'done', result: 'done' };
         });
@@ -968,6 +999,32 @@ describe('the queue commands', () => {
         h.ok('chat.moveQueued', { chatId: chat.id, itemId: three.id, index: 99 });
 
         expect(queue().map(item => item.text)).toEqual(['steer', 'one', 'two', 'three']);
+    });
+
+    test('holds a waiting message if its provider is disabled before the turn ends', async () => {
+        const { h, send, queue, chatNow, start, release, engine } = await setup();
+        const runId = await start();
+        send('Queued report', { mode: 'queue' });
+        h.daemon.services.agents.isEnabled = () => false;
+        release(1);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to finish');
+        await waitFor(() => chatNow().queuePaused === 'failed', 'the queue to be held');
+        expect(queue().map(item => item.text)).toEqual(['Queued report']);
+        expect(engine.turns).toHaveLength(1);
+    });
+
+    test('keeps a queued message when its provider is disabled', async () => {
+        const { h, chat, send, queue, start } = await setup();
+        const runId = await start();
+        send('Queued report', { mode: 'queue' });
+        h.ok('run.cancel', { runId });
+        await waitFor(() => h.run(runId).status === 'cancelled', 'the run to stop');
+        const before = queue();
+        h.daemon.services.agents.isEnabled = () => false;
+        const result = h.send('chat.sendQueued', { chatId: chat.id, itemId: before[0].id });
+        expect(result.ok ? undefined : result.error.code).toBe('unavailable');
+        expect(queue()).toEqual(before);
+        expect(h.run(runId).status).toBe('cancelled');
     });
 
     test('a message that is not in the queue is not found', async () => {

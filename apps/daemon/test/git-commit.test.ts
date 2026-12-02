@@ -118,6 +118,33 @@ describe('failureLine', () => {
         expect(failureLine('', '')).toBe('git could not make the commit');
     });
 
+    test("is the problem a hook marked, not the steps it took before: lint-staged's progress and commitlint's input", () => {
+        const stderr = [
+            '[STARTED] Backing up original state...',
+            '[COMPLETED] Backing up original state...',
+            '\u001B[33m⧗\u001B[39m   input: Merge origin/main',
+            '\u001B[31m✖\u001B[39m   subject may not be empty [subject-empty]',
+            '✖   type may not be empty [type-empty]',
+            '✖   found 2 problems, 0 warnings',
+            'husky - commit-msg script failed (code 1)',
+        ].join('\n');
+
+        expect(failureLine(stderr, '')).toBe('✖   subject may not be empty [subject-empty]');
+        // Without a marked problem it is the first line that is not progress.
+        expect(
+            failureLine('[STARTED] Preparing\n[COMPLETED] Preparing\nhusky - pre-commit script failed (code 1)', '')
+        ).toBe('husky - pre-commit script failed (code 1)');
+        // Progress alone is not a useful cause.
+        expect(failureLine('[STARTED] Preparing\n[COMPLETED] Preparing', '')).toBe('git could not make the commit');
+        expect(failureLine('[STARTED] Preparing\nhusky failed', '✖ subject may not be empty')).toBe(
+            '✖ subject may not be empty'
+        );
+        // Git's own line still comes first.
+        expect(failureLine('✖ lint failed\nfatal: cannot do a partial commit during a merge.', '')).toBe(
+            'fatal: cannot do a partial commit during a merge.'
+        );
+    });
+
     test('is one line, with no colour, no credential of an address and not too long', () => {
         expect(
             failureLine('\u001B[31mfatal:\u001B[0m unable to access https://user:s3cret@github.com/acme/app.git/', '')
@@ -568,6 +595,49 @@ withScripts('POST /v1/projects/:id/git/commit', () => {
 
         expect(none.status).toBe(400);
         expect((await json<Failure>(none)).error.message).toBe('No merge to commit');
+    });
+
+    test('says what a hook refused when a merge is concluded, and leaves the merge open to conclude with another message', async () => {
+        const h = await start();
+        const path = repository();
+        const { folderId, url } = await open(path, h);
+        const conclude = (message: string) =>
+            h.fetch(url, {
+                method: 'POST',
+                body: JSON.stringify({ folderId, paths: [], message, conclude: true }),
+            });
+
+        git(path, 'switch', '-q', '-c', 'side');
+        put(path, { 'b.txt': 'side\n' });
+        git(path, 'add', 'b.txt');
+        git(path, 'commit', '-q', '-m', 'chore: side edit');
+        git(path, 'switch', '-q', 'main');
+        put(path, { 'a.txt': 'main\n' });
+        git(path, 'commit', '-q', '-am', 'chore: main edit');
+        hook(path, 'pre-commit', 'echo "[STARTED] Backing up original state..." >&2', 'exit 0');
+        hook(
+            path,
+            'commit-msg',
+            'case "$(head -1 "$1")" in chore:*) exit 0;; esac',
+            'echo "⧗   input: $(head -1 "$1")" >&2',
+            'echo "✖   type must be one of [chore, feat, fix] [type-enum]"',
+            'exit 1'
+        );
+        git(path, 'merge', '-q', '--no-commit', '--no-ff', 'side');
+
+        const refused = await conclude('Merge side');
+
+        expect(refused.status).toBe(409);
+        expect((await json<Failure>(refused)).error.message).toBe(
+            '✖   type must be one of [chore, feat, fix] [type-enum]'
+        );
+        expect(existsSync(join(path, '.git', 'MERGE_HEAD'))).toBe(true);
+
+        const response = await conclude('chore: merge side');
+
+        expect(response.status).toBe(200);
+        expect(existsSync(join(path, '.git', 'MERGE_HEAD'))).toBe(false);
+        expect(git(path, 'rev-parse', 'HEAD^2')).toBe(git(path, 'rev-parse', 'side'));
     });
 });
 

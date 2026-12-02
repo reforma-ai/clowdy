@@ -18,13 +18,13 @@ describe('conversationRecord', () => {
                 {
                     kind: 'question',
                     questionId: 'a',
-                    text: 'Which?',
+                    title: 'Which?',
                     options: [],
                     durable: true,
                     answer: 'Blue',
                     abandoned: true,
                 },
-                { kind: 'question', questionId: 'b', text: 'Again?', options: [], state: 'cancelled' }
+                { kind: 'question', questionId: 'b', title: 'Again?', options: [], state: 'cancelled' }
             ),
             []
         );
@@ -57,7 +57,7 @@ describe('conversationRecord', () => {
                     error: 'no slot',
                 },
                 { kind: 'note', text: 'Background command finished: bun test' },
-                { kind: 'question', questionId: 'q1', text: 'Which colour?', options: [], answer: 'Blue' },
+                { kind: 'question', questionId: 'q1', title: 'Which colour?', options: [], answer: 'Blue' },
                 { kind: 'error', text: 'The agent stopped' }
             ),
             []

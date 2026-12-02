@@ -1,5 +1,7 @@
 import type { AgentAccount, AgentModels, AgentUsage, PermissionPresetId, SignInStatus } from '@clowdy/protocol';
 import type { AgentSpec, SettingEffect } from '../engine/acp/catalog';
+import type { GenerateTarget, Recipe } from './generate';
+import type { ComparisonInput } from './prDescription';
 
 /** What a probe needs to look at one agent: the user's program and the environment a run of it would get. */
 export interface ProbeContext {
@@ -34,7 +36,9 @@ export interface ProviderRead {
 export interface PermissionPlan {
     /** The value to set on the agent's `mode` config option (category `mode`) when the preset is a mode of the agent. Absent when the agent has no mode for it. */
     mode?: string;
-    /** What the agent is started with for the preset: environment, tools it is given or refused, Codex config, the same shape a setting's effect has. */
+    /** Refuse to start if the agent does not offer the required permission mode. */
+    strictMode?: boolean;
+    /** What the agent is started with for the preset: environment or provider-owned data, the same shape a setting's effect has. */
     effect?: SettingEffect;
     /** What Clowdy does with the agent's permission requests: `ask` puts them to the person, `allow` answers every one with its allow option. */
     answer: 'ask' | 'allow';
@@ -60,6 +64,60 @@ export interface PermissionSupport {
 export interface Provider {
     /** What is known of the agent without asking it: what finds it, how it starts, its settings and flags. */
     spec: AgentSpec;
+    /** Official instructions for installing the client in the daemon’s environment. */
+    installGuide?: string;
+    /** Official instructions for updating an existing installation. */
+    updateGuide?: string;
+    /** npm package and binary for Clowdy-owned, immutable installs. */
+    managedNpm?: {
+        package: string;
+        binary: string;
+        /** Known vendor script run after npm installs with lifecycle scripts disabled. */
+        postinstall?: string;
+        /** Refuse packages or dependencies that require npm install scripts. */
+        requireNoInstallScripts?: boolean;
+        /** Minimum Node version required by this provider. */
+        minNode?: string;
+        /** This release source only describes installations owned by Clowdy. */
+        releaseOwnedOnly?: boolean;
+        /** Release line for a fresh install, when the provider has incompatible major versions. */
+        initialVersion?: string;
+        installLabel?: string;
+        /** Consequence shown before and after a managed installation. */
+        note?: string;
+        managedEnv?: Record<string, string>;
+        unavailable?(action: 'install' | 'update'): string | undefined;
+    };
+    /** Fetch the latest stable release; reject when its source cannot be read. */
+    latestRelease?(fetcher: typeof fetch, signal: AbortSignal, installedVersion?: string): Promise<string>;
+    commitMessage?:
+        | { kind: 'process'; recipe: Recipe }
+        | {
+              kind: 'custom';
+              run(
+                  target: GenerateTarget,
+                  prompt: string,
+                  signal: AbortSignal,
+                  timeoutMs: number,
+                  beforeStart?: () => void
+              ): Promise<string>;
+          };
+    gitTextPriority?: number;
+    pullRequest?:
+        | {
+              kind: 'repository';
+              run(
+                  input: ComparisonInput,
+                  target: GenerateTarget,
+                  signal: AbortSignal,
+                  timeoutMs: number
+              ): Promise<string>;
+          }
+        | {
+              kind: 'comparison';
+              outputLimitIsTooLarge?: boolean;
+              run(prompt: string, target: GenerateTarget, signal: AbortSignal, timeoutMs: number): Promise<string>;
+          };
     /** Who is signed in and how much of the plan is used. Never throws: a failure is a status and a detail. */
     read?(context: ProbeContext): Promise<ProviderRead>;
     /** The vendor's login, run for the person; the program is the agent's own. */

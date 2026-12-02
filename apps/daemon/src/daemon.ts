@@ -32,6 +32,7 @@ import { ModelCatalog } from './providers/models';
 import { PullRequestDescriptions } from './providers/prDescription';
 import { ProvidersService } from './providers/service';
 import { Autopilot } from './runs/autopilot';
+import { ChatCompletions } from './runs/completion';
 import { RunDriver } from './runs/driver';
 import { ThreadNotices } from './runs/notices';
 import { ChatQueue } from './runs/queue';
@@ -116,7 +117,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
 
         if (!engines.has(config.engine)) {
             throw new Error(
-                `CLOWDY_ENGINE=${config.engine} is not an agent this daemon knows: pick fake, claude, codex, cursor, opencode, gemini, copilot, grok, omp, hermes, or the id of a custom agent`
+                `CLOWDY_ENGINE=${config.engine} is not an agent this daemon knows: pick fake or a registered agent ID`
             );
         }
 
@@ -125,7 +126,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
 
         // Before the run service and the driver: an answer to a question carries files as a message does, and both read where they are.
         const attachments = new AttachmentsService(store, config.dataDir);
-        const runs = new RunService(store, config, engines, attachments);
+        const runs = new RunService(store, config, engines, attachments, agents);
         const power = new PowerService(
             config.dataDir,
             () => runs.activeCount() > 0,
@@ -137,6 +138,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             config,
             runs,
             engines,
+            agents,
             attachments,
             tools: (run, mode) =>
                 toolsFor(
@@ -158,11 +160,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             namesChats: engine => agents.setting(engine, CHAT_TITLE_SETTING),
         });
         // Before the recovery: a turn the restart interrupted holds its chat's queue.
-        const queue = new ChatQueue({ store, runs, driver, attachments });
+        const queue = new ChatQueue({ store, runs, driver, attachments, agents });
         // After the queue, whose status hook it extends, and before the recovery, whose interrupted threads it tells their parents of.
         const notices = new ThreadNotices({ store, config, runs, driver, queue, attachments, agents });
         // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
         const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents });
+        const completions = new ChatCompletions(store, queue);
         const threads = new ThreadService({ store, config, runs, driver, queue, attachments, agents, notices });
         // After the threads, whose selection and depth rules the workers follow. The workers take over `RunService.workerResults`, the door of the `workflow_result` tool.
         const workers = new WorkflowWorkers(
@@ -174,12 +177,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             options.providers ??
             new ProvidersService({
                 registry: agents,
+                providers: agents.providerDeclarations(),
+                dataDir: config.dataDir,
                 announce: () => announceAgentsChanged(store),
             });
         const files = new FilesService();
         const textGeneration =
             options.textGeneration ??
-            new TextGeneration({ target: id => agents.probeTarget(id), dataDir: config.dataDir });
+            new TextGeneration({
+                target: id => agents.probeTarget(id),
+                dataDir: config.dataDir,
+                providers: agents.providerDeclarations(),
+            });
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
         const services: Services = {
@@ -198,13 +207,16 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             skills,
             agents,
             providers,
-            models: options.models ?? new ModelCatalog({ registry: agents }),
+            models: options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() }),
             terminals: options.terminals ?? new TerminalService({ logsDir: join(config.dataDir, 'terminals') }),
             pullRequests: options.pullRequests ?? new PullRequests(),
             createPullRequests: new CreatePullRequests(
                 agents,
                 providers,
-                new PullRequestDescriptions({ target: id => agents.probeTarget(id) })
+                new PullRequestDescriptions({
+                    target: id => agents.probeTarget(id),
+                    providers: agents.providerDeclarations(),
+                })
             ),
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
             gitRemote: new GitRemote({ store, environment: gitEnvironment }),
@@ -223,6 +235,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const pruning = pruneDiscardCopies(config.dataDir).catch(() => undefined);
         // Made once startup has got that far; a startup that fails before has none to close.
         let server: ReturnType<typeof startServer> | undefined;
+        let directServer: ReturnType<typeof startServer> | undefined;
         let removeInfo: (() => void) | undefined;
         let unsubscribePower: (() => void) | undefined;
         let stopping: Promise<void> | undefined;
@@ -232,10 +245,13 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
                 // workers' runs are still there to be stopped, and the store is still open.
                 await workflows.shutdown();
-                // Notices still in their window are lost: their timers must not write to a store that is closing.
+                // Stop delivery timers before the store closes; pending notices remain durable.
                 notices.stop();
+                autopilot.stop();
+                completions.stop();
                 unsubscribePower?.();
                 power.stop();
+                await directServer?.stop(true);
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
                 await services.gitClone.stop();
@@ -273,6 +289,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         recoverWorkflows({ store, runs, queue, workflows });
         driver.resumeWaiting();
         queue.resumePending();
+        notices.recover();
+        autopilot.recover();
+        completions.recover();
         server = startServer({
             services,
             version: VERSION,
@@ -281,6 +300,16 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             // Answer first: stopping closes the connection this request came in on.
             shutdown: () => void setTimeout(() => void stop().then(options.onShutdown), 50),
         });
+        if (config.direct) {
+            directServer = startServer({
+                services,
+                version: VERSION,
+                startedAt,
+                heartbeatMs: options.heartbeatMs,
+                shutdown: () => void setTimeout(() => void stop().then(options.onShutdown), 50),
+                direct: config.direct,
+            });
+        }
         const info: DaemonInfo = {
             pid: process.pid,
             port: server.port as number,

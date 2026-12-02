@@ -1,16 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import {
-    COMMIT_MESSAGE_PROVIDERS,
-    COMMIT_MESSAGE_SETTING_ID,
-    PERMISSION_PRESET_NAMES,
-    PERMISSION_PRESETS,
-} from '@clowdy/protocol';
+import { COMMIT_MESSAGE_SETTING_ID, PERMISSION_PRESET_NAMES, PERMISSION_PRESETS } from '@clowdy/protocol';
 
 import { errorMessage } from '../../errors';
 import { PROVIDERS } from '../../providers/builtin';
+import { managedProgram } from '../../providers/maintenance';
 import { clientPermissions } from '../../providers/permissions';
-import { AGENT_ID } from './catalog';
+import { AGENT_ID, commitMessageSetting } from './catalog';
 import { Discovery } from './discovery';
 import { buildAgentEnv } from './env';
 
@@ -62,8 +58,10 @@ export interface ResolvedAgent {
     sessionMeta?: Record<string, unknown>;
     /** The `_meta` of the client capabilities in `initialize` (see `AgentSpec.clientMeta`). */
     clientMeta?: Record<string, unknown>;
+    v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
+    cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
     /** The permission preset the agent runs on and what it means for this start: the person's choice, else the provider's default. */
-    permission: { preset: PermissionPresetId; mode?: string; answer: 'ask' | 'allow' };
+    permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
 
 export type Resolution = { ok: true; agent: ResolvedAgent } | { ok: false; message: string };
@@ -103,6 +101,7 @@ export class AgentRegistryError extends Error {
 export class AgentRegistry {
     private stored: Stored = { agents: [], overrides: {} };
     private cache?: { at: number; infos: Promise<AgentInfo[]> };
+    private snapshots = new WeakMap<AgentInfo, object>();
     private discovery: Discovery;
     private now: () => number;
     private runtime: () => Promise<string | undefined>;
@@ -114,8 +113,20 @@ export class AgentRegistry {
 
     constructor(options: AgentRegistryOptions = {}) {
         this.providers = options.providers ?? PROVIDERS;
-        this.specs = this.providers.map(provider => provider.spec);
-        this.discovery = options.discovery ?? new Discovery();
+        this.specs = this.providers.map(provider => {
+            const spec = provider.spec;
+            if (
+                provider.gitTextPriority === undefined ||
+                !provider.commitMessage ||
+                !provider.pullRequest ||
+                spec.settings?.some(setting => setting.id === COMMIT_MESSAGE_SETTING_ID)
+            )
+                return spec;
+            return { ...spec, settings: [...(spec.settings ?? []), commitMessageSetting(spec.name)] };
+        });
+        this.discovery =
+            options.discovery ??
+            new Discovery({ providerInstallDirs: this.specs.flatMap(spec => spec.installDirs ?? []) });
         this.now = options.now ?? Date.now;
         this.platform = options.platform ?? process.platform;
         this.runtime =
@@ -192,17 +203,40 @@ export class AgentRegistry {
         return this.spec(id)?.fork === true;
     }
 
+    questionToolTitles(id: string): readonly string[] {
+        return this.spec(id)?.questionToolTitles ?? [];
+    }
+
     nameOf(id: string): string {
         return this.spec(id)?.name ?? this.stored.agents.find(agent => agent.id === id)?.name ?? id;
     }
 
     /** Every agent with its state on this machine. */
-    list(): Promise<AgentInfo[]> {
-        if (!this.cache || this.now() - this.cache.at > INFO_TTL_MS) {
-            this.cache = { at: this.now(), infos: Promise.all(this.entries().map(entry => this.describe(entry))) };
+    async list(): Promise<AgentInfo[]> {
+        for (;;) {
+            if (!this.cache || this.now() - this.cache.at > INFO_TTL_MS) {
+                this.cache = { at: this.now(), infos: Promise.all(this.entries().map(entry => this.describe(entry))) };
+            }
+            const snapshot = this.cache;
+            let infos: AgentInfo[];
+            try {
+                infos = await snapshot.infos;
+            } catch (error) {
+                if (this.cache !== snapshot) continue;
+                throw error;
+            }
+            // A refresh during discovery invalidates even callers already waiting for the old promise.
+            if (this.cache === snapshot) {
+                for (const info of infos) this.snapshots.set(info, snapshot);
+                return infos;
+            }
         }
+    }
 
-        return this.cache.infos;
+    /** Whether an individual description belongs to the registry's current snapshot. */
+    isCurrent(info: AgentInfo): boolean {
+        const snapshot = this.snapshots.get(info);
+        return snapshot !== undefined && snapshot === this.cache;
     }
 
     /** Looks again: the next `list` and `resolve` search anew, for when the user installed something. */
@@ -332,10 +366,28 @@ export class AgentRegistry {
         });
     }
 
+    /** Provider declarations for services that execute and inspect these same agents. */
+    providerDeclarations(): readonly Provider[] {
+        return this.providers;
+    }
+
+    gitTextProviders(): string[] {
+        return this.providers
+            .filter(
+                provider => provider.gitTextPriority !== undefined && provider.commitMessage && provider.pullRequest
+            )
+            .slice()
+            .sort((a, b) => a.gitTextPriority! - b.gitTextPriority! || a.spec.id.localeCompare(b.spec.id))
+            .map(provider => provider.spec.id);
+    }
+
     /** Writes one choice using the existing settings file, so a failed save cannot leave two choices active. */
     setCommitMessageProvider(provider: CommitMessageProvider | null): void {
+        const ids = this.gitTextProviders();
+        if (provider !== null && !ids.includes(provider))
+            throw new AgentRegistryError('invalid', 'The selected agent cannot generate Git text');
         this.change(() => {
-            for (const id of COMMIT_MESSAGE_PROVIDERS) {
+            for (const id of ids) {
                 if (this.setting(id, COMMIT_MESSAGE_SETTING_ID) === undefined) continue;
 
                 const override = this.stored.overrides[id];
@@ -384,9 +436,12 @@ export class AgentRegistry {
     ): { permission: ResolvedAgent['permission']; effect: SettingEffect } {
         const support = this.permissionsOf(id);
         const preset = chosenPreset(support, override) ?? support.default;
-        const { mode, effect, answer } = support.apply(preset);
+        const { mode, strictMode, effect, answer } = support.apply(preset);
 
-        return { permission: { preset, ...(mode !== undefined && { mode }), answer }, effect: effect ?? {} };
+        return {
+            permission: { preset, ...(mode !== undefined && { mode }), ...(strictMode && { strictMode }), answer },
+            effect: effect ?? {},
+        };
     }
 
     private entries(): Entry[] {
@@ -412,7 +467,9 @@ export class AgentRegistry {
                 : (await this.discovery.find([entry.agent.command]))?.path;
         }
 
-        return (await this.discovery.find(entry.spec.programs))?.path;
+        const external = (await this.discovery.find(entry.spec.programs))?.path;
+        const managed = this.providers.find(provider => provider.spec.id === entry.id)?.managedNpm;
+        return external ?? (managed && managedProgram(this.dataDir, entry.id, managed.binary));
     }
 
     private async resolveAs(id: string, isolate: boolean): Promise<Resolution> {
@@ -468,9 +525,11 @@ export class AgentRegistry {
         if (!program) {
             return {
                 ok: false,
-                message: entry.custom
-                    ? `The command "${entry.agent.command}" of ${entry.name} was not found`
-                    : `${entry.name} is not installed: no \`${entry.spec.programs[0]}\` command was found. Install it, then try again`,
+                message: override.path
+                    ? `The selected program for ${entry.name} was not found. Change its path in Advanced, then try again`
+                    : entry.custom
+                      ? `The command "${entry.agent.command}" of ${entry.name} was not found`
+                      : `${entry.name} is not installed: no \`${entry.spec.programs[0]}\` command was found. Install it, then try again`,
             };
         }
 
@@ -502,7 +561,13 @@ export class AgentRegistry {
             return { ok: false, message: apart.message };
         }
 
+        const managed = this.providers.find(provider => provider.spec.id === entry.id)?.managedNpm;
+        const managedEnv =
+            managed && !override.path && program === managedProgram(this.dataDir, entry.id, managed.binary)
+                ? managed.managedEnv
+                : undefined;
         const applied = appliedSettings(spec, override, permit.effect);
+        const folded = spec.foldEffects?.(applied.effects, spec.sessionMeta);
         const base = {
             promptSuggestions: settingValue(PROMPT_SUGGESTIONS_SETTING, override),
             id: spec.id,
@@ -512,8 +577,10 @@ export class AgentRegistry {
             protocol: spec.protocol ?? 'v1',
             ...(spec.elicitation && { elicitation: true }),
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
-            sessionMeta: withToolRules(spec.sessionMeta, applied),
+            sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
+            ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
+            ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
             permission: permit.permission,
         };
 
@@ -529,8 +596,9 @@ export class AgentRegistry {
                         ...spec.env,
                         ...apart?.env,
                         ...applied.env,
-                        ...codexConfigEnv(applied.codexConfig),
+                        ...folded?.env,
                         ...override.env,
+                        ...managedEnv,
                     }),
                 },
             };
@@ -557,9 +625,10 @@ export class AgentRegistry {
                     ...spec.env,
                     ...apart?.env,
                     ...applied.env,
-                    ...codexConfigEnv(applied.codexConfig),
+                    ...folded?.env,
                     [spec.launch.pathEnv]: program,
                     ...override.env,
+                    ...managedEnv,
                 }),
             },
         };
@@ -568,12 +637,14 @@ export class AgentRegistry {
     private async describe(entry: Entry): Promise<AgentInfo> {
         const override = this.effectiveOverride(entry.id);
         const resolution = await this.build(entry, false);
-        const program = await this.program(entry);
+        const program = resolution.ok ? resolution.agent.program : await this.program(entry);
         const spec = entry.custom ? undefined : entry.spec;
         const fetches = spec?.launch.kind === 'package' ? spec.launch.package : undefined;
         const launch = entry.custom ? [entry.agent.command, ...entry.agent.args].join(' ') : launchLine(entry.spec);
         const enabled = this.isEnabled(entry.id);
         const missingRunner = program !== undefined && !resolution.ok && enabled;
+        const provider = !entry.custom ? this.providers.find(candidate => candidate.spec.id === entry.id) : undefined;
+        const installGuide = provider?.installGuide;
 
         return {
             id: entry.id,
@@ -583,6 +654,8 @@ export class AgentRegistry {
             status: !enabled ? 'disabled' : resolution.ok ? 'ready' : missingRunner ? 'needs-runtime' : 'missing',
             ...(!resolution.ok && enabled && { detail: resolution.message }),
             ...(program && { path: program }),
+            ...(!program && !override.path && installGuide && { installGuide }),
+            ...(program && provider?.updateGuide && { updateGuide: provider.updateGuide }),
             ...(program && { version: await this.discovery.version(program) }),
             launch,
             ...(fetches && { fetches }),
@@ -590,6 +663,9 @@ export class AgentRegistry {
             ...(spec?.compact && { canCompact: true }),
             ...(spec?.promptCacheTtlMs !== undefined && { promptCacheTtlMs: spec.promptCacheTtlMs }),
             settings: settingsOf(spec, override),
+            ...(this.gitTextProviders().includes(entry.id) && {
+                gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
+            }),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override),
             ...((override.path || override.env) && {
                 overrides: {
@@ -773,64 +849,19 @@ function permissionsInfo(support: PermissionSupport, override: AgentOverride): A
 }
 
 /** What the settings, at their values, do to the environment and the tools of the agent, then what the chosen permission preset does. A later one wins over an earlier one. */
-function appliedSettings(
-    spec: AgentSpec,
-    override: AgentOverride,
-    permission: SettingEffect = {}
-): Required<SettingEffect> {
-    const applied: Required<SettingEffect> = { env: {}, disallowedTools: [], allowedTools: [], codexConfig: {} };
+function appliedSettings(spec: AgentSpec, override: AgentOverride, permission: SettingEffect = {}) {
     const effects = [
         ...(spec.settings ?? []).map(setting => setting.effect?.(settingValue(setting, override)) ?? {}),
         permission,
     ];
-
-    for (const effect of effects) {
-        Object.assign(applied.env, effect.env);
-        Object.assign(applied.codexConfig, effect.codexConfig);
-        applied.disallowedTools.push(...(effect.disallowedTools ?? []));
-        applied.allowedTools.push(...(effect.allowedTools ?? []));
-    }
-
-    return applied;
-}
-
-/** The variable Codex's adapter reads its session config from, when a setting gave it keys. */
-function codexConfigEnv(config: Record<string, boolean | number | string>): Record<string, string> {
-    return Object.keys(config).length > 0 ? { CODEX_CONFIG: JSON.stringify(config) } : {};
+    const env: Record<string, string | null> = {};
+    for (const effect of effects) Object.assign(env, effect.env);
+    return { env, effects };
 }
 
 /** The environment with the variables a setting removed (`null`) taken out. */
 function withoutRemoved(env: Record<string, string | null>): Record<string, string> {
     return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== null));
-}
-
-/** The agent's `_meta` for `session/new`, with the tools its settings take away added to the ones the spec already withholds, and the tools a preset lets it use without asking. */
-function withToolRules(
-    meta: Record<string, unknown> | undefined,
-    { disallowedTools, allowedTools }: Pick<Required<SettingEffect>, 'disallowedTools' | 'allowedTools'>
-): Record<string, unknown> | undefined {
-    if (disallowedTools.length === 0 && allowedTools.length === 0) {
-        return meta;
-    }
-
-    const claudeCode = isRecord(meta?.claudeCode) ? meta.claudeCode : {};
-    const options = isRecord(claudeCode.options) ? claudeCode.options : {};
-    const union = (key: 'disallowedTools' | 'allowedTools', extra: string[]) =>
-        extra.length > 0
-            ? { [key]: [...new Set([...(Array.isArray(options[key]) ? (options[key] as string[]) : []), ...extra])] }
-            : {};
-
-    return {
-        ...meta,
-        claudeCode: {
-            ...claudeCode,
-            options: {
-                ...options,
-                ...union('disallowedTools', disallowedTools),
-                ...union('allowedTools', allowedTools),
-            },
-        },
-    };
 }
 
 /** How an agent starts, as a person would type it. */

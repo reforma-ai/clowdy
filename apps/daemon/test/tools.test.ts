@@ -1542,12 +1542,28 @@ describe('the archive', () => {
 });
 
 describe('ask_user', () => {
+    test.each([
+        { question: 'Old field?', options: [{ id: 'a', label: 'A' }] },
+        { title: '  ', options: [{ id: 'a', label: 'A' }] },
+        { title: 'Title\nContext', options: [{ id: 'a', label: 'A' }] },
+    ])('rejects an invalid title before opening a question', async input => {
+        const { exec, orchestrator, h } = await setup(holding().script, {}, 'default');
+
+        await expect(exec(orchestrator, 'ask_user', input)).rejects.toThrow('Invalid input for ask_user');
+        const questions = h.store.db
+            .query("SELECT body FROM stream_items WHERE json_extract(body, '$.kind') = 'question'")
+            .all();
+        expect(questions).toEqual([]);
+    });
     test('a delayed empty message close does not interrupt a live question', async () => {
         const engine = new ScriptEngine(async function* ({ options }) {
             yield { type: 'session', sessionId: 's-1' };
             const pending = options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                .execute(
+                    { title: 'Which?', description: 'Context\n\n- Detail', options: [{ id: 'a', label: 'A' }] },
+                    options.signal
+                );
             yield { type: 'text', delta: '', done: true };
             await pending;
             yield { type: 'done', result: 'done' };
@@ -1565,6 +1581,7 @@ describe('ask_user', () => {
             .all(runId)
             .map((row: any) => JSON.parse(row.body))
             .find((body: any) => body.kind === 'question');
+        expect(question).toMatchObject({ title: 'Which?', description: 'Context\n\n- Detail' });
         expect(question.durable).toBeUndefined();
         h.ok('run.answer', { runId, questionId: question.questionId, answer: 'A' });
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to finish');
@@ -1575,7 +1592,7 @@ describe('ask_user', () => {
             if (number === 1) {
                 void options.tools
                     .find(tool => tool.name === 'ask_user')!
-                    .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal)
+                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal)
                     .catch(() => undefined);
                 yield { type: 'text', delta: 'continued without an answer', done: true };
                 yield { type: 'done', result: 'wrong' };
@@ -1618,7 +1635,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             void options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal)
+                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal)
                 .catch(() => undefined);
             yield { type: 'tool', toolCallId: 'wrapper', name: 'Execute', input: {}, state: 'running' };
             yield { type: 'done', result: 'wrong' };
@@ -1652,12 +1669,20 @@ describe('ask_user', () => {
             yield { type: 'tool', toolCallId: 'q', name: 'MCP: tool', input: {}, state: 'running' };
             await options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
         });
-        const h = await startHarness({}, { engines: scriptEngines(engine) });
+        const h = await startHarness(
+            {},
+            {
+                engines: new Map([
+                    ['fake', engine],
+                    ['cursor', engine],
+                ]),
+            }
+        );
         harnesses.push(h);
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default', engine: 'cursor' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const bodies = h.store.db
@@ -1670,12 +1695,59 @@ describe('ask_user', () => {
         expect(bodies.some(body => body.kind === 'tool' && body.name === 'MCP: tool')).toBe(false);
     });
 
+    test('an injected provider identifies its own question title in the stream', async () => {
+        const engine = new ScriptEngine(async function* ({ options }) {
+            yield { type: 'session', sessionId: 's-1' };
+            yield { type: 'tool', toolCallId: 'q', name: 'Vendor question', input: {}, state: 'running' };
+            yield { type: 'tool', toolCallId: 'other', name: 'MCP: tool', input: {}, state: 'done' };
+            await options.tools
+                .find(tool => tool.name === 'ask_user')!
+                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+        });
+        const agents = new AgentRegistry({
+            providers: [
+                {
+                    spec: {
+                        id: 'extra',
+                        name: 'Extra',
+                        programs: ['extra'],
+                        launch: { kind: 'binary', args: [] },
+                        elicitation: true,
+                        questionToolTitles: ['Vendor question'],
+                    },
+                },
+            ],
+        });
+        const h = await startHarness(
+            {},
+            {
+                engines: new Map([
+                    ['fake', engine],
+                    ['extra', engine],
+                ]),
+                agents,
+            }
+        );
+        harnesses.push(h);
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default', engine: 'extra' });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
+        await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
+        const bodies = h.store.db
+            .query<{ body: string }, [string]>('SELECT body FROM stream_items WHERE run_id = ?')
+            .all(runId)
+            .map(row => JSON.parse(row.body) as { kind: string; name?: string });
+        expect(bodies.some(body => body.kind === 'question')).toBe(true);
+        expect(bodies.some(body => body.kind === 'tool' && body.name === 'Vendor question')).toBe(false);
+        expect(bodies.some(body => body.kind === 'tool' && body.name === 'MCP: tool')).toBe(true);
+    });
+
     test('an agent without elicitation stops before the question opens and continues after the answer', async () => {
         const engine = new ScriptEngine(async function* ({ options, number }) {
             yield { type: 'session', sessionId: 's-1' };
             if (number === 1) {
                 const ask = options.tools.find(tool => tool.name === 'ask_user')!;
-                await ask.execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                await ask.execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
                 yield { type: 'text', delta: 'should not happen', done: true };
             }
             yield { type: 'done', result: 'done' };
@@ -1715,7 +1787,7 @@ describe('ask_user', () => {
             if (number === 1) {
                 await options.tools
                     .find(tool => tool.name === 'ask_user')!
-                    .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
             }
             yield { type: 'done', result: 'done' };
         });
@@ -1761,7 +1833,7 @@ describe('ask_user', () => {
         appendItem(h.store, runId, {
             kind: 'question',
             questionId: 'q-prepared',
-            text: 'Which?',
+            title: 'Which?',
             options: [{ id: 'a', label: 'A' }],
             durable: true,
             state: 'preparing',
@@ -1804,7 +1876,7 @@ describe('ask_user', () => {
         appendItem(h.store, runId, {
             kind: 'question',
             questionId: 'q-prepared',
-            text: 'Which?',
+            title: 'Which?',
             options: [{ id: 'a', label: 'A' }],
             durable: true,
             state: 'preparing',
@@ -1839,7 +1911,14 @@ describe('ask_user', () => {
             if (number === 1)
                 await options.tools
                     .find(tool => tool.name === 'ask_user')!
-                    .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                    .execute(
+                        {
+                            title: 'Which?',
+                            description: 'Context for the decision',
+                            options: [{ id: 'a', label: 'A' }],
+                        },
+                        options.signal
+                    );
             yield { type: 'done', result: 'done' };
         });
         const agents = new AgentRegistry();
@@ -1856,12 +1935,14 @@ describe('ask_user', () => {
                 .all(runId)
                 .map((row: any) => JSON.parse(row.body))
                 .find((body: any) => body.kind === 'question');
+        expect(readQuestion()).toMatchObject({ title: 'Which?', description: 'Context for the decision' });
         const questionId = readQuestion().questionId;
         h.ok('run.answer', { runId, questionId, answer: 'A' });
         await waitFor(() => h.run(runId).status === 'failed', 'the continuation failure');
         expect(readQuestion().delivered).toBeUndefined();
         h.ok('chat.send', { chatId: chat.id, text: 'Please retry' });
         await waitFor(() => h.run(runId).status === 'succeeded', 'the retry');
+        expect(engine.turns[2].prompt).toContain('Which?\n\nContext for the decision');
         expect(engine.turns[2].prompt).toContain("The user's answer: A");
         expect(engine.turns[2].prompt).toContain('Please retry');
         expect(readQuestion().delivered).toBe(true);
@@ -1873,7 +1954,7 @@ describe('ask_user', () => {
             if (number === 1)
                 await options.tools
                     .find(tool => tool.name === 'ask_user')!
-                    .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
             if (number === 2)
                 await new Promise<void>(resolve => {
                     if (options.signal.aborted) resolve();
@@ -1911,7 +1992,7 @@ describe('ask_user', () => {
             await gate.promise;
             await options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ question: 'New?', options: [{ id: 'b', label: 'B' }] }, options.signal);
+                .execute({ title: 'New?', options: [{ id: 'b', label: 'B' }] }, options.signal);
         });
         const agents = new AgentRegistry();
         agents.questionElicitation = () => false;
@@ -1924,7 +2005,7 @@ describe('ask_user', () => {
         appendItem(h.store, runId, {
             kind: 'question',
             questionId: 'old',
-            text: 'Old?',
+            title: 'Old?',
             options: [{ id: 'a', label: 'A' }],
         });
         gate.resolve();
@@ -1943,7 +2024,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             await options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
         });
         const start = engine.start.bind(engine);
         engine.start = options => {
@@ -1978,7 +2059,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             await options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
         });
         const agents = new AgentRegistry();
         agents.questionElicitation = () => false;
@@ -2004,7 +2085,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             await options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
         });
         const start = engine.start.bind(engine);
         engine.start = options => {
@@ -2058,7 +2139,7 @@ describe('ask_user', () => {
             else if (number === 1)
                 await options.tools
                     .find(tool => tool.name === 'ask_user')!
-                    .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
             yield { type: 'done', result: 'done' };
         });
         const agents = new AgentRegistry();
@@ -2092,7 +2173,7 @@ describe('ask_user', () => {
             else if (number === 1)
                 await options.tools
                     .find(tool => tool.name === 'ask_user')!
-                    .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
             yield { type: 'done', result: 'done' };
         });
         const agents = new AgentRegistry();
@@ -2128,7 +2209,7 @@ describe('ask_user', () => {
                 yield { type: 'background', items: [{ id: 'job', kind: 'command', title: 'long test' }] };
                 await options.tools
                     .find(tool => tool.name === 'ask_user')!
-                    .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
             }
             yield { type: 'done', result: 'done' };
         });
@@ -2169,7 +2250,7 @@ describe('ask_user', () => {
                 yield { type: 'background', items: [{ id: 'job', kind: 'command', title: 'long test' }] };
                 await options.tools
                     .find(tool => tool.name === 'ask_user')!
-                    .execute({ question: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
             }
             yield { type: 'done', result: 'done' };
         });
@@ -2205,7 +2286,7 @@ describe('ask_user', () => {
             } else {
                 const ask = options.tools.find(tool => tool.name === 'ask_user')!;
                 void ask
-                    .execute({ question: 'First?', options: [{ id: 'a', label: 'A' }] }, options.signal)
+                    .execute({ title: 'First?', options: [{ id: 'a', label: 'A' }] }, options.signal)
                     .catch(() => {});
                 await finishQuestionTurn.promise;
             }
@@ -2241,9 +2322,7 @@ describe('ask_user', () => {
         const engine = new ScriptEngine(async function* ({ options }) {
             yield { type: 'session', sessionId: 's-1' };
             const ask = options.tools.find(tool => tool.name === 'ask_user')!;
-            void ask
-                .execute({ question: 'First?', options: [{ id: 'a', label: 'A' }] }, options.signal)
-                .catch(() => {});
+            void ask.execute({ title: 'First?', options: [{ id: 'a', label: 'A' }] }, options.signal).catch(() => {});
             await gate.promise;
             yield { type: 'done', result: 'done without an answer' };
         });
@@ -2272,7 +2351,7 @@ describe('ask_user', () => {
         const engine = new ScriptEngine(async function* ({ options }) {
             yield { type: 'session', sessionId: 's-1' };
             const ask = options.tools.find(tool => tool.name === 'ask_user')!;
-            const pending = ask.execute({ question: 'First?', options: [{ id: 'a', label: 'A' }] }, withdrawal.signal);
+            const pending = ask.execute({ title: 'First?', options: [{ id: 'a', label: 'A' }] }, withdrawal.signal);
             await pending.catch(() => undefined);
             await gate.promise;
             yield { type: 'done', result: 'ok' };
@@ -2302,9 +2381,9 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
 
             const ask = options.tools.find(tool => tool.name === 'ask_user')!;
-            const first = ask.execute({ question: 'First?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+            const first = ask.execute({ title: 'First?', options: [{ id: 'a', label: 'A' }] }, options.signal);
             const second = await ask
-                .execute({ question: 'Second?', options: [{ id: 'b', label: 'B' }] }, options.signal)
+                .execute({ title: 'Second?', options: [{ id: 'b', label: 'B' }] }, options.signal)
                 .catch((error: Error) => error.message);
 
             outcomes.push(`second: ${second}`);

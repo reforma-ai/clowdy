@@ -4,7 +4,7 @@ import type { ResolvedSelection } from './host';
 import type { JsonSchema, JsonValue } from './types';
 
 /** The version of the frame a worker is given and of the way its result is submitted. A change of either must change every replay key (spec section 6.2). */
-export const WORKER_PROTOCOL_VERSION = 1;
+export const WORKER_PROTOCOL_VERSION = 2;
 
 const CALL_KEY_VERSION = 'workflow-call-v2';
 

@@ -23,7 +23,8 @@ import { useSidebarWorktrees } from './useSidebarWorktrees';
 export function Screen() {
     const project = useProjectState();
     const ui = useProjectUi();
-    const { settingsOpen } = useRootStore().ui;
+    const root = useRootStore();
+    const { settingsOpen } = root.ui;
     const sidebarWorktrees = useSidebarWorktrees(ui.groupByWorktree);
     // The expanded side panel is drawn over the chat, which stays where it is: hidden, so it takes no click, no key and no reader.
     const { expanded } = useSidePanel();
@@ -33,10 +34,11 @@ export function Screen() {
     const { chat, run } = selection;
     const chatRun = chat && orchestratorOf(chat, project.runs);
     useEffect(() => {
-        if (expanded || settingsOpen || run || chatRun?.status !== 'succeeded') return;
+        if (expanded || settingsOpen || run || !chat) return;
 
         const markSeen = () => {
-            if (document.visibilityState === 'visible' && document.hasFocus()) ui.markCompletionSeen(chatRun);
+            if (document.visibilityState === 'visible' && document.hasFocus())
+                ui.markChatCompletionSeen(chat, chatRun, root.activity.chatCompletions);
         };
 
         markSeen();
@@ -46,7 +48,7 @@ export function Screen() {
             window.removeEventListener('focus', markSeen);
             document.removeEventListener('visibilitychange', markSeen);
         };
-    }, [expanded, settingsOpen, run, chatRun, ui]);
+    }, [expanded, settingsOpen, run, chat, chatRun, ui, root.activity.chatCompletions]);
 
     // The list and the new-chat page share the read that detects folders gone from disk.
     const { info } = useProjectsInfo({ poll: false, refreshOnFocus: true, refreshProjectId: project.id });

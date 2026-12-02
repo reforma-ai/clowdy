@@ -9,6 +9,8 @@ import { claudeModelsError, parseClaudeModels } from '../src/providers/claude/mo
 import { codexModel } from '../src/providers/codex/models';
 import { cursorModels, parseCursorFamilies, parseCursorModels } from '../src/providers/cursor/models';
 import { ModelCatalog } from '../src/providers/models';
+import { ompModels } from '../src/providers/omp';
+import { openCodeModels } from '../src/providers/opencode';
 import { FAKE_AGENT } from './acp-helpers';
 import { cleanTempDirs, Harness, testAgents, testConfig, testSpec } from './helpers';
 
@@ -39,6 +41,113 @@ const response = (models: unknown[]) =>
         type: 'control_response',
         response: { subtype: 'success', request_id: 'clowdy-models', response: { models } },
     });
+
+describe('Pi models', () => {
+    test('lists available provider and model pairs through the catalog', async () => {
+        const pi = program(
+            'pi',
+            `
+            [ "$1" = --list-models ] || exit 2
+            printf 'provider    model             context  max-out  thinking  images\nlocal       org/model-two     128K     16K      no        no\nopenai      model-one         200K     8K       yes       yes\n'
+        `
+        );
+        const catalog = new ModelCatalog({ registry: registryOf({ pi }), cwd: root, now: () => 42 });
+        expect(await catalog.get('pi')).toEqual({
+            state: 'ok',
+            models: [
+                { id: 'local/org/model-two', name: 'local/org/model-two' },
+                { id: 'openai/model-one', name: 'openai/model-one' },
+            ],
+            fetchedAt: 42,
+        });
+    });
+
+    test('does not turn empty or failed CLI output into a model', async () => {
+        const pi = program('pi', 'printf "No models available\\n"');
+        const catalog = new ModelCatalog({ registry: registryOf({ pi }), cwd: root });
+        expect(await catalog.get('pi')).toMatchObject({ state: 'error', models: [] });
+
+        const failed = program('failed-pi', 'exit 2');
+        const failedCatalog = new ModelCatalog({ registry: registryOf({ pi: failed }), cwd: root });
+        expect(await failedCatalog.get('pi')).toMatchObject({ state: 'error', models: [] });
+    });
+});
+
+describe('omp models', () => {
+    test('reads account model selectors and reasoning levels and rejects failed or malformed output', async () => {
+        const executable = program(
+            'omp',
+            `
+            [ "$1 $2" = "models --json" ] || exit 2
+            [ "$FAIL" = yes ] && exit 3
+            [ "$BAD" = yes ] && { printf 'invalid'; exit 0; }
+            [ "$EMPTY" = yes ] && { printf '{"models":[]}'; exit 0; }
+            printf '{"models":[{"selector":"vendor/model","name":"Model","thinking":["low","high","low"]},{"selector":"other/model","name":"Other","thinking":[]},{"selector":"vendor/model"},{}]}'
+        `
+        );
+        const context = {
+            program: executable,
+            env: { PATH: process.env.PATH ?? '' },
+            cwd: root,
+            home: root,
+            platform: process.platform,
+            fetch,
+            now: () => 42,
+        };
+        expect(await ompModels(context)).toEqual({
+            state: 'ok',
+            models: [
+                { id: 'vendor/model', name: 'Model', efforts: ['low', 'high'] },
+                { id: 'other/model', name: 'Other' },
+            ],
+            fetchedAt: 42,
+        });
+        for (const flag of ['FAIL', 'BAD', 'EMPTY']) {
+            expect(await ompModels({ ...context, env: { ...context.env, [flag]: 'yes' } })).toMatchObject({
+                state: 'error',
+                models: [],
+            });
+        }
+        const stopped = new AbortController();
+        stopped.abort();
+        expect(await ompModels({ ...context, signal: stopped.signal })).toMatchObject({ state: 'error', models: [] });
+    });
+});
+
+describe('OpenCode models', () => {
+    test('lists selectable IDs and rejects a failed command even when it printed rows', async () => {
+        const executable = program(
+            'opencode',
+            `
+            [ "$1" = models ] || exit 2
+            printf 'vendor/model-one\nvendor/org/model-two\nvendor/model-one\n'
+            [ "$FAIL" != yes ]
+        `
+        );
+        const context = {
+            program: executable,
+            env: { PATH: process.env.PATH ?? '' },
+            cwd: root,
+            home: root,
+            platform: process.platform,
+            fetch,
+            now: () => 42,
+        };
+
+        expect(await openCodeModels(context)).toEqual({
+            state: 'ok',
+            models: [
+                { id: 'vendor/model-one', name: 'vendor/model-one' },
+                { id: 'vendor/org/model-two', name: 'vendor/org/model-two' },
+            ],
+            fetchedAt: 42,
+        });
+        expect(await openCodeModels({ ...context, env: { ...context.env, FAIL: 'yes' } })).toMatchObject({
+            state: 'error',
+            models: [],
+        });
+    });
+});
 
 describe('Claude Code models', () => {
     const rows = [
@@ -670,7 +779,7 @@ describe('ModelCatalog', () => {
     test('is unavailable for an agent it has no way to read or that is not installed', async () => {
         const catalog = new ModelCatalog({ registry: registryOf({}) });
 
-        expect(await catalog.get('opencode')).toMatchObject({
+        expect(await catalog.get('quiet')).toMatchObject({
             state: 'unavailable',
             detail: expect.stringContaining('cannot list the models'),
         });
@@ -678,11 +787,7 @@ describe('ModelCatalog', () => {
             state: 'unavailable',
             detail: expect.stringContaining('not installed'),
         });
-        expect(PROVIDERS.filter(provider => provider.models).map(provider => provider.spec.id)).toEqual([
-            'claude',
-            'codex',
-            'cursor',
-        ]);
+        expect(PROVIDERS.filter(provider => provider.models).map(provider => provider.spec.id)).toContain('pi');
     });
 });
 

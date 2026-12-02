@@ -55,6 +55,7 @@ export interface RigOptions {
     sessionMeta?: Record<string, unknown>;
     /** What the agent is told it can do in `initialize`, as the built-in catalog gives it to Cursor. */
     clientMeta?: Record<string, unknown>;
+    v1Subagents?: ResolvedAgent['v1Subagents'];
     /** The permission preset the agent runs on (`ResolvedAgent.permission`): what its permission requests are answered with, and the mode sent. Without it the agent runs on Full access, and every request it makes is allowed. */
     permission?: ResolvedAgent['permission'];
     /** Where the `clowdy` command is, as `installShim` wrote it: a session with shell commands gives its agent the command. */
@@ -85,6 +86,7 @@ export function rig(options: RigOptions = {}): Rig {
                 ...(options.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
                 ...(options.sessionMeta && { sessionMeta: options.sessionMeta }),
                 ...(options.clientMeta && { clientMeta: options.clientMeta }),
+                ...(options.v1Subagents && { v1Subagents: options.v1Subagents }),
                 ...(options.permission && { permission: options.permission }),
             },
         };

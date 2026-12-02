@@ -13,6 +13,7 @@ import { getWorkflowRun } from '../db/workflowRuns';
 import { chatsOfWorkspace, deleteWorkspace, getWorkspace, toChatWorkspace } from '../db/workspaces';
 import { conflict, invalid, notFound } from '../errors';
 import { newId } from '../ids';
+import { applyAgentChoice } from './agentChoice';
 import { requireProject } from './projects';
 import {
     assertChatAvailable,
@@ -420,10 +421,6 @@ export function setChatMode(store: Store, chatId: string, mode: ChatMode): Chat 
     });
 }
 
-/** What a field becomes when a call may name it: the value it names, nothing for `null`, and `kept` when the call leaves it out. */
-const named = <T>(change: T | null | undefined, kept: T | undefined): T | undefined =>
-    change === undefined ? kept : (change ?? undefined);
-
 /**
  * Changes what the chat runs on. Like archiving, it is not activity: the chat keeps its place in the order. `model` and `effort` may change at any time (`null` clears one); the agent only while no orchestrator exists.
  * A field the call leaves out is kept, unless it can no longer hold: a different agent has other models, and a different model has other
@@ -438,25 +435,21 @@ export function setChatModel(
     return store.tx(() => {
         const chat = requireChat(store, chatId);
         const { engine: currentEngine, model: currentModel, effort: currentEffort, ...rest } = chat;
-        const engine = change.engine ?? currentEngine;
-        const switched = engine !== currentEngine;
+        const next = applyAgentChoice({ engine: currentEngine, model: currentModel, effort: currentEffort }, change);
 
-        if (switched && chat.orchestratorRunId) {
+        if (next.engine !== currentEngine && chat.orchestratorRunId) {
             throw conflict('The provider of a chat is fixed once its first message was sent');
         }
 
-        const model = named(change.model, switched ? undefined : currentModel);
-        const effort = named(change.effort, switched || model !== currentModel ? undefined : currentEffort);
-
-        if (!switched && model === currentModel && effort === currentEffort) {
+        if (next.engine === currentEngine && next.model === currentModel && next.effort === currentEffort) {
             return chat;
         }
 
         return saveChat(store, {
             ...rest,
-            ...(engine && { engine }),
-            ...(model && { model }),
-            ...(effort && { effort }),
+            ...(next.engine && { engine: next.engine }),
+            ...(next.model && { model: next.model }),
+            ...(next.effort && { effort: next.effort }),
         });
     });
 }

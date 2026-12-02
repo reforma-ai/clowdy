@@ -719,6 +719,7 @@ describe('Undo', () => {
             expect(toasts.show).toHaveBeenCalledTimes(1);
             expect(offer()).toEqual({
                 message: 'CAR-28 moved to Review',
+                type: 'info',
                 timeout: 5000,
                 action: { label: 'Undo', onPress: expect.any(Function) },
             });

@@ -2,6 +2,10 @@
  * The first block of a card is a row of three columns: the mark, the name over the account, and the buttons with the switch. The mark
  * and the buttons are centred on the lines of text.
  */
+.card {
+    container-type: inline-size;
+}
+
 .identity {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -27,6 +31,7 @@
 .title {
     display: flex;
     align-items: baseline;
+    flex-wrap: wrap;
     gap: var(--spacing-md);
     min-width: 0;
 }
@@ -39,6 +44,7 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-md);
+    flex-wrap: wrap;
 }
 
 /* The switch is a setting, not an action: it keeps a little more room from the buttons. */
@@ -54,4 +60,20 @@
 /* A provider that is off keeps its settings readable, so the person sees what they would be turning back on. */
 .settings[data-dim] {
     opacity: 0.6;
+}
+
+.updating {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+@container (max-width: 600px) {
+    .identity {
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .actions {
+        grid-column: 2 / -1;
+    }
 }

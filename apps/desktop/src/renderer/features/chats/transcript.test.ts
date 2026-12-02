@@ -76,8 +76,8 @@ describe('turnsOf', () => {
         const options = [{ id: 'smtp', label: 'Plain SMTP', consequence: 'No dependency' }];
         const turns = turnsOf(
             items(
-                { kind: 'question', questionId: 'q-1', text: 'Which mail provider?', options, answer: 'Plain SMTP' },
-                { kind: 'question', questionId: 'q-2', text: 'Which database?', options }
+                { kind: 'question', questionId: 'q-1', title: 'Which mail provider?', options, answer: 'Plain SMTP' },
+                { kind: 'question', questionId: 'q-2', title: 'Which database?', options }
             )
         );
 

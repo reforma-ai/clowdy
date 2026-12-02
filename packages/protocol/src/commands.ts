@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { COMMIT_MESSAGE_PROVIDERS, PERMISSION_PRESETS } from './agents';
+import { PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
 import {
     LAST_USED,
@@ -93,7 +93,9 @@ export const commandSchema = z.discriminatedUnion('type', [
      * Clowdy: the folder keeps its id, so its chats stay with it, and a session that cannot be resumed from the new place starts again from
      * the record of the conversation. A new main folder, and a move of the main folder, wait until no run of the project is unfinished. `name`,
      * `folders` and an icon are refused for the personal space. A settings field set to `null` is cleared, so the project follows the daemon's own
-     * choice again (and `icon: null` shows the found icon or the folder icon again; `NO_PROJECT_ICON` shows the folder icon).
+     * choice again (and `icon: null` shows the found icon or the folder icon again; `NO_PROJECT_ICON` shows the folder icon). The model and the
+     * reasoning level belong to the project's agent: changing that agent, and changing the model, drops a level the same update does not name
+     * again. The app resolves an omitted engine and `LAST_USED` differently, so changing either selection also clears the old choice.
      */
     z.object({
         ...base,
@@ -115,7 +117,8 @@ export const commandSchema = z.discriminatedUnion('type', [
             .object({
                 maxParallelRuns: z.number().int().min(1).max(1000).nullable().optional(),
                 engine: engine.nullable().optional(),
-                model: z.string().nullable().optional(),
+                model: model.nullable().optional(),
+                effort: effort.nullable().optional(),
                 chatMode: z
                     .union([chatMode, z.literal(LAST_USED)])
                     .nullable()
@@ -558,6 +561,13 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     /** Starts the agent's own login for the person (also to sign in again as someone else). Answers at once; the progress is `AgentInfo.signInSession`. Refused when one is running. */
     z.object({ ...base, type: z.literal('agent.signIn'), id: z.string().min(1) }),
+    /** Installs a missing client or updates a Clowdy-managed client. */
+    z.object({
+        ...base,
+        type: z.literal('agent.maintain'),
+        id: z.string().min(1),
+        action: z.enum(['install', 'update']),
+    }),
     /** Stops a sign-in in progress. */
     z.object({ ...base, type: z.literal('agent.cancelSignIn'), id: z.string().min(1) }),
     /** Removes an agent that was added; the built-in ones can only be switched off. */
@@ -574,7 +584,10 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('agents.setCommitMessageProvider'),
-        provider: z.enum(COMMIT_MESSAGE_PROVIDERS).nullable(),
+        provider: z
+            .string()
+            .regex(/^[a-z0-9][a-z0-9-]{0,31}$/)
+            .nullable(),
     }),
 
     z.object({ ...base, type: z.literal('settings.setDelegation'), settings: delegationSettingsSchema }),

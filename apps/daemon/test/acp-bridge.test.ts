@@ -361,14 +361,15 @@ describe('the MCP server an agent starts', () => {
         mcp.send({
             id: 2,
             method: 'tools/call',
-            params: { name: 'ask_user', arguments: { question: 'Choose?', options: [{ id: 'a', label: 'A' }] } },
+            params: {
+                name: 'ask_user',
+                arguments: { title: 'Choose?', description: 'Context', options: [{ id: 'a', label: 'A' }] },
+            },
         });
         await until(() => mcp.received().length === 2, 'elicitation request');
         const request = mcp.received()[1] as any;
         expect(request.method).toBe('elicitation/create');
-        expect(JSON.parse(request.params.requestedSchema.properties.clowdy_answer.description).question).toBe(
-            'Choose?'
-        );
+        expect(JSON.parse(request.params.requestedSchema.properties.clowdy_answer.description).title).toBe('Choose?');
         mcp.send({ id: request.id, result: { action: 'accept', content: { clowdy_answer: 'A' } } });
         await until(() => mcp.received().length === 3, 'tool answer');
         expect(mcp.received()[2].result.content[0].text).toBe('{"answer":"A"}');
@@ -382,7 +383,10 @@ describe('the MCP server an agent starts', () => {
         mcp.send({
             id: 1,
             method: 'tools/call',
-            params: { name: 'ask_user', arguments: { question: 'Choose?', options: [{ id: 'a', label: 'A' }] } },
+            params: {
+                name: 'ask_user',
+                arguments: { title: 'Choose?', description: 'Context', options: [{ id: 'a', label: 'A' }] },
+            },
         });
         await until(() => mcp.received().length === 1, 'elicitation request');
         await mcp.finish();

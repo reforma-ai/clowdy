@@ -93,53 +93,7 @@
     overflow-wrap: anywhere;
 }
 
-.progress {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-sm);
-}
-
-/* The line git is on at the left, how far it is at the right. */
-.details {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-md);
-    min-width: 0;
-}
-
-.label {
-    flex: 0 1 auto;
-    min-width: 0;
-}
-
-.figure {
-    flex-shrink: 0;
-    margin-inline-start: auto;
-    white-space: nowrap;
-}
-
-.track {
-    height: var(--spacing-6);
-    border-radius: var(--radius-full);
-    background-color: var(--color-secondary-muted);
-    overflow: hidden;
-}
-
-.fill {
-    min-width: var(--spacing-6);
-    height: 100%;
-    border-radius: inherit;
-    background-color: var(--color-primary);
-    transition: width 300ms ease-out;
-}
-
 .actions {
     display: flex;
     gap: var(--spacing-md);
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .fill {
-        transition: none;
-    }
 }

@@ -40,7 +40,7 @@ export function downloadTranscript(chat: Chat, items: readonly StreamItem[]): st
             );
         } else if (body.kind === 'question' && body.answer !== undefined) {
             sections.push(
-                `## Question\n\n${block(body.text)}\n\nOptions:\n\n${block(value(body.options))}\n\n## Answer\n\n${block(body.answer)}\n`
+                `## Question\n\n${block([body.title, body.description].filter(Boolean).join('\n\n'))}\n\nOptions:\n\n${block(value(body.options))}\n\n## Answer\n\n${block(body.answer)}\n`
             );
             if (body.attachments?.length)
                 sections.push(`Answer attachments (bytes not included):\n\n${block(value(body.attachments))}\n`);

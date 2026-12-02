@@ -621,6 +621,18 @@ withScripts('remoteFailureLine', () => {
         ).toBe("fatal: unable to access 'https://github.com/acme/app.git/': Could not resolve host: github.com");
     });
 
+    test('is the problem a hook marked, not the lines of its progress or the input it echoes', () => {
+        expect(
+            remoteFailureLine(
+                "[STARTED] Backing up original state...\n⧗   input: Merge origin/main\n✖   type may not be empty [type-empty]\n✖   found 1 problems, 0 warnings\nNot committing merge; use 'git commit' to complete the merge.\n",
+                '',
+                'x'
+            )
+        ).toBe('✖   type may not be empty [type-empty]');
+        expect(remoteFailureLine('[STARTED] Preparing\nlint: 2 problems\n', '', 'x')).toBe('lint: 2 problems');
+        expect(remoteFailureLine('[STARTED] Preparing\n[COMPLETED] Preparing\n', '', 'x')).toBe('[STARTED] Preparing');
+    });
+
     test('is the line that names the signing key before any other, and the first of a summary only when nothing says more', () => {
         expect(
             remoteFailureLine(
@@ -1333,6 +1345,35 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             expect(await result('update')).toEqual({ state: 'conflicts', action: 'update', conflicts: 0 });
             expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
             expect(git(path, 'rev-parse', 'MERGE_HEAD')).toBe(base);
+        });
+
+        test('says what a hook refused of the merge commit, and leaves the merge open with its files staged', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            const { failure, result } = await open(path, h);
+            const other = neighbour(origin);
+
+            git(path, 'switch', '-q', '-c', 'feature');
+            commitFile(path, 'feature.txt');
+            const base = commitFile(other, 'base.txt');
+            git(other, 'push', '-q');
+            hook(
+                path,
+                'commit-msg',
+                'echo "[STARTED] Backing up original state..." >&2',
+                'echo "✖   type may not be empty [type-empty]" >&2',
+                'exit 1'
+            );
+
+            const refused = await failure('update', 409);
+
+            expect(refused.message).toBe('✖   type may not be empty [type-empty]');
+            expect(refused.details?.hint).toBe(
+                'The merge is still open. Change its message and complete it, or abort the merge.'
+            );
+            expect(git(path, 'rev-parse', 'MERGE_HEAD')).toBe(base);
+            expect(git(path, 'diff', '--cached', '--name-only')).toBe('base.txt');
+            expect(await result('abort')).toEqual({ state: 'done', action: 'abort' });
         });
 
         test('refuses to update the branch that is the base, and moves nothing', async () => {

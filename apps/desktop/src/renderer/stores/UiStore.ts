@@ -23,6 +23,7 @@ import type { Place } from '../features/sidePanel/currentPlace';
 export const SETTINGS_PAGES = [
     'appearance',
     'chat',
+    'notifications',
     'files',
     'source-control',
     'shortcuts',
@@ -96,6 +97,9 @@ interface StoredProjectUi {
 interface StoredChatCompletions {
     since: number;
     seen: Record<RunId, number>;
+    generations?: Record<string, string>;
+    arrivals?: Record<string, string>;
+    known?: Record<string, string>;
 }
 
 /** The most folded tasks a project keeps: the newest folds stay, so a project that folded tasks for months does not carry them all. */
@@ -254,6 +258,9 @@ export class ProjectUi {
     readonly #agentsFoldedByDefault: boolean;
     readonly #chatCompletionsSince: number;
     readonly #seenChatCompletions = observable.map<RunId, number>();
+    readonly #seenGenerations = observable.map<string, string>();
+    readonly #arrivedGenerations = observable.map<string, string>();
+    readonly #knownGenerations = observable.map<string, string>();
 
     constructor(
         readonly projectId: ProjectId,
@@ -279,6 +286,19 @@ export class ProjectUi {
             this.#seenChatCompletions.merge(
                 Object.entries(completions.seen).filter(([, finishedAt]) => Number.isFinite(finishedAt))
             );
+        }
+        if (completions?.generations && typeof completions.generations === 'object') {
+            this.#seenGenerations.merge(
+                Object.entries(completions.generations).filter(([, id]) => typeof id === 'string')
+            );
+        }
+        if (completions?.arrivals && typeof completions.arrivals === 'object') {
+            this.#arrivedGenerations.merge(
+                Object.entries(completions.arrivals).filter(([, id]) => typeof id === 'string')
+            );
+        }
+        if (completions?.known && typeof completions.known === 'object') {
+            this.#knownGenerations.merge(Object.entries(completions.known).filter(([, id]) => typeof id === 'string'));
         }
         const stored = readStored(storage, key) as Partial<Record<keyof StoredProjectUi, unknown>> | undefined;
 
@@ -390,10 +410,65 @@ export class ProjectUi {
             (): StoredChatCompletions => ({
                 since: this.#chatCompletionsSince,
                 seen: Object.fromEntries(this.#seenChatCompletions),
+                generations: Object.fromEntries(this.#seenGenerations),
+                arrivals: Object.fromEntries(this.#arrivedGenerations),
+                known: Object.fromEntries(this.#knownGenerations),
             }),
             value => writeStored(storage, completionKey, value),
             { fireImmediately: !tracksCompletions }
         );
+    }
+
+    hasUnreadChatCompletion(
+        chat: { id: string; completion?: { id: string; at: number; runId: string; legacyFinishedAt?: number } },
+        run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined,
+        supported: boolean
+    ): boolean {
+        if (!supported) return this.hasUnreadCompletion(run);
+        const completion = chat.completion;
+        if (!completion) return false;
+        const seen = this.#seenGenerations.get(chat.id);
+        if (seen === completion.id) return false;
+        if (this.#arrivedGenerations.get(chat.id) === completion.id) return true;
+        if (seen !== undefined) return true;
+        const finishedAt = completion.legacyFinishedAt ?? completion.at;
+        return finishedAt > Math.max(this.#chatCompletionsSince, this.#seenChatCompletions.get(completion.runId) ?? 0);
+    }
+
+    /** Compare a snapshot against the last generation observed on this device, even across restarts. */
+    observeChatCompletion(chat: { id: string; completion?: { id: string; legacyFinishedAt?: number } }): void {
+        const id = chat.completion?.id ?? '';
+        const previous = this.#knownGenerations.get(chat.id);
+        if (previous !== undefined && id && previous !== id && chat.completion?.legacyFinishedAt === undefined) {
+            this.noteChatCompletion(chat.id, id);
+        }
+        this.#knownGenerations.set(chat.id, id);
+    }
+
+    /** Keep the snapshot baseline current when a new turn clears an earlier generation. */
+    clearKnownChatCompletion(chatId: string): void {
+        this.#knownGenerations.set(chatId, '');
+    }
+
+    /** A generation received on the feed is new regardless of the daemon's clock. */
+    noteChatCompletion(chatId: string, generationId: string): void {
+        this.#knownGenerations.set(chatId, generationId);
+        if (this.#seenGenerations.get(chatId) !== generationId) this.#arrivedGenerations.set(chatId, generationId);
+    }
+
+    markChatCompletionSeen(
+        chat: { id: string; completion?: { id: string; at: number; runId: string; legacyFinishedAt?: number } },
+        run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined,
+        supported: boolean
+    ): void {
+        if (!supported) {
+            if (run) this.markCompletionSeen(run);
+            return;
+        }
+        if (chat.completion) {
+            this.#seenGenerations.set(chat.id, chat.completion.id);
+            this.#arrivedGenerations.delete(chat.id);
+        }
     }
 
     hasUnreadCompletion(run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined): boolean {

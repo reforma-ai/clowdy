@@ -13,6 +13,7 @@
 - (CGFloat)scrollingDeltaX { return 5; }
 - (CGFloat)scrollingDeltaY { return -2; }
 - (BOOL)hasPreciseScrollingDeltas { return YES; }
+- (BOOL)isDirectionInvertedFromDevice { return YES; }
 - (NSTimeInterval)timestamp { return 10; }
 @end
 static napi_value emit(napi_env env,napi_callback_info info) {

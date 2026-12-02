@@ -141,33 +141,51 @@ function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
 }
 
 /** The blocks of each turn the person has written past, by the turn's first item, with the items they were made of. */
-const finishedTurns = new WeakMap<StreamItem, { items: readonly StreamItem[]; blocks: StreamBlock[] }>();
+const finishedTurns = new WeakMap<
+    StreamItem,
+    { items: readonly StreamItem[]; childCalls: string[]; blocks: StreamBlock[] }
+>();
 
 /**
  * What a stream shows: `groupToolRuns(foldFinishedWork(items, active))`, made turn by turn (a turn starts with the person's message, which neither
  * a group nor a merged thought crosses). A turn the person has written past changes only when one of its items does, so its blocks are kept and
  * the same objects come back: a streamed chunk folds the latest turn alone, and the views of the earlier turns get the props they had.
  */
-export function streamBlocks(items: readonly StreamItem[], active: boolean): StreamBlock[] {
+export function streamBlocks(
+    items: readonly StreamItem[],
+    active: boolean,
+    childCalls: ReadonlySet<string> = new Set()
+): StreamBlock[] {
     const turns = splitTurns(items);
 
     return turns.flatMap((turn, index) => {
-        if (index === turns.length - 1) return groupToolRuns(active ? plain(turn) : foldTurn(turn, false));
+        if (index === turns.length - 1) return groupToolRuns(active ? plain(turn) : foldTurn(turn, false), childCalls);
 
         const kept = finishedTurns.get(turn[0]);
+        const linked = turn.flatMap(item => {
+            if (item.body.kind !== 'tool') return [];
+            const key = `${item.runId}:${item.body.toolCallId}`;
+            return childCalls.has(key) ? [key] : [];
+        });
 
-        if (kept?.items.length === turn.length && kept.items.every((item, at) => item === turn[at])) return kept.blocks;
+        if (
+            kept?.items.length === turn.length &&
+            kept.items.every((item, at) => item === turn[at]) &&
+            kept.childCalls.length === linked.length &&
+            kept.childCalls.every((key, at) => key === linked[at])
+        )
+            return kept.blocks;
 
-        const blocks = groupToolRuns(foldTurn(turn, true));
+        const blocks = groupToolRuns(foldTurn(turn, true), childCalls);
 
-        finishedTurns.set(turn[0], { items: turn, blocks });
+        finishedTurns.set(turn[0], { items: turn, childCalls: linked, blocks });
 
         return blocks;
     });
 }
 
 /** What a group may hold: a call that is not a sub-agent's card, a compaction or the step that makes the chat's worktree (lines of their own), and what the agent thought. */
-const isRunItem = (item: StreamItem) =>
+const isRunItem = (item: StreamItem, childCalls: ReadonlySet<string>) =>
     item.body.kind === 'reasoning' ||
     (item.body.kind === 'tool' &&
         !isImageGenerationTool(item.body.name) &&
@@ -175,7 +193,8 @@ const isRunItem = (item: StreamItem) =>
         !item.body.imageError &&
         item.body.name !== COMPACT_TOOL &&
         item.body.name !== WORKSPACE_TOOL &&
-        !isSubagentTool(item.body.name));
+        !isSubagentTool(item.body.name) &&
+        !childCalls.has(`${item.runId}:${item.body.toolCallId}`));
 
 /**
  * Puts tool calls that follow one another under one block, with the thoughts of the agent before, between and after them (thoughts that follow one another
@@ -184,10 +203,14 @@ const isRunItem = (item: StreamItem) =>
  * fewer than two calls in their run. Anything else (a message, a note, a card of a sub-agent) ends the run.
  */
 export function groupToolRuns(
-    blocks: readonly ItemBlock[]
+    blocks: readonly ItemBlock[],
+    childCalls?: ReadonlySet<string>
 ): (ItemBlock | ToolRun | Extract<StreamBlock, { kind: 'imageViews' }>)[];
-export function groupToolRuns(blocks: readonly StreamBlock[]): StreamBlock[];
-export function groupToolRuns(blocks: readonly StreamBlock[]): StreamBlock[] {
+export function groupToolRuns(blocks: readonly StreamBlock[], childCalls?: ReadonlySet<string>): StreamBlock[];
+export function groupToolRuns(
+    blocks: readonly StreamBlock[],
+    childCalls: ReadonlySet<string> = new Set()
+): StreamBlock[] {
     const grouped: StreamBlock[] = [];
     let run: ItemBlock[] = [];
     let views: ItemBlock[] = [];
@@ -215,7 +238,7 @@ export function groupToolRuns(blocks: readonly StreamBlock[]): StreamBlock[] {
         }
 
         flushViews();
-        if (block.kind === 'item' && !block.answer && isRunItem(block.item)) {
+        if (block.kind === 'item' && !block.answer && isRunItem(block.item, childCalls)) {
             run.push(block);
 
             continue;

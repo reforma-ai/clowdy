@@ -36,6 +36,10 @@
         height: var(--spacing-24);
     }
 
+    .chip:has(> .icon) {
+        padding-inline-start: var(--spacing-xs);
+    }
+
     .chip[data-shape='pill'] {
         border-radius: var(--radius-full);
         corner-shape: round;

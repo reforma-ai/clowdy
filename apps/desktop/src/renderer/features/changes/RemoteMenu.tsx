@@ -1,10 +1,9 @@
-import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Merge, MergeInto, Refresh, Version } from '@clowdy/icons/14';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
@@ -12,6 +11,7 @@ import { MERGE_LABELS, openBranchMergeDialog } from './BranchMergeDialog';
 import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBasePicker } from './ComparisonBasePicker';
 import { commitsWords, isFetchFirst, remoteActions, type SyncView, syncButton, updateFromBase } from './changesActions';
+import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import styles from './RemoteMenu.module.css';
 import { useRemoteActions } from './useRemoteActions';
 
@@ -117,17 +117,36 @@ export function RemoteMenu({
     const status = facts.status.value;
     const view = syncButton(status, remote.running, now, remote.syncPhase);
 
+    const failure = remote.failure;
+    useEffect(() => {
+        if (!failure || remote.failure !== failure) return;
+        const branch = failure.syncBranch;
+        const retry =
+            failure.action === 'sync' && isFetchFirst(failure.message) && branch
+                ? () => {
+                      retryGitSync(remote, branch);
+                  }
+                : undefined;
+        showGitFailure('Git operation failed', failure, retry);
+        remote.dismiss();
+    }, [facts, failure, remote]);
+
     if (!view) return null;
 
     const actions = remoteActions(status, facts.switching);
     const update = updateFromBase(status);
-    const { running, failure, notice } = remote;
-    const off = running === undefined && (view.action === undefined || facts.switching);
-    const offHint = facts.switching ? 'The branch is being changed' : view.title;
+    const { running, notice } = remote;
+    const creating = facts.creatingPullRequest;
+    const off = running === undefined && (creating || view.action === undefined || facts.switching);
+    const offHint = creating
+        ? 'A pull request is being created'
+        : facts.switching
+          ? 'The branch is being changed'
+          : view.title;
     const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
     const destination = facts.key.workspaceId && checkoutBranch !== current ? checkoutBranch : undefined;
     const hasOrigin = status?.isRepository === true && status.origin;
-    const updateBlocked = !hasOrigin || facts.switching || remote.isPending('update');
+    const updateBlocked = !hasOrigin || facts.switching || creating || remote.isPending('update');
     const tip = off || running !== undefined ? undefined : view.title;
     const detail = off ? undefined : (tip ?? view.line);
     const base = model.base;
@@ -149,7 +168,7 @@ export function RemoteMenu({
             setBaseOpen(true);
         } else if (key === 'merge-from' || key === 'merge-into' || key === 'merge-into-checkout') {
             if (key === 'merge-into-checkout' && !destination) return;
-            if (current !== undefined && !facts.switching) {
+            if (current !== undefined && !facts.switching && !facts.creatingPullRequest) {
                 openBranchMergeDialog({
                     transport,
                     remote,
@@ -161,7 +180,13 @@ export function RemoteMenu({
                 });
             }
         } else if (key === 'push') {
-            if (!facts.status.loading && !facts.status.stale && status?.isRepository && status.head.kind === 'branch')
+            if (
+                !facts.creatingPullRequest &&
+                !facts.status.loading &&
+                !facts.status.stale &&
+                status?.isRepository &&
+                status.head.kind === 'branch'
+            )
                 void remote.push({ branch: status.head.name, commit: status.head.commit });
         } else if (key === 'fetch' || key === 'pull' || key === 'update') {
             void remote.run(key);
@@ -188,9 +213,11 @@ export function RemoteMenu({
                 tooltipDisabled
                 tooltipPlacement="bottom"
                 onPress={() => {
+                    if (creating || facts.switching) return;
                     if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);
                 }}
+                isMenuDisabled={creating}
                 menuLabel="More source control actions"
                 menuTooltip="Source control actions"
                 menuWidth={220}
@@ -211,6 +238,7 @@ export function RemoteMenu({
                                 }
                                 isDisabled={
                                     action.disabled ||
+                                    creating ||
                                     (action.id === 'push'
                                         ? remote.busy || facts.status.loading || facts.status.stale
                                         : remote.isPending(action.id))
@@ -236,20 +264,20 @@ export function RemoteMenu({
                             id="merge-from"
                             icon={<ArrowDownRight />}
                             text={MERGE_LABELS.from}
-                            isDisabled={current === undefined || facts.switching}
+                            isDisabled={current === undefined || facts.switching || creating}
                         />
                         <MenuItem
                             id="merge-into"
                             icon={<ArrowUpRight />}
                             text={MERGE_LABELS.into}
-                            isDisabled={current === undefined || facts.switching}
+                            isDisabled={current === undefined || facts.switching || creating}
                         />
                         {destination && (
                             <MenuItem
                                 id="merge-into-checkout"
                                 icon={<MergeInto />}
                                 text="Merge into main worktree…"
-                                isDisabled={current === undefined || facts.switching}
+                                isDisabled={current === undefined || facts.switching || creating}
                             />
                         )}
                     </Menu>
@@ -277,31 +305,7 @@ export function RemoteMenu({
                 </span>
             )}
 
-            {failure && (
-                <div className={styles.failure} role="alert">
-                    <Text variant="xs" color="danger" select="text">
-                        {failure.message}
-                    </Text>
-                    {failure.hint && (
-                        <Text variant="xs" color="secondary" select="text">
-                            {failure.hint}
-                        </Text>
-                    )}
-                    {failure.action === 'sync' && view.action === 'sync' && isFetchFirst(failure.message) && (
-                        <Button
-                            variant="bordered"
-                            color="secondary"
-                            size="xs"
-                            className={styles.retry}
-                            isDisabled={facts.switching || remote.isPending('sync')}
-                            onPress={sync}
-                        >
-                            Retry Sync
-                        </Button>
-                    )}
-                </div>
-            )}
-            {!failure && notice && !(notice.tone === 'warning' && status?.isRepository && status.merging) && (
+            {notice && !(notice.tone === 'warning' && status?.isRepository && status.merging) && (
                 <Text
                     variant="xs"
                     color={notice.tone === 'warning' ? 'warning' : 'secondary'}

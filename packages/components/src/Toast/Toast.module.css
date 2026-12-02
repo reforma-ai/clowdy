@@ -16,6 +16,8 @@
         flex-direction: column-reverse;
         gap: var(--spacing-8);
         outline: none;
+        /* A view transition draws its pictures of named elements above the page, and one of them would cover a toast. This layer comes after theirs. */
+        view-transition-name: toast-region;
     }
 
     .region[data-focus-visible] {
@@ -28,6 +30,9 @@
    ============================================ */
 
     .toast {
+        position: relative;
+        touch-action: pan-y;
+        overscroll-behavior-x: contain;
         width: max-content;
         min-width: min(240px, calc(100vw - var(--spacing-24)));
         max-width: min(400px, calc(100vw - var(--spacing-24)));
@@ -76,6 +81,49 @@
         --clowdy-button-color--hover: var(--color-contrast-content);
     }
 
+    /* The source sits in the line of text after the message: as tall as that line (so the label stays on it), icon first. */
+    .source {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--spacing-xs);
+        max-width: 100%;
+        vertical-align: top;
+    }
+
+    .sourceIcon {
+        display: inline-flex;
+        flex-shrink: 0;
+    }
+
+    .sourceLabel {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .pressTarget {
+        position: absolute;
+        inset: 0;
+        border: 0;
+        border-radius: inherit;
+        background: transparent;
+        cursor: pointer;
+    }
+
+    .pressTarget:focus-visible {
+        @ruleset focus-ring;
+    }
+
+    .toast:has(.pressTarget) .body {
+        pointer-events: none;
+    }
+
+    .toast:has(.pressTarget) .close,
+    .toast:has(.pressTarget) .action {
+        position: relative;
+    }
+
     .body {
         grid-area: 1 / 1;
         display: flex;
@@ -117,7 +165,7 @@
     .content > * {
         display: flex;
         flex-direction: column;
-        gap: var(--spacing-sm);
+        gap: var(--spacing-xxs);
         min-width: 0;
     }
 
@@ -152,6 +200,10 @@
 
     .toast[data-type='info'] .line {
         background: var(--color-primary);
+    }
+
+    .toast[data-type='accent'] .line {
+        background: var(--color-accent);
     }
 
     .toast[data-type='warning'] .line {

@@ -6,6 +6,9 @@ export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
     setThemeSource: 'desktop:set-theme-source',
+    showNotification: 'desktop:show-notification',
+    notificationClicked: 'desktop:notification-clicked',
+    notificationFailed: 'desktop:notification-failed',
     nativeScrollAvailable: 'desktop:native-scroll-available',
     nativeScroll: 'desktop:native-scroll',
     nativeScrollSnapshot: 'desktop:native-scroll-snapshot',
@@ -143,6 +146,8 @@ export interface NativeScrollEvent {
     y: number;
     /** Milliseconds since system startup, not DOM event.timeStamp. */
     timestamp: number;
+    /** AppKit inversion of device movement, absent on older shells. */
+    directionInverted?: boolean;
     /** False for coarse wheels, whose deltas are not pixel units. This is not a device identifier. */
     precise: boolean;
 }
@@ -156,6 +161,23 @@ export interface NativeScrollSnapshot {
     active: boolean;
     origin: { x: number; y: number } | null;
     last: NativeScrollRecord | null;
+}
+
+/** A test notification has no chat to open. */
+export const TEST_NOTIFICATION_ID = '__clowdy_notification_test__';
+
+/** A notification and the chat to open when it is selected. */
+export interface DesktopNotification {
+    kind?: 'completion' | 'attention' | 'failure';
+    title: string;
+    body: string;
+    projectId: string;
+    chatId: string;
+}
+
+export interface NotificationTarget {
+    projectId: string;
+    chatId: string;
 }
 
 /**
@@ -174,6 +196,14 @@ export interface DesktopBridge {
     material: boolean;
     /** Makes the window's native material follow the chosen appearance. */
     setThemeSource: (theme: Theme) => Promise<void>;
+    /** Optional when the renderer is running in an older shell. The system notification is silent. */
+    showNotification?: (notification: DesktopNotification) => Promise<void>;
+    /** Opens the chat selected from a system notification. */
+    onNotificationClick?: (listener: (target: NotificationTarget) => void) => () => void;
+    /** Whether notification failures include the event to show as a fallback. */
+    notificationFailureDetails?: boolean;
+    /** Reports when the operating system refuses a notification. */
+    onNotificationFailure?: (listener: (notification?: DesktopNotification) => void) => () => void;
     /** Where the daemon listens and the token it wants. Set when the page loads and a daemon answers; unset otherwise (reload to look again). */
     daemon?: { url: string; token: string };
     /** Called with the new address when the daemon is replaced while the window is open (a development run restarts it after its sources change). Returns a function that stops listening. */

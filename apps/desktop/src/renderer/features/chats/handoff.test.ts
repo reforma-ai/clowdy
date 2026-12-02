@@ -108,7 +108,7 @@ describe('startHandoff', () => {
             {
                 kind: 'question',
                 questionId: 'q',
-                text: 'Choose?',
+                title: 'Choose?',
                 options: [{ id: 'a', label: 'Да', consequence: '✓' }],
                 answer: 'Да',
             },

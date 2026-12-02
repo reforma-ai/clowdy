@@ -4,8 +4,31 @@ import { join } from 'node:path';
 import { daemonDataDir } from '@clowdy/protocol';
 
 import { ConfigError, loadConfig } from '../src/config';
+import { PROVIDERS } from '../src/providers/builtin';
 
 describe('config', () => {
+    test('provider caps keep the legacy environment overrides and the generic fallback', () => {
+        const config = loadConfig(
+            { CLOWDY_MAX_RUNS_CLAUDE: '9', CLOWDY_MAX_RUNS_CODEX: '2', CLOWDY_MAX_RUNS_AGENT: '7' },
+            'linux',
+            PROVIDERS
+        );
+        expect(config.engineCaps).toMatchObject({ claude: 9, codex: 2, fake: 1000 });
+        expect(config.defaultEngineCap).toBe(7);
+    });
+
+    test('provider declarations supply defaults and their environment overrides without a central id list', () => {
+        const providers = [{ spec: { id: 'new-provider', runCap: 12 } }, { spec: { id: 'generic' } }];
+        expect(loadConfig({}, 'linux', providers).engineCaps).toEqual({ 'new-provider': 12, fake: 1000 });
+        expect(loadConfig({ CLOWDY_MAX_RUNS_NEW_PROVIDER: '3' }, 'linux', providers).engineCaps['new-provider']).toBe(
+            3
+        );
+        expect(() => loadConfig({ CLOWDY_MAX_RUNS_NEW_PROVIDER: '0' }, 'linux', providers)).toThrow(
+            /CLOWDY_MAX_RUNS_NEW_PROVIDER/
+        );
+        expect(loadConfig({}, 'linux', PROVIDERS).engineCaps).toMatchObject({ claude: 6, codex: 4 });
+    });
+
     test('defaults: fake engine, random port and token, 8 runs, normal speed', () => {
         const config = loadConfig({}, 'linux');
 

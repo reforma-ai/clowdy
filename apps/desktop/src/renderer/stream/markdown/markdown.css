@@ -152,6 +152,10 @@
         vertical-align: middle;
     }
 
+    [data-streamdown='inline-code-chip'] > * > span:last-child {
+        vertical-align: middle;
+    }
+
     /* Lists */
     [data-streamdown='unordered-list'],
     [data-streamdown='ordered-list'] {

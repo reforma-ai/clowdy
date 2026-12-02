@@ -14,7 +14,6 @@ import { Focusable } from 'react-aria-components';
 
 import styles from './QuestionPanel.module.css';
 import { dropQuestionDraft, questionDraftOf, saveQuestionDraft } from './questionDrafts';
-import { splitQuestion } from './questionParts';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 import type { MouseEvent, PointerEvent } from 'react';
@@ -67,8 +66,7 @@ function WithRecommendedMark({ label }: { label: string }) {
  * The field is not a row of the list: the list's own keys (type-ahead, Space, arrows) and its way of giving the focus back to a row would fight with typing.
  */
 export function QuestionPanel({ question, onAnswer, own: provided, onCancel, cancelBlocked }: QuestionPanelProps) {
-    const { text, options, recommended, questionId } = question;
-    const { title } = splitQuestion(text);
+    const { title, options, recommended, questionId } = question;
     const start = recommended ?? options[0]?.id ?? CUSTOM_ID;
     // A form the person left half done (moved to another chat and back) comes back as it was left.
     const draft = questionDraftOf(questionId);

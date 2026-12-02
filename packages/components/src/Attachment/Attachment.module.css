@@ -2,8 +2,7 @@
 
 @layer components {
     .attachments {
-        --attachment-width: var(--spacing-224);
-        --attachment-preview: 40px;
+        --attachment-preview: var(--spacing-64);
         --attachment-radius: var(--radius-lg);
         --attachment-remove-size: var(--spacing-24);
         --attachment-background: var(--color-background);
@@ -17,21 +16,20 @@
         gap: var(--spacing-xs);
 
         &[data-size='sm'] {
-            --attachment-width: var(--spacing-192);
-            --attachment-preview: 32px;
             --attachment-radius: var(--radius-sm);
             --attachment-remove-size: var(--spacing-20);
         }
     }
 
-    /* A card: the preview, then the name and size. Its height follows its content, so the text never crowds the padding. */
+    /* Every file keeps its square footprint while its preview loads or fails. */
     .attachment {
         position: relative;
         display: flex;
         align-items: center;
         gap: var(--spacing-md);
         box-sizing: border-box;
-        width: var(--attachment-width);
+        width: var(--spacing-64);
+        height: var(--spacing-64);
         max-width: 100%;
         min-width: 0;
         color: var(--attachment-text);
@@ -46,24 +44,6 @@
         @ruleset typography-text-sm;
 
         /* The padding sits on the card, or on the hit button that fills it. */
-        &:not(.pressable),
-        .attachmentHit {
-            padding: var(--spacing-sm);
-        }
-
-        /* The remove button floats at the end of the row, so the name stops short of it. */
-        &[data-removable] .info {
-            padding-inline-end: calc(var(--attachment-remove-size) + var(--spacing-xs));
-        }
-    }
-
-    /* A picture is its own square card, with the remove action over the corner. */
-    .attachment[data-compact] {
-        --attachment-preview: var(--spacing-64);
-
-        width: var(--attachment-preview);
-        height: var(--attachment-preview);
-
         &:not(.pressable),
         .attachmentHit {
             padding: 0;
@@ -91,6 +71,7 @@
     }
 
     /* The hit button fills the card and its own focus ring would be clipped by `overflow: hidden`. */
+    .attachment:focus-visible,
     .attachment:has(.attachmentHit[data-focus-visible='true']) {
         outline: var(--spacing-4) solid var(--color-focus-ring);
         outline-offset: 0;
@@ -150,6 +131,12 @@
 
     .previewIcon {
         opacity: 0.5;
+
+        > img,
+        > svg {
+            width: var(--spacing-32);
+            height: var(--spacing-32);
+        }
     }
 
     /* A Material file icon keeps its colors. */
@@ -181,19 +168,6 @@
         /* `size="unset"` buttons get no radius from Button. */
         border-radius: calc(var(--clowdy-button-radius) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
-    }
-
-    /* Name and size beside the preview. */
-    .info {
-        display: flex;
-        flex-direction: column;
-        flex: 1;
-        min-width: 0;
-        text-align: left;
-    }
-
-    .infoDetail {
-        opacity: 0.5;
     }
 
     /* The remove button sits at the end of the row. Centered with margins: a `transform` would be replaced by the button's pressed scale. */

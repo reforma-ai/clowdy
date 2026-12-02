@@ -32,6 +32,7 @@ export const agentsHandlers: Pick<
     | 'agent.update'
     | 'agent.remove'
     | 'agents.refresh'
+    | 'agent.maintain'
     | 'agent.signIn'
     | 'agent.cancelSignIn'
     | 'agents.setCommitMessageProvider'
@@ -74,6 +75,14 @@ export const agentsHandlers: Pick<
 
             return { provider };
         }),
+    'agent.maintain': (services, { id, action }) => {
+        try {
+            services.providers.maintain(id, action);
+        } catch (error) {
+            throw invalid(error instanceof Error ? error.message : String(error));
+        }
+        return { id };
+    },
     'agent.signIn': (services, { id }) => {
         try {
             services.providers.signIn(id);

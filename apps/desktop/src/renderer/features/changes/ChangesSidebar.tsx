@@ -16,7 +16,8 @@ import styles from './ChangesSidebar.module.css';
 import viewStyles from './ChangesView.module.css';
 import { CommitBox } from './CommitBox';
 import { CreatePullRequest } from './CreatePullRequest';
-import { accessHint, accessHintTitle } from './gitSummary';
+import { GitHubSetup } from './GitHubSetup';
+import { accessHint } from './gitSummary';
 import { RemoteMenu } from './RemoteMenu';
 
 import type { GitStatus } from '@clowdy/protocol';
@@ -84,7 +85,7 @@ export function ChangesSidebar({
     }, [history, repo, pr, prStale]);
     const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, pr, facts.pullRequest.stale);
     const hasOpen = rows.some(row => row.state === 'open' || row.state === 'draft');
-    const hint = rows.length > 0 ? undefined : accessHint(facts.access, facts.repo);
+    const hint = accessHint(facts.access, facts.repo);
     const repository = repositoryLink(git);
     const host = repository && new URL(repository).hostname;
     const provider = host === 'github.com' ? 'GitHub' : host === 'gitlab.com' ? 'GitLab' : undefined;
@@ -151,16 +152,7 @@ export function ChangesSidebar({
                         {!git?.gone && <RemoteMenu facts={facts} checkoutBranch={git?.checkoutBranch} model={model} />}
                         {!git?.gone && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
                         <BranchPullRequestList key={historyBranch} rows={rows} />
-                        {hint && (
-                            <Text
-                                variant="xs"
-                                color="secondary"
-                                truncate
-                                title={accessHintTitle(facts.access, facts.repo)}
-                            >
-                                {hint}
-                            </Text>
-                        )}
+                        {hint && !git?.gone && <GitHubSetup facts={facts} />}
                     </div>
                 )}
 

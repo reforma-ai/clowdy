@@ -1,6 +1,6 @@
 import { Close as CloseIcon } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import {
     UNSTABLE_Toast as AriaToast,
     UNSTABLE_ToastContent as AriaToastContent,
@@ -15,36 +15,45 @@ import { ProgressBar } from '../ProgressBar';
 import { Show } from '../Show';
 import styles from './Toast.module.css';
 
+import type { ReactNode } from 'react';
+
 /** Options for toast.show / toast.error / toast.success / toast.info / toast.warning */
 export type ToastOptions = {
     title?: string;
     message?: string;
-    type?: 'default' | 'info' | 'warning' | 'success' | 'error';
+    type?: 'default' | 'info' | 'accent' | 'warning' | 'success' | 'error';
     timeout?: number;
+    /** Where the toast comes from, such as a space with its icon, written after the message as plain text. */
+    source?: { label: string; icon?: ReactNode };
     progress?: ToastProgress;
+    cancel?: { label: string; onPress: () => void };
     /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
     action?: { label: string; onPress: () => void };
+    /** Makes the toast pressable without adding a visible action button. */
+    press?: { label: string; onPress: () => void };
     /** Dark on a light page, light on a dark page. On unless set to false. */
     contrast?: boolean;
 };
 
 interface ToastProgress {
     total: number;
+    format?: (value: number | null) => string;
     subscribe: (listener: () => void) => () => void;
-    getSnapshot: () => number;
+    getSnapshot: () => { value: number | null };
 }
 
 function ToastProgressContent({ progress, title }: { progress: ToastProgress; title?: string }) {
-    const value = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
+    const { value } = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
     return (
         <>
             <Text slot="description">
-                {value} of {progress.total} processed
+                {progress.format ? progress.format(value) : `${value} of ${progress.total} processed`}
             </Text>
             <ProgressBar
                 className={styles.progress}
                 aria-label={title ?? 'Progress'}
-                value={value}
+                value={value ?? undefined}
+                isIndeterminate={value === null}
                 maxValue={progress.total}
             />
         </>
@@ -53,19 +62,118 @@ function ToastProgressContent({ progress, title }: { progress: ToastProgress; ti
 
 const queue = new AriaToastQueue<ToastOptions>();
 
-export function Toast(props: ToastProps<ToastOptions>) {
-    return <AriaToast {...props} className={cn(styles.toast, props.className)} />;
+type ToastInput = ToastProps<ToastOptions> & { wheelInversion?: (event: WheelEvent) => boolean | undefined };
+
+export function Toast({ wheelInversion, ...props }: ToastInput) {
+    const ref = useRef<HTMLDivElement>(null);
+    const touch = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+    const suppressClick = useRef(false);
+
+    useEffect(() => {
+        const node = ref.current;
+        if (!node || props.toast.content.cancel) return;
+        let distance = 0;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const wheel = (event: WheelEvent) => {
+            if (
+                event.ctrlKey ||
+                event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
+                Math.abs(event.deltaX) <= Math.abs(event.deltaY)
+            )
+                return;
+            // A Mac with natural scrolling reports rightward finger movement as a negative delta.
+            // The native bridge reports inversion so the gesture stays physical when the setting is off.
+            const deltaX = wheelInversion?.(event) === false ? -event.deltaX : event.deltaX;
+            if (deltaX >= 0 && distance === 0) return;
+            event.preventDefault();
+            distance = Math.max(0, distance - deltaX);
+            node.style.transform = `translateX(${Math.min(distance, 100)}px)`;
+            clearTimeout(timer);
+            if (distance >= 70) {
+                queue.close(props.toast.key);
+                distance = 0;
+            } else {
+                timer = setTimeout(() => {
+                    distance = 0;
+                    node.style.transform = '';
+                }, 220);
+            }
+        };
+        node.addEventListener('wheel', wheel, { passive: false });
+        return () => {
+            node.removeEventListener('wheel', wheel);
+            clearTimeout(timer);
+        };
+    }, [props.toast.key, wheelInversion]);
+
+    return (
+        <AriaToast
+            {...props}
+            ref={ref}
+            // React Aria makes a toast a non-modal `alertdialog`; this mark lets the page tell it from a dialog that has taken it over.
+            data-toast=""
+            className={cn(styles.toast, props.className)}
+            onPointerDown={event => {
+                suppressClick.current = false;
+                if (props.toast.content.cancel || event.pointerType !== 'touch') return;
+                touch.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+            }}
+            onPointerMove={event => {
+                const start = touch.current;
+                if (!start || start.id !== event.pointerId) return;
+                const dx = event.clientX - start.x;
+                const dy = event.clientY - start.y;
+                if (!start.moved && dx > 8 && dx > Math.abs(dy) * 1.3) {
+                    start.moved = true;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                }
+                if (start.moved) event.currentTarget.style.transform = `translateX(${Math.max(0, dx)}px)`;
+            }}
+            onPointerUp={event => {
+                const start = touch.current;
+                if (!start || start.id !== event.pointerId) return;
+                touch.current = null;
+                if (start.moved) {
+                    suppressClick.current = true;
+                    if (event.clientX - start.x >= 70) queue.close(props.toast.key);
+                    else event.currentTarget.style.transform = '';
+                }
+            }}
+            onPointerCancel={event => {
+                touch.current = null;
+                event.currentTarget.style.transform = '';
+            }}
+            onClickCapture={event => {
+                if (!suppressClick.current || event.detail === 0) return;
+                suppressClick.current = false;
+                event.preventDefault();
+                event.stopPropagation();
+            }}
+        />
+    );
 }
 
-export function ToastRegion() {
+export function ToastRegion({ wheelInversion }: { wheelInversion?: (event: WheelEvent) => boolean | undefined } = {}) {
     return (
         <AriaToastRegion queue={queue} className={styles.region}>
             {({ toast: t }) => (
                 <Toast
                     toast={t}
+                    wheelInversion={wheelInversion}
                     data-type={t.content.type ?? 'default'}
                     data-contrast={t.content.contrast === false ? 'false' : undefined}
                 >
+                    {t.content.press && (
+                        <button
+                            type="button"
+                            className={styles.pressTarget}
+                            aria-label={t.content.press.label}
+                            onClick={() => {
+                                t.content.press?.onPress();
+                                queue.close(t.key);
+                            }}
+                        />
+                    )}
                     <div className={styles.body}>
                         <div className={styles.line} aria-hidden />
                         <div className={styles.content}>
@@ -74,8 +182,21 @@ export function ToastRegion() {
                                     <Text slot="title">{t.content.title}</Text>
                                 </Show>
 
-                                <Show when={t.content.message != null}>
-                                    <Text slot="description">{t.content.message}</Text>
+                                <Show when={t.content.message != null || t.content.source != null}>
+                                    <Text slot="description">
+                                        {t.content.message}
+                                        {t.content.message != null && t.content.source != null && ' in '}
+                                        {t.content.source && (
+                                            <span className={styles.source}>
+                                                {t.content.source.icon != null && (
+                                                    <span className={styles.sourceIcon} aria-hidden="true">
+                                                        {t.content.source.icon}
+                                                    </span>
+                                                )}
+                                                <span className={styles.sourceLabel}>{t.content.source.label}</span>
+                                            </span>
+                                        )}
+                                    </Text>
                                 </Show>
                                 {t.content.progress && (
                                     <ToastProgressContent progress={t.content.progress} title={t.content.title} />
@@ -99,17 +220,29 @@ export function ToastRegion() {
                         </Button>
                     </Show>
 
-                    <Button
-                        iconOnly
-                        slot="close"
-                        aria-label="Close"
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        className={styles.close}
-                    >
-                        <CloseIcon />
-                    </Button>
+                    {t.content.cancel ? (
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            className={styles.close}
+                            onPress={t.content.cancel.onPress}
+                        >
+                            {t.content.cancel.label}
+                        </Button>
+                    ) : (
+                        <Button
+                            iconOnly
+                            slot="close"
+                            aria-label="Close"
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            className={styles.close}
+                        >
+                            <CloseIcon />
+                        </Button>
+                    )}
                 </Toast>
             )}
         </AriaToastRegion>
@@ -120,24 +253,38 @@ export function ToastRegion() {
 export const toast = {
     queue,
     /** Persistent toast with a progress bar. Closing it does not cancel the operation. */
-    progress: ({ title, total }: { title: string; total: number }) => {
-        let value = 0;
+    progress: ({
+        title,
+        total,
+        format,
+        cancel,
+        initialValue = 0,
+    }: {
+        title: string;
+        total: number;
+        format?: (value: number | null) => string;
+        cancel?: { label: string; onPress: () => void };
+        initialValue?: number | null;
+    }) => {
+        let snapshot: { value: number | null } = { value: initialValue };
         const listeners = new Set<() => void>();
         const key = queue.add({
             title,
             type: 'info',
+            cancel,
             progress: {
                 total,
+                format,
                 subscribe: listener => {
                     listeners.add(listener);
                     return () => void listeners.delete(listener);
                 },
-                getSnapshot: () => value,
+                getSnapshot: () => snapshot,
             },
         });
         return {
-            update: (next: number) => {
-                value = next;
+            update: (next: number | null) => {
+                snapshot = { value: next };
                 for (const listener of listeners) listener();
             },
             close: () => queue.close(key),

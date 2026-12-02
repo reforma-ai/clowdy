@@ -2,8 +2,8 @@ import { Button } from '@clowdy/components/Button';
 import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
-import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from 'react';
 
 import { TransportError } from '../daemon/transport';
@@ -13,7 +13,7 @@ import { homeFolder } from '../shared/homeFolder';
 import styles from './CloneRepositoryForm.module.css';
 
 import type { GitCloneTarget } from '@clowdy/protocol';
-import type { GitCloneProgress, Transport } from '../daemon/transport';
+import type { Transport } from '../daemon/transport';
 
 export interface CloneRepositoryProps {
     transport: Transport;
@@ -92,8 +92,7 @@ export function targetParts(target: GitCloneTarget & { path: string }): {
 /**
  * "Clone repository…": an address, the folder it goes to, and the whole path the repository will end up in, which the dialog asks the daemon for as the address and the folder change
  * (`getGitCloneTarget`) and never guesses: a folder that is empty or new becomes the repository itself, a folder that holds files gets the repository in a folder of its own inside,
- * and the line says which. Clone shows git's progress and can be cancelled; a dialog that closes meanwhile (the window's button, Escape, a click outside) cancels it too. A clone that
- * stops on an error leaves the dialog open and editable.
+ * and the line says which. Clone closes the dialog and runs with a cancellable progress notification.
  */
 export function CloneRepositoryForm({ transport, onAdd }: CloneRepositoryProps) {
     const { modal } = useModalContext();
@@ -102,26 +101,19 @@ export function CloneRepositoryForm({ transport, onAdd }: CloneRepositoryProps) 
     const [answer, setAnswer] = useState<TargetAnswer>();
     // The default folder as the daemon last named it, which says where an unchosen folder is while the address changes.
     const [known, setKnown] = useState<string>();
-    // Bumped when a clone failed, so the daemon is asked again where it would go: what it said before the clone may be out of date.
-    const [refresh, setRefresh] = useState(0);
-    const [progress, setProgress] = useState<GitCloneProgress>();
-    const [isCloning, setIsCloning] = useState(false);
     const [kept, setKept] = useState<KeptFailure>();
-    const running = useRef<AbortController>(null);
     const asked = useRef<string>(undefined);
-    const wasCloning = useRef(false);
-    const form = useRef<HTMLFormElement>(null);
-    const cancelButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
+    const starting = useRef(false);
     const chooseButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
     const choose = nativeFolderDialog();
     const address = url.trim();
     const chosen = folder.trim();
     const inputs = `${address}\n${chosen}`;
-    const key = `${inputs}\n${refresh}`;
+    const key = inputs;
     // What the card shows is the daemon's latest answer, dimmed while it is for an older address or folder; only an answer for these ones can be cloned to.
     const current = answer?.key === key ? answer : undefined;
     const path = current?.target?.path;
-    const canClone = path !== undefined && !current?.target?.blocked && !isCloning;
+    const canClone = path !== undefined && !current?.target?.blocked;
     const failure = kept?.inputs === inputs ? kept : undefined;
 
     // Where the clone would go for this address and folder. A newer pair drops the request of the older one, whatever it answers.
@@ -152,50 +144,48 @@ export function CloneRepositoryForm({ transport, onAdd }: CloneRepositoryProps) 
         };
     }, [transport, key, inputs, address, chosen]);
 
-    // Whatever closes the dialog while a clone runs cancels it, and the daemon removes what it made.
-    useEffect(() => () => running.current?.abort(), []);
-
-    // The window closes on Escape only while the focus is inside it, and a control that is disabled or gone drops the focus to the page: Cancel takes it while a clone runs,
-    // and the address takes it back when the clone stops.
-    useEffect(() => {
-        if (isCloning) cancelButton.current?.focus();
-        else if (wasCloning.current) form.current?.querySelector('input')?.focus();
-
-        wasCloning.current = isCloning;
-    }, [isCloning]);
-
     const clone = async () => {
-        if (!canClone || !path) return;
+        if (!canClone || !path || starting.current) return;
 
+        starting.current = true;
         const controller = new AbortController();
-
-        running.current = controller;
-        setIsCloning(true);
-        setKept(undefined);
-        setProgress(undefined);
-
+        let label = 'Starting the clone';
+        let percent: number | undefined;
+        const progress = toast.progress({
+            title: 'Cloning repository',
+            total: 100,
+            initialValue: null,
+            format: () => (percent === undefined ? label : `${label} ${percent}%`),
+            cancel: { label: 'Cancel', onPress: () => controller.abort() },
+        });
+        modal.cancel();
         try {
-            const made = await transport.cloneGit({ url: address, path }, setProgress, controller.signal);
-
+            const made = await transport.cloneGit(
+                { url: address, path },
+                next => {
+                    label = next.label;
+                    percent =
+                        next.percent === undefined ? undefined : Math.min(100, Math.max(0, Math.round(next.percent)));
+                    progress.update(percent ?? null);
+                },
+                controller.signal
+            );
             if (controller.signal.aborted) return;
-
             onAdd([made]);
-            modal.cancel();
+            toast.success({ title: 'Repository cloned', message: made, timeout: 0 });
         } catch (error) {
-            if (controller.signal.aborted || isAbort(error)) return;
-
-            setKept({ inputs, ...reasonOf(error) });
-            setRefresh(count => count + 1);
-        } finally {
-            if (running.current === controller) {
-                running.current = null;
-                setIsCloning(false);
-                setProgress(undefined);
+            if (!controller.signal.aborted && !isAbort(error)) {
+                const failure = reasonOf(error);
+                toast.error({
+                    title: "Couldn't clone the repository",
+                    message: [failure.message, failure.hint].filter(Boolean).join(' — '),
+                    timeout: 10000,
+                });
             }
+        } finally {
+            progress.close();
         }
     };
-
-    const cancel = () => running.current?.abort();
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
@@ -213,7 +203,7 @@ export function CloneRepositoryForm({ transport, onAdd }: CloneRepositoryProps) 
         );
 
     return (
-        <form ref={form} className={styles.form} onSubmit={submit}>
+        <form className={styles.form} onSubmit={submit}>
             <Text variant="heading-3">Clone repository</Text>
 
             <FormField layout="vertical">
@@ -224,7 +214,6 @@ export function CloneRepositoryForm({ transport, onAdd }: CloneRepositoryProps) 
                     value={url}
                     onChange={setUrl}
                     placeholder="https://github.com/owner/repo.git"
-                    isDisabled={isCloning}
                     autoFocus
                 />
             </FormField>
@@ -233,7 +222,7 @@ export function CloneRepositoryForm({ transport, onAdd }: CloneRepositoryProps) 
                 chosen={chosen}
                 typed={folder}
                 shown={known}
-                isLocked={isCloning}
+                isLocked={false}
                 onPick={choose ? pick : undefined}
                 onType={setFolder}
                 onReset={() => {
@@ -257,16 +246,8 @@ export function CloneRepositoryForm({ transport, onAdd }: CloneRepositoryProps) 
                 </div>
             )}
 
-            {isCloning && <CloneProgress progress={progress} />}
-
             <div className={styles.actions}>
-                {isCloning && (
-                    <Button ref={cancelButton} type="button" variant="bordered" onPress={cancel}>
-                        Cancel
-                    </Button>
-                )}
-                {/* No Cancel while it waits for an address: the window's close button, Escape and a click outside already close it. */}
-                <Button type="submit" color="primary" fullWidth isDisabled={!canClone} isPending={isCloning}>
+                <Button type="submit" color="primary" fullWidth isDisabled={!canClone}>
                     Clone
                 </Button>
             </div>
@@ -403,41 +384,6 @@ function SaveTo({ answer, isStale }: SaveToProps) {
                         </Text>
                     )}
                 </>
-            )}
-        </div>
-    );
-}
-
-/** What git is doing now: its own line and percent over a bar, or the line with a spinner while it gives no percent. */
-function CloneProgress({ progress }: { progress?: GitCloneProgress }) {
-    const percent =
-        progress?.percent === undefined ? undefined : Math.min(100, Math.max(0, Math.round(progress.percent)));
-
-    return (
-        <div className={styles.progress}>
-            <div className={styles.details}>
-                {percent === undefined && <Spinner size="xs" />}
-                <Text variant="sm" truncate className={styles.label}>
-                    {progress?.label ?? 'Starting the clone'}
-                </Text>
-                {percent !== undefined && (
-                    <Text variant="sm" color="secondary" className={styles.figure}>
-                        {`${percent}%`}
-                    </Text>
-                )}
-            </div>
-            {percent !== undefined && (
-                <div
-                    className={styles.track}
-                    role="progressbar"
-                    aria-label={progress?.label}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={percent}
-                    aria-valuetext={`${percent}%`}
-                >
-                    <div className={styles.fill} style={{ width: `${percent}%` }} />
-                </div>
             )}
         </div>
     );

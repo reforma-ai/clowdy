@@ -1,9 +1,14 @@
+import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
+import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
+import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 
-import { AccountLine, SignInAction, SignInPanel } from './Account';
+import { AccountLine, AccountNotice, SignInAction, SignInPanel } from './Account';
 import styles from './ProviderCard.module.css';
 import { ProviderIcon } from './ProviderIcon';
 import { PermissionPresets, ProviderAdvanced, ProviderSettings } from './ProviderSettings';
@@ -25,13 +30,16 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
     const installed = agent.status !== 'missing' && agent.status !== 'needs-runtime';
     const isOn = agent.enabled && installed;
     const usage = isOn ? agent.usage : undefined;
+    const updating =
+        (agent.maintenance?.state === 'running' && agent.maintenance.action === 'update') ||
+        commands.pending.has('maintain:update');
     const settings =
         agent.settings?.filter(
             setting => ![COMMIT_MESSAGE_SETTING_ID, 'subagents', 'promptSuggestions'].includes(setting.id)
         ) ?? [];
 
     return (
-        <SettingsLayout.Card as="section" divided aria-label={agent.name}>
+        <SettingsLayout.Card as="section" divided aria-label={agent.name} className={styles.card}>
             <SettingsLayout.Block className={styles.identity}>
                 <span className={styles.icon}>
                     <ProviderIcon agentId={agent.id} size={24} />
@@ -45,6 +53,46 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                         {agent.version && (
                             <Text variant="xs" color="secondary" className={styles.version}>{`v${agent.version}`}</Text>
                         )}
+                        {updating ? (
+                            <Text as="span" variant="xs" className={styles.updating} role="status">
+                                <Spinner size="xs" /> Updating
+                            </Text>
+                        ) : agent.canUpdate &&
+                          agent.release?.state === 'available' &&
+                          agent.maintenance?.state !== 'running' ? (
+                            <Text as="span" variant="xs">
+                                <Tooltip content={`Version ${agent.release.latestVersion}`}>
+                                    <Button
+                                        variant="inline"
+                                        color="primary"
+                                        onPress={() => void commands.maintain('update')}
+                                    >
+                                        Update available
+                                    </Button>
+                                </Tooltip>
+                            </Text>
+                        ) : agent.release?.state === 'available' && !agent.canUpdate ? (
+                            agent.updateGuide ? (
+                                <Text as="span" variant="xs">
+                                    <Tooltip content={`Version ${agent.release.latestVersion}`}>
+                                        <Button
+                                            variant="inline"
+                                            color="primary"
+                                            href={agent.updateGuide}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                        >
+                                            Update instructions
+                                        </Button>
+                                    </Tooltip>
+                                </Text>
+                            ) : (
+                                <Text
+                                    variant="xs"
+                                    color="secondary"
+                                >{`Update available: ${agent.release.latestVersion}`}</Text>
+                            )
+                        ) : null}
                     </header>
                     <AccountLine agent={agent} />
                 </div>
@@ -56,6 +104,53 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             isRefreshing={commands.pending.has('refresh')}
                             onRefresh={() => void commands.refresh()}
                         />
+                    )}
+                    {agent.canInstall && agent.maintenance?.state !== 'running' && (
+                        <Button
+                            variant="filled"
+                            color="primary"
+                            size="sm"
+                            isPending={commands.pending.has('maintain:install')}
+                            onPress={() => void commands.maintain('install')}
+                        >
+                            {agent.installLabel ?? 'Install'}
+                        </Button>
+                    )}
+                    {agent.installGuide && (
+                        <>
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                href={agent.installGuide}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                Open installation guide
+                            </Button>
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                isPending={commands.pending.has('rescan')}
+                                onPress={() => void commands.rescan()}
+                            >
+                                Check again
+                            </Button>
+                        </>
+                    )}
+                    {(agent.release?.state === 'unknown' || agent.release?.state === 'current') && (
+                        <Button
+                            variant="bordered"
+                            size="sm"
+                            isPending={commands.pending.has('rescan')}
+                            onPress={() => void commands.rescan()}
+                        >
+                            Check for updates
+                        </Button>
+                    )}
+                    {agent.updateGuide && !agent.canUpdate && (!agent.release || agent.release.state === 'unknown') && (
+                        <Button variant="bordered" size="sm" href={agent.updateGuide} target="_blank" rel="noreferrer">
+                            Update instructions
+                        </Button>
                     )}
                     <SignInAction agent={agent} commands={commands} />
                     <Switch
@@ -69,6 +164,50 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     />
                 </div>
 
+                <AccountNotice agent={agent} className={styles.signIn} />
+                {agent.maintenanceNote && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        {agent.maintenanceNote}
+                    </Text>
+                )}
+                {agent.maintenanceUnavailable && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        {agent.maintenanceUnavailable}
+                    </Text>
+                )}
+                {agent.maintenance?.state === 'running' && agent.maintenance.action === 'install' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn} role="status">
+                        Installing in the selected environment…
+                    </Text>
+                )}
+                {agent.maintenance?.state === 'failed' && (
+                    <Alert color="danger" className={styles.signIn}>
+                        <AlertIcon>
+                            <AttentionCircle />
+                        </AlertIcon>
+                        <AlertDescription>{agent.maintenance.message}</AlertDescription>
+                    </Alert>
+                )}
+                {agent.release?.state === 'available' && !agent.canUpdate && !agent.updateGuide && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        Update using the method that installed this client
+                    </Text>
+                )}
+                {agent.release?.state === 'checking' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn} role="status">
+                        Checking for updates
+                    </Text>
+                )}
+                {agent.release?.state === 'unknown' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        Could not check for updates in the selected environment
+                    </Text>
+                )}
+                {agent.installGuide && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        Install in the selected environment, then check again
+                    </Text>
+                )}
                 <SignInPanel agent={agent} commands={commands} className={styles.signIn} />
             </SettingsLayout.Block>
 

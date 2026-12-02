@@ -30,7 +30,7 @@ describe('chat download', () => {
                 images: [{ id: 'img', mimeType: 'image/png' }],
             },
             { kind: 'tool', toolCallId: 'u', name: 'Pending', input: {}, state: 'running' },
-            { kind: 'question', questionId: 'q', text: 'Choose', options: [], answer: 'Yes' },
+            { kind: 'question', questionId: 'q', title: 'Choose', options: [], answer: 'Yes' },
             { kind: 'reasoning', text: 'private', done: true },
             { kind: 'assistant', text: 'Finish', done: false }
         );

@@ -59,6 +59,40 @@ const desktop: DesktopBridge = {
         },
     },
     setThemeSource: theme => ipcRenderer.invoke(IPC_CHANNELS.setThemeSource, theme),
+    showNotification: notification => ipcRenderer.invoke(IPC_CHANNELS.showNotification, notification),
+    onNotificationClick: listener => {
+        const handler = (_event: unknown, value: unknown) => {
+            if (typeof value !== 'object' || value === null) return;
+            const { projectId, chatId } = value as Record<string, unknown>;
+            if (typeof projectId === 'string' && typeof chatId === 'string') listener({ projectId, chatId });
+        };
+
+        ipcRenderer.on(IPC_CHANNELS.notificationClicked, handler);
+        return () => void ipcRenderer.removeListener(IPC_CHANNELS.notificationClicked, handler);
+    },
+    notificationFailureDetails: true,
+    onNotificationFailure: listener => {
+        const handler = (_event: unknown, value: unknown) => {
+            if (typeof value !== 'object' || value === null) return listener();
+            const { title, body, projectId, chatId, kind } = value as Record<string, unknown>;
+            if (
+                typeof title === 'string' &&
+                typeof body === 'string' &&
+                typeof projectId === 'string' &&
+                typeof chatId === 'string'
+            ) {
+                listener({
+                    title,
+                    body,
+                    projectId,
+                    chatId,
+                    ...(kind === 'completion' || kind === 'attention' || kind === 'failure' ? { kind } : {}),
+                });
+            } else listener();
+        };
+        ipcRenderer.on(IPC_CHANNELS.notificationFailed, handler);
+        return () => void ipcRenderer.removeListener(IPC_CHANNELS.notificationFailed, handler);
+    },
     chooseDirectories: () => ipcRenderer.invoke(IPC_CHANNELS.chooseDirectories),
     saveMarkdown: (filename, content) => ipcRenderer.invoke(IPC_CHANNELS.saveMarkdown, filename, content),
     remote,

@@ -40,7 +40,7 @@ export function RemoteIndicator() {
     if (!environment) return null;
 
     const status = remoteEnvironments.status;
-    const { label, tone } = statusView(status);
+    const { label, tone } = statusView(status, environment);
 
     return (
         <Button

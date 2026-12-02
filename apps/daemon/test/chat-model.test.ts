@@ -102,16 +102,133 @@ describe('the provider, model and reasoning level of a chat', () => {
     test("the project's model is for the project's agent, not for another one a chat names", async () => {
         const { h, project } = await setup();
 
-        h.ok('project.update', { projectId: project.id, settings: { model: 'smart' } });
+        h.ok('project.update', { projectId: project.id, settings: { model: 'smart', effort: 'high' } });
 
         const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'other' });
 
         h.ok('chat.send', { chatId: chat.id, text: 'hello' });
 
-        expect(h.store.db.query('SELECT engine, model FROM chats WHERE id = ?').get(chat.id)).toEqual({
+        expect(h.store.db.query('SELECT engine, model, effort FROM chats WHERE id = ?').get(chat.id)).toEqual({
             engine: 'other',
             model: null,
+            effort: null,
         });
+    });
+
+    test('a chat that names nothing takes the project model and level', async () => {
+        const { h, engine, project } = await setup();
+
+        h.ok('project.update', { projectId: project.id, settings: { model: 'smart', effort: 'high' } });
+
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+
+        h.ok('chat.send', { chatId: chat.id, text: 'hello' });
+        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
+        expect(engine.turns[0]).toMatchObject({ model: 'smart', effort: 'high' });
+        expect(h.store.db.query('SELECT engine, model, effort FROM chats WHERE id = ?').get(chat.id)).toEqual({
+            engine: 'fake',
+            model: 'smart',
+            effort: 'high',
+        });
+    });
+
+    test("a chat that names its own model does not take the project's level", async () => {
+        const { h, engine, project } = await setup();
+
+        h.ok('project.update', { projectId: project.id, settings: { model: 'smart', effort: 'high' } });
+
+        const { chat } = h.ok('chat.create', { projectId: project.id, model: 'fast' });
+
+        h.ok('chat.send', { chatId: chat.id, text: 'hello' });
+        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
+        expect(engine.turns[0]).toMatchObject({ model: 'fast' });
+        expect(engine.turns[0].effort).toBeUndefined();
+    });
+
+    test("naming the project's model does not take its level", async () => {
+        const { h, engine, project } = await setup();
+
+        h.ok('project.update', { projectId: project.id, settings: { model: 'smart', effort: 'high' } });
+
+        const { chat } = h.ok('chat.create', { projectId: project.id, model: 'smart' });
+
+        h.ok('chat.send', { chatId: chat.id, text: 'hello' });
+        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
+        expect(engine.turns[0]).toMatchObject({ model: 'smart' });
+        expect(engine.turns[0].effort).toBeUndefined();
+        expect(h.store.db.query('SELECT engine, model, effort FROM chats WHERE id = ?').get(chat.id)).toEqual({
+            engine: 'fake',
+            model: 'smart',
+            effort: null,
+        });
+    });
+
+    test('changing the project agent leaves an existing chat and does not give its model to the next one', async () => {
+        const { h, other, project } = await setup();
+
+        h.ok('project.update', {
+            projectId: project.id,
+            settings: { engine: 'fake', model: 'old-model', effort: 'high' },
+        });
+
+        const { chat } = h.ok('chat.create', {
+            projectId: project.id,
+            engine: 'fake',
+            model: 'old-model',
+            effort: 'high',
+        });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'hello' });
+
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+        h.ok('project.update', { projectId: project.id, settings: { engine: 'other' } });
+
+        expect(h.store.db.query('SELECT engine, model, effort FROM chats WHERE id = ?').get(chat.id)).toEqual({
+            engine: 'fake',
+            model: 'old-model',
+            effort: 'high',
+        });
+        expect(h.run(runId)).toMatchObject({ engine: 'fake', model: 'old-model', effort: 'high' });
+
+        const next = h.ok('chat.create', { projectId: project.id }).chat;
+
+        h.ok('chat.send', { chatId: next.id, text: 'next' });
+        await waitFor(() => other.turns.length === 1, 'the next chat to start on the other agent');
+        expect(other.turns[0].model).toBeUndefined();
+        expect(other.turns[0].effort).toBeUndefined();
+        expect(h.store.db.query('SELECT engine, model, effort FROM chats WHERE id = ?').get(next.id)).toEqual({
+            engine: 'other',
+            model: null,
+            effort: null,
+        });
+    });
+
+    test('a new chat can use a selected agent when the project default was removed', async () => {
+        const { h, project } = await setup();
+        h.ok('project.update', { projectId: project.id, settings: { engine: 'gemini', model: 'old-model' } });
+
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'fake' });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'hello' });
+
+        expect(h.run(runId)).toMatchObject({ engine: 'fake' });
+        expect(h.run(runId).model).toBeUndefined();
+    });
+
+    test('a started chat on a removed agent refuses another message without changing its session', async () => {
+        const retired = new ScriptEngine(finishing);
+        const engines = new Map([...scriptEngines(new ScriptEngine(finishing)), ['gemini', retired]]);
+        const h = await startHarness({}, { engines });
+        harnesses.push(h);
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'gemini' });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'first' });
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn to end');
+        engines.delete('gemini');
+
+        const cursor = h.store.headCursor();
+        expect(failure(h.send('chat.send', { chatId: chat.id, text: 'second' })).code).toBe('unavailable');
+        expect(h.store.headCursor()).toBe(cursor);
+        expect(h.run(runId).engine).toBe('gemini');
+        expect(retired.turns).toHaveLength(1);
     });
 
     test('changing the model is not activity: the chat keeps its place in the order', async () => {

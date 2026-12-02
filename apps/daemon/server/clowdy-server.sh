@@ -495,6 +495,10 @@ Usage: $PROG <command>
 Commands:
   install [--fresh-only | --update-only] [--no-service] [--force]
                                Install this package for the current user
+  direct-enable <bind-ip> <port>  Enable direct access and create a token if needed
+  direct-disable               Disable direct access
+  token-rotate                 Replace the direct access token
+  token-show                   Print the token for the operator
   status                       The service, and what the running daemon answers (version, protocol, active runs)
   start | stop | restart       Control the service
   logs [-f] [-n <lines>]       The daemon's log (journalctl --user -u clowdy-daemon)
@@ -1120,6 +1124,69 @@ cmd_uninstall() {
     say "Your projects (~/Clowdy) are untouched. Lingering, if it was switched on, stays on: loginctl disable-linger $(id -un)"
 }
 
+# Rewrite only our settings, atomically, without putting the token in a process argument.
+write_direct_settings() {
+    local mode=$1 host=${2:-} port=${3:-} token= tmp
+    acquire_lock
+    mkdir -p "$(dirname "$ENV_FILE")"
+    [ ! -L "$ENV_FILE" ] || die 'settings file must not be a symlink'
+    umask 077
+    tmp=$(mktemp "${ENV_FILE}.XXXXXX") || die 'cannot create settings file'
+    if [ -f "$ENV_FILE" ]; then
+        if grep -Eq '^[[:space:]]+(CLOWDY_DIRECT_HOST|CLOWDY_DIRECT_PORT|CLOWDY_TOKEN)[[:space:]]*=' "$ENV_FILE" || grep -Eq '^(CLOWDY_DIRECT_HOST|CLOWDY_DIRECT_PORT|CLOWDY_TOKEN)[[:space:]]+=' "$ENV_FILE"; then
+            rm -f "$tmp"
+            die 'remove whitespace around direct settings keys before continuing'
+        fi
+        awk '!/^CLOWDY_DIRECT_HOST=/ && !/^CLOWDY_DIRECT_PORT=/ && !/^CLOWDY_TOKEN=/' "$ENV_FILE" >"$tmp"
+    fi
+    token=$(env_file_get CLOWDY_TOKEN)
+    if [ "$mode" = enable ] && [ -n "$token" ] && ! printf '%s' "$token" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$'; then
+        rm -f "$tmp"
+        die 'existing CLOWDY_TOKEN is malformed; rotate it explicitly'
+    fi
+    if [ "$mode" = rotate ] || { [ "$mode" = enable ] && [ -z "$token" ]; }; then
+        token=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+        [ "${#token}" -eq 64 ] || { rm -f "$tmp"; die 'could not generate token'; }
+    fi
+    if [ "$mode" = rotate ]; then
+        host=$(env_file_get CLOWDY_DIRECT_HOST)
+        port=$(env_file_get CLOWDY_DIRECT_PORT)
+    fi
+    [ -z "$token" ] || printf 'CLOWDY_TOKEN=%s\n' "$token" >>"$tmp"
+    if [ "$mode" != disable ]; then
+        [ -z "$host" ] || printf 'CLOWDY_DIRECT_HOST=%s\nCLOWDY_DIRECT_PORT=%s\n' "$host" "$port" >>"$tmp"
+    fi
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$ENV_FILE"
+    say 'Settings saved. Restart the daemon to apply them.'
+}
+
+cmd_direct_enable() {
+    [ $# -eq 2 ] || usage_error 'direct-enable needs a bind IP and port'
+    # The same rule as the daemon: one specific address. ::ffff:0:0 is 0.0.0.0 written as IPv6 and listens on every interface.
+    "$BUN" -e '
+const net = require("node:net");
+const [host, port] = process.argv.slice(1);
+let canonical = host;
+try {
+    if (net.isIP(host) === 6) canonical = new URL("http://[" + host + "]").hostname.slice(1, -1);
+} catch (error) {
+    process.exit(1);
+}
+if (
+    !net.isIP(host) ||
+    host.includes("%") ||
+    canonical === "0.0.0.0" ||
+    canonical === "::" ||
+    canonical === "::ffff:0:0" ||
+    !/^[0-9]+$/.test(port) ||
+    +port < 1 ||
+    +port > 65535
+) process.exit(1);
+' "$1" "$2" || die 'bind address must be a specific IP and port must be 1 to 65535'
+    write_direct_settings enable "$1" "$2"
+}
+
 # ---- main -------------------------------------------------------------------------------------------------------------------------------------
 
 main() {
@@ -1131,6 +1198,10 @@ main() {
     shift
     case $command in
     install) cmd_install "$@" ;;
+    direct-enable) cmd_direct_enable "$@" ;;
+    direct-disable) [ $# -eq 0 ] || usage_error 'direct-disable takes no arguments'; write_direct_settings disable ;;
+    token-rotate) [ $# -eq 0 ] || usage_error 'token-rotate takes no arguments'; write_direct_settings rotate ;;
+    token-show) [ $# -eq 0 ] || usage_error 'token-show takes no arguments'; env_file_get CLOWDY_TOKEN; printf '\n' ;;
     status) cmd_status "$@" ;;
     start) cmd_start "$@" ;;
     stop) cmd_stop "$@" ;;

@@ -73,12 +73,12 @@ function entryOf(item: StreamItem): string | undefined {
             return `Clowdy: ${clip(body.text)}`;
         case 'question':
             if (body.state === 'dismissed') {
-                return `You asked the user: ${clip(body.text)} The user cancelled the question without an answer.`;
+                return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))} The user cancelled the question without an answer.`;
             }
             if (body.state === 'cancelled' || body.state === 'expired' || body.state === 'preparing') {
-                return `You tried to ask the user: ${clip(body.text)} The question was withdrawn without an answer.`;
+                return `You tried to ask the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))} The question was withdrawn without an answer.`;
             }
-            return `You asked the user: ${clip(body.text)}${answerOf(body)}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
+            return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))}${answerOf(body)}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
         case 'error':
             return `Error: ${clip(body.text)}`;
     }

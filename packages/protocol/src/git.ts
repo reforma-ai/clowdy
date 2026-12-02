@@ -52,7 +52,7 @@
  *                                         configuration applies (signing, hooks: nothing is skipped). A message that is empty or over `MAX_GIT_MESSAGE_CHARS`, no paths,
  *                                         a path that is not a changed file of the place and a folder that is not a repository are `invalid`; a merge, a cherry-pick or a revert
  *                                         in progress (unless `conclude` finishes a merge that has no conflict left), a file with merge conflicts and a commit git refuses (a hook that fails, no signature, no identity) are `conflict`
- *                                         with git's first `fatal:`, `error:` or hook line as the message and, for a signing key that cannot be used, `details.hint`
+ *                                         with git's first `fatal:` or `error:` line, else the first problem a hook marked (`✖`), else the first line of its output that is not progress (`[STARTED]`), as the message and, for a signing key that cannot be used, `details.hint`
  *                                         (`GitErrorDetails`); a commit that did not end in time is `unavailable`.
  * POST /v1/projects/:id/git/message   -> GitMessage. Body `GitMessageRequest`: the ticked `paths`. The first line of a Conventional Commits message for them, written by
  *                                         the agent the person turned `Commit messages` on for, in a run of its own with no tools: Codex when it is on and signed in,
@@ -72,7 +72,8 @@
  * POST /v1/projects/:id/git/pull     -> GitRemoteResult. Same body. Fetches `origin`, then takes what the upstream has with `git merge --no-edit @{upstream}` (only for a branch whose upstream is the
  *                                         branch of its own name: one that tracks another, as `git switch -c feat origin/main` does, is `invalid`, since it is not published). A fast-forward when the
  *                                         branch has nothing of its own, a merge commit when it does (`merged`). A merge that stops on conflicts answers `state: 'conflicts'` (not an error): the merge
- *                                         has started and is left for the person. Nothing is rebased, reset or discarded. `pulled` says how many commits came in (0: already up to date).
+ *                                         has started and is left for the person. A merge that no path is unmerged in but a hook refused to commit (`commit-msg` rejecting the message) is `conflict` with the hook's line and a `details.hint`
+ *                                         that the merge is still open. Nothing is rebased, reset or discarded. `pulled` says how many commits came in (0: already up to date).
  * POST /v1/projects/:id/git/update   -> GitRemoteResult. Body `GitUpdateRequest`. Fetches `origin`, then merges the place's base (`git merge --no-edit <base>`, the same base a comparison uses) into the branch.
  *                                         When `syncBase` is true, checks the base on origin and fast-forwards an unchecked-out local base without pushing. Local-only or diverged commits refuse the update;
  *                                         a checked-out base is left alone and reported in `baseWarning`.
@@ -460,7 +461,12 @@ export type GitPullRequestInfo =
           pullRequest?: GitPullRequest;
           /** All effective origin push URLs name the same GitLab.com project as its fetch URL. */
           gitLabCreate?: true;
-          /** All effective origin push URLs name the same GitHub.com repository as its fetch URL. */
+          /**
+           * Whether the app may push to origin before creating a pull request. On GitHub.com, every effective push URL names
+           * that repository and is a documented github.com remote. On an enterprise host, a signed-in read succeeded and every
+           * effective push URL is exactly the fetch URL. `repo` drops credentials and SSH ports, so it is not a remote address.
+           * The flag opens no browser form.
+           */
           gitHubCreate?: true;
       };
 

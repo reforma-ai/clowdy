@@ -22,7 +22,7 @@ const thought = (at: number, done = true) =>
     item({ kind: 'reasoning', text: 'Hm.', done, ...(done && { durationMs: 2000 }) }, at);
 const note = (at: number) => item({ kind: 'note', text: 'started' }, at);
 const failure = (at: number) => item({ kind: 'error', text: 'It failed' }, at);
-const asking = (at: number) => item({ kind: 'question', questionId: `q-${at}`, text: 'Which one?', options: [] }, at);
+const asking = (at: number) => item({ kind: 'question', questionId: `q-${at}`, title: 'Which one?', options: [] }, at);
 const permission = (at: number, state: 'open' | 'decided' | 'cancelled' | 'expired' = 'open') =>
     item(
         {
@@ -565,6 +565,18 @@ describe('streamBlocks', () => {
         const items = conversation();
 
         expect(streamBlocks(items, active)).toEqual(groupToolRuns(foldFinishedWork(items, active)));
+    });
+
+    it('reuses earlier turns until a child link in that turn changes', () => {
+        const items = conversation();
+        const first = streamBlocks(items, true, new Set(['another-run:call']));
+        const unrelated = streamBlocks(items, true, new Set(['another-run:call', 'another-run:second']));
+        const linked = streamBlocks(items, true, new Set(['r:t-1000']));
+        const removed = streamBlocks(items, true, new Set());
+
+        expect(unrelated[0]).toBe(first[0]);
+        expect(linked[0]).not.toBe(unrelated[0]);
+        expect(removed[0]).not.toBe(linked[0]);
     });
 
     it("keeps the blocks of a turn the person wrote past while the latest one streams, and makes them again when one of the turn's items changes", () => {

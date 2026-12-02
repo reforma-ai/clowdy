@@ -144,7 +144,7 @@ describe('Markdown', () => {
             const out = html('Edit `src/booking/price.ts` next.');
 
             expect(out).toContain('data-streamdown="inline-code-chip"');
-            expect(out).toContain('>price.ts<');
+            expect(out).toContain('>src/booking/price.ts<');
             expect(out).toContain('aria-label="Open src/booking/price.ts"');
         });
 
@@ -169,7 +169,7 @@ describe('Markdown', () => {
             const out = html('```12:20:src/booking/price.ts\nconst a = 1;\n```');
 
             expect(out).toContain('data-streamdown="code-block-header"');
-            expect(out).toContain('price.ts (12-20)');
+            expect(out).toContain('src/booking/price.ts (12-20)');
             expect(out).toContain('aria-label="Copy code"');
         });
     });

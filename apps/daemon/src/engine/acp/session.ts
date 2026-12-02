@@ -596,6 +596,8 @@ export class AcpSession implements EngineSession {
         const { approve } = this.options;
         // A transport retained for title or prediction metadata is not a running turn.
         if (this.finished || this.lingering || this.signal.aborted || withdrawn.aborted) return undefined;
+        // A provider can reject a request whose options the approval UI cannot represent faithfully.
+        if (agent.cancelPermissionRequest?.(request)) return undefined;
 
         if (agent.permission.answer === 'allow') {
             return optionFor(request.options, 'allow_once');
