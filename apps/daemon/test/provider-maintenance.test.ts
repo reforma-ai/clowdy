@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -79,6 +79,102 @@ describe('managed client maintenance', () => {
         expect(updated.version).toBe('1.1.0');
         expect(updated.path).not.toBe(previous);
         expect(Bun.file(previous).size).toBeGreaterThan(0);
+        s.maintenance.stop();
+    });
+
+    test('releases an interrupted update with inherited pipes and permits a retry', async () => {
+        const s = setup();
+        const npm = join(s.bin, 'npm');
+        const installer = readFileSync(npm);
+        s.maintenance.start('codex', 'install');
+        const original = await s.settle();
+        expect(original.version).toBe('1.0.0');
+        s.setLatest('1.1.0');
+        const marker = join(s.dir, 'orphan-wrote');
+        writeFileSync(
+            npm,
+            `#!/bin/sh
+(/bin/sleep 1; echo orphan > "${marker}") &
+kill -KILL $$
+`,
+            { mode: 0o755 }
+        );
+        s.maintenance.start('codex', 'update');
+        const failed = await s.settle();
+        expect(failed.maintenance?.state).toBe('failed');
+        expect(failed.path).toBe(original.path);
+        writeFileSync(npm, installer, { mode: 0o755 });
+        s.maintenance.start('codex', 'update');
+        const retried = await s.settle();
+        expect(retried).toMatchObject({ version: '1.1.0', maintenance: { state: 'done' } });
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        expect(existsSync(marker)).toBe(false);
+        expect(await Bun.file(original.path!).text()).toContain('1.0.0');
+        s.maintenance.stop();
+    });
+
+    test('refuses an update when an escaped descendant keeps its output open and allows retry', async () => {
+        const s = setup();
+        const npm = join(s.bin, 'npm');
+        const installer = readFileSync(npm, 'utf8');
+        const helper = join(s.dir, 'escape.js');
+        const pidFile = join(s.dir, 'escaped.pid');
+        try {
+            s.maintenance.start('codex', 'install');
+            const original = await s.settle();
+            expect(original.version).toBe('1.0.0');
+            s.setLatest('1.1.0');
+            writeFileSync(
+                helper,
+                `const child = Bun.spawn(['/bin/sleep', '10'], {detached: true, stdout: 'inherit', stderr: 'inherit'});
+await Bun.write(${JSON.stringify(pidFile)}, String(child.pid));
+child.unref();
+process.exit(0);
+`
+            );
+            writeFileSync(
+                npm,
+                `${installer}
+exec "${process.execPath}" "${helper}"
+`,
+                { mode: 0o755 }
+            );
+            s.maintenance.start('codex', 'update');
+            const failed = await s.settle();
+            expect(failed.maintenance?.state).toBe('failed');
+            expect(failed.path).toBe(original.path);
+            writeFileSync(npm, installer, { mode: 0o755 });
+            s.maintenance.start('codex', 'update');
+            const retried = await s.settle();
+            expect(retried).toMatchObject({ version: '1.1.0', maintenance: { state: 'done' } });
+        } finally {
+            if (existsSync(pidFile)) {
+                try {
+                    process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL');
+                } catch {
+                    // The disposable child has already exited.
+                }
+            }
+            s.maintenance.stop();
+        }
+    });
+
+    test('stops descendants before publishing a successful installation', async () => {
+        const s = setup();
+        const npm = join(s.bin, 'npm');
+        const installer = readFileSync(npm, 'utf8');
+        writeFileSync(
+            npm,
+            `${installer}
+(/bin/sleep 1; echo corrupted > "$prefix/node_modules/.bin/codex") &
+`,
+            { mode: 0o755 }
+        );
+        s.maintenance.start('codex', 'install');
+        const installed = await s.settle();
+        expect(installed).toMatchObject({ version: '1.0.0', maintenance: { state: 'done' } });
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        expect(await Bun.file(installed.path!).text()).toContain('1.0.0');
         s.maintenance.stop();
     });
 
