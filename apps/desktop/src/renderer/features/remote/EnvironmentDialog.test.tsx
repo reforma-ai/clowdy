@@ -4,7 +4,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openEnvironmentDialog } from './EnvironmentDialog';
-import { BUILD, buttonNamed, mockBridge, press, settle, stateOf, type } from './testing';
+import { BUILD, mockBridge, press, settle, stateOf, type } from './testing';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -29,7 +29,58 @@ afterEach(async () => {
 });
 
 describe('Add environment', () => {
-    it('asks for the fields of an environment, with the server data folder behind Advanced', async () => {
+    it('offers direct connection with a masked token and saves its target', async () => {
+        const bridge = mockBridge(stateOf(null));
+        await open({ bridge });
+        await act(async () => {
+            Modal.opened[0].selectTab('direct');
+        });
+        await settle();
+        expect(field('Server token').type).toBe('password');
+        expect(field('Identity file')).toBeNull();
+        const releases = document.body.querySelector<HTMLAnchorElement>(
+            'a[href="https://github.com/reforma-ai/clowdy/releases"]'
+        );
+        expect(releases?.textContent).toContain('Download server archive');
+        const commands = [...document.body.querySelectorAll('code')].map(node => node.textContent);
+        expect(commands).toContain('uname -m');
+        expect(commands).toContain('tar -xzf clowdy-server-<version>-linux-<arch>.tar.gz');
+        expect(commands).toContain('./clowdy-server-<version>-linux-<arch>/install.sh');
+        expect(commands).toContain('~/.local/bin/clowdy-server direct-enable <ip> <port>');
+        expect(commands).toContain('~/.local/bin/clowdy-server restart');
+        expect(commands).toContain('~/.local/bin/clowdy-server token-show');
+        await type(field('Host'), '10.1.2.3');
+        await type(field('Port'), '8080');
+        await submit();
+        expect(errors()).toContain('Enter the server token');
+        await type(field('Server token'), 'a'.repeat(64));
+        await submit();
+        expect(bridge.save).toHaveBeenCalledWith({
+            id: undefined,
+            name: '10.1.2.3',
+            host: '10.1.2.3',
+            port: 8080,
+            transport: 'direct',
+            token: 'a'.repeat(64),
+        });
+    });
+
+    it.each([
+        ['', 'Enter the port and server token'],
+        ['a'.repeat(64), 'Enter the port'],
+    ])('identifies missing direct fields', async (token, message) => {
+        const bridge = mockBridge(stateOf(null));
+        await open({ bridge });
+        await act(async () => Modal.opened[0].selectTab('direct'));
+        await settle();
+        await type(field('Host'), '10.1.2.3');
+        await type(field('Server token'), token);
+        await submit();
+        expect(errors()).toContain(message);
+        expect(bridge.save).not.toHaveBeenCalled();
+    });
+
+    it('asks for the fields of an environment', async () => {
         await open({ bridge: mockBridge(stateOf(null)) });
 
         expect(document.body.textContent).toContain('Add remote server');
@@ -41,10 +92,6 @@ describe('Add environment', () => {
             true,
         ]);
         expect(field('Server data folder')).toBeNull();
-
-        await press(buttonNamed(document.body, 'Advanced'));
-
-        expect(field('Server data folder')).not.toBeNull();
     });
 
     it('shows the error of every field that is wrong once a save is tried, and sends nothing', async () => {
@@ -113,6 +160,41 @@ describe('Add environment', () => {
         });
     });
 
+    it('splits a pasted target on blur and saves its parts', async () => {
+        const bridge = mockBridge(stateOf(null));
+        await open({ bridge });
+        await type(field('Host'), 'deploy@[2001:db8::1]:2222');
+        await act(async () => field('Host').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+        expect([field('Host').value, field('User').value, field('Port').value]).toEqual([
+            '2001:db8::1',
+            'deploy',
+            '2222',
+        ]);
+        await submit();
+        await settle();
+        expect(bridge.save).toHaveBeenCalledExactlyOnceWith({
+            name: '2001:db8::1',
+            host: '2001:db8::1',
+            user: 'deploy',
+            port: 2222,
+        });
+    });
+
+    it('keeps conflicting fields and refuses to save', async () => {
+        const bridge = mockBridge(stateOf(null));
+        await open({ bridge });
+        await type(field('User'), 'other');
+        await type(field('Host'), 'deploy@host:2222');
+        await act(async () => field('Host').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+        await submit();
+        expect([field('Host').value, field('User').value, field('Port').value]).toEqual([
+            'deploy@host:2222',
+            'other',
+            '',
+        ]);
+        expect(bridge.save).not.toHaveBeenCalled();
+    });
+
     it('keeps the form open with the words of the main process when it refuses what the form let through', async () => {
         const bridge = mockBridge(stateOf(null));
 
@@ -131,6 +213,32 @@ describe('Add environment', () => {
 });
 
 describe('Edit environment', () => {
+    it('requires the token again after a direct destination changes', async () => {
+        const bridge = mockBridge(stateOf(null));
+        const environment = {
+            id: 'env_build',
+            name: 'Direct',
+            host: '127.0.0.1',
+            port: 4321,
+            transport: 'direct' as const,
+        };
+        await open({ bridge, environment });
+        await type(field('Host'), '127.0.0.2');
+        await submit();
+        expect(bridge.save).not.toHaveBeenCalled();
+        expect(errors()).toContain('Enter the server token');
+        await type(field('Server token'), 'b'.repeat(64));
+        await submit();
+        expect(bridge.save).toHaveBeenCalledWith({
+            id: environment.id,
+            name: 'Direct',
+            host: '127.0.0.2',
+            port: 4321,
+            transport: 'direct',
+            token: 'b'.repeat(64),
+        });
+    });
+
     it('is filled in from the environment, and saves it under the same id', async () => {
         const bridge = mockBridge(stateOf(null));
 
@@ -154,12 +262,10 @@ describe('Edit environment', () => {
         expect(bridge.connect).not.toHaveBeenCalled();
     });
 
-    it('closes without saving when nothing changed, and opens Advanced for an environment that has a data folder', async () => {
+    it('closes without saving when nothing changed', async () => {
         const bridge = mockBridge(stateOf(null));
 
         await open({ bridge, environment: { ...BUILD, dataDir: '/srv/clowdy' } });
-
-        expect(field('Server data folder').value).toBe('/srv/clowdy');
 
         await submit();
         await settle();

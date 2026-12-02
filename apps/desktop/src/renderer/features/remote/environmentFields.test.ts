@@ -66,6 +66,25 @@ describe('inputOf', () => {
         expect(validateFields({ ...fields, user: 'other' }).user).toBeDefined();
         expect(validateFields({ ...fields, host: 'a@b@c' }).host).toBeDefined();
     });
+    it.each([
+        'host:0',
+        'host:65536',
+        'host:abc',
+        '[2001:db8::1',
+        'user@@host',
+        'host:22:bad',
+        '[2001:::1]:22',
+        '2001:::1',
+    ])('rejects malformed target %s', host => {
+        expect(validateFields({ ...valid, host }).host).toBeDefined();
+    });
+
+    it('accepts an SSH alias with a port and refuses a duplicate port', () => {
+        const fields = { ...EMPTY_FIELDS, host: 'build-alias:2200' };
+        expect(inputOf(fields)).toEqual({ name: 'build-alias', host: 'build-alias', port: 2200 });
+        expect(validateFields({ ...fields, port: '22' }).port).toBeDefined();
+    });
+
     it('trims the fields and leaves out the optional ones that are empty', () => {
         expect(inputOf({ ...valid, name: ' Build server ', host: ' build.example.com ' })).toEqual({
             name: 'Build server',

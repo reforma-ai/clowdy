@@ -54,16 +54,46 @@ function portOf(text: string): number | undefined {
     return /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
 }
 
-/** Split an optional SSH login from the host without accepting ambiguous targets. */
-function targetOf(text: string): { host: string; user?: string } | undefined {
-    const parts = text.trim().split('@');
-
-    if (parts.length === 1 && isValidRemoteHost(parts[0])) return { host: parts[0] };
-    if (parts.length === 2 && isValidRemoteUser(parts[0]) && isValidRemoteHost(parts[1])) {
-        return { user: parts[0], host: parts[1] };
+/** Validate IPv6 without interpreting its last segment as a port. */
+function isIPv6(host: string): boolean {
+    try {
+        return new URL(`http://[${host}]/`).hostname.startsWith('[');
+    } catch {
+        return false;
     }
+}
 
-    return undefined;
+/** Parse a target only when its user, host and optional port are unambiguous. */
+function targetOf(text: string): { host: string; user?: string; port?: string } | undefined {
+    const parts = text.trim().split('@');
+    if (parts.length > 2) return undefined;
+    const user = parts.length === 2 ? parts[0] : undefined;
+    if (user !== undefined && !isValidRemoteUser(user)) return undefined;
+    const address = parts.at(-1)!;
+    let host = address;
+    let port: string | undefined;
+    if (address.startsWith('[')) {
+        const match = /^\[([0-9a-fA-F:.]+)\](?::(\d+))?$/.exec(address);
+        if (!match || !isIPv6(match[1])) return undefined;
+        host = match[1];
+        port = match[2];
+    } else {
+        const colons = [...address].filter(char => char === ':').length;
+        if (colons === 1) {
+            const match = /^([^:]+):(\d+)$/.exec(address);
+            if (!match) return undefined;
+            [, host, port] = match;
+        } else if (colons > 1 && !isIPv6(address)) return undefined;
+    }
+    if (!isValidRemoteHost(host) || (port !== undefined && !isValidRemotePort(Number(port)))) return undefined;
+    return { host, user, port };
+}
+
+/** Move target components into empty fields, leaving conflicts visible for correction. */
+export function normalizeTarget(fields: EnvironmentFields): EnvironmentFields {
+    const target = targetOf(fields.host);
+    if (!target || (target.user && fields.user.trim()) || (target.port && fields.port.trim())) return fields;
+    return { ...fields, host: target.host, user: target.user ?? fields.user, port: target.port ?? fields.port };
 }
 
 /**
@@ -84,6 +114,7 @@ export function validateFields(fields: EnvironmentFields): EnvironmentErrors {
     if (host === '') errors.host = 'Enter a host name or an address';
     else if (!targetOf(host)) errors.host = 'Use a host name or user@host, without spaces';
     else if (targetOf(host)?.user && user) errors.user = 'Enter the user only once';
+    if (targetOf(host)?.port && fields.port.trim()) errors.port = 'Enter the port only once';
 
     if (user !== '' && !isValidRemoteUser(user)) errors.user = 'Start with a letter, and use no spaces';
 
@@ -101,7 +132,7 @@ export function inputOf(fields: EnvironmentFields, id?: string): RemoteEnvironme
     const target = targetOf(fields.host);
     const host = target?.host ?? fields.host.trim();
     const user = target?.user ?? fields.user.trim();
-    const port = portOf(fields.port);
+    const port = portOf(target?.port ?? fields.port);
     const identityFile = fields.identityFile.trim();
     const dataDir = fields.dataDir.trim();
 

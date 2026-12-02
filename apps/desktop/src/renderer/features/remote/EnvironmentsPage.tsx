@@ -3,15 +3,11 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Plus } from '@clowdy/icons/14';
 
-import { CopyField } from './CopyField';
 import { EnvironmentCard, LocalCard } from './EnvironmentCard';
 import { openEnvironmentDialog } from './EnvironmentDialog';
 import styles from './EnvironmentsPage.module.css';
 import { remoteEnvironments } from './remoteStore';
-import { installCommandOf, STATUS_COMMAND, setupTargetOf } from './remoteView';
 import { reopeningSettings } from './reopenSettings';
-
-import type { RemoteEnvironment } from '../../../shared/remote';
 
 const DESCRIPTION = 'Run Clowdy on a Linux server you control, and pick up your chats and work from any computer';
 
@@ -34,65 +30,31 @@ export function AddEnvironmentButton() {
     );
 }
 
-/**
- * How a server is set up, in the order it is done: the commands to copy. The install command is the one for `target`, with its port and key, when an environment is waiting for its
- * server; otherwise it has `user@host` to fill in.
- */
-function ServerSetup({ target }: { target: RemoteEnvironment | undefined }) {
+function ServerSetup() {
     return (
-        <SettingsLayout.Section
-            title="How to set up a server"
-            description="The server keeps working when this app is closed"
-        >
-            <SettingsLayout.Card divided>
+        <SettingsLayout.Section title="Set up a server" description="The server keeps working when this app is closed">
+            <SettingsLayout.Card>
                 <SettingsLayout.Block className={styles.step}>
                     <Text variant="sm" color="secondary">
-                        <a
+                        Connect to a Linux server over SSH and install Clowdy from the app, or set it up manually for a
+                        direct connection on a trusted network. The server needs glibc, systemd, tar and git. SSH needs
+                        a key that works without a prompt.
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        Install and sign in to your coding agent separately on the server
+                    </Text>
+                    <div>
+                        <Button
+                            variant="inline"
+                            color="primary"
+                            size="sm"
                             href="https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install"
                             target="_blank"
                             rel="noreferrer"
                         >
-                            Manual server setup instructions
-                        </a>
-                    </Text>
-                    <Text variant="sm" weight="medium">
-                        1. Install from a Clowdy checkout
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        {target
-                            ? `Run this from a Clowdy checkout using the login, port and identity file for ${target.name}`
-                            : 'Run this from a Clowdy checkout with your SSH login'}
-                    </Text>
-                    <CopyField
-                        label="Install command"
-                        value={target ? installCommandOf(target) : './clowdy server install user@host'}
-                    />
-                </SettingsLayout.Block>
-                <SettingsLayout.Block className={styles.step}>
-                    <Text variant="sm" weight="medium">
-                        2. Check that it runs
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        Run this on the server to check its status
-                    </Text>
-                    <CopyField label="Status command" value={STATUS_COMMAND} />
-                </SettingsLayout.Block>
-                <SettingsLayout.Block className={styles.step}>
-                    <Text variant="sm" weight="medium">
-                        3. Sign in a coding agent on the server
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        Sign in to a coding agent such as Claude Code or Codex on the server before starting chats
-                    </Text>
-                </SettingsLayout.Block>
-                <SettingsLayout.Block className={styles.step}>
-                    <Text variant="sm" weight="medium">
-                        4. Add it here and connect
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        Clowdy uses SSH keys without a password prompt. The server needs Linux with systemd, such as
-                        Ubuntu 22.04 or Debian 12 and newer.
-                    </Text>
+                            Manual server setup guide
+                        </Button>
+                    </div>
                 </SettingsLayout.Block>
             </SettingsLayout.Card>
         </SettingsLayout.Section>
@@ -136,7 +98,7 @@ export function EnvironmentsPage() {
         <SettingsLayout.Page description={DESCRIPTION}>
             <SettingsLayout.Section
                 title="Environments"
-                description="Use one environment at a time. Clowdy connects to remote servers through SSH."
+                description="Use one environment at a time. Connect to remote servers over SSH or directly."
             >
                 <div className={styles.list}>
                     <LocalCard isActive={state.activeId === null} />
@@ -155,7 +117,7 @@ export function EnvironmentsPage() {
                     ))}
                 </div>
             </SettingsLayout.Section>
-            <ServerSetup target={setupTargetOf(environments, id => remoteEnvironments.statusOf(id))} />
+            <ServerSetup />
         </SettingsLayout.Page>
     );
 }
