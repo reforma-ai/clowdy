@@ -36,8 +36,9 @@ function ServerSetup() {
             <SettingsLayout.Card>
                 <SettingsLayout.Block className={styles.step}>
                     <Text variant="sm" color="secondary">
-                        Add a Linux server and connect over SSH. If Clowdy is not installed, you can install it from the
-                        app. The server needs glibc, systemd, tar and git, and an SSH key that needs no prompt.
+                        Connect to a Linux server over SSH and install Clowdy from the app, or set it up manually for a
+                        direct connection on a trusted network. The server needs glibc, systemd, tar and git. SSH needs
+                        a key that works without a prompt.
                     </Text>
                     <Text variant="sm" color="secondary">
                         Install and sign in to your coding agent separately on the server

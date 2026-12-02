@@ -195,6 +195,15 @@ describe('Environments page', () => {
         }
     );
 
+    it('shows a token refusal for a direct connection', async () => {
+        const state = stateOf('env_build', { state: 'failed', failure: 'auth', message: 'denied' });
+        state.environments[0] = { ...state.environments[0], transport: 'direct' };
+        await draw(state);
+
+        expect(text(card('Build server'))).toContain('Token refused');
+        expect(text(card('Build server'))).toContain('The server refused the token');
+    });
+
     it('retries a failed connection', async () => {
         const bridge = await draw(
             stateOf('env_build', { state: 'failed', failure: 'unreachable', message: 'timed out' })

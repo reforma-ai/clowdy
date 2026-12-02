@@ -38,8 +38,14 @@ describe('Add environment', () => {
         await settle();
         expect(field('Server token').type).toBe('password');
         expect(field('Identity file')).toBeNull();
+        const commands = [...document.body.querySelectorAll('code')].map(node => node.textContent);
+        expect(commands).toContain('~/.local/bin/clowdy-server direct-enable <ip> <port>');
+        expect(commands).toContain('~/.local/bin/clowdy-server restart');
+        expect(commands).toContain('~/.local/bin/clowdy-server token-show');
         await type(field('Host'), '10.1.2.3');
         await type(field('Port'), '8080');
+        await submit();
+        expect(errors()).toContain('Enter the server token');
         await type(field('Server token'), 'a'.repeat(64));
         await submit();
         expect(bridge.save).toHaveBeenCalledWith({
@@ -50,6 +56,21 @@ describe('Add environment', () => {
             transport: 'direct',
             token: 'a'.repeat(64),
         });
+    });
+
+    it.each([
+        ['', 'Enter the port and server token'],
+        ['a'.repeat(64), 'Enter the port'],
+    ])('identifies missing direct fields', async (token, message) => {
+        const bridge = mockBridge(stateOf(null));
+        await open({ bridge });
+        await act(async () => Modal.opened[0].selectTab('direct'));
+        await settle();
+        await type(field('Host'), '10.1.2.3');
+        await type(field('Server token'), token);
+        await submit();
+        expect(errors()).toContain(message);
+        expect(bridge.save).not.toHaveBeenCalled();
     });
 
     it('asks for the fields of an environment', async () => {
@@ -198,7 +219,7 @@ describe('Edit environment', () => {
         await type(field('Host'), '127.0.0.2');
         await submit();
         expect(bridge.save).not.toHaveBeenCalled();
-        expect(errors().length).toBeGreaterThan(0);
+        expect(errors()).toContain('Enter the server token');
         await type(field('Server token'), 'b'.repeat(64));
         await submit();
         expect(bridge.save).toHaveBeenCalledWith({

@@ -127,8 +127,16 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
         }
         const destinationChanged =
             !!environment && (fields.host.trim() !== environment.host || Number(fields.port) !== environment.port);
-        if (direct && (!fields.port || ((!environment || destinationChanged) && !token))) {
-            setFailure('Enter the port and server token');
+        const missingPort = !fields.port.trim();
+        const missingToken = (!environment || destinationChanged) && !token.trim();
+        if (direct && (missingPort || missingToken)) {
+            setFailure(
+                missingPort && missingToken
+                    ? 'Enter the port and server token'
+                    : missingPort
+                      ? 'Enter the port'
+                      : 'Enter the server token'
+            );
             return;
         }
 
@@ -244,9 +252,9 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                     </Text>
                     <Text variant="sm" color="secondary">
                         Set the server's trusted-network IP and a free port with{' '}
-                        <code>clowdy-server direct-enable &lt;ip&gt; &lt;port&gt;</code>, then run{' '}
-                        <code>clowdy-server restart</code>. Run <code>clowdy-server token-show</code> and copy the token
-                        securely
+                        <code>~/.local/bin/clowdy-server direct-enable &lt;ip&gt; &lt;port&gt;</code>, then run{' '}
+                        <code>~/.local/bin/clowdy-server restart</code>. Run{' '}
+                        <code>~/.local/bin/clowdy-server token-show</code> and copy the token securely
                     </Text>
                 </>
             ) : (
