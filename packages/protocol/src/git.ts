@@ -729,6 +729,8 @@ export interface GitBranchMergePreview {
     sourceCommit: string;
     targetCommit: string;
     commits: number;
+    /** Commits selected for the operation, read at sourceCommit and targetCommit. Absent on older daemons. */
+    commitList?: GitCommit[];
     mode: 'up-to-date' | 'fast-forward' | 'merge-commit' | 'squash' | 'rebase';
     /** The destination's Git configuration allows only fast-forward merges. */
     fastForwardOnly?: true;

@@ -23,6 +23,7 @@ import {
     createFixtureData,
     DEFAULT_STATUSES,
     docsSources,
+    FIXTURE_GIT_COMMITS,
     FIXTURE_LIVE_RUN_ID,
     FIXTURE_LIVE_TEXT_ID,
     FIXTURE_LIVE_TOOL_ID,
@@ -773,7 +774,11 @@ export class FixtureTransport implements Transport {
             sourceCommit,
             targetCommit,
             mode,
-            commits: mode === 'up-to-date' ? 0 : 3,
+            commits: mode === 'up-to-date' ? 0 : FIXTURE_GIT_COMMITS.length,
+            commitList:
+                mode === 'up-to-date' || (mode === 'rebase' && relationship !== 'merge-commit')
+                    ? []
+                    : FIXTURE_GIT_COMMITS,
             ...(mode === 'rebase' && { replayCommits: relationship === 'merge-commit' ? 2 : 0 }),
             ...(targetPath && { targetPath }),
             ...(targetPath &&

@@ -176,6 +176,8 @@ export function RemoteMenu({
                     current,
                     direction: key === 'merge-from' ? 'from' : 'into',
                     hasOrigin,
+                    mainBranch: checkoutBranch,
+                    comparisonBase: base?.state === 'ready' ? base.name : undefined,
                     ...(key === 'merge-into-checkout' && { checkoutBranch: destination }),
                 });
             }
