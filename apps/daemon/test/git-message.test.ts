@@ -164,12 +164,32 @@ describe('buildPrompt', () => {
 });
 
 withStandIn('TextGeneration', () => {
+    test('runs a recipe declared by another provider', async () => {
+        const dataDir = tempDir('git-message');
+        const writer = new TextGeneration({
+            dataDir,
+            target: async () => ({ program: '/bin/cat', env: {} }),
+            providers: [
+                {
+                    spec: { id: 'other', name: 'Other', programs: [], launch: { kind: 'binary', args: [] } },
+                    commitMessage: {
+                        kind: 'process',
+                        recipe: { instructions: '', args: () => [], answer: run => run.stdout },
+                    },
+                },
+            ],
+        });
+
+        expect(await writer.run('other', 'fix: support another provider')).toBe('fix: support another provider');
+    });
+
     test('is no run at all for an agent it has no recipe for, or one that is not installed', async () => {
         const dataDir = tempDir('git-message');
         const missing = new TextGeneration({ target: async () => undefined, dataDir });
 
         await expect(missing.run('codex', 'prompt')).rejects.toBeInstanceOf(GenerateFailure);
         await expect(missing.run('claude', 'prompt')).rejects.toMatchObject({ reason: 'failed' });
+        await expect(missing.run('unknown', 'prompt')).rejects.toMatchObject({ reason: 'failed' });
         await expect(
             new TextGeneration({ target: async () => ({ program: '/bin/true', env: {} }), dataDir }).run(
                 'cursor',

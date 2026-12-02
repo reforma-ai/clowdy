@@ -1,11 +1,13 @@
 import { chatTitleSetting, commitMessageSetting } from '../../engine/acp/catalog';
 import { modePermissions } from '../permissions';
 import { codexAccount } from './account';
+import { codexCommitRecipe } from './commitRecipe';
 import { codexModels } from './models';
 
 import type { Provider } from '../types';
 
 export const codex: Provider = {
+    commitMessage: { kind: 'process', recipe: codexCommitRecipe },
     spec: {
         id: 'codex',
         name: 'Codex',

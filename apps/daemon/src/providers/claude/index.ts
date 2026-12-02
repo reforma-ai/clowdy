@@ -1,6 +1,7 @@
 import { chatTitleSetting, commitMessageSetting } from '../../engine/acp/catalog';
 import { modePermissions } from '../permissions';
 import { claudeAccount } from './account';
+import { claudeCommitRecipe } from './commitRecipe';
 import { claudeModels } from './models';
 
 import type { SettingEffect } from '../../engine/acp/catalog';
@@ -13,6 +14,7 @@ import type { Provider } from '../types';
 const CLOWDY_COMMAND: SettingEffect = { allowedTools: ['Bash(clowdy:*)'] };
 
 export const claude: Provider = {
+    commitMessage: { kind: 'process', recipe: claudeCommitRecipe },
     spec: {
         id: 'claude',
         name: 'Claude Code',

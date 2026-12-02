@@ -1,10 +1,12 @@
 import { commitMessageSetting } from '../../engine/acp/catalog';
 import { cursorAccount } from './account';
+import { cursorCommitMessage } from './commitRecipe';
 import { cursorModels } from './models';
 
 import type { Provider } from '../types';
 
 export const cursor: Provider = {
+    commitMessage: { kind: 'custom', run: cursorCommitMessage },
     spec: {
         id: 'cursor',
         name: 'Cursor',
