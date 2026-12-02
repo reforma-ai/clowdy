@@ -3910,6 +3910,14 @@ describe('worktree cards', () => {
         expect(navigation.querySelector('button[aria-current]')?.getAttribute('aria-label')).toBe(ordered[0].name);
     });
 
+    it('has no sidebar dots when there is only one space', async () => {
+        expect(container.querySelector('nav[aria-label="Switch space"]')).not.toBeNull();
+        await draw(() => {
+            store.projects = store.projects.filter(candidate => candidate.id === FIXTURE_PROJECT_ID);
+        });
+        expect(container.querySelector('nav[aria-label="Switch space"]')).toBeNull();
+    });
+
     it('keeps the project until a horizontal gesture settles and ignores its inertia', async () => {
         await store.prepareProject(FIXTURE_PERSONAL_PROJECT_ID)!.load();
         await draw();
