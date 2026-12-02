@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -78,6 +79,39 @@ function openSse() {
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
+    it('does not forward the bearer to a redirect destination', async () => {
+        let received = false;
+        let authorization: string | undefined;
+        const destination = createServer((_request, response) => {
+            received = true;
+            response.end('{}');
+        });
+        await new Promise<void>(resolve => destination.listen(0, '127.0.0.1', resolve));
+        const target = destination.address();
+        if (!target || typeof target === 'string') throw new Error('No destination port');
+        const daemon = createServer((request, response) => {
+            authorization = request.headers.authorization;
+            response.writeHead(302, { location: `http://127.0.0.1:${target.port}/stolen` });
+            response.end();
+        });
+        await new Promise<void>(resolve => daemon.listen(0, '127.0.0.1', resolve));
+        const address = daemon.address();
+        if (!address || typeof address === 'string') throw new Error('No daemon port');
+
+        try {
+            const transport = new HttpTransport({ url: `http://127.0.0.1:${address.port}`, token: 'secret' });
+
+            await expect(transport.getRootSnapshot()).rejects.toThrow();
+            expect(authorization).toBe('Bearer secret');
+            expect(received).toBe(false);
+        } finally {
+            await Promise.all([
+                new Promise<void>(resolve => daemon.close(() => resolve())),
+                new Promise<void>(resolve => destination.close(() => resolve())),
+            ]);
+        }
+    });
+
     it('sends the bearer token and the protocol version, and reads JSON', async () => {
         const { fetchImpl, calls } = scriptedFetch([json({ cursor: 3, projects: [] })]);
         const transport = new HttpTransport({ url: 'http://127.0.0.1:4310/', token: 'secret', fetch: fetchImpl });
