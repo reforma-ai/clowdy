@@ -83,6 +83,31 @@ function selectsOf(options: SessionConfigOption[] | null | undefined): SelectOpt
     );
 }
 
+/** Older ACP agents return model state outside the SDK's current session response type. */
+function legacyModelsOf(
+    response: unknown
+): { current?: string; choices: { value: string; name: string }[] } | undefined {
+    if (!response || typeof response !== 'object' || !('models' in response)) return undefined;
+    const models = response.models;
+    if (
+        !models ||
+        typeof models !== 'object' ||
+        !('availableModels' in models) ||
+        !Array.isArray(models.availableModels)
+    )
+        return undefined;
+    const choices = models.availableModels.flatMap((row: unknown) => {
+        if (!row || typeof row !== 'object' || !('modelId' in row) || typeof row.modelId !== 'string' || !row.modelId)
+            return [];
+        return [{ value: row.modelId, name: 'name' in row && typeof row.name === 'string' ? row.name : row.modelId }];
+    });
+    return {
+        current:
+            'currentModelId' in models && typeof models.currentModelId === 'string' ? models.currentModelId : undefined,
+        choices,
+    };
+}
+
 function isResumeWarningUpdate(update: SessionUpdate): boolean {
     return (
         update.sessionUpdate === 'agent_message_chunk' &&
@@ -292,6 +317,7 @@ export class V1Layer implements ProtocolLayer {
 
             let configOptions: SessionConfigOption[] | null | undefined;
             let modes: SessionModeState | null | undefined;
+            let legacyModels: ReturnType<typeof legacyModelsOf>;
             let resumed = false;
 
             if (options.resumeSessionId) {
@@ -304,6 +330,7 @@ export class V1Layer implements ProtocolLayer {
                         );
                         configOptions = response.configOptions;
                         modes = response.modes;
+                        legacyModels = legacyModelsOf(response);
                         resumed = true;
                     } else if (capabilities.loadSession) {
                         // The agent replays the whole conversation as updates before it answers; none of it is news.
@@ -316,6 +343,7 @@ export class V1Layer implements ProtocolLayer {
                             );
                             configOptions = response.configOptions;
                             modes = response.modes;
+                            legacyModels = legacyModelsOf(response);
                         } finally {
                             replaying = false;
                         }
@@ -343,6 +371,7 @@ export class V1Layer implements ProtocolLayer {
                 current = created.sessionId;
                 configOptions = created.configOptions;
                 modes = created.modes;
+                legacyModels = legacyModelsOf(created);
                 deps.costs.set(created.sessionId, 0);
             }
 
@@ -377,6 +406,19 @@ export class V1Layer implements ProtocolLayer {
                     if (modes?.currentModeId !== match.id) {
                         await request(
                             connection.agent.request(methods.agent.session.setMode, { sessionId: id, modeId: match.id })
+                        );
+                    }
+                    return true;
+                },
+                setLegacyModel: async wanted => {
+                    const lower = wanted.toLowerCase();
+                    const match =
+                        legacyModels?.choices.find(choice => choice.value.toLowerCase() === lower) ??
+                        legacyModels?.choices.find(choice => choice.name.toLowerCase() === lower);
+                    if (!match) return false;
+                    if (legacyModels?.current !== match.value) {
+                        await request(
+                            connection.agent.request('session/set_model', { sessionId: id, modelId: match.value })
                         );
                     }
                     return true;

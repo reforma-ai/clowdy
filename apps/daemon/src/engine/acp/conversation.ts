@@ -83,6 +83,8 @@ export interface Choices {
     strictMode?: boolean;
     /** Sends one change; gives back the options as they are now, or nothing when the answer lists none. */
     set(change: ConfigChange): Promise<SelectOption[] | undefined>;
+    /** Fallback when the session advertises legacy models instead of a model config option. */
+    setLegacyModel?(model: string): Promise<boolean>;
     /** Fallback for a session that advertised legacy modes instead of a config option. */
     setLegacyMode?(mode: string): Promise<boolean>;
 }
@@ -101,6 +103,7 @@ export async function applyChoices({
     mode,
     strictMode,
     set,
+    setLegacyModel,
     setLegacyMode,
 }: Choices): Promise<void> {
     let current = options;
@@ -108,10 +111,10 @@ export async function applyChoices({
     if (model) {
         const choice = modelChoice(current, model);
 
-        if (!choice) {
+        if (!choice && (selectsOf(current, 'model').length > 0 || !(await setLegacyModel?.(model)))) {
             if (strictModel) throw new Error(`${agent} does not offer the selected model "${model}"`);
             console.warn(`[clowdy] ${agent} offers no model called "${model}"; it keeps its own choice`);
-        } else if (!choice.unchanged) {
+        } else if (choice && !choice.unchanged) {
             const updated = await set(choice);
             const returnedModel = updated?.find(option => option.id === choice.configId);
             if (strictModel && returnedModel && returnedModel.currentValue !== choice.value) {

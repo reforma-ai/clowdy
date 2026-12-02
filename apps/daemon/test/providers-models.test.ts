@@ -8,6 +8,7 @@ import { PROVIDERS } from '../src/providers/builtin';
 import { claudeModelsError, parseClaudeModels } from '../src/providers/claude/models';
 import { codexModel } from '../src/providers/codex/models';
 import { cursorModels, parseCursorFamilies, parseCursorModels } from '../src/providers/cursor/models';
+import { geminiModels } from '../src/providers/gemini';
 import { ModelCatalog } from '../src/providers/models';
 import { openCodeModels } from '../src/providers/opencode';
 import { FAKE_AGENT } from './acp-helpers';
@@ -40,6 +41,43 @@ const response = (models: unknown[]) =>
         type: 'control_response',
         response: { subtype: 'success', request_id: 'clowdy-models', response: { models } },
     });
+
+describe('Gemini models', () => {
+    test('reads the CLI model list and rejects failed or malformed responses', async () => {
+        const executable = program(
+            'gemini',
+            `
+            [ "$1 $2 $3" = "--list-models --output-format json" ] || exit 2
+            [ "$FAIL" = yes ] && exit 3
+            [ "$BAD" = yes ] && { printf 'invalid'; exit 0; }
+            printf '[{"modelId":"auto","name":"Auto"},{"modelId":"model-a","name":"A"},{"modelId":"auto","name":"duplicate"}]'
+        `
+        );
+        const context = {
+            program: executable,
+            env: { PATH: process.env.PATH ?? '' },
+            cwd: root,
+            home: root,
+            platform: process.platform,
+            fetch,
+            now: () => 42,
+        };
+        expect(await geminiModels(context)).toEqual({
+            state: 'ok',
+            models: [
+                { id: 'auto', name: 'Auto' },
+                { id: 'model-a', name: 'A' },
+            ],
+            fetchedAt: 42,
+        });
+        for (const flag of ['FAIL', 'BAD']) {
+            expect(await geminiModels({ ...context, env: { ...context.env, [flag]: 'yes' } })).toMatchObject({
+                state: 'error',
+                models: [],
+            });
+        }
+    });
+});
 
 describe('OpenCode models', () => {
     test('lists selectable IDs and rejects a failed command even when it printed rows', async () => {
@@ -719,6 +757,7 @@ describe('ModelCatalog', () => {
             'codex',
             'cursor',
             'opencode',
+            'gemini',
         ]);
     });
 });
