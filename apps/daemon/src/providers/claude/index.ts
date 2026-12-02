@@ -59,6 +59,8 @@ export const claude: Provider = {
     },
     installGuide: 'https://code.claude.com/docs/en/setup',
     updateGuide: 'https://code.claude.com/docs/en/setup',
+    // `claude update` (its `--help`: "Check for updates and install if available; package-manager installs update through the package manager"), for the copy the person installed.
+    updater: { args: ['update'] },
     gitTextPriority: 1,
     pullRequest: { kind: 'comparison', run: claudePullRequest },
     commitMessage: { kind: 'process', recipe: claudeCommitRecipe },

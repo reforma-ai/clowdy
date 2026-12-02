@@ -194,6 +194,44 @@ describe('the cards', () => {
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
     });
 
+    it('updates a copy the person installed with its own updater and says what changed', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.updateCommand = 'codex update';
+                agent.release = { state: 'available', latestVersion: '0.172.0' };
+            })
+        );
+        expect(card('Codex').textContent).toContain('v0.166.0');
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Update available'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'codex')?.maintenance?.state).toBe('done')
+        );
+        await draw();
+        expect(card('Codex').textContent).toContain('Updated from 0.166.0 to 0.172.0');
+        expect(card('Codex').textContent).toContain('v0.172.0');
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+    });
+
+    it('shows what the CLI said when its update failed', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.updateCommand = 'codex update';
+                agent.release = { state: 'available', latestVersion: '0.172.0' };
+                agent.maintenance = {
+                    state: 'failed',
+                    action: 'update',
+                    message: 'Error: EACCES: permission denied, rename /x/codex',
+                };
+            })
+        );
+        expect(card('Codex').textContent).toContain('Error: EACCES: permission denied, rename /x/codex');
+        expect(button(card('Codex'), 'Update available')).toBeDefined();
+    });
+
     it('shows update progress instead of an action while an update runs', async () => {
         await start(
             withAgent('codex', agent => {

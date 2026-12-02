@@ -33,6 +33,11 @@ export interface AgentInfo {
     maintenanceUnavailable?: string;
     maintenanceNote?: string;
     canUpdate?: boolean;
+    /**
+     * The command Clowdy runs when the person presses Update on a copy it did not install: the CLI's own updater (`claude update`). Absent for a copy Clowdy
+     * installed itself, whose update is a fresh install of the newer release into its own folder.
+     */
+    updateCommand?: string;
     maintenance?: AgentMaintenance;
     /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.8.0`. */
     launch: string;
@@ -66,7 +71,9 @@ export interface AgentInfo {
 }
 
 export type AgentMaintenance =
-    | { state: 'running' | 'done'; action: 'install' | 'update' }
+    | { state: 'running'; action: 'install' | 'update' }
+    /** `message`: what an update of the person's own copy came to, in the CLI's own words or as the version change (`Updated from 2.1.312 to 2.1.320`). */
+    | { state: 'done'; action: 'install' | 'update'; message?: string }
     | { state: 'failed'; action: 'install' | 'update'; message: string };
 
 export type AgentRelease =

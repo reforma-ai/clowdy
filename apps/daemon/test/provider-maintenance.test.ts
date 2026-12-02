@@ -283,15 +283,33 @@ exec "${process.execPath}" "${helper}"
         expect((await first)[0]?.version).toBe('1.1.0');
     });
 
-    test('refuses to update an externally installed client', async () => {
+    test('refuses to update an externally installed client whose CLI has no updater', async () => {
         const s = setup();
-        writeFileSync(join(s.bin, 'codex'), '#!/bin/sh\necho codex-cli 1.0.0\n', { mode: 0o755 });
-        s.maintenance.start('codex', 'update');
-        const result = await s.settle();
+        const provider = { ...PROVIDERS.find(candidate => candidate.spec.id === 'codex')!, updater: undefined };
+        const registry = new AgentRegistry({
+            dataDir: join(s.dir, 'data'),
+            discovery: new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] }),
+            runtime: async () => process.execPath,
+            providers: [provider],
+        });
+        const maintenance = new Maintenance(registry, new Map([['codex', provider]]), join(s.dir, 'data'), () => {});
+        const marker = join(s.dir, 'ran');
+        writeFileSync(
+            join(s.bin, 'codex'),
+            `#!/bin/sh\necho codex-cli 1.0.0\n[ "$1" = update ] && echo ran > "${marker}"\nexit 0\n`,
+            { mode: 0o755 }
+        );
+        maintenance.start('codex', 'update');
+        let result = maintenance.decorate((await registry.list())[0]!);
+        for (let i = 0; i < 200 && result.maintenance?.state === 'running'; i++) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+            result = maintenance.decorate((await registry.list())[0]!);
+        }
         expect(result.maintenance?.state).toBe('failed');
         expect(result.canUpdate).toBeUndefined();
         expect(result.path).toBe(join(s.bin, 'codex'));
-        s.maintenance.stop();
+        expect(existsSync(marker)).toBe(false);
+        maintenance.stop();
     });
 
     test('refuses a downgrade of a managed client', async () => {

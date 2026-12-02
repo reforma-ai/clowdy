@@ -15,10 +15,14 @@ import { join } from 'node:path';
 
 import { parseVersion } from '../engine/acp/discovery';
 import { killTree } from '../process/kill';
+import { runUpdater, updateCommand } from './updater';
 
 import type { AgentInfo, AgentMaintenance } from '@clowdy/protocol';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Provider } from './types';
+
+/** What an update of the person's own copy came to stays on its card this long, then the card is quiet again. */
+const KEEP_DONE_MS = 10 * 60_000;
 
 /** Compare only stable versions; unknown channels must never be silently replaced. */
 function stableParts(value: string | undefined): number[] | undefined {
@@ -80,14 +84,31 @@ export function managedProgram(dataDir: string | undefined, id: string, binary: 
 export class Maintenance {
     private jobs = new Map<string, AgentMaintenance>();
     private completed = new Map<string, { path: string; version: string }>();
+    /** When an update of the person's own copy ended well: the copy changes by itself afterwards (its own updater, the person), so no later version is held against the job. */
+    private ownDone = new Map<string, number>();
     private stopper = new AbortController();
     private stopped = false;
     constructor(
         private registry: AgentRegistry,
         private providers: ReadonlyMap<string, Provider>,
         private dataDir: string | undefined,
-        private announce: () => void
+        private announce: () => void,
+        private now: () => number = Date.now
     ) {}
+
+    /** A copy the person put on this machine, which the CLI's own updater can update: found by the registry (not chosen by hand), ready to run, and not Clowdy's own. */
+    private updatesItself(info: AgentInfo, provider: Provider | undefined): provider is Provider {
+        const managed = provider?.managedNpm;
+
+        return (
+            !!provider?.updater &&
+            (process.platform === 'darwin' || process.platform === 'linux') &&
+            info.status === 'ready' &&
+            !!info.path &&
+            !info.overrides?.path &&
+            !(managed && info.path === managedProgram(this.dataDir, info.id, managed.binary))
+        );
+    }
 
     decorate(info: AgentInfo): AgentInfo {
         const provider = this.providers.get(info.id);
@@ -104,8 +125,17 @@ export class Maintenance {
             !!info.path &&
             !info.overrides?.path &&
             info.path === managedProgram(this.dataDir, info.id, spec.binary);
+        const ownUpdate = this.updatesItself(info, provider);
         let job = this.jobs.get(info.id);
         const completed = this.completed.get(info.id);
+        const finished = this.ownDone.get(info.id);
+
+        if (job?.state === 'done' && finished !== undefined && this.now() - finished > KEEP_DONE_MS) {
+            job = undefined;
+            this.jobs.delete(info.id);
+            this.ownDone.delete(info.id);
+        }
+
         // A list obtained before publication must never be paired with the completed job.
         if (
             job?.state === 'done' &&
@@ -150,22 +180,24 @@ export class Maintenance {
                 (!spec.initialVersion || info.version?.split('.')[0] === spec.initialVersion.split('.')[0]) && {
                     canUpdate: true,
                 }),
+            ...(ownUpdate && { canUpdate: true, updateCommand: updateCommand(provider) }),
             ...(job && { maintenance: job }),
         };
     }
 
     start(id: string, action: 'install' | 'update'): void {
         const provider = this.providers.get(id);
-        if (
-            !provider?.managedNpm ||
-            !provider.latestRelease ||
-            !this.dataDir ||
-            !['darwin', 'linux'].includes(process.platform) ||
-            !['x64', 'arm64'].includes(process.arch)
-        )
+        const onPlatform = ['darwin', 'linux'].includes(process.platform);
+        const managedCopy =
+            !!provider?.managedNpm &&
+            !!provider.latestRelease &&
+            !!this.dataDir &&
+            ['x64', 'arm64'].includes(process.arch);
+        if (!provider || !onPlatform || !(managedCopy || (action === 'update' && provider.updater)))
             throw new Error('Automatic installation is not supported in this environment');
         if (this.jobs.get(id)?.state === 'running') throw new Error('An installation is already running');
         this.completed.delete(id);
+        this.ownDone.delete(id);
         this.jobs.set(id, { state: 'running', action });
         this.announce();
         void this.run(id, action, provider).catch(error => {
@@ -185,7 +217,12 @@ export class Maintenance {
     }
 
     private async run(id: string, action: 'install' | 'update', provider: Provider): Promise<void> {
-        const spec = provider.managedNpm!;
+        const current = (await this.registry.list()).find(info => info.id === id);
+        if (action === 'update' && current && this.updatesItself(current, provider))
+            return this.runOwnUpdate(id, provider);
+        if (!provider.managedNpm || !provider.latestRelease || !this.dataDir)
+            throw new Error('The selected client cannot be updated by Clowdy');
+        const spec = provider.managedNpm;
         const reason = spec.unavailable?.(action);
         if (reason) throw new Error(reason);
         const before = (await this.registry.list()).find(info => info.id === id);
@@ -307,6 +344,33 @@ export class Maintenance {
             throw error;
         }
     }
+    /**
+     * Updates a copy the person installed with the CLI's own updater, and reads the version again to say what changed. The registry looks afresh first, so a copy that updated itself
+     * a moment ago is not reported as updated by this run.
+     */
+    private async runOwnUpdate(id: string, provider: Provider): Promise<void> {
+        this.registry.refresh();
+        const before = (await this.registry.list()).find(info => info.id === id);
+        const target = before && this.updatesItself(before, provider) ? await this.registry.probeTarget(id) : undefined;
+        if (!before || !target || target.program !== before.path)
+            throw new Error('The selected client cannot be updated by Clowdy');
+        const run = await runUpdater(provider, target, this.stopper.signal);
+        if (this.stopped) throw new Error('The update was interrupted');
+        this.registry.refresh();
+        const after = (await this.registry.list()).find(info => info.id === id);
+        if (!run.ok) throw new Error(run.message);
+        if (!after?.path || !after.version) throw new Error('The client could not be read after the update');
+        const message =
+            after.version === before.version
+                ? run.message || 'Already up to date'
+                : before.version
+                  ? `Updated from ${before.version} to ${after.version}`
+                  : `Updated to ${after.version}`;
+        this.jobs.set(id, { state: 'done', action: 'update', message });
+        this.ownDone.set(id, this.now());
+        this.announce();
+    }
+
     /** Starts no shell, bounds execution and kills the process group if stopped or timed out. */
     private runProcess(
         command: string,

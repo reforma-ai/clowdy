@@ -2883,7 +2883,19 @@ export class FixtureTransport implements Transport {
                 this.#agentsChanged();
                 setTimeout(() => {
                     if (agent.maintenance?.state !== 'running') return;
-                    agent.maintenance = { state: 'done', action: command.action };
+                    const latest = agent.release?.state === 'available' ? agent.release.latestVersion : undefined;
+                    // A copy the person installed is updated by its own CLI, which reports the change.
+                    agent.maintenance = {
+                        state: 'done',
+                        action: command.action,
+                        ...(agent.updateCommand &&
+                            latest && {
+                                message: agent.version
+                                    ? `Updated from ${agent.version} to ${latest}`
+                                    : `Updated to ${latest}`,
+                            }),
+                    };
+                    if (agent.updateCommand && latest) agent.version = latest;
                     if (command.action === 'install') {
                         agent.status = 'ready';
                         agent.path = '/fixture/managed-client';

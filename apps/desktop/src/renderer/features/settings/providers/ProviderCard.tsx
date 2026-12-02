@@ -19,6 +19,11 @@ import { useAgentCommands } from './useAgentCommands';
 
 import type { AgentInfo } from '@clowdy/protocol';
 
+/** What pressing Update does: the CLI's own command on a copy the person installed, a fresh copy of the release on one of Clowdy's own. */
+function updateHint(agent: AgentInfo, version: string): string {
+    return agent.updateCommand ? `Runs ${agent.updateCommand} to get version ${version}` : `Version ${version}`;
+}
+
 /**
  * One provider. Its first block is one row: the mark; the name over who is signed in; and at the end the button that reads the usage
  * again (not while a sign-in runs), the sign-in button and the switch. A running sign-in is a plate under that row, with Cancel.
@@ -61,7 +66,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                           agent.release?.state === 'available' &&
                           agent.maintenance?.state !== 'running' ? (
                             <Text as="span" variant="xs">
-                                <Tooltip content={`Version ${agent.release.latestVersion}`}>
+                                <Tooltip content={updateHint(agent, agent.release.latestVersion)}>
                                     <Button
                                         variant="inline"
                                         color="primary"
@@ -178,6 +183,11 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 {agent.maintenance?.state === 'running' && agent.maintenance.action === 'install' && (
                     <Text variant="xs" color="secondary" className={styles.signIn} role="status">
                         Installing in the selected environment…
+                    </Text>
+                )}
+                {agent.maintenance?.state === 'done' && agent.maintenance.message && (
+                    <Text variant="xs" color="secondary" className={styles.signIn} role="status">
+                        {agent.maintenance.message}
                     </Text>
                 )}
                 {agent.maintenance?.state === 'failed' && (

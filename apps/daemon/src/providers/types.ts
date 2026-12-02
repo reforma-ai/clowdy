@@ -57,6 +57,15 @@ export interface PermissionSupport {
 }
 
 /**
+ * The CLI's own updater, which the person starts with a button for a copy Clowdy did not install (Clowdy's own copies in `provider-clients/<id>` are replaced
+ * by a newer release instead, `managedNpm`). The CLI knows how it was installed: it updates itself, or says which package manager to ask.
+ */
+export interface ProviderUpdater {
+    /** The arguments after the program: `['update']`. Only listed once the CLI's `--help` or its vendor's documentation shows the command. */
+    args: readonly string[];
+}
+
+/**
  * Everything the daemon knows about one agent and everything it asks of the agent's vendor, in one object in one module (`providers/<id>.ts`, or
  * `providers/<id>/index.ts` when it has parts), named in `PROVIDERS` (`builtin.ts`), the only registration. An agent whose vendor has nothing to
  * ask is just a `spec`; each method is optional, and the daemon does without the ones a provider does not have.
@@ -88,6 +97,8 @@ export interface Provider {
         managedEnv?: Record<string, string>;
         unavailable?(action: 'install' | 'update'): string | undefined;
     };
+    /** The CLI's own updater, run for a copy the person installed. */
+    updater?: ProviderUpdater;
     /** Fetch the latest stable release; reject when its source cannot be read. */
     latestRelease?(fetcher: typeof fetch, signal: AbortSignal, installedVersion?: string): Promise<string>;
     commitMessage?:
