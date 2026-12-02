@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { backoffDelay, EngineLimits, parseLimit } from '../src/runs/limits';
@@ -347,9 +347,9 @@ describe('subscription limits', () => {
     });
 
     test('every live run of the engine stops at once, not only the one that saw the rejection', async () => {
-        const resets = resetIn(300);
+        let now = Date.now();
         const never = latch();
-        const { h, engine, start } = await setup(async function* ({ options, signal, number }) {
+        const { h, engine, start, limits } = await setup(async function* ({ options, signal, number }) {
             yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
 
             if (options.resumeSessionId) {
@@ -359,11 +359,13 @@ describe('subscription limits', () => {
             }
 
             if (number === 3) {
-                yield { type: 'limit', status: 'rejected', resetsAt: resets };
+                yield { type: 'limit', status: 'rejected', resetsAt: now + 300 };
             }
 
             await never.wait(signal);
         });
+        // Hold the limit clock until every run has entered the blocked state.
+        spyOn(limits, 'now').mockImplementation(() => now);
         const runs = [start('A'), start('B')];
 
         await waitFor(() => engine.turns.length === 2, 'two live runs');
@@ -374,6 +376,7 @@ describe('subscription limits', () => {
             () => runs.every(id => h.run(id).status === 'blocked') && h.run(third).status === 'blocked',
             'all three to wait for the reset'
         );
+        now += 301;
         await waitFor(
             () => [...runs, third].every(id => h.run(id).status === 'succeeded'),
             'all three to continue',
