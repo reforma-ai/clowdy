@@ -180,8 +180,8 @@ describe('the message box in edit mode', () => {
             await mount();
 
             expect(tiles()).toHaveLength(1);
-            expect(container.textContent).toContain('form.txt');
-            expect(container.textContent).not.toContain('draft.txt');
+            expect(tiles()[0]?.getAttribute('aria-label')).toBe('form.txt');
+            expect(container.querySelector('[aria-label="draft.txt"]')).toBeNull();
 
             await pick(new File(['a'], 'new.txt', { type: 'text/plain' }));
 
