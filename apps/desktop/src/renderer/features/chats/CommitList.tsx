@@ -14,24 +14,27 @@ import { SummaryGroup, SummaryNote } from './SummaryRow';
 import { useSummaryListMotion } from './useSummaryListMotion';
 
 import type { GitCommit } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 
 /** Commits in Info and in a read-only merge preview. */
 export function CommitList({
     commits,
     total,
     onCommit,
+    wrapContent,
 }: {
     commits: GitCommit[];
     total: number;
     onCommit?: (sha: string) => void;
+    wrapContent?: (content: ReactNode) => ReactNode;
 }) {
     const now = useNow();
     const [all, setAll] = useState(false);
     const visible = all ? commits : commits.slice(0, 5);
     const motion = useSummaryListMotion(visible, commit => commit.sha);
 
-    return (
-        <SummaryGroup title="Commits" summary={`${total}`}>
+    const content = (
+        <>
             {motion.rows.length ? (
                 <Collapsible as="Fragment" defaultOpen>
                     <ComposerBannerList label="Branch commits" listRef={motion.listRef}>
@@ -82,6 +85,12 @@ export function CommitList({
                 <SummaryNote>No branch commits</SummaryNote>
             )}
             {commits.length < total && <SummaryNote>Showing the most recent commits</SummaryNote>}
+        </>
+    );
+
+    return (
+        <SummaryGroup title="Commits" summary={`${total}`}>
+            {wrapContent ? wrapContent(content) : content}
         </SummaryGroup>
     );
 }

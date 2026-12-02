@@ -11,14 +11,9 @@
     justify-content: space-between;
 }
 
-.preview {
-    min-height: var(--spacing-96);
-    min-width: 0;
-}
-
 .previewStatus {
     display: flex;
-    flex: 1;
+    min-height: var(--spacing-64);
     align-items: center;
     justify-content: center;
     text-align: center;
