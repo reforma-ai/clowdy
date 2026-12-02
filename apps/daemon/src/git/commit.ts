@@ -70,15 +70,15 @@ export const isHookProblem = (line: string): boolean => PROBLEM_MARK.test(line);
  * the first problem a hook marked (`✖`), else the first line of what was printed on its error stream (a hook's) that is not about its progress, else of its output. One line, cut, without colour codes and without a credential in an address: never the whole of it, since a hook may print anything.
  */
 export function failureLine(stderr: string, stdout: string, fallback = 'git could not make the commit'): string {
-    const printed = printedLines(stderr);
-    // The line that names the signing key comes first: git adds its own `fatal: failed to write commit object` after what the signing program said.
+    const errors = printedLines(stderr);
+    const output = printedLines(stdout);
+    const printed = [...errors, ...output];
+    // Hook errors may be on stdout while stderr only contains progress or a wrapper failure.
     const line =
         printed.find(namesSigningKey) ??
         printed.find(candidate => /^(?:fatal|error):/i.test(candidate)) ??
         printed.find(isHookProblem) ??
         printed.find(candidate => !isHookProgress(candidate)) ??
-        printed[0] ??
-        printedLines(stdout)[0] ??
         fallback;
 
     return shownLine(line);

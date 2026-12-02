@@ -103,6 +103,7 @@ describe('the moves of a place to and from origin', () => {
             action: 'sync',
             message: '! [rejected] main -> main (fetch first)',
             hint: 'Pull first',
+            syncBranch: 'main',
         });
         vi.advanceTimersByTime(NOTICE_MS * 10);
         expect(actions.failure).toBeDefined();

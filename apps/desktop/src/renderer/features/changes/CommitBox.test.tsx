@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { observable } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -85,7 +86,7 @@ const commitButton = () =>
     [...container.querySelectorAll<HTMLButtonElement>('button')].find(candidate =>
         candidate.textContent?.trim().startsWith('Commit')
     );
-const alert = () => container.querySelector('[role="alert"]');
+const alert = () => document.querySelector('[role="alertdialog"]');
 
 async function type(text: string) {
     await act(async () => {
@@ -141,17 +142,21 @@ async function draw() {
 }
 
 beforeEach(() => {
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
     act(() => root.unmount());
     container.remove();
     stop?.();
     store.dispose();
     sourceControlPreferences.setAutoSync(true);
+    vi.restoreAllMocks();
 });
 
 describe('the commit box', () => {
@@ -319,12 +324,16 @@ describe('the commit box', () => {
         await settle();
 
         expect(message().value).toBe('');
-        expect(alert()?.textContent).toBe("Couldn't write the message");
+        expect(alert()?.textContent).toContain("Couldn't write the message");
         expect(generateButton()?.disabled).toBe(false);
 
-        // The line goes when the person acts again.
-        await type('x');
+        expect(container.querySelector('[role="alert"]')).toBeNull();
+        await press([...alert()!.querySelectorAll('button')].find(button => button.textContent === 'Close')!);
+        await settle();
         expect(alert()).toBeNull();
+        await press(generateButton()!);
+        await settle();
+        expect(alert()?.textContent).toContain("Couldn't write the message");
     });
 
     it('does not commit with Enter alone, which is a new line', async () => {
@@ -395,7 +404,7 @@ describe('the commit box', () => {
         await press(commitButton()!);
         await settle();
 
-        expect(alert()?.textContent).toBe('pre-commit: 2 problems in src/limits.ts');
+        expect(alert()?.textContent).toContain('pre-commit: 2 problems in src/limits.ts');
     });
 
     it("commits nothing and writes nothing with no file ticked, and ticks every file again from the box's own tick", async () => {
@@ -945,7 +954,7 @@ describe('a push that origin turned down for newer commits, after a commit', () 
         await settle();
 
         const retry = () =>
-            [...container.querySelectorAll<HTMLButtonElement>('[role="alert"] button')].find(
+            [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(
                 candidate => candidate.textContent === 'Retry Sync'
             );
 
@@ -983,7 +992,9 @@ describe('a push that origin turned down for newer commits, after a commit', () 
         await settle();
 
         expect(alert()?.textContent).toContain('sync failed: error: No private key found');
-        expect(alert()?.querySelector('button')).toBeNull();
+        expect([...alert()!.querySelectorAll('button')].some(button => button.textContent === 'Retry Sync')).toBe(
+            false
+        );
     });
 });
 

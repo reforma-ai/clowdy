@@ -23,6 +23,7 @@ export interface RemoteFailure {
     action: RemoteActionId;
     message: string;
     hint?: string;
+    syncBranch?: string;
 }
 
 type Outcome<T> = { ok: true; result: T } | { ok: false; failure: RemoteFailure };
@@ -164,7 +165,7 @@ export class RemoteActions {
                 this.transport.syncGit(key.projectId, place, target, progress =>
                     runInAction(() => phase.set(progress.phase))
                 ),
-            report
+            false
         );
         if (report && !synced.ok) {
             const warning = remoteNotice(outcome.result)?.words;
@@ -172,6 +173,7 @@ export class RemoteActions {
             runInAction(() => {
                 this.failure = {
                     ...synced.failure,
+                    syncBranch: target.branch,
                     message: `Updated locally, sync failed: ${synced.failure.message}`,
                     ...(hint && { hint }),
                 };
@@ -201,7 +203,8 @@ export class RemoteActions {
                         runInAction(() => request.phase.set(progress.phase));
                         onProgress?.(progress);
                     }),
-                report
+                report,
+                target.branch
             )
         );
     }
@@ -229,9 +232,10 @@ export class RemoteActions {
     async #perform<T extends GitRemoteResult | GitSyncResult>(
         id: RemoteActionId,
         perform: () => Promise<T>,
-        report: boolean
+        report: boolean,
+        syncBranch?: string
     ): Promise<Outcome<T>> {
-        this.#forget();
+        runInAction(() => this.#forget());
 
         try {
             const result = await perform();
@@ -248,7 +252,7 @@ export class RemoteActions {
             };
 
             runInAction(() => {
-                if (report) this.failure = failure;
+                if (report) this.failure = syncBranch ? { ...failure, syncBranch } : failure;
             });
 
             return { ok: false, failure };

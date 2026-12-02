@@ -25,6 +25,7 @@ import { confirmAbortMerge } from './confirmAbortMerge';
 import { openDiscardDialog } from './DiscardDialog';
 import { discardChanges } from './discardChanges';
 import { discardableFiles } from './discardRules';
+import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import { gitFactsOf } from './gitFacts';
 import { useRemoteActions } from './useRemoteActions';
 
@@ -35,46 +36,6 @@ import type { Place } from '../sidePanel/currentPlace';
 import type { CommitDraft } from './CommitDraft';
 import type { PlaceChanges } from './PlaceChanges';
 import type { RemoteActions } from './RemoteActions';
-
-/**
- * Shows Git's error and its hint. If origin moved between fetch and push, Retry Sync starts the whole sync again.
- */
-function FailureLines({
-    failure,
-    draft,
-    remote,
-}: {
-    failure: NonNullable<CommitDraft['failure']>;
-    draft: CommitDraft;
-    remote: RemoteActions;
-}) {
-    return (
-        <div className={styles.failure} role="alert">
-            <Text variant="xs" color="danger" select="text">
-                {failure.message}
-            </Text>
-            {failure.hint && (
-                <Text variant="xs" color="secondary" select="text">
-                    {failure.hint}
-                </Text>
-            )}
-            {failure.what === 'sync' && isFetchFirst(failure.message) && (
-                <Button
-                    variant="bordered"
-                    color="secondary"
-                    size="xs"
-                    className={styles.fetch}
-                    isDisabled={draft.model.facts.switching}
-                    isPending={remote.isPending('sync')}
-                    spinnerPlacement="start"
-                    onPress={() => draft.retrySync()}
-                >
-                    Retry Sync
-                </Button>
-            )}
-        </div>
-    );
-}
 
 type CommitFile = Pick<GitChangedFile, 'path' | 'kind' | 'additions' | 'deletions'>;
 
@@ -340,6 +301,26 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
         remote
     );
     const canWrite = writesCommitMessages(commitMessageAgent(agents));
+    const failure = draft.failure;
+    useEffect(() => {
+        if (!failure || draft.failure !== failure) return;
+        const retry =
+            failure.what === 'sync' && isFetchFirst(failure.message) && failure.syncBranch
+                ? () => {
+                      retryGitSync(remote, failure.syncBranch!);
+                  }
+                : undefined;
+        showGitFailure(
+            failure.what === 'sync'
+                ? 'Sync failed'
+                : failure.what === 'generate'
+                  ? 'Could not generate message'
+                  : 'Commit failed',
+            failure,
+            retry
+        );
+        draft.dismissFailure();
+    }, [draft, failure, remote]);
     const { generation } = model.facts;
     const scope = model.effectiveScope;
     const names = draft.files.map(file => file.path).join('\0');
@@ -376,7 +357,7 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
 
     if (model.isRepository === false || (!draft.known && !merging && !draft.rebasing)) return null;
 
-    const { files, failure } = draft;
+    const { files } = draft;
     const mergeFiles = mergeStatus ? mergeChecklist(mergeStatus.entries, files) : undefined;
     const commitFiles = mergeFiles?.staged ?? files;
     const conflicts = merging?.conflicts ?? 0;
@@ -580,7 +561,6 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
                     role="note"
                 >{`Committing to ${target.name}, the base branch`}</Text>
             )}
-            {failure && <FailureLines failure={failure} draft={draft} remote={remote} />}
         </section>
     );
 }

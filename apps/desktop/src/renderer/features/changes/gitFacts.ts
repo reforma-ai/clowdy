@@ -140,7 +140,6 @@ export class PlaceFacts {
     switching = false;
     /** A pull request is being described and created for this place. */
     creatingPullRequest = false;
-    pullRequestFailure: { message: string; hint?: string } | undefined;
 
     constructor(
         readonly key: GitPlaceKey,

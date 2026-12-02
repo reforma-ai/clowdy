@@ -19,6 +19,7 @@ import {
     gitLabMergeRequestLink,
     pullRequestPushState,
 } from './changesActions';
+import { showGitFailure } from './GitFailureDialog';
 import { gitFactsOf, placeRef } from './gitFacts';
 import { currentPullRequestAttribution } from './sourceControlPreferences';
 import { useRemoteActions } from './useRemoteActions';
@@ -52,12 +53,6 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const status = facts.status.value;
     const gitLabLink = gitLabMergeRequestLink(status, facts.repo);
 
-    const failure = facts.pullRequestFailure && (
-        <div role="alert">
-            <Text variant="xs">{facts.pullRequestFailure.message}</Text>
-            {facts.pullRequestFailure.hint && <Text variant="xs">{facts.pullRequestFailure.hint}</Text>}
-        </div>
-    );
     const execute = async (kind: 'generated' | 'github' | 'gitlab', link?: string) => {
         const initial = facts.status.value;
         const needsPush = pullRequestPushState(initial) === 'push';
@@ -87,7 +82,6 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         const place = placeRef(facts.key);
         runInAction(() => {
             facts.creatingPullRequest = true;
-            facts.pullRequestFailure = undefined;
         });
         try {
             setPhase(needsPush ? 'push' : 'create');
@@ -152,10 +146,10 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             }
         } catch (error) {
             runInAction(() => {
-                facts.pullRequestFailure = {
+                showGitFailure('Could not create pull request', {
                     message: errorMessage(error),
                     ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
-                };
+                });
             });
         } finally {
             setPhase(undefined);
@@ -195,7 +189,6 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                             : 'Create merge request'}
                     </Text>
                 </Button>
-                {failure}
             </>
         );
     }
@@ -240,12 +233,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         facts.access !== 'ready' ||
         !canCreatePullRequest(status)
     ) {
-        return browserButton ? (
-            <>
-                {browserButton}
-                {failure}
-            </>
-        ) : null;
+        return browserButton ? <>{browserButton}</> : null;
     }
 
     const { ahead } = status.base;
@@ -301,7 +289,6 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             >
                 {content}
             </SplitButton>
-            {failure}
         </>
     );
 }

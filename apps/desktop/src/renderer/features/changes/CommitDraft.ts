@@ -218,13 +218,8 @@ export class CommitDraft {
         return sourceControlPreferences.autoSync && syncBlock(this.model.facts.status.value) === undefined;
     }
 
-    /** Start a fresh sync of the same branch when origin moved between fetch and push. */
-    retrySync(): void {
-        const branch = this.failure?.syncBranch;
-        if (branch === undefined || this.model.facts.switching) return;
-
+    dismissFailure(): void {
         this.failure = undefined;
-        void this.remote.sync({ branch });
     }
 
     /** Has the agent write the message for the ticked files. A failure leaves the box as it was. */
