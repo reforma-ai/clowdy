@@ -1,8 +1,9 @@
 import { toast } from '@clowdy/components/Toast';
 
+import { TEST_NOTIFICATION_ID } from '../shared/bridge';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
-import { reportNotificationFailure } from './features/notifications/notificationErrors';
+import { reportNotificationFailure, reportTestNotificationFailure } from './features/notifications/notificationErrors';
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
 import { remoteEnvironments } from './features/remote/remoteStore';
@@ -58,10 +59,13 @@ export const root = new RootStore(transport, {
 });
 
 const stopNotificationFailures = window.desktop?.onNotificationFailure?.(notification => {
-    if (notification) showNotificationToast(notification, root);
+    if (notification?.projectId === TEST_NOTIFICATION_ID && notification.chatId === TEST_NOTIFICATION_ID) {
+        reportTestNotificationFailure();
+    } else if (notification) showNotificationToast(notification, root);
     else reportNotificationFailure();
 });
 const stopNotificationClicks = window.desktop?.onNotificationClick?.(({ projectId, chatId }) => {
+    if (projectId === TEST_NOTIFICATION_ID && chatId === TEST_NOTIFICATION_ID) return;
     root.selectProject(projectId, {
         after: () => {
             root.ui.closeSettings();

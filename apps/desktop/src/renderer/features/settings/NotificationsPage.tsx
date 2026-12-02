@@ -6,6 +6,8 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { observer } from 'mobx-react-lite';
 
+import { TEST_NOTIFICATION_ID } from '../../../shared/bridge';
+import { reportTestNotificationFailure } from '../notifications/notificationErrors';
 import { notificationPreferences, SOUND_OPTIONS } from '../notifications/notificationPreferences';
 
 const INDICATOR_OPTIONS = [
@@ -87,18 +89,45 @@ export const NotificationsPage = observer(function NotificationsPage({
                                 : 'Toasts appear in the bottom-right corner of the app'
                         }
                     >
-                        <Select
-                            aria-label="Show notifications as"
-                            size="sm"
-                            items={DELIVERY_OPTIONS}
-                            selectedKey={preferences.delivery}
-                            onSelectionChange={(key: unknown) => {
-                                const choice = DELIVERY_OPTIONS.find(option => option.id === key);
-                                if (choice) preferences.setDelivery(choice.id);
-                            }}
-                        >
-                            {option => <ListBoxItem id={option.id} text={option.label} />}
-                        </Select>
+                        <Box direction="row" align="center" gap="sm">
+                            {preferences.delivery === 'system' && (
+                                <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onPress={() => {
+                                        if (
+                                            !window.desktop?.showNotification ||
+                                            !window.desktop.notificationFailureDetails
+                                        ) {
+                                            reportTestNotificationFailure();
+                                            return;
+                                        }
+                                        void window.desktop
+                                            .showNotification({
+                                                title: 'Clowdy',
+                                                body: 'System notifications are working',
+                                                projectId: TEST_NOTIFICATION_ID,
+                                                chatId: TEST_NOTIFICATION_ID,
+                                            })
+                                            .catch(reportTestNotificationFailure);
+                                    }}
+                                >
+                                    Test notification
+                                </Button>
+                            )}
+                            <Select
+                                aria-label="Show notifications as"
+                                size="sm"
+                                items={DELIVERY_OPTIONS}
+                                selectedKey={preferences.delivery}
+                                onSelectionChange={(key: unknown) => {
+                                    const choice = DELIVERY_OPTIONS.find(option => option.id === key);
+                                    if (choice) preferences.setDelivery(choice.id);
+                                }}
+                            >
+                                {option => <ListBoxItem id={option.id} text={option.label} />}
+                            </Select>
+                        </Box>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         title="Notify in the open chat"

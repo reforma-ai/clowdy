@@ -19,6 +19,7 @@ app.whenReady()
         assert.equal(aa[0].deltaX, -5);
         assert.equal(aa[0].deltaY, 2);
         assert.equal(aa[0].precise, true);
+        assert.equal(aa[0].directionInverted, true);
         stopA();
         emit(a.getNativeWindowHandle());
         assert.equal(aa.length, 1);

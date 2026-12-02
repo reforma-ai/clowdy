@@ -12,6 +12,7 @@ import {
     type FindResult,
     IPC_CHANNELS,
     type OpenApps,
+    TEST_NOTIFICATION_ID,
     type UpdateStatus,
 } from '../shared/bridge';
 import { REMOTE_CHANNELS } from '../shared/remote';
@@ -163,7 +164,9 @@ export function registerIpc(
             if (window.isMinimized()) window.restore();
             window.show();
             window.focus();
-            event.sender.send(IPC_CHANNELS.notificationClicked, { projectId, chatId });
+            if (projectId !== TEST_NOTIFICATION_ID || chatId !== TEST_NOTIFICATION_ID) {
+                event.sender.send(IPC_CHANNELS.notificationClicked, { projectId, chatId });
+            }
         });
         try {
             notification.show();

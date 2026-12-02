@@ -12,9 +12,10 @@ function memory(initial: Record<string, string> = {}): KeyValueStorage {
 describe('notification preferences', () => {
     it('starts with the header, chat notifications and the requested sounds', () => {
         const p = new NotificationPreferences(memory());
-        expect([p.indicator, p.scope, p.completionSound, p.attentionSound, p.playInOpenChat]).toEqual([
+        expect([p.indicator, p.scope, p.delivery, p.completionSound, p.attentionSound, p.playInOpenChat]).toEqual([
             'header',
             'chats',
+            'toast',
             'notification-3',
             'notification-6',
             false,
@@ -28,10 +29,10 @@ describe('notification preferences', () => {
         p.setScope('chats-and-threads');
         p.setCompletionSound('none');
         p.setAttentionSound('senpai');
-        p.setDelivery('toast');
+        p.setDelivery('system');
         p.setPlayInOpenChat(true);
         const restored = new NotificationPreferences(storage);
-        expect(restored.delivery).toBe('toast');
+        expect(restored.delivery).toBe('system');
         expect([
             restored.indicator,
             restored.scope,

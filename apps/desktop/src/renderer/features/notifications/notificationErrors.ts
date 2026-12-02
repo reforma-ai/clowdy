@@ -21,3 +21,20 @@ export function reportNotificationFailure(): void {
     document.addEventListener('visibilitychange', showWhenFocused);
     showWhenFocused();
 }
+
+/** Report each explicit test failure when the app is visible. */
+export function reportTestNotificationFailure(): void {
+    const show = () => {
+        if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
+        window.removeEventListener('focus', show);
+        document.removeEventListener('visibilitychange', show);
+        toast.error({
+            message:
+                "Couldn't show the system notification. Check your system notification settings. Clowdy will use an in-app toast instead",
+            timeout: 12_000,
+        });
+    };
+    window.addEventListener('focus', show);
+    document.addEventListener('visibilitychange', show);
+    show();
+}
