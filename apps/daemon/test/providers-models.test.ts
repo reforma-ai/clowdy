@@ -10,6 +10,7 @@ import { codexModel } from '../src/providers/codex/models';
 import { cursorModels, parseCursorFamilies, parseCursorModels } from '../src/providers/cursor/models';
 import { geminiModels } from '../src/providers/gemini';
 import { ModelCatalog } from '../src/providers/models';
+import { ompModels } from '../src/providers/omp';
 import { openCodeModels } from '../src/providers/opencode';
 import { FAKE_AGENT } from './acp-helpers';
 import { cleanTempDirs, Harness, testAgents, testConfig, testSpec } from './helpers';
@@ -76,6 +77,47 @@ describe('Gemini models', () => {
                 models: [],
             });
         }
+    });
+});
+
+describe('omp models', () => {
+    test('reads account model selectors and reasoning levels and rejects failed or malformed output', async () => {
+        const executable = program(
+            'omp',
+            `
+            [ "$1 $2" = "models --json" ] || exit 2
+            [ "$FAIL" = yes ] && exit 3
+            [ "$BAD" = yes ] && { printf 'invalid'; exit 0; }
+            [ "$EMPTY" = yes ] && { printf '{"models":[]}'; exit 0; }
+            printf '{"models":[{"selector":"vendor/model","name":"Model","thinking":["low","high","low"]},{"selector":"other/model","name":"Other","thinking":[]},{"selector":"vendor/model"},{}]}'
+        `
+        );
+        const context = {
+            program: executable,
+            env: { PATH: process.env.PATH ?? '' },
+            cwd: root,
+            home: root,
+            platform: process.platform,
+            fetch,
+            now: () => 42,
+        };
+        expect(await ompModels(context)).toEqual({
+            state: 'ok',
+            models: [
+                { id: 'vendor/model', name: 'Model', efforts: ['low', 'high'] },
+                { id: 'other/model', name: 'Other' },
+            ],
+            fetchedAt: 42,
+        });
+        for (const flag of ['FAIL', 'BAD', 'EMPTY']) {
+            expect(await ompModels({ ...context, env: { ...context.env, [flag]: 'yes' } })).toMatchObject({
+                state: 'error',
+                models: [],
+            });
+        }
+        const stopped = new AbortController();
+        stopped.abort();
+        expect(await ompModels({ ...context, signal: stopped.signal })).toMatchObject({ state: 'error', models: [] });
     });
 });
 
@@ -758,6 +800,7 @@ describe('ModelCatalog', () => {
             'cursor',
             'opencode',
             'gemini',
+            'omp',
         ]);
     });
 });
