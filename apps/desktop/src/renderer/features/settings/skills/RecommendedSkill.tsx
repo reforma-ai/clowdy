@@ -3,11 +3,15 @@ import { Chip } from '@clowdy/components/Chip';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { useCallback, useEffect, useState } from 'react';
 
 import { TransportError } from '../../../daemon/transport';
 import { useRootStore } from '../../../stores';
 import styles from './RecommendedSkill.module.css';
+
+const activeInstalls = new WeakSet<object>();
+const installListeners = new Set<(transport: object, success: boolean) => void>();
 
 type Status = import('@clowdy/protocol').BriefbackStatus;
 type State =
@@ -34,6 +38,18 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
     const fingerprint =
         installed && state.kind === 'ready' && !needsRecovery && !unsupported ? state.status.fingerprint : undefined;
     const update = updateResult && fingerprint === updateResult.fingerprint ? updateResult.value : 'checking';
+
+    useEffect(() => {
+        const listener = (source: object, success: boolean) => {
+            if (source !== transport) return;
+            setAttempt(n => n + 1);
+            if (success) onInstalled();
+        };
+        installListeners.add(listener);
+        return () => {
+            installListeners.delete(listener);
+        };
+    }, [transport, onInstalled]);
 
     useEffect(() => {
         if (installing) return;
@@ -105,29 +121,48 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
             message: 'Briefback goes in ~/.agents/skills and ~/.claude/skills, replacing any copy already there',
             confirmLabel: reinstall ? 'Reinstall' : installed ? 'Update' : 'Install',
             initialFocus: 'cancel',
-            onConfirm: async () => {
-                setInstalling(true);
-                try {
-                    const next = await transport.installBriefback(status.fingerprint);
-                    setUpdateResult(undefined);
-                    setUpdateAttempt(n => n + 1);
-                    setState({ kind: 'ready', status: next });
-                    onInstalled();
-                } catch (error) {
-                    const message =
-                        error instanceof TransportError && error.status === 503
-                            ? error.message
-                            : "Couldn't install Briefback. Try again";
-                    // The filesystem may have changed since confirmation; inspect it before allowing another attempt.
-                    try {
-                        const next = await transport.getBriefbackStatus();
-                        setState({ kind: 'ready', status: next, error: message });
-                    } catch {
-                        setState({ kind: 'failed', message, installationError: true });
-                    }
-                } finally {
-                    setInstalling(false);
+            onConfirm: () => {
+                if (activeInstalls.has(transport)) {
+                    toast.info({ message: 'Briefback installation is already running' });
+                    return;
                 }
+                activeInstalls.add(transport);
+                setInstalling(true);
+                const progress = toast.progress({
+                    title: 'Installing Briefback',
+                    total: 1,
+                    initialValue: null,
+                    format: () => 'Working…',
+                });
+                let success = false;
+                void (async () => {
+                    try {
+                        const next = await transport.installBriefback(status.fingerprint);
+                        setUpdateResult(undefined);
+                        setUpdateAttempt(n => n + 1);
+                        setState({ kind: 'ready', status: next });
+                        success = true;
+                        toast.success({ message: 'Briefback is ready' });
+                    } catch (error) {
+                        const message =
+                            error instanceof TransportError && (error.status === 503 || error.status === 409)
+                                ? error.message
+                                : "Couldn't install Briefback. Try again";
+                        toast.error({ message, timeout: 0 });
+                        // The filesystem may have changed since confirmation; inspect it before allowing another attempt.
+                        try {
+                            const next = await transport.getBriefbackStatus();
+                            setState({ kind: 'ready', status: next, error: message });
+                        } catch {
+                            setState({ kind: 'failed', message, installationError: true });
+                        }
+                    } finally {
+                        setInstalling(false);
+                        activeInstalls.delete(transport);
+                        progress.close();
+                        for (const listener of installListeners) listener(transport, success);
+                    }
+                })();
             },
         });
     }, [state, installing, installed, update, transport, onInstalled]);
