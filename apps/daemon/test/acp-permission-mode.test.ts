@@ -5,6 +5,7 @@ import { applyChoices } from '../src/engine/acp/conversation';
 import { AcpEngine } from '../src/engine/acp/engine';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { claude } from '../src/providers/claude';
+import { gemini } from '../src/providers/gemini';
 import { collect, FAKE_AGENT, FAKE_AGENT_V2, PROTOCOLS, quietDiscovery, rig, textOf } from './acp-helpers';
 import { testSpec } from './helpers';
 
@@ -15,6 +16,47 @@ import type { Provider } from '../src/providers/types';
 import type { Rig } from './acp-helpers';
 
 const MODES = ['default', 'acceptEdits', 'auto', 'bypassPermissions'];
+
+describe('legacy ACP permission modes', () => {
+    test('applies the provider permission to new and resumed sessions and surfaces refusal', async () => {
+        for (const scenario of ['new', 'resume', 'refused', 'generic'] as const) {
+            const candidate = rig({
+                protocol: 'v1',
+                agentEnv: {
+                    FAKE_ACP_LEGACY_MODES: '1',
+                    ...(scenario === 'refused' && { FAKE_ACP_REFUSE_MODE: '1' }),
+                },
+            });
+            try {
+                const resolve = candidate.registry.resolve.bind(candidate.registry);
+                candidate.registry.resolve = async id => {
+                    const found = await resolve(id);
+                    if (!found.ok) return found;
+                    const permission =
+                        scenario === 'generic'
+                            ? { preset: 'ask' as const, answer: 'ask' as const }
+                            : { preset: 'accept-edits' as const, ...gemini.permissions!.apply('accept-edits') };
+                    return { ok: true, agent: { ...found.agent, permission } };
+                };
+                const { session } = candidate.start(
+                    'choice',
+                    scenario === 'resume' ? { resumeSessionId: 'earlier-7' } : {}
+                );
+                const events = await collect(session);
+                await session.close();
+                if (scenario === 'refused') {
+                    expect(events.at(-1)).toMatchObject({ type: 'error' });
+                } else {
+                    expect(JSON.parse(textOf(events))).toMatchObject(
+                        scenario === 'generic' ? { sets: 0 } : { sets: 1, mode: 'autoEdit' }
+                    );
+                }
+            } finally {
+                candidate.stop();
+            }
+        }
+    });
+});
 
 /** The options a Claude-like agent opens a session with. */
 const options = (mode = 'default'): SelectOption[] => [
@@ -81,6 +123,45 @@ describe('strict model selection', () => {
             })
         ).rejects.toThrow('retired');
     });
+});
+
+test('a required permission mode uses the options returned after changing model, or refuses to start', async () => {
+    const changes: string[] = [];
+    const initial = options().filter(option => option.category !== 'mode');
+    await applyChoices({
+        agent: 'Test agent',
+        options: initial,
+        model: 'smart',
+        mode: 'auto',
+        strictMode: true,
+        set: async change => {
+            changes.push(change.value);
+            return options(change.configId === 'mode' ? change.value : 'default');
+        },
+        setLegacyMode: async () => {
+            throw new Error('legacy mode must not be used');
+        },
+    });
+    expect(changes).toEqual(['smart', 'auto']);
+    await expect(
+        applyChoices({
+            agent: 'Test agent',
+            options: initial,
+            mode: 'autoEdit',
+            strictMode: true,
+            set: async () => undefined,
+            setLegacyMode: async () => false,
+        })
+    ).rejects.toThrow('autoEdit');
+    await expect(
+        applyChoices({
+            agent: 'Test agent',
+            options: options(),
+            mode: 'auto',
+            strictMode: true,
+            set: async () => options(),
+        })
+    ).rejects.toThrow('auto');
 });
 
 describe.each(PROTOCOLS)('strict model through ACP %s', protocol => {
