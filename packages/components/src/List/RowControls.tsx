@@ -4,8 +4,11 @@ import { Button, type ButtonProps } from '../Button';
 
 import type { HTMLAttributes, ReactNode, SyntheticEvent } from 'react';
 
-/** The events a row's own controls must not pass up: React Aria rows take the clicks, keys and menus of their React children as their own. */
-const OWN_EVENTS = ['onClick', 'onDoubleClick', 'onPointerDown', 'onKeyDown', 'onContextMenu'] as const;
+/**
+ * The events a row's own controls must not pass up: React Aria rows take the clicks, keys and menus of their React children as their own. The release of
+ * the pointer is one of them: a row that chooses on release (an option of a `Select`) is chosen by the release of a press that began on its button.
+ */
+const OWN_EVENTS = ['onClick', 'onDoubleClick', 'onPointerDown', 'onPointerUp', 'onKeyDown', 'onContextMenu'] as const;
 
 /**
  * A span around the buttons inside a list or grid row (`GridListItem`, `ListBoxItem`, a table cell): a press, a double click, a key or a right click
