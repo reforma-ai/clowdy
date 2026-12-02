@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { type ClowdyEvent, LAST_USED, type Project, type ProjectInfo } from '@clowdy/protocol';
 
 import { openDatabase } from '../src/db/connection';
 import { getPersonalProject, listProjects, projectCounts } from '../src/db/projects';
@@ -24,7 +25,6 @@ import {
     waitFor,
 } from './helpers';
 
-import type { ClowdyEvent, Project, ProjectInfo } from '@clowdy/protocol';
 import type { Harness } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -648,12 +648,20 @@ describe('project.update', () => {
                 chatMode: 'default',
                 targetBranch: 'develop',
                 model: 'big',
+                effort: 'high',
             },
         });
 
         const cleared = h.ok('project.update', {
             projectId: id,
-            settings: { engine: null, chatMode: null, model: null, targetBranch: null, maxParallelRuns: undefined },
+            settings: {
+                engine: null,
+                chatMode: null,
+                model: null,
+                effort: null,
+                targetBranch: null,
+                maxParallelRuns: undefined,
+            },
         }).project as Project;
 
         expect(cleared.settings).toEqual({ maxParallelRuns: 3 });
@@ -672,16 +680,169 @@ describe('project.update', () => {
 
         h.ok('project.update', {
             projectId: id,
-            settings: { maxParallelRuns: 2, engine: 'fake', chatMode: 'default', targetBranch: 'x', model: 'y' },
+            settings: {
+                maxParallelRuns: 2,
+                engine: 'fake',
+                chatMode: 'default',
+                targetBranch: 'x',
+                model: 'y',
+                effort: 'high',
+            },
         });
 
         const body = command('project.update', {
             projectId: id,
-            settings: { maxParallelRuns: null, engine: null, chatMode: null, targetBranch: null, model: null },
+            settings: {
+                maxParallelRuns: null,
+                engine: null,
+                chatMode: null,
+                targetBranch: null,
+                model: null,
+                effort: null,
+            },
         });
         const response = await h.fetch('/v1/commands', { method: 'POST', body: JSON.stringify(body) });
 
         expect(await response.json()).toMatchObject({ ok: true, data: { project: { id, settings: {} } } });
+    });
+
+    test('changing the agent drops its model and level unless the same update names replacements', async () => {
+        const h = await setup();
+        const { id } = h.openRepo();
+
+        h.ok('project.update', {
+            projectId: id,
+            settings: { engine: 'gemini', model: 'old-model', effort: 'high', maxParallelRuns: 2 },
+        });
+
+        const switched = h.ok('project.update', { projectId: id, settings: { engine: 'pi' } }).project as Project;
+
+        expect(switched.settings).toEqual({ engine: 'pi', maxParallelRuns: 2 });
+
+        const named = h.ok('project.update', {
+            projectId: id,
+            settings: { engine: 'other', model: 'fresh', effort: 'low' },
+        }).project as Project;
+
+        expect(named.settings).toEqual({ engine: 'other', model: 'fresh', effort: 'low', maxParallelRuns: 2 });
+    });
+
+    test('a new model drops the level unless the same update names another', async () => {
+        const h = await setup();
+        const { id } = h.openRepo();
+
+        h.ok('project.update', { projectId: id, settings: { engine: 'fake', model: 'smart', effort: 'high' } });
+
+        const changed = h.ok('project.update', { projectId: id, settings: { model: 'fast' } }).project as Project;
+
+        expect(changed.settings).toEqual({ engine: 'fake', model: 'fast' });
+
+        const kept = h.ok('project.update', { projectId: id, settings: { model: 'fast', effort: 'low' } })
+            .project as Project;
+
+        expect(kept.settings).toEqual({ engine: 'fake', model: 'fast', effort: 'low' });
+        expect(
+            (h.ok('project.update', { projectId: id, settings: { model: 'fast' } }).project as Project).settings.effort
+        ).toBe('low');
+    });
+
+    test('dynamic agent selections are distinct from each other and the daemon engine', async () => {
+        const h = await setup();
+        const { id } = h.openRepo();
+
+        h.ok('project.update', { projectId: id, settings: { model: 'smart', effort: 'high' } });
+
+        const lastUsed = h.ok('project.update', { projectId: id, settings: { engine: LAST_USED } }).project as Project;
+
+        expect(lastUsed.settings).toEqual({ engine: LAST_USED });
+
+        h.ok('project.update', { projectId: id, settings: { model: 'dynamic-model', effort: 'low' } });
+
+        const repeated = h.ok('project.update', { projectId: id, settings: { engine: LAST_USED } }).project as Project;
+
+        expect(repeated.settings).toEqual({ engine: LAST_USED, model: 'dynamic-model', effort: 'low' });
+
+        const explicit = h.ok('project.update', { projectId: id, settings: { engine: 'fake' } }).project as Project;
+
+        expect(explicit.settings).toEqual({ engine: 'fake' });
+
+        h.ok('project.update', { projectId: id, settings: { model: 'fake-model', effort: 'high' } });
+
+        const cleared = h.ok('project.update', { projectId: id, settings: { engine: null } }).project as Project;
+
+        expect(cleared.settings).toEqual({});
+
+        h.ok('project.update', { projectId: id, settings: { model: 'default-model', effort: 'high' } });
+
+        const other = h.ok('project.update', { projectId: id, settings: { engine: LAST_USED } }).project as Project;
+
+        expect(other.settings).toEqual({ engine: LAST_USED });
+        expect(
+            (h.ok('project.update', { projectId: id, settings: { engine: 'pi' } }).project as Project).settings
+        ).toEqual({ engine: 'pi' });
+    });
+
+    test('an engine change and a later model are applied in order, and repeating the engine change does nothing', async () => {
+        const h = await setup();
+        const { id } = h.openRepo();
+
+        h.ok('project.update', {
+            projectId: id,
+            settings: { engine: 'gemini', model: 'old-model', effort: 'high' },
+        });
+        h.ok('project.update', { projectId: id, settings: { model: 'newer', effort: 'max' } });
+
+        const switched = h.ok('project.update', { projectId: id, settings: { engine: 'pi' } }).project as Project;
+
+        expect(switched.settings).toEqual({ engine: 'pi' });
+
+        const named = h.ok('project.update', {
+            projectId: id,
+            settings: { model: 'pi-model', effort: 'low' },
+        }).project as Project;
+
+        expect(named.settings).toEqual({ engine: 'pi', model: 'pi-model', effort: 'low' });
+
+        const retry = command('project.update', { projectId: id, settings: { engine: 'pi' } });
+        const first = await h.fetch('/v1/commands', { method: 'POST', body: JSON.stringify(retry) });
+        const second = await h.fetch('/v1/commands', { method: 'POST', body: JSON.stringify(retry) });
+
+        expect(first.status).toBe(200);
+        expect(second.status).toBe(200);
+        expect(projectOf(h, id).settings).toEqual({ engine: 'pi', model: 'pi-model', effort: 'low' });
+    });
+
+    test('overlapping engine and model updates finish as one of the two orders', async () => {
+        const h = await setup();
+        const { id } = h.openRepo();
+
+        h.ok('project.update', {
+            projectId: id,
+            settings: { engine: 'gemini', model: 'old-model', effort: 'high' },
+        });
+
+        const post = (settings: { engine?: string; model?: string; effort?: string }) =>
+            h.fetch('/v1/commands', {
+                method: 'POST',
+                body: JSON.stringify(command('project.update', { projectId: id, settings })),
+            });
+        const [left, right] = await Promise.all([post({ engine: 'pi' }), post({ model: 'pi-model', effort: 'low' })]);
+
+        expect(left.status).toBe(200);
+        expect(right.status).toBe(200);
+
+        const settings = projectOf(h, id).settings;
+        const recorded = JSON.stringify({
+            model: settings.model ?? null,
+            effort: settings.effort ?? null,
+            keys: Object.keys(settings).sort(),
+        });
+
+        expect(settings.engine).toBe('pi');
+        expect([
+            JSON.stringify({ model: null, effort: null, keys: ['engine'] }),
+            JSON.stringify({ model: 'pi-model', effort: 'low', keys: ['effort', 'engine', 'model'] }),
+        ]).toContain(recorded);
     });
 
     test('keeps the folders it is told by id, adds the ones it is told by path, and keeps the order given', async () => {
