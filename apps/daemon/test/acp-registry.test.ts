@@ -1214,6 +1214,25 @@ describe('AgentRegistry', () => {
         expect(resolved.ok && resolved.agent.scrub.some(pattern => pattern.test('OPENAI_API_KEY'))).toBe(true);
     });
 
+    test('Pi uses the discovered executable and offers no unsupported approval preset', async () => {
+        const pi = program('pi', '1.7.0');
+        const reg = registry();
+
+        expect(await byId(reg, 'pi')).toMatchObject({
+            status: 'ready',
+            permissions: { default: 'full', presets: [{ id: 'full' }] },
+        });
+        expect(await reg.resolve('pi')).toMatchObject({
+            ok: true,
+            agent: {
+                command: process.execPath,
+                args: ['x', '--bun', 'pi-acp@0.0.35'],
+                env: { PI_ACP_PI_COMMAND: pi },
+                permission: { preset: 'full', answer: 'ask' },
+            },
+        });
+    });
+
     test('a path the user chose replaces the search, and a switch turns an agent off', async () => {
         const chosen = program('my-opencode', 'x');
         const reg = registry();

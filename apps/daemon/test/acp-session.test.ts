@@ -45,6 +45,38 @@ afterEach(() => {
     current = undefined;
 });
 
+describe('Pi extension prompts', () => {
+    test.each([1, 2])('cancels a selection with %s choices without choosing for the user', async count => {
+        const runtime = use({ protocol: 'v1', permission: { preset: 'full', answer: 'ask' } });
+        const resolve = runtime.registry.resolve.bind(runtime.registry);
+        runtime.registry.resolve = async id => {
+            const found = await resolve(id);
+            return found.ok ? { ok: true, agent: { ...found.agent, id: 'pi' } } : found;
+        };
+        const approve = mock(async () => 'allow_once' as const);
+        const { session } = runtime.start(`pi-select ${count}`, { approve });
+        const events = await collect(session);
+        await session.close();
+        expect(textOf(events)).toBe('permission: cancelled');
+        expect(approve).not.toHaveBeenCalled();
+    });
+
+    test('keeps extension confirmations as approval requests', async () => {
+        const runtime = use({ protocol: 'v1', permission: { preset: 'full', answer: 'ask' } });
+        const resolve = runtime.registry.resolve.bind(runtime.registry);
+        runtime.registry.resolve = async id => {
+            const found = await resolve(id);
+            return found.ok ? { ok: true, agent: { ...found.agent, id: 'pi' } } : found;
+        };
+        const { session } = runtime.start('perm other {"toolCallId":"pi-ui-confirm","rawInput":{"method":"confirm"}}', {
+            approve: async () => 'allow_once',
+        });
+        const events = await collect(session);
+        await session.close();
+        expect(textOf(events)).toBe('permission: once');
+    });
+});
+
 test('verified close waits for a process whose spawn is still in flight', async () => {
     const runtime = use();
     const entered = Promise.withResolvers<number>();

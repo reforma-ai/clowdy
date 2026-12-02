@@ -242,6 +242,18 @@ export class V1Layer implements ProtocolLayer {
                 }
             })
             .onRequest(methods.client.session.requestPermission, async ({ params, signal }) => {
+                // pi-acp represents extension selections as approval requests. Our approval UI cannot
+                // distinguish their labels; cancel rather than selecting an option on the user's behalf.
+                if (
+                    agent.id === 'pi' &&
+                    params.toolCall.toolCallId.startsWith('pi-ui-') &&
+                    params.toolCall.rawInput &&
+                    typeof params.toolCall.rawInput === 'object' &&
+                    'method' in params.toolCall.rawInput &&
+                    params.toolCall.rawInput.method === 'select'
+                ) {
+                    return { outcome: { outcome: 'cancelled' } };
+                }
                 const optionId = await host.pickPermission(params, signal);
 
                 return {
