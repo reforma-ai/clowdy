@@ -20,11 +20,11 @@ Check: the ACP script in the measurements, against the fake server. `session/new
 
 Add the `chatTitle` setting so a `session_info_update.title` that arrives during the turn is kept. OpenCode does not advertise `sessionCapabilities.title`, so Clowdy will not wait after the turn and will not call `session/set_title`. That matches what v2 did.
 
-Do not set `spec.compact` until a real model compacts and the turn reports a smaller context. A pressable ring that then errors is worse than a ring that does not press. Do not set `fork`. v1's `noFork` is correct until a fork copies history and a message id selects the cut. The probe's missing id still forked.
+Do not set `spec.compact` yet. A clean `/compact` already emits `_meta["opencode/compaction"]` with `failed`, and v1 ignores that meta, so the turn looks successful. The button waits until that failure is visible, or a real model returns `completed` and a smaller `used`. Do not set `fork`. v1's `noFork` is what `.briefback/provider-capabilities/research/gaps.md` already recommends, and the probe agreed: a missing message id still forked the whole session.
 
-Leave the context ring empty while `usage_update` is absent. Do not invent `used` from `limit.context`.
+Set `limit.context` from the server when it has one. OpenCode uses that number as `usage_update.size`. Do not invent `used`. A server that omits usage, after OpenCode asked for `include_usage`, leaves the ring empty on purpose.
 
-Check: a fake title string becomes the chat title. The ring shows no fill. Fork and Edit stay hidden. The compact control stays hidden.
+Check: a fake title string becomes the chat title. A stream that includes usage moves the ring to that `used` over `limit.context`. A stream that omits it does not. Fork and Edit stay hidden. The compact control stays hidden.
 
 ## 4. Pi behind the same picker — small
 
