@@ -1,3 +1,5 @@
+import { ALERT_DIALOG } from '../shared/overlays';
+
 import type { Project } from '@clowdy/protocol';
 
 /** The keys that switch project: the personal space on 0, then the person's projects in the order of the project menu on 1 to 9. */
@@ -36,7 +38,7 @@ export function slotOfProject(
  * The markers are the ones the key dispatcher reads (`isOverlayOpen`): a `Modal` overlay, and a popover or a dialog in it.
  */
 export function projectKeysMayRun(settingsOpen: boolean): boolean {
-    if (document.querySelector('[data-modal-clickout-layer], [role="dialog"], [role="alertdialog"]')) return false;
+    if (document.querySelector(`[data-modal-clickout-layer], [role="dialog"], ${ALERT_DIALOG}`)) return false;
 
     const overlays = document.querySelectorAll('[data-modal-overlay]').length;
 

@@ -1,3 +1,5 @@
+import { SWIPE_OVERLAYS } from '../shared/overlays';
+
 import type { NativeScrollRecord } from '../../shared/bridge';
 
 /**
@@ -158,15 +160,7 @@ export function nativeWheel(target: HTMLElement, end: (release: boolean) => void
                 // The last wheel of this swipe is often still queued when the fingers-up event arrives. Wait for it,
                 // apply it to the pull, and only then commit. Momentum is not part of that pull.
                 clearTimeout(pending);
-                pending = setTimeout(
-                    () =>
-                        finish(
-                            !document.querySelector(
-                                '[role="dialog"], [role="alertdialog"], [role="menu"], [data-modal-overlay], [data-modal-clickout-layer]'
-                            )
-                        ),
-                    40
-                );
+                pending = setTimeout(() => finish(!document.querySelector(SWIPE_OVERLAYS)), 40);
             }
         },
     };

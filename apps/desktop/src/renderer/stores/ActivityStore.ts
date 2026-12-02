@@ -224,8 +224,8 @@ export class ActivityStore {
                 !busyBelow.has(chat.id) &&
                 this.context.projectUi(chat.projectId).hasUnreadChatCompletion(chat, run, this.chatCompletions)
             ) {
-                space.unread = true;
                 if (chat.parentChatId) continue;
+                space.unread = true;
                 space.entries.push({
                     id: run.id,
                     chatId: chat.id,

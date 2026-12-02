@@ -16,6 +16,8 @@ A thread is a chat below yours with an agent of its own. You start it with a bri
 
 Choose direct work, sub-agents or threads when the gain in speed, quality or context justifies coordination. Review every completed stage; choose a separate reviewer when the risk or likely blind spots justify the cost, or when the applicable workflow requires one. The stage owner can arrange one, including a nested thread within the depth limit. If reviewing yourself, say so. A fresh thread may independently check a user flow or risky change. Do not hand off work whose result you cannot check.<!-- skill:workflows --> When the pieces are many (three or more), independent and listed before the work starts, or the work is a fixed gate whose steps each have a checkable output, one workflow can replace a crowd of threads: [workflows](workflows.md).<!-- /skill -->
 
+**How much challenge.** Use judgment rather than a fixed number of agents. An independent check is useful when a failure is costly, behavior is hard to verify, or the author is likely to miss a blind spot. Competing approaches can be worthwhile for a consequential, uncertain design with a way to compare outcomes. Set the question, scope, criteria and a reasonable cost before starting; use isolated workspaces for competing edits. For clear or low-risk work, review and verify directly. A missing, failed or blocked check is a gap, not a pass; follow stricter applicable workflow rules when they require independent review.
+
 ## 2. The brief
 
 The thread does not see this conversation or your plan.<!-- skill:orchestrate --> It has clowdy:orchestrate of its own.<!-- /skill --><!-- skill:thread --> It has clowdy:thread of its own.<!-- /skill --> The brief is everything it knows:
@@ -36,7 +38,7 @@ Name the form of the report for the role. Building: `Done:`, `Partly done:`, `Fa
 
 A thread cannot ask the user: settle the forks it may meet before you write the brief and list them under Decisions already made. What it still cannot decide it reports to you, as blocked or under Left.
 
-Name the role for the work and leave the agent and model unset unless the user asked for a specific choice or there is a strong reason. Clowdy applies the configured role or Default; when no choice is configured, the thread inherits yours.
+Name the role for the work and leave the agent and model unset unless the user asked for a specific choice or there is a strong reason. Clowdy applies the configured role or Default; when no choice is configured, the thread inherits yours. When the thread owns a task, assign it with `--tasks`; a reviewer can read a task for context without taking ownership.
 
 ## 3. Start, then end your turn
 
@@ -61,6 +63,8 @@ Name the role for the work and leave the agent and model unset unless the user a
 - `clowdy thread wait <thread> --timeout-seconds <n>` only for a short wait when nothing else is left: you hold your turn and its slot while it waits. Ending your turn is almost always better.
 
 ## 5. Check what a thread built
+
+Give workers focused tests and checks for their changes; reserve the full integrated gate for the parent or one designated checking thread. While parallel pieces are still pending, check finished pieces and dependencies as needed, but do not repeatedly run the same full gate on incomplete integration. Run it when the pieces are integrated, and repeat checks affected by later changes. Preserve user-requested checks, project-required stage gates, and checks needed before a dependent starts.
 
 A thread's "done" is a claim. Check its focused evidence and review the stage; run checks required for a dependent before that work starts. After the parallel pieces are integrated, run the relevant integrated gates once, or delegate them to one checking thread. Repeat affected checks when later changes make their evidence stale. For a user flow or risky change, a fresh checking thread may additionally run [verification](verification.md): give it the claim, acceptance criteria, location and commands, never the author's reasoning. Ask it to fix nothing and write a check report. Return a failure with its repro to the owner, then check again.
 

@@ -1,3 +1,4 @@
+import { SWIPE_OVERLAYS } from '../shared/overlays';
 import { SwipeTracker } from './swipeTracker';
 
 import type { NativeScrollRecord } from '../../shared/bridge';
@@ -11,9 +12,6 @@ export interface SwipeHandlers {
     /** The gesture was interrupted: the content goes back. */
     cancel: () => void;
 }
-
-const OVERLAY =
-    '[role="dialog"], [role="alertdialog"], [role="menu"], [data-modal-overlay], [data-modal-clickout-layer]';
 
 /** An unphased wheel has ended when it has been quiet this long (ms). */
 const WHEEL_QUIET = 180;
@@ -116,7 +114,7 @@ export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers
         handlers.move(tracker.x);
         return true;
     };
-    const overlayOpen = () => Boolean(document.querySelector(OVERLAY));
+    const overlayOpen = () => Boolean(document.querySelector(SWIPE_OVERLAYS));
 
     const endWheel = (t: number) => {
         if (source !== 'wheel') return;

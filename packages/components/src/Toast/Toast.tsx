@@ -108,6 +108,8 @@ export function Toast({ wheelInversion, ...props }: ToastInput) {
         <AriaToast
             {...props}
             ref={ref}
+            // React Aria makes a toast a non-modal `alertdialog`; this mark lets the page tell it from a dialog that has taken it over.
+            data-toast=""
             className={cn(styles.toast, props.className)}
             onPointerDown={event => {
                 suppressClick.current = false;
