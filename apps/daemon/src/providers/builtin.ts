@@ -1,3 +1,4 @@
+import { antigravity } from './antigravity';
 import { claude } from './claude';
 import { codex } from './codex';
 import { copilot } from './copilot';
@@ -18,4 +19,15 @@ import type { Provider } from './types';
  * ends the run before the agent starts, in any folder (measured with Bun 1.4.4: `bun x` does not read the `bunfig.toml` of
  * the folder the run works in). `npm view <package> time` shows when each version was published.
  */
-export const PROVIDERS: readonly Provider[] = [claude, codex, cursor, opencode, gemini, copilot, grok, omp, hermes];
+export const PROVIDERS: readonly Provider[] = [
+    claude,
+    codex,
+    cursor,
+    opencode,
+    gemini,
+    antigravity,
+    copilot,
+    grok,
+    omp,
+    hermes,
+];

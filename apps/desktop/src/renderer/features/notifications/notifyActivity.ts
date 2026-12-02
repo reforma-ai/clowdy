@@ -1,8 +1,8 @@
 import { shownRunStatus } from '@clowdy/protocol';
 
 import { resolveSelection, visibleChats } from '../agents/agentTree';
-import { reportNotificationFailure } from './notificationErrors';
 import { notificationPreferences } from './notificationPreferences';
+import { showNotificationToast } from './notificationToast';
 import { playSound } from './sounds';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
@@ -85,15 +85,22 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
             ui.draft
         ).chat?.id === chatId &&
         !ui.runId;
-    if (!visible && notify) {
-        void window.desktop
-            ?.showNotification?.({
-                title: chat.title.slice(0, 512) || 'Chat',
-                body: failed ? 'Chat failed' : kind === 'attention' ? 'Waiting for you' : 'Chat finished',
-                projectId: event.projectId,
-                chatId,
-            })
-            .catch(reportNotificationFailure);
+    if ((!visible || notificationPreferences.playInOpenChat) && notify) {
+        const notification = {
+            title: chat.title.slice(0, 512) || 'Chat',
+            body: failed ? 'Chat failed' : kind === 'attention' ? 'Waiting for you' : 'Chat finished',
+            projectId: event.projectId,
+            chatId,
+        };
+        if (
+            notificationPreferences.delivery === 'toast' ||
+            !window.desktop?.showNotification ||
+            !window.desktop.notificationFailureDetails
+        ) {
+            showNotificationToast(notification, root);
+        } else {
+            void window.desktop.showNotification(notification).catch(() => showNotificationToast(notification, root));
+        }
     }
     if (!visible || notificationPreferences.playInOpenChat) {
         playSound(

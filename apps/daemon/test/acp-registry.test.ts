@@ -109,6 +109,29 @@ describe('shared agent settings', () => {
     });
 });
 
+describe('Antigravity', () => {
+    test('discovers the separate agent and preserves Gemini settings', async () => {
+        const dataDir = join(root, 'antigravity-data');
+        const reg = new AgentRegistry({ discovery: discovery(), dataDir });
+        program('gemini', '1.0.0');
+        reg.update('gemini', { enabled: false });
+        expect((await reg.resolve('antigravity')).ok).toBe(false);
+        const agy = program('agy', '1.5.22');
+        reg.refresh();
+        expect(await reg.resolve('antigravity')).toMatchObject({
+            ok: true,
+            agent: {
+                command: agy,
+                args: ['acp', '--process-per-session'],
+                permission: { preset: 'ask', mode: 'default', strictMode: true, answer: 'ask' },
+            },
+        });
+        const restarted = new AgentRegistry({ discovery: discovery(), dataDir });
+        expect((await restarted.list()).find(agent => agent.id === 'gemini')).toMatchObject({ status: 'disabled' });
+        expect(await restarted.resolve('antigravity')).toMatchObject({ ok: true });
+    });
+});
+
 describe('the catalog', () => {
     test('fetches each adapter at one exact, stable version, never a range, a tag or a preview', () => {
         const packages = SPECS.flatMap(agent => (agent.launch.kind === 'package' ? [agent.launch.package] : []));
