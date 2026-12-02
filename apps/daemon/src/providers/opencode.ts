@@ -85,6 +85,10 @@ export const opencode: Provider = {
         programs: ['opencode'],
         launch: { kind: 'binary', args: ['acp'] },
         login: 'opencode auth login',
+        // `/compact` is an OpenCode command. Seen working on 2026-12-02 on the free hosted `opencode/big-pickle` through a throwaway daemon: the `compact` call ended
+        // done and the next turn's context fell from 10941 to 6026 tokens with the earlier answer still known. A model that cannot write the summary template fails
+        // it in the open (`opencode-compaction.ts`). OpenCode sends no `usage_update` when it ends, so the ring keeps the old reading until the next message.
+        compact: '/compact',
         // The `session_info_update.title` OpenCode sends while it answers the first message. It does not say in `initialize` that it takes a title from the client
         // (`sessionCapabilities.title`), so with the setting off OpenCode still makes its title and the chat keeps the first words of its message.
         settings: [chatTitleSetting('OpenCode')],

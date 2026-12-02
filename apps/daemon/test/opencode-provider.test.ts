@@ -98,6 +98,15 @@ describe('the permission presets of OpenCode', () => {
     });
 });
 
+describe('compacting an OpenCode chat', () => {
+    test("the Compact control is on and sends OpenCode's own command", async () => {
+        const reg = registry();
+
+        expect(reg.compactCommand('opencode')).toBe('/compact');
+        expect((await reg.list()).find(agent => agent.id === 'opencode')?.canCompact).toBe(true);
+    });
+});
+
 describe('what OpenCode names a chat', () => {
     test('the chat title is a switch of its own, on by default', async () => {
         const info = (await registry().list()).find(agent => agent.id === 'opencode');
