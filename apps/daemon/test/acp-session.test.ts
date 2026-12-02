@@ -451,6 +451,45 @@ eachProtocol('a turn on an ACP agent', protocol => {
         expect(events.at(-1)).toEqual({ type: 'done', result: undefined });
     });
 
+    test.skipIf(protocol === 'v2')(
+        "OpenCode's report of a compaction is a `compact` call, and one the person asked for that failed ends the turn with an error, not done",
+        async () => {
+            const { session } = use().start(
+                'compaction started manual m1\ncompaction failed manual m1 compaction.failed Compaction summary did not match the required template'
+            );
+            const events = await collect(session);
+
+            await session.close();
+
+            expect(
+                events
+                    .filter(event => event.type === 'tool')
+                    .map(event => event.type === 'tool' && [event.name, event.state])
+            ).toEqual([
+                ['compact', 'running'],
+                ['compact', 'error'],
+            ]);
+            expect(events.at(-1)).toMatchObject({
+                type: 'error',
+                message: expect.stringContaining('OpenCode could not compact the conversation'),
+            });
+            expect(events.some(event => event.type === 'done')).toBe(false);
+        }
+    );
+
+    test.skipIf(protocol === 'v2')('a compaction that completed ends the turn with done', async () => {
+        const { session } = use().start(
+            'compaction started manual m1\ncompaction completed manual m1\ncontext 3000 8192'
+        );
+        const events = await collect(session);
+
+        await session.close();
+
+        expect(events.findLast(event => event.type === 'tool')).toMatchObject({ name: 'compact', state: 'done' });
+        expect(events.filter(event => event.type === 'context')).toEqual([{ type: 'context', used: 3000, size: 8192 }]);
+        expect(events.at(-1)).toMatchObject({ type: 'done' });
+    });
+
     test('a rate limit signal in the Claude adapter format becomes a limit event', async () => {
         const { session } = use().start('limit rejected 1900000000\nlimit allowed 1');
         const events = await collect(session);

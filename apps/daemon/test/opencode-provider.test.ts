@@ -1,0 +1,115 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { Discovery } from '../src/engine/acp/discovery';
+import { AgentRegistry } from '../src/engine/acp/registry';
+import { PROVIDERS } from '../src/providers/builtin';
+import { OPENCODE_ASK_CONFIG } from '../src/providers/opencode';
+
+let root: string;
+let bin: string;
+
+beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'clowdy-opencode-'));
+    bin = join(root, 'bin');
+    mkdirSync(bin);
+    mkdirSync(join(root, 'home'));
+    const path = join(bin, 'opencode');
+    writeFileSync(path, '#!/bin/sh\necho "opencode v2.4.3"\n');
+    chmodSync(path, 0o755);
+});
+
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const registry = () =>
+    new AgentRegistry({
+        discovery: new Discovery({
+            env: { PATH: bin },
+            home: join(root, 'home'),
+            loginPath: async () => undefined,
+            installDirs: [],
+        }),
+        dataDir: join(root, 'data'),
+    });
+
+const start = async (reg: AgentRegistry) => {
+    const resolved = await reg.resolve('opencode');
+    if (!resolved.ok) throw new Error(resolved.message);
+    return resolved.agent;
+};
+
+describe('the permission presets of OpenCode', () => {
+    test('offers Ask for approval and Full access, and asks by default', async () => {
+        const info = (await registry().list()).find(agent => agent.id === 'opencode');
+
+        expect(info?.permissions?.presets.map(preset => preset.id)).toEqual(['ask', 'full']);
+        expect(info?.permissions?.default).toBe('ask');
+    });
+
+    test('ask starts OpenCode with rules that make a shell command, an edit and a fetch raise a request, and puts them to the person', async () => {
+        const agent = await start(registry());
+
+        expect(agent.permission).toEqual({ preset: 'ask', answer: 'ask' });
+        expect(agent.env.OPENCODE_CONFIG_CONTENT).toBe(OPENCODE_ASK_CONFIG);
+    });
+
+    test('ask is one `permission` object that names the shell action both ways, because OpenCode 1 refuses the v2 `permissions` list', () => {
+        const config = JSON.parse(OPENCODE_ASK_CONFIG);
+
+        expect(config).not.toHaveProperty('permissions');
+        expect(config.permission).toEqual({ bash: 'ask', shell: 'ask', webfetch: 'ask' });
+        // A file edit is asked of `build` only: a global `edit: ask` would let a request replace the denial of the `plan` agent.
+        expect(config.permission).not.toHaveProperty('edit');
+        expect(config.agent).toEqual({
+            build: { permission: { bash: 'ask', shell: 'ask', edit: 'ask', webfetch: 'ask' } },
+        });
+    });
+
+    test("full leaves the person's own OpenCode setup alone and allows what it still asks", async () => {
+        const reg = registry();
+
+        reg.update('opencode', { permission: 'full' });
+
+        const agent = await start(reg);
+
+        expect(agent.permission).toEqual({ preset: 'full', answer: 'allow' });
+        expect(agent.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT');
+    });
+
+    test('a preset OpenCode does not offer is refused', () => {
+        expect(() => registry().update('opencode', { permission: 'accept-edits' })).toThrow();
+        expect(() => registry().update('opencode', { permission: 'auto' })).toThrow();
+    });
+
+    test('a content the person saved for the agent in Advanced wins over the preset', async () => {
+        const reg = registry();
+
+        reg.update('opencode', { env: { OPENCODE_CONFIG_CONTENT: '{}' } });
+
+        expect((await start(reg)).env.OPENCODE_CONFIG_CONTENT).toBe('{}');
+    });
+
+    test('the preset descriptions are phrases without a closing period', () => {
+        const provider = PROVIDERS.find(candidate => candidate.spec.id === 'opencode')!;
+
+        for (const preset of provider.permissions!.presets) expect(preset.description).not.toMatch(/\.$/);
+    });
+});
+
+describe('what OpenCode names a chat', () => {
+    test('the chat title is a switch of its own, on by default', async () => {
+        const info = (await registry().list()).find(agent => agent.id === 'opencode');
+
+        expect(info?.settings?.find(setting => setting.id === 'chatTitle')).toMatchObject({ value: true });
+    });
+
+    test('turning it off is read by the daemon alone', () => {
+        const reg = registry();
+
+        expect(reg.setting('opencode', 'chatTitle')).toBe(true);
+        reg.update('opencode', { settings: { chatTitle: false } });
+        expect(reg.setting('opencode', 'chatTitle')).toBe(false);
+    });
+});

@@ -1,7 +1,27 @@
+import { chatTitleSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 
 import type { AgentModels } from '@clowdy/protocol';
 import type { ProbeContext, Provider } from './types';
+
+/**
+ * What `ask` starts OpenCode with, as the content of `OPENCODE_CONFIG_CONTENT` (the person's own `opencode.json` is never written). Measured on 2.4.3 against
+ * a fake HOME with an `opencode.json` of the person's: the content layers over their global permission rules, in either spelling, a rule for one command
+ * included (`shell: allow`, `bash: allow`, `permission: allow` and `shell "echo *"` all gave way), and over `build` rules of their own. It does not reach
+ * another agent the person gave rules of its own: those win, for that agent only.
+ *
+ * Shell and web fetches are asked of every agent. A file edit is asked only of `build`: `plan` denies edits as it comes, and a global `edit: ask` would turn
+ * that into a request, which the person could allow, so the `plan` agent would stop being read only.
+ *
+ * The old `permission` object is the one spelling both lines read: 2.x names the shell action `shell` and 1.x names it `bash` (2.x ignores `bash` as a rule and
+ * 1.x does not mind `shell`), and the v2 `permissions` list is refused by 1.x outright ("V2 permissions are not supported by OpenCode V1": it does not
+ * start), which would break a 1.x program on the person's PATH. 2.x marks the object deprecated: measure again on a new minor release that `ask` still
+ * raises a card.
+ */
+export const OPENCODE_ASK_CONFIG = JSON.stringify({
+    permission: { bash: 'ask', shell: 'ask', webfetch: 'ask' },
+    agent: { build: { permission: { bash: 'ask', shell: 'ask', edit: 'ask', webfetch: 'ask' } } },
+});
 
 /** List the installed account's model IDs without creating a session or making a model call. */
 export async function openCodeModels(context: ProbeContext): Promise<AgentModels> {
@@ -65,6 +85,26 @@ export const opencode: Provider = {
         programs: ['opencode'],
         launch: { kind: 'binary', args: ['acp'] },
         login: 'opencode auth login',
+        // The `session_info_update.title` OpenCode sends while it answers the first message. It does not say in `initialize` that it takes a title from the client
+        // (`sessionCapabilities.title`), so with the setting off OpenCode still makes its title and the chat keeps the first words of its message.
+        settings: [chatTitleSetting('OpenCode')],
     },
     models: openCodeModels,
+    // OpenCode runs a shell command, an edit or a fetch without asking unless something tells it to ask: its own default (no rules) raised no request. `ask` tells it
+    // (`OPENCODE_ASK_CONFIG`) and Clowdy puts what it asks to the person. `full` starts it as the person set it up and answers what it still asks with allow, so a rule
+    // of theirs that asks is not a card either. No mode preset: OpenCode's `build` and `plan` are ways of working, not approvals.
+    permissions: {
+        presets: [
+            {
+                id: 'ask',
+                description: 'OpenCode asks you before it runs a shell command, changes a file or fetches a web page',
+            },
+            { id: 'full', description: 'OpenCode runs commands and changes files without asking you' },
+        ],
+        default: 'ask',
+        apply: preset =>
+            preset === 'full'
+                ? { answer: 'allow' }
+                : { answer: 'ask', effect: { env: { OPENCODE_CONFIG_CONTENT: OPENCODE_ASK_CONFIG } } },
+    },
 };
