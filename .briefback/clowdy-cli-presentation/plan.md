@@ -15,7 +15,7 @@
 
 **Depends on:** None.
 
-- [ ] Complete
+- [x] Complete
   - [x] Recognize supported provider command inputs conservatively
   - [x] Present supported operations with an accurate result and useful identifiers
   - [x] Preserve errors, meaningful results, task links and stream grouping
@@ -27,6 +27,6 @@
 
 **Verify:** `bunx vitest run src/renderer/stream/ToolCard.test.tsx src/renderer/stream/clowdyActivity.test.ts` and Biome on the changed stream files from `apps/desktop`; the parent runs the integrated gate and provider checks.
 
-**Commits:** `7e099f3d` — compact Clowdy command activity. Checked: focused tests 83 passed; desktop typecheck and affected gate passed (19/19, exit 0); isolated Electron fixture exercised mixed commands and disclosures. Not checked: live provider traffic, Windows paths with spaces, packaged app and opening the task chip. The stage remains open for provider verification.
+**Commits:** `7e099f3d` — compact Clowdy command activity; `03d9fd51` — separate formatters and correct task and thread presentation. Checked: 102 focused tests, desktop typecheck and scoped Biome passed; integrated affected gate 19/19, exit 0; real stream fixture at two widths checked task read, thread heredocs, errors and Codex wrapping. Real Claude, Cursor and Codex calls were observed on a scratch daemon before the final refactor, with corresponding shapes covered by tests. Not checked: packaged app, Windows, physical pointer, or live providers after final refactor.
 
-**Limits:** Ambiguous shell expressions, heredocs, file flags, errors, partial or unsupported results fall back to the shell view. Actual event and result coverage across Codex, Claude and Cursor remains to be established. The icon pack lacks clear neutral task, thread hierarchy, chat, workflow, comment, pull request and branch icons.
+**Limits:** Compound or ambiguous shell expressions fall back to the shell view; safely recognized heredocs and file-backed calls have Clowdy activity rows. Errors and exceptional details remain accessible. Existing 14px icons are used by group.

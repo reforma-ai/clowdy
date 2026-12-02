@@ -1,8 +1,9 @@
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
-import { useState } from 'react';
+import { use, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserStorage } from '../stores/storage';
 import styles from './SidebarLayout.module.css';
+import { SidebarWidthContext } from './SidebarWidthContext';
 import {
     MAIN_MIN_WIDTH,
     readSidebarWidth,
@@ -37,17 +38,47 @@ export function SidebarLayout({
     children,
 }: SidebarLayoutProps) {
     const sidebarPanel = usePanelRef();
+    const group = useRef<HTMLDivElement>(null);
+    const reportWidth = use(SidebarWidthContext);
     // Read once, when the screen opens: from then on the panel holds the width, and storage is only for the next visit.
     const [initialWidth] = useState(() => readSidebarWidth(browserStorage(), screen, defaultWidth, maxWidth));
+    const chosenWidth = useRef(initialWidth);
+    useLayoutEffect(() => {
+        reportWidth?.(chosenWidth.current);
+        return () => reportWidth?.(0);
+    }, [reportWidth]);
+    useLayoutEffect(() => {
+        const element = group.current;
+        if (!element || !reportWidth) return;
+        let frame = 0;
+        let lastWidth = element.getBoundingClientRect().width;
+        const observer = new ResizeObserver(() => {
+            const nextWidth = element.getBoundingClientRect().width;
+            if (nextWidth === lastWidth) return;
+            lastWidth = nextWidth;
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => sidebarPanel.current?.resize(`${chosenWidth.current}px`));
+        });
+        observer.observe(element);
+        return () => {
+            observer.disconnect();
+            cancelAnimationFrame(frame);
+        };
+    }, [reportWidth, sidebarPanel]);
 
     return (
         <ResizablePanelGroup
             orientation="horizontal"
+            elementRef={group}
             className={styles.layout}
             // A window that is resized, or a width the range had to correct, changes the layout too: only the person's own drag is kept.
             onLayoutChanged={(_layout, meta) => {
-                if (meta.isUserInteraction && sidebarPanel.current)
-                    writeSidebarWidth(browserStorage(), screen, sidebarPanel.current.getSize().inPixels, maxWidth);
+                if (meta.isUserInteraction && sidebarPanel.current) {
+                    const width = sidebarPanel.current.getSize().inPixels;
+                    chosenWidth.current = width;
+                    reportWidth?.(width);
+                    writeSidebarWidth(browserStorage(), screen, width, maxWidth);
+                }
             }}
         >
             <ResizablePanel

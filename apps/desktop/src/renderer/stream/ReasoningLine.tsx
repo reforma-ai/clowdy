@@ -12,7 +12,7 @@ import { cn } from '@clowdy/lib';
 
 import { Markdown } from './Markdown';
 import styles from './ReasoningLine.module.css';
-import { splitThought, thoughtLabel } from './reasoning';
+import { headingLabel, splitThought, thoughtLabel } from './reasoning';
 import tool from './ToolCard.module.css';
 
 import type { StreamItemBody } from '@clowdy/protocol';
@@ -22,7 +22,7 @@ type ReasoningBody = Extract<StreamItemBody, { kind: 'reasoning' }>;
 function Header({ body, title, expandable }: { body: ReasoningBody; title?: string; expandable: boolean }) {
     const { state } = useCollapsible();
     const fallback = thoughtLabel(body.done, body.durationMs);
-    const label = title ? (body.done ? fallback.replace(/^Thought/, title) : title) : fallback;
+    const label = title ? (body.done ? headingLabel(fallback, title) : title) : fallback;
 
     const content = (
         <>

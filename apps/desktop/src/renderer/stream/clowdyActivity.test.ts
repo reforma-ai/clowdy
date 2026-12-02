@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { clowdyActivity } from './clowdyActivity';
+import { clowdyActivity, clowdyCommand } from './clowdyActivity';
 
 describe('Clowdy command activity', () => {
     it('shows task dependency keys in task results', () => {
@@ -231,7 +231,7 @@ describe('Clowdy command activity', () => {
         expect(quoted?.after).toBe('a && b');
     });
 
-    it('leaves compounds, heredocs, file arguments and partial results as shell activity', () => {
+    it('keeps unsafe commands and partial results in shell activity and displays returned comments', () => {
         const cases = [
             'clowdy task get CLO-12 && clowdy task list',
             "clowdy task comment CLO-12 --body-file - <<'EOF'\nhello\nEOF",
@@ -241,8 +241,12 @@ describe('Clowdy command activity', () => {
         expect(
             clowdyActivity('Bash', { command: cases[0] }, '{"task":{"key":"CLO-12","title":"Fix"}}', 'done')
         ).toBeUndefined();
-        expect(clowdyActivity('Bash', { command: cases[1] }, '{"comment":{"body":"hello"}}', 'done')).toBeUndefined();
-        expect(clowdyActivity('Bash', { command: cases[2] }, '{"comment":{"body":"hello"}}', 'done')).toBeUndefined();
+        expect(clowdyActivity('Bash', { command: cases[1] }, '{"comment":{"body":"hello"}}', 'done')?.after).toBe(
+            'hello'
+        );
+        expect(clowdyActivity('Bash', { command: cases[2] }, '{"comment":{"body":"hello"}}', 'done')?.after).toBe(
+            'hello'
+        );
         expect(clowdyActivity('Bash', { command: cases[3] }, '{"task":', 'done')).toBeUndefined();
         expect(
             clowdyActivity('Bash', { command: cases[3] }, '{"task":{"key":"CLO-12","status":"Done"}}', 'running')
@@ -368,5 +372,112 @@ describe('Clowdy command activity', () => {
                 'done'
             )
         ).toBeUndefined();
+    });
+    it('keeps unrepresentable results and nested errors in the shell display', () => {
+        const input = { command: ['clowdy', 'chat', 'read', 'cht_1'] };
+        expect(
+            clowdyActivity(
+                'exec_command',
+                input,
+                JSON.stringify({ messages: [{ text: 'Hello', attachments: [] }] }),
+                'done'
+            )
+        ).toBeUndefined();
+        expect(
+            clowdyActivity(
+                'exec_command',
+                input,
+                JSON.stringify({ messages: [{ text: 'Hello', error: 'Denied' }] }),
+                'done'
+            )
+        ).toBeUndefined();
+    });
+
+    it('does not attribute a task update to a different task', () => {
+        expect(
+            clowdyActivity(
+                'shell',
+                { command: 'clowdy task update CLO-12 --status Done' },
+                JSON.stringify({ task: { key: 'CLO-13', title: 'Other', status: 'Done' } }),
+                'done'
+            )
+        ).toBeUndefined();
+    });
+    it('recognizes file arguments but rejects compound or ambiguous heredocs', () => {
+        expect(clowdyCommand('shell', { command: 'clowdy thread spawn --prompt-file ./prompt.md' })).toMatchObject({
+            group: 'thread',
+            operation: 'spawn',
+            externalInput: true,
+        });
+        expect(
+            clowdyCommand('shell', { command: "clowdy thread spawn --prompt-file - <<'EOF'\nHi\nEOF\necho unsafe" })
+        ).toBeUndefined();
+        expect(
+            clowdyCommand('shell', { command: 'clowdy thread spawn --prompt-file - <<EOF\nHi\nEOF' })
+        ).toBeUndefined();
+        expect(
+            clowdyCommand('shell', { command: "clowdy thread spawn --prompt-file - | cat <<'EOF'\nHi\nEOF" })
+        ).toBeUndefined();
+    });
+    it('recognizes Codex shell wrappers and rejects compounds or expansion', () => {
+        expect(
+            clowdyActivity('exec_command', { command: "/bin/zsh -lc 'clowdy task list'" }, '{"tasks":[]}', 'done')
+                ?.before
+        ).toBe('Listed tasks');
+        expect(
+            clowdyActivity(
+                'exec_command',
+                { command: '/bin/zsh -lc "clowdy git pr-attribution"' },
+                '{"enabled":true}',
+                'done'
+            )?.before
+        ).toBe('Pull request attribution enabled');
+        expect(
+            clowdyCommand('exec_command', { command: "/bin/zsh -lc 'clowdy task list && clowdy git pr-attribution'" })
+        ).toBeUndefined();
+        expect(clowdyCommand('exec_command', { command: '/bin/zsh -lc "clowdy task get $KEY"' })).toBeUndefined();
+        expect(clowdyCommand('exec_command', { command: "/bin/zsh -lc 'clowdy task list" })).toBeUndefined();
+    });
+
+    it('recognizes the documented spawn heredoc inside a literal Codex shell wrapper', () => {
+        const command = `/bin/zsh -lc 'clowdy thread spawn --title "Fix the login bug" --prompt-file - <<'\\''EOF'\\''\nReview the login flow\nEOF'`;
+        expect(clowdyCommand('exec_command', { command })).toMatchObject({
+            group: 'thread',
+            operation: 'spawn',
+            externalInput: true,
+            args: ['--title', 'Fix the login bug', '--prompt-file', '-'],
+        });
+        expect(
+            clowdyActivity('exec_command', { command }, '{"threadId":"cht_1","title":"Fix the login bug"}', 'done')
+        ).toEqual({ before: 'Started thread', after: 'Fix the login bug' });
+    });
+
+    it('rejects a wrapper that expands a heredoc before the inner shell runs', () => {
+        const command = `/bin/zsh -lc "clowdy thread spawn --title Fix --prompt-file - <<'EOF'\n$(touch /tmp/not-run)\nEOF"`;
+        expect(clowdyCommand('exec_command', { command })).toBeUndefined();
+    });
+    it('recognizes a quoted CLI environment variable in a Codex shell wrapper', () => {
+        const command = `/bin/zsh -lc '"$CLOWDY_CLI" task list'`;
+        expect(clowdyActivity('exec_command', { command }, '{"tasks":[]}', 'done')?.before).toBe('Listed tasks');
+    });
+
+    it('recognizes an empty quoted heredoc without a file flag in a wrapper', () => {
+        const command = `/bin/zsh -lc 'clowdy task list <<'\\''EOF'\\''\nEOF'`;
+        expect(clowdyActivity('exec_command', { command }, '{"tasks":[]}', 'done')?.before).toBe('Listed tasks');
+    });
+
+    it('keeps a nonzero Cursor exit as a failure even if output resembles a result', () => {
+        expect(
+            clowdyActivity(
+                'Bash',
+                { command: 'clowdy task list' },
+                JSON.stringify({ exitCode: 1, stdout: '', stderr: 'Denied', tasks: [] }),
+                'done'
+            )
+        ).toBeUndefined();
+    });
+
+    it('rejects shell operators hidden in an executable path', () => {
+        expect(clowdyCommand('shell', { command: '/tmp/foo;echo/clowdy task list' })).toBeUndefined();
     });
 });
