@@ -6,6 +6,7 @@ import { useAgents } from '../../stores';
 import { providerAgents } from './providers/providerView';
 
 import type { ChatMode } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 
 /** The key of "Default", a project's first choice: it follows the app's own (Settings > Chat) and saves nothing. Like `LAST_USED`, never an agent's id. */
 export const FOLLOW_APP = '~default';
@@ -24,6 +25,7 @@ export interface NewChatChoicesProps {
     onModeChange: (next: string) => void;
     /** A project's choices: Default comes first and follows the app's. */
     followsApp?: boolean;
+    children?: ReactNode;
 }
 
 /**
@@ -36,6 +38,7 @@ export function NewChatChoices({
     onEngineChange,
     onModeChange,
     followsApp = false,
+    children,
 }: NewChatChoicesProps) {
     const { agents } = useAgents();
     const providers = providerAgents(agents);
@@ -101,6 +104,7 @@ export function NewChatChoices({
                         ))}
                     </ToggleButtonGroup>
                 </SettingsLayout.Row>
+                {children}
             </SettingsLayout.Card>
         </SettingsLayout.Section>
     );
