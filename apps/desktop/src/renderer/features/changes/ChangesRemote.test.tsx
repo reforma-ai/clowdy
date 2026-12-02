@@ -302,8 +302,9 @@ describe('the sync button in the sidebar', () => {
             'Pull origin',
             'Push origin',
             'Change baseorigin/main',
+            ...mergeLabels.slice(0, 2),
             updateLabel,
-            ...mergeLabels,
+            mergeLabels[2],
         ]);
         expect(isOff('Fetch origin')).toBe(false);
         expect(isOff('Pull origin')).toBe(true);
@@ -666,17 +667,18 @@ describe('the sync button in the sidebar', () => {
             'Pull origin',
             'Push origin',
             'Change baseorigin/main',
+            ...mergeLabels.slice(0, 2),
             updateLabel,
-            ...mergeLabels,
+            mergeLabels[2],
         ]);
         expect(items().map(candidate => candidate.getAttribute('aria-disabled') === 'true')).toEqual([
             true,
             true,
             true,
             false,
+            false,
+            false,
             true,
-            false,
-            false,
             false,
         ]);
     });
