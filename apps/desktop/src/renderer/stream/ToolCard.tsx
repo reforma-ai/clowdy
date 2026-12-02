@@ -11,14 +11,19 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/8';
 import {
     AttentionTriangle,
+    Autopilot,
     Block,
     Book,
+    Cloud,
     Edit,
     Folder,
     Globe,
+    List,
     Mcp,
+    Message,
     Oclock,
     Page,
+    RobotMessage,
     Search,
     Terminal,
     Tool,
@@ -29,7 +34,8 @@ import { cn } from '@clowdy/lib';
 import { use, useEffect, useState } from 'react';
 
 import { useRootStore } from '../stores';
-import { type ClowdyActivity, clowdyActivity } from './clowdyActivity';
+import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';
+import { parseOutput } from './clowdyActivity/output';
 import { TaskKeyChip } from './markdown/TaskKeyChip';
 import { StreamLinksContext } from './StreamLinks';
 import styles from './ToolCard.module.css';
@@ -62,6 +68,50 @@ export const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>
     skill: Book,
     stop: Block,
 };
+
+function activityIcon(group: string): ComponentType<SVGProps<SVGSVGElement>> {
+    switch (group) {
+        case 'task':
+            return List;
+        case 'thread':
+            return RobotMessage;
+        case 'chat':
+            return Message;
+        case 'workflow':
+            return Autopilot;
+        default:
+            return Cloud;
+    }
+}
+
+/** Read the title only as an option, never as another option's value. */
+function threadTitle(args: string[]): string | undefined {
+    let title: string | undefined;
+    for (let index = 0; index < args.length; index++) {
+        const arg = args[index];
+        if (arg === '--json' || arg === '--worktree') continue;
+        if (!arg.startsWith('--')) return undefined;
+        const equals = arg.indexOf('=');
+        const flag = equals < 0 ? arg : arg.slice(0, equals);
+        const value = equals < 0 ? args[++index] : arg.slice(equals + 1);
+        if (value === undefined) return undefined;
+        if (flag === '--title') {
+            if (title !== undefined) return undefined;
+            title = value;
+        }
+    }
+    return title;
+}
+
+function commandTitle(command: ClowdyCommand, call: ToolBody): string {
+    if (command.group === 'thread' && command.operation === 'spawn') {
+        const output = call.state === 'done' && !call.error ? parseOutput(call.output) : undefined;
+        const completed = typeof output?.threadId === 'string' && typeof output.title === 'string';
+        const title = completed ? output.title : threadTitle(command.args);
+        return `${call.state === 'running' ? 'Starting thread' : completed ? 'Started thread' : 'Thread spawn'}${title ? `: ${title}` : ''}`;
+    }
+    return `Clowdy ${command.group} ${command.operation}`;
+}
 
 /** Beyond this a payload is cut: a stream should stay light, and nobody reads past it in a card. */
 const MAX_PAYLOAD_CHARS = 20_000;
@@ -108,6 +158,8 @@ function Title({
             </Shimmer>
         );
 
+    if (state === 'error' && !focusable) return <Text className={styles.label}>{verb}</Text>;
+
     if (state === 'error') {
         return (
             <Tooltip content={reason?.trim() || 'This action failed'} wrapTrigger>
@@ -125,11 +177,12 @@ function Header({ call }: { call: ToolBody }) {
     const { state } = useCollapsible();
     const { cwd } = use(StreamLinksContext);
     const view = describeTool(call.name, call.input, call.output, call);
-    const Icon = TOOL_ICONS[view.icon];
-    const rawTarget = view.icon === 'terminal' && view.verb ? undefined : view.target;
+    const clowdy = clowdyCommand(call.name, call.input);
+    const Icon = clowdy ? activityIcon(clowdy.group) : TOOL_ICONS[view.icon];
+    const rawTarget = clowdy || (view.icon === 'terminal' && view.verb) ? undefined : view.target;
     const target = rawTarget && view.fileOperation ? relativeToolPath(rawTarget, cwd) : rawTarget;
     const expandable = !view.fileOperation;
-    const verb = view.verb || (view.icon === 'terminal' ? 'Running command' : '');
+    const verb = clowdy ? commandTitle(clowdy, call) : view.verb || (view.icon === 'terminal' ? 'Running command' : '');
 
     const content = (
         <>
@@ -422,13 +475,15 @@ export function ToolCard({ call, item }: ToolCardProps) {
     if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const activity = clowdyActivity(call.name, call.input, call.output, call.state, call.error);
     const task = activity?.task ? taskOfKey?.(activity.task) : undefined;
+    const commandActivity = clowdyCommand(call.name, call.input);
+    const ActivityIcon = activityIcon(commandActivity?.group ?? '');
     // Without a task link there is no way to inspect the result after hiding it.
-    if (activity?.details && (activity.before !== 'Read task' || task)) {
+    if (activity?.details && activity.before !== 'Read task') {
         return (
             <Collapsible className={styles.root}>
                 <div className={cn(styles.header, styles.staticHeader)}>
                     <span className={styles.icon} aria-hidden>
-                        <Tool />
+                        <ActivityIcon />
                     </span>
                     <ActivityText activity={activity} task={task} />
                     <ActivityChevron />
@@ -446,7 +501,7 @@ export function ToolCard({ call, item }: ToolCardProps) {
             <div className={styles.root}>
                 <div className={cn(styles.header, styles.staticHeader)}>
                     <span className={styles.icon} aria-hidden>
-                        <Tool />
+                        <ActivityIcon />
                     </span>
                     <ActivityText activity={activity} task={task} />
                 </div>

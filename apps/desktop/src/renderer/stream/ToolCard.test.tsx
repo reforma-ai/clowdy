@@ -50,6 +50,58 @@ const draw = (fields?: Partial<Call>) => act(async () => root.render(<ToolCard c
 const header = () => container.querySelector<HTMLElement>('button')!;
 
 describe('ToolCard', () => {
+    it('shows a Codex shell wrapper as the completed operation', async () => {
+        await draw({
+            name: 'exec_command',
+            input: { command: "/bin/zsh -lc 'clowdy task list'" },
+            output: '{"tasks":[]}',
+        });
+        expect(container.textContent).toContain('Listed tasks');
+        expect(container.textContent).not.toContain('/bin/zsh');
+    });
+
+    it('shows a documented heredoc in a Codex wrapper without a completed shell disclosure', async () => {
+        const command = `/bin/zsh -lc 'clowdy thread spawn --title "Fix the login bug" --prompt-file - <<'\\''EOF'\\''\nReview the login flow\nEOF'`;
+        await draw({ name: 'exec_command', input: { command }, state: 'running', output: undefined });
+        expect(header().textContent).toContain('Starting thread: Fix the login bug');
+        await draw({
+            name: 'exec_command',
+            input: { command },
+            output: JSON.stringify({
+                threadId: 'cht_1',
+                title: 'Fix the login bug',
+                state: 'working',
+                note: 'The daemon sends you a message each time this thread stops, with its final answer, and starts a turn of yours for it when you are at rest. Do not poll it or wait for it in a loop: go on with your own work, or end your turn if you have none.',
+            }),
+        });
+        expect(container.textContent).toContain('Started thread');
+        expect(container.textContent).toContain('Fix the login bug');
+        expect(container.querySelector('button')).toBeNull();
+        expect(container.textContent).not.toContain('Review the login flow');
+    });
+
+    it('retains an exceptional spawn note in its details', async () => {
+        const command = 'clowdy thread spawn --title Fix --prompt-file ./prompt.md';
+        await draw({
+            name: 'Bash',
+            input: { command },
+            output: JSON.stringify({ threadId: 'cht_1', title: 'Fix', state: 'working', note: 'Special condition' }),
+        });
+        expect(container.textContent).toContain('Started thread');
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Special condition');
+    });
+
+    it('leaves compound Codex shell commands in the shell display', async () => {
+        await draw({
+            name: 'exec_command',
+            input: { command: "/bin/zsh -lc 'clowdy task list && clowdy git pr-attribution'" },
+            output: '{"tasks":[]}\n{"enabled":true}',
+        });
+        expect(container.textContent).toContain('/bin/zsh');
+        expect(container.textContent).not.toContain('Listed tasks');
+    });
+
     it('keeps question choices and answers available through the shell display', async () => {
         const command = 'clowdy chat read cht_123';
         const output = JSON.stringify({
@@ -58,7 +110,7 @@ describe('ToolCard', () => {
             messages: [{ role: 'question', text: 'Pick one', options: [{ id: 'a', label: 'Yes' }], answer: 'a' }],
         });
         await draw({ name: 'Bash', input: { command }, output });
-        expect(header().querySelector('code')?.textContent).toBe(command);
+        expect(header().textContent).toContain('Clowdy chat read');
         await act(async () => header().click());
         expect(container.textContent).toContain('Yes');
         expect(container.textContent).toContain('answer');
@@ -137,7 +189,7 @@ describe('ToolCard', () => {
         ['clowdy workflow validate --name check', '{"ok":false,"errors":[{"message":"Syntax error"}]}', 'Syntax error'],
     ])('preserves errors from %s', async (command, output, error) => {
         await draw({ name: 'Bash', input: { command }, output });
-        expect(header().querySelector('code')?.textContent).toBe(command);
+        expect(header().textContent).toContain('Clowdy workflow');
         await act(async () => header().click());
         expect(container.textContent).toContain(error);
     });
@@ -233,6 +285,73 @@ describe('ToolCard', () => {
         store.dispose();
     });
 
+    it('opens a task read through its chip without a result disclosure', async () => {
+        const store = new RootStore(new FixtureTransport());
+        await store.load();
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={{ taskOfKey: key => ({ id: 't1', key, title: 'Fix' }) }}>
+                        <ToolCard
+                            call={call({
+                                name: 'Bash',
+                                input: { command: 'clowdy task get CLO-345' },
+                                output: '{"task":{"key":"CLO-345","title":"Fix","description":"Private details"}}',
+                            })}
+                        />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).toContain('Read task');
+        expect(container.textContent).toContain('CLO-345');
+        expect(container.textContent).not.toContain('Private details');
+        expect(container.querySelector('[aria-label="Show details"]')).toBeNull();
+        store.dispose();
+    });
+
+    it('recognizes a quoted prompt heredoc while running and after a successful spawn', async () => {
+        const command =
+            "clowdy thread spawn --role code --title 'Fix tools' --prompt-file - <<'EOF'\nInspect && fix\nEOF";
+        await draw({ name: 'Bash', input: { command }, state: 'running', output: undefined });
+        expect(header().textContent).toContain('Starting thread: Fix tools');
+        await draw({ name: 'Bash', input: { command }, output: '{"threadId":"cht_1","title":"Fix tools"}' });
+        expect(container.textContent).toContain('Started thread');
+        expect(container.textContent).toContain('Fix tools');
+        expect(container.querySelector('button')).toBeNull();
+    });
+
+    it('does not treat a prompt value as the thread title', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: ['clowdy', 'thread', 'spawn', '--prompt', '--title', '--role', 'code'] },
+            state: 'running',
+            output: undefined,
+        });
+        expect(header().textContent).toContain('Starting thread');
+        expect(header().textContent).not.toContain('Starting thread:');
+    });
+
+    it('uses the returned thread title for a completed file-backed spawn', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'clowdy thread spawn --title Requested --prompt-file ./prompt.md' },
+            output: '{"threadId":"cht_1","title":"Actual"}',
+        });
+        expect(container.textContent).toContain('Started thread');
+        expect(container.textContent).toContain('Actual');
+        expect(container.querySelector('button')).toBeNull();
+    });
+
+    it('keeps a failed spawn visible without claiming success', async () => {
+        const command = "clowdy thread spawn --title Fix --prompt-file - <<'EOF'\nWork\nEOF";
+        await draw({ name: 'Bash', input: { command }, state: 'error', error: 'Denied', output: '' });
+        expect(header().textContent).toContain('Thread spawn: Fix');
+        expect(header().textContent).not.toContain('Started');
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Denied');
+    });
+
     it('keeps a location and a description update readable when the task is linked', async () => {
         const store = new RootStore(new FixtureTransport());
         await store.load();
@@ -308,8 +427,8 @@ describe('ToolCard', () => {
         ],
     ])('keeps %s in the ordinary shell display', async (_case, command, output) => {
         await draw({ name: 'Bash', input: { command }, output });
-        expect(header().querySelector('code')?.textContent).toBe(command);
         await act(async () => header().click());
+        expect(container.textContent).toContain(command);
         expect(container.textContent).toContain(output);
     });
 
@@ -364,9 +483,9 @@ describe('ToolCard', () => {
                 </StreamLinksContext>
             )
         );
-        expect(header().textContent).toContain(command);
+        expect(header().textContent).toContain('Clowdy task update');
         await act(async () => header().click());
-        expect(container.textContent).toContain('--status');
+        expect(container.textContent).toContain(command);
     });
 
     it('keeps task creation details when the created task is not yet available', async () => {
