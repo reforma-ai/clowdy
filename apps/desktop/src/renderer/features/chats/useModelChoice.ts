@@ -18,7 +18,7 @@ import type { Chat, Run } from '@clowdy/protocol';
 import type { PickerProvider } from './ModelPicker';
 
 /** Why the new-chat page cannot send: no agent is switched on and installed. */
-export const NO_PROVIDER_HINT = 'Turn on a provider in Settings > Providers';
+export const NO_PROVIDER_HINT = 'Set up a provider in Settings > Providers';
 
 /** What a chat, or an orchestrator run, says it runs on. A chat from before chats had a choice of their own says nothing: its run does. */
 function choiceOf(source: Pick<Chat, 'engine' | 'model' | 'effort'> | undefined): ModelChoice | undefined {
@@ -83,6 +83,10 @@ export function useModelChoice({
     // From the first message on, the provider is fixed.
     const started = target?.orchestratorRunId !== undefined;
     const usable = providerAgents(agents).filter(isUsableProvider);
+    // Settings may turn off the provider picked on this new-chat page. Keep a pick through loading or a failed read, but
+    // once a successful read confirms it is unavailable, start from a usable provider instead of sending to the old one.
+    if (!target && picked && status === 'ready' && !usable.some(agent => agent.id === picked.engine))
+        setPicked(undefined);
     // A chat holds its own choice; the new-chat page holds the pick, else the one it starts from.
     const stored = chat ? (choiceOf(chat) ?? choiceOf(run)) : undefined;
     const heldPick = chat && pending?.chatId === chat.id ? pending : undefined;

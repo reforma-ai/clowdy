@@ -6,20 +6,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TEST_NOTIFICATION_ID } from '../../../shared/bridge';
 import { notificationPreferences } from '../notifications/notificationPreferences';
+import { SoundPreview } from '../notifications/soundPreview';
 import { NotificationsPage } from './NotificationsPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let element: HTMLDivElement;
 let root: Root;
-const playSound = vi.fn();
+const audios: Array<EventTarget & { play: ReturnType<typeof vi.fn>; pause: ReturnType<typeof vi.fn> }> = [];
+let preview: SoundPreview;
 
 beforeEach(() => {
     notificationPreferences.setDelivery('system');
     notificationPreferences.setCompletionSound('notification-3');
     notificationPreferences.setAttentionSound('notification-6');
-    notificationPreferences.setPlayInOpenChat(false);
-    playSound.mockClear();
+    notificationPreferences.setOpenChat('off');
+    audios.length = 0;
+    preview = new SoundPreview(() => {
+        const audio = Object.assign(new EventTarget(), {
+            play: vi.fn().mockResolvedValue(undefined),
+            pause: vi.fn(),
+        });
+        audios.push(audio);
+        return audio as unknown as HTMLAudioElement;
+    });
     element = document.createElement('div');
     document.body.append(element);
     root = createRoot(element);
@@ -29,8 +39,22 @@ afterEach(() => {
     element.remove();
 });
 
+const press = (target: HTMLElement) =>
+    act(async () => {
+        const pointer = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
+        target.dispatchEvent(new PointerEvent('pointerdown', pointer));
+        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        target.dispatchEvent(new PointerEvent('pointerup', pointer));
+        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        target.click();
+    });
+const trigger = (text: string) =>
+    [...element.querySelectorAll<HTMLElement>('button')].find(button => button.textContent === text)!;
+const row = (text: string) =>
+    [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === text)!;
+
 function draw() {
-    return act(async () => root.render(<NotificationsPage playSound={playSound} />));
+    return act(async () => root.render(<NotificationsPage preview={preview} />));
 }
 
 describe('notification settings', () => {
@@ -89,25 +113,48 @@ describe('notification settings', () => {
         error.mockRestore();
     });
 
-    it('previews the selected sounds', async () => {
+    it('offers a play button on each sound in the list, and none beside the select', async () => {
         await draw();
-        const button = element.querySelector<HTMLButtonElement>('[aria-label="Play chat completed sound"]')!;
-        await act(async () => button.click());
-        expect(playSound).toHaveBeenCalledWith('notification-3');
+        expect(element.querySelector('[aria-label="Play chat completed sound"]')).toBeNull();
+        await press(trigger('Notification 3'));
+        const rows = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')];
+        expect(rows.length).toBeGreaterThan(2);
+        expect(row('None').querySelector('button')).toBeNull();
+        expect(row('Senpai').querySelector('button[aria-label="Play Senpai"]')).not.toBeNull();
+        // The trigger shows the choice as text and has no button inside it.
+        expect(trigger('Notification 3').querySelector('[aria-label^="Play"]')).toBeNull();
     });
 
-    it('disables preview when the chosen sound is none', async () => {
-        notificationPreferences.setCompletionSound('none');
+    it('plays a sound from its row without choosing it, and stops it with the same button', async () => {
         await draw();
-        expect(element.querySelector<HTMLButtonElement>('[aria-label="Play chat completed sound"]')?.disabled).toBe(
-            true
-        );
+        await press(trigger('Notification 3'));
+        await press(row('Senpai').querySelector('button')!);
+        expect(audios).toHaveLength(1);
+        expect(audios[0].play).toHaveBeenCalledOnce();
+        expect(notificationPreferences.completionSound).toBe('notification-3');
+        expect(document.body.querySelector('[role="listbox"]')).not.toBeNull();
+        expect(row('Senpai').querySelector('button[aria-label="Stop Senpai"]')).not.toBeNull();
+        expect(row('Wow').querySelector('button[aria-label="Play Wow"]')).not.toBeNull();
+        await press(row('Senpai').querySelector('button')!);
+        expect(audios[0].pause).toHaveBeenCalledOnce();
+        expect(row('Senpai').querySelector('button[aria-label="Play Senpai"]')).not.toBeNull();
     });
 
-    it('allows sounds in an open chat when switched on', async () => {
+    it('offers Play again when the sound has finished', async () => {
         await draw();
-        const control = element.querySelector<HTMLInputElement>('input[aria-label="Notify in the open chat"]')!;
-        await act(async () => control.click());
-        expect(notificationPreferences.playInOpenChat).toBe(true);
+        await press(trigger('Notification 3'));
+        await press(row('Wow').querySelector('button')!);
+        expect(row('Wow').querySelector('button[aria-label="Stop Wow"]')).not.toBeNull();
+        await act(async () => audios[0].dispatchEvent(new Event('ended')));
+        expect(row('Wow').querySelector('button[aria-label="Play Wow"]')).not.toBeNull();
+    });
+
+    it('chooses what happens in the open chat', async () => {
+        await draw();
+        await press(trigger('Disabled'));
+        await press(row('Sound only'));
+        expect(notificationPreferences.openChat).toBe('sound');
+        expect(trigger('Sound only')).not.toBeNull();
+        expect(document.body.querySelector('[role="option"]')).toBeNull();
     });
 });

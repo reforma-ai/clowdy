@@ -178,6 +178,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             new ProvidersService({
                 registry: agents,
                 providers: agents.providerDeclarations(),
+                dataDir: config.dataDir,
                 announce: () => announceAgentsChanged(store),
             });
         const files = new FilesService();

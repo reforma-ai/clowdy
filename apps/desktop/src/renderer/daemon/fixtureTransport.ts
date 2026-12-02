@@ -2868,6 +2868,30 @@ export class FixtureTransport implements Transport {
 
                 return ok({ provider: command.provider });
             }
+            case 'agent.maintain': {
+                const agent = data.agents.find(candidate => candidate.id === command.id);
+                if (!agent || (command.action === 'install' ? !agent.canInstall : !agent.canUpdate))
+                    return fail('invalid', 'Automatic installation is not available');
+                if (agent.maintenance?.state === 'running')
+                    return fail('conflict', 'An installation is already running');
+                agent.maintenance = { state: 'running', action: command.action };
+                this.#agentsChanged();
+                setTimeout(() => {
+                    if (agent.maintenance?.state !== 'running') return;
+                    agent.maintenance = { state: 'done', action: command.action };
+                    if (command.action === 'install') {
+                        agent.status = 'ready';
+                        agent.path = '/fixture/managed-client';
+                        agent.canInstall = false;
+                        agent.canUpdate = true;
+                        delete agent.installGuide;
+                    }
+                    if (agent.release?.state === 'available')
+                        agent.release = { state: 'current', latestVersion: agent.release.latestVersion };
+                    this.#agentsChanged();
+                }, 100);
+                return ok({ id: command.id });
+            }
             case 'agent.signIn':
                 return this.#startSignIn(command.id);
             case 'agent.cancelSignIn':

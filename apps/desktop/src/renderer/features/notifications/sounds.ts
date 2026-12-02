@@ -28,9 +28,22 @@ const sounds: Record<string, string> = {
     wow,
 };
 
+/** The bundled file of a sound, or nothing for `none` and an id that is not one. */
+export function soundUrl(sound: string): string | undefined {
+    return sounds[sound];
+}
+
+/** Playing sounds stay reachable here: a player nothing refers to can be collected before it has started, and the sound then never plays. */
+const playing = new Set<HTMLAudioElement>();
+
 /** Play a selected bundled sound without interrupting the app if playback is unavailable. */
 export function playSound(sound: string): void {
-    const url = sounds[sound];
+    const url = soundUrl(sound);
     if (!url) return;
-    void new Audio(url).play().catch(() => undefined);
+    const audio = new Audio(url);
+    const release = () => void playing.delete(audio);
+    playing.add(audio);
+    audio.addEventListener('ended', release);
+    audio.addEventListener('error', release);
+    audio.play().catch(release);
 }

@@ -85,7 +85,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
             ui.draft
         ).chat?.id === chatId &&
         !ui.runId;
-    if ((!visible || notificationPreferences.playInOpenChat) && notify) {
+    if ((!visible || notificationPreferences.notificationInOpenChat) && notify) {
         const notification = {
             kind: failed ? ('failure' as const) : kind,
             title: chat.title.slice(0, 512) || 'Chat',
@@ -103,7 +103,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
             void window.desktop.showNotification(notification).catch(() => showNotificationToast(notification, root));
         }
     }
-    if (!visible || notificationPreferences.playInOpenChat) {
+    if (!visible || notificationPreferences.soundInOpenChat) {
         playSound(
             kind === 'attention' ? notificationPreferences.attentionSound : notificationPreferences.completionSound
         );

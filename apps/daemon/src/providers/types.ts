@@ -64,6 +64,32 @@ export interface PermissionSupport {
 export interface Provider {
     /** What is known of the agent without asking it: what finds it, how it starts, its settings and flags. */
     spec: AgentSpec;
+    /** Official instructions for installing the client in the daemon’s environment. */
+    installGuide?: string;
+    /** Official instructions for updating an existing installation. */
+    updateGuide?: string;
+    /** npm package and binary for Clowdy-owned, immutable installs. */
+    managedNpm?: {
+        package: string;
+        binary: string;
+        /** Known vendor script run after npm installs with lifecycle scripts disabled. */
+        postinstall?: string;
+        /** Refuse packages or dependencies that require npm install scripts. */
+        requireNoInstallScripts?: boolean;
+        /** Minimum Node version required by this provider. */
+        minNode?: string;
+        /** This release source only describes installations owned by Clowdy. */
+        releaseOwnedOnly?: boolean;
+        /** Release line for a fresh install, when the provider has incompatible major versions. */
+        initialVersion?: string;
+        installLabel?: string;
+        /** Consequence shown before and after a managed installation. */
+        note?: string;
+        managedEnv?: Record<string, string>;
+        unavailable?(action: 'install' | 'update'): string | undefined;
+    };
+    /** Fetch the latest stable release; reject when its source cannot be read. */
+    latestRelease?(fetcher: typeof fetch, signal: AbortSignal, installedVersion?: string): Promise<string>;
     commitMessage?:
         | { kind: 'process'; recipe: Recipe }
         | {

@@ -50,7 +50,7 @@ describe('chat notifications', () => {
         vi.mocked(showNotificationToast).mockClear();
         notificationPreferences.setScope('chats');
         notificationPreferences.setDelivery('system');
-        notificationPreferences.setPlayInOpenChat(false);
+        notificationPreferences.setOpenChat('off');
     });
     it('does not play or notify for a historical generation restored on the feed', () => {
         const state = root();
@@ -164,7 +164,12 @@ describe('chat notifications', () => {
         expect(show).not.toHaveBeenCalled();
         expect(playSound).not.toHaveBeenCalled();
     });
-    it('suppresses an alert for the open chat, unless notifications are enabled there', () => {
+    it.each([
+        ['sound-and-notification', true, true],
+        ['sound', false, true],
+        ['notification', true, false],
+        ['off', false, false],
+    ] as const)('in the open chat with %s: notification %s, sound %s', (setting, notifies, sounds) => {
         const state = root();
         Object.assign(state, {
             selectedProjectId: 'p1',
@@ -173,13 +178,11 @@ describe('chat notifications', () => {
             selectedProject: { chats: new Map([['c1', chat]]), runs: new Map() },
         });
         vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+        notificationPreferences.setOpenChat(setting);
         notifyActivity(completion(), state);
-        expect(show).not.toHaveBeenCalled();
-        expect(playSound).not.toHaveBeenCalled();
-        notificationPreferences.setPlayInOpenChat(true);
-        notifyActivity(completion('generation-2'), state);
-        expect(show).toHaveBeenCalledOnce();
-        expect(playSound).toHaveBeenCalledWith('notification-3');
+        expect(show.mock.calls.length > 0).toBe(notifies);
+        expect(vi.mocked(playSound).mock.calls.length > 0).toBe(sounds);
+        if (sounds) expect(playSound).toHaveBeenCalledWith('notification-3');
         vi.restoreAllMocks();
     });
     it('plays completion sounds without a notification in attention-only mode', () => {

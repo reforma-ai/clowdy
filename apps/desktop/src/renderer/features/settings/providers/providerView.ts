@@ -150,7 +150,11 @@ export interface AccountLine {
 /** Who is signed in to `agent`, or what is wrong, as one line for a person. */
 export function accountLine(agent: AgentInfo): AccountLine {
     if (agent.status === 'missing') {
-        return { text: 'Not installed', tone: 'warning', detail: agent.detail };
+        return {
+            text: agent.overrides?.path ? 'Program not found' : 'Not installed',
+            tone: 'warning',
+            detail: agent.detail,
+        };
     }
 
     if (agent.status === 'needs-runtime') {
@@ -162,8 +166,8 @@ export function accountLine(agent: AgentInfo): AccountLine {
     if (signIn?.status === 'signed-in') {
         const { account } = signIn;
         const text =
-            account?.email ??
-            account?.name ??
+            (account?.email ? `Signed in as ${account.email}` : undefined) ??
+            (account?.name ? `Signed in as ${account.name}` : undefined) ??
             (account?.method === 'api-key' ? 'Signed in with an API key' : 'Signed in');
 
         return { text, plan: account?.plan, tone: 'default', detail: signIn.detail };

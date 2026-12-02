@@ -1,14 +1,15 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
-import { ListBoxItem } from '@clowdy/components/List';
+import { ListBoxItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { Switch } from '@clowdy/components/Switch';
+import { Play, Stop } from '@clowdy/icons/12';
 import { observer } from 'mobx-react-lite';
 
 import { TEST_NOTIFICATION_ID } from '../../../shared/bridge';
 import { reportTestNotificationFailure } from '../notifications/notificationErrors';
 import { notificationPreferences, SOUND_OPTIONS } from '../notifications/notificationPreferences';
+import { type SoundPreview, soundPreview } from '../notifications/soundPreview';
 
 const INDICATOR_OPTIONS = [
     { id: 'header', label: 'In the header' },
@@ -24,13 +25,19 @@ const SCOPE_OPTIONS = [
     { id: 'attention', label: 'Chats needing attention' },
     { id: 'none', label: 'None' },
 ] as const;
+const OPEN_CHAT_OPTIONS = [
+    { id: 'sound-and-notification', label: 'Sound and notification' },
+    { id: 'sound', label: 'Sound only' },
+    { id: 'notification', label: 'Notification only' },
+    { id: 'off', label: 'Disabled' },
+] as const;
 
 export const NotificationsPage = observer(function NotificationsPage({
-    playSound,
+    preview = soundPreview,
     activitySupported = true,
 }: {
     activitySupported?: boolean;
-    playSound: (sound: string) => void;
+    preview?: SoundPreview;
 }) {
     const preferences = notificationPreferences;
     return (
@@ -130,15 +137,21 @@ export const NotificationsPage = observer(function NotificationsPage({
                         </Box>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Notify in the open chat"
-                        description="Show notifications and play sounds even when the chat is open and the window is focused"
+                        title="In the open chat"
+                        description="What happens when the chat is open and the window is focused"
                     >
-                        <Switch
-                            aria-label="Notify in the open chat"
+                        <Select
+                            aria-label="In the open chat"
                             size="sm"
-                            isSelected={preferences.playInOpenChat}
-                            onChange={value => preferences.setPlayInOpenChat(value)}
-                        />
+                            items={OPEN_CHAT_OPTIONS}
+                            selectedKey={preferences.openChat}
+                            onSelectionChange={(key: unknown) => {
+                                const choice = OPEN_CHAT_OPTIONS.find(option => option.id === key);
+                                if (choice) preferences.setOpenChat(choice.id);
+                            }}
+                        >
+                            {option => <ListBoxItem id={option.id} text={option.label} />}
+                        </Select>
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
@@ -151,13 +164,13 @@ export const NotificationsPage = observer(function NotificationsPage({
                         title="Chat completed"
                         value={preferences.completionSound}
                         onSelect={value => preferences.setCompletionSound(value)}
-                        playSound={playSound}
+                        preview={preview}
                     />
                     <SoundRow
                         title="Attention needed"
                         value={preferences.attentionSound}
                         onSelect={value => preferences.setAttentionSound(value)}
-                        playSound={playSound}
+                        preview={preview}
                     />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
@@ -169,37 +182,55 @@ function SoundRow({
     title,
     value,
     onSelect,
-    playSound,
+    preview,
 }: {
     title: string;
     value: string;
     onSelect: (sound: string) => void;
-    playSound: (sound: string) => void;
+    preview: SoundPreview;
 }) {
     return (
         <SettingsLayout.Row title={title}>
-            <Box direction="row" align="center" gap="sm">
-                <Select
-                    aria-label={`${title} sound`}
-                    size="sm"
-                    items={SOUND_OPTIONS}
-                    selectedKey={value}
-                    onSelectionChange={(key: unknown) => {
-                        if (typeof key === 'string' && SOUND_OPTIONS.some(option => option.id === key)) onSelect(key);
-                    }}
-                >
-                    {option => <ListBoxItem id={option.id} text={option.label} />}
-                </Select>
-                <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Play ${title.toLowerCase()} sound`}
-                    isDisabled={value === 'none'}
-                    onPress={() => playSound(value)}
-                >
-                    Play
-                </Button>
-            </Box>
+            <Select
+                aria-label={`${title} sound`}
+                size="sm"
+                items={SOUND_OPTIONS}
+                selectedKey={value}
+                // The selected row's own content would put its Play button in the trigger.
+                valueDisplay="text"
+                onSelectionChange={(key: unknown) => {
+                    if (typeof key === 'string' && SOUND_OPTIONS.some(option => option.id === key)) onSelect(key);
+                }}
+            >
+                {option => (
+                    <ListBoxItem
+                        id={option.id}
+                        text={option.label}
+                        endAffix={option.id === 'none' ? undefined : <PreviewButton sound={option} preview={preview} />}
+                    />
+                )}
+            </Select>
         </SettingsLayout.Row>
     );
 }
+
+/** Plays a sound from its row in the list, and stops it while it plays. A component of its own, so that it follows the player without the list drawing again. */
+const PreviewButton = observer(function PreviewButton({
+    sound,
+    preview,
+}: {
+    sound: { id: string; label: string };
+    preview: SoundPreview;
+}) {
+    const playing = preview.playing === sound.id;
+    return (
+        <RowControls>
+            <RowActionButton
+                icon={playing ? <Stop /> : <Play />}
+                label={`${playing ? 'Stop' : 'Play'} ${sound.label}`}
+                tooltip={null}
+                onPress={() => preview.toggle(sound.id)}
+            />
+        </RowControls>
+    );
+});

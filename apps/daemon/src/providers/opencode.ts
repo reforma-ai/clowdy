@@ -1,3 +1,7 @@
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+
 import { runProgram } from '../process/run';
 
 import type { AgentModels } from '@clowdy/protocol';
@@ -29,7 +33,64 @@ export async function openCodeModels(context: ProbeContext): Promise<AgentModels
         : { state: 'error', models: [], detail: 'OpenCode listed no models' };
 }
 
+/** A missing executable can still have v2 state; installing v1 must not select an incompatible configuration. */
+function existingOpenCodeState(): boolean {
+    if (
+        Object.entries(process.env).some(
+            ([key, value]) => (key === 'OPENCODE_TUI_CONFIG' || key.startsWith('OPENCODE_CONFIG')) && value
+        )
+    )
+        return true;
+    const home = homedir();
+    const roots = [
+        process.env.XDG_CONFIG_HOME || join(home, '.config'),
+        process.env.XDG_DATA_HOME || join(home, '.local', 'share'),
+        process.env.XDG_STATE_HOME || join(home, '.local', 'state'),
+    ];
+    if (roots.some(root => !isAbsolute(root))) return true;
+    for (const path of [...roots.map(root => join(root, 'opencode')), join(home, '.opencode')]) {
+        try {
+            statSync(path);
+            return true;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true;
+        }
+    }
+    return false;
+}
+
 export const opencode: Provider = {
+    installGuide: 'https://opencode.ai/docs/',
+    managedNpm: {
+        package: 'opencode-ai',
+        binary: 'opencode',
+        postinstall: 'postinstall.mjs',
+        initialVersion: '1.0.0',
+        managedEnv: { OPENCODE_DISABLE_AUTOUPDATE: 'true' },
+        installLabel: 'Install OpenCode 1',
+        unavailable: action =>
+            action === 'install' && existingOpenCodeState()
+                ? 'Existing OpenCode settings or data may require another version; use the installation guide'
+                : undefined,
+    },
+    updateGuide: 'https://opencode.ai/docs/',
+    async latestRelease(fetcher, signal, installedVersion) {
+        const major = installedVersion?.split('.')[0];
+        if (major !== '1' && major !== '2') throw new Error('Unknown OpenCode release channel');
+        const name = major === '1' ? 'opencode-ai' : '@opencode%2fcli';
+        const response = await fetcher(`https://registry.npmjs.org/${name}/latest`, { signal });
+        if (!response.ok) throw new Error('Cannot read the OpenCode release');
+        const data: unknown = await response.json();
+        if (
+            !data ||
+            typeof data !== 'object' ||
+            !('version' in data) ||
+            typeof data.version !== 'string' ||
+            !data.version.startsWith(`${major}.`)
+        )
+            throw new Error('Invalid OpenCode release');
+        return data.version;
+    },
     spec: {
         id: 'opencode',
         name: 'OpenCode',

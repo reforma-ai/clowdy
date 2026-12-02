@@ -11,9 +11,12 @@ import {
 } from 'react-aria-components';
 
 import { Button } from '../Button';
+import { Chip } from '../Chip';
 import { ProgressBar } from '../ProgressBar';
 import { Show } from '../Show';
 import styles from './Toast.module.css';
+
+import type { ReactNode } from 'react';
 
 /** Options for toast.show / toast.error / toast.success / toast.info / toast.warning */
 export type ToastOptions = {
@@ -21,6 +24,8 @@ export type ToastOptions = {
     message?: string;
     type?: 'default' | 'info' | 'accent' | 'warning' | 'success' | 'error';
     timeout?: number;
+    /** A small plate above the title that says where the toast comes from, such as a space with its icon. */
+    badge?: { label: string; icon?: ReactNode };
     progress?: ToastProgress;
     /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
     action?: { label: string; onPress: () => void };
@@ -169,6 +174,12 @@ export function ToastRegion({ wheelInversion }: { wheelInversion?: (event: Wheel
                         <div className={styles.line} aria-hidden />
                         <div className={styles.content}>
                             <AriaToastContent>
+                                {t.content.badge && (
+                                    <Chip size="sm" icon={t.content.badge.icon} className={styles.badge}>
+                                        {t.content.badge.label}
+                                    </Chip>
+                                )}
+
                                 <Show when={t.content.title != null}>
                                     <Text slot="title">{t.content.title}</Text>
                                 </Show>

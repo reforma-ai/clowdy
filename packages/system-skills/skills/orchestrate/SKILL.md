@@ -84,6 +84,7 @@ A thread is a chat below yours with an agent of its own, driven with `clowdy thr
 - A cycle ends only when all its tasks are verified Done, or when you reported blocked or failed with the reason and what is needed. Partial work is never reported as done. Finished includes shipped: pushed, with its pull request open where the project's rules call for one.
 - A task you can neither finish nor cancel, because it waits on the user (a decision, a secret, an account), gets the Blocked label and a comment saying exactly what is needed: `clowdy task update <key> --add-labels Blocked`. Take the label off with `--remove-labels Blocked` when it is unblocked. Clowdy sends a stopped orchestrator back to its open tasks that are not Blocked, so this is how you stop.
 - Every turn ends in one state: threads are working (the daemon wakes you when each one stops), a question waits for the user, or the cycle is finished and reported.
+- In long work, end each update with how far the whole task is, in one or two sentences of the user's language (for example `almost done`, `about a third`, `only tests left`).
 - Resumed after a restart or a new message from the user? Rebuild the picture first: `clowdy task list`, `clowdy task get`, `clowdy thread list`, `git status` and the recent log. Then continue.
 - The third failed attempt at the same thing is the signal to change the approach or stop and report, not to retry.
 - If the user writes while you or your threads work: answer; if the request changed, update the tasks (cancel the dropped ones with a reason), `clowdy thread stop` the threads on dropped work and `clowdy thread tell` the others what changed, then replan.
@@ -95,6 +96,8 @@ Subscription limits, not CPU, are the ceiling. Each agent has its own context, a
 ## Git
 
 Your call, as in any session: commit in the checkout, create a worktree, branch, or merge. Follow the project's own rules (AGENTS.md or similar), including where a worktree's branch comes back to. Commit verified work in small commits with plain messages, only your own paths, never the user's uncommitted changes; in a checkout others are editing never use `git add -A`, `stash`, `reset --hard` or `clean`. A chat that only asks a question touches no git unless its applicable workflow requires it.
+
+Never switch the branch of the checkout or worktree you work in (`git switch`, `git checkout`) unless the user explicitly asks: other chats share it. Only the placeholder branch of your own new worktree changes, by `clowdy worktree name`.
 
 Shipping is part of the job, in every mode: push your commits to the project's remote and open the pull requests the project's rules call for (when they say nothing, push the feature branch and open a pull request into the default branch). Write each pull request description in full, as you know the work best: what changed in product terms, how it was checked, what was not, and what the user should try. Merge into the project's working branch when its rules say so. Never merge a pull request into the branch releases are cut from, force-push or rewrite shared history: the user accepts those. When a push or a pull request fails because of credentials or the network, say so once and do not work around it.
 
@@ -118,11 +121,4 @@ When asking is disabled the report adds a `Decided for you` line. When decisions
 
 ## Example
 
-User, with no `ask_user`: "Customers want to export the invoices list as CSV."
-
-1. Search for existing work, read the architecture and run baseline checks. No export exists; the baseline is green.
-2. Tell the user the goal and checks. Choose UTF-8 with BOM so Excel can read accents.
-3. Create tasks for the endpoint and button. Both use the fixed contract `GET /invoices/export.csv?status=`, so neither depends on the other.
-4. Build both, moving each through In progress and Review. Run build, typecheck and tests on the combined result.
-5. Check the download, rows, accents and filter in the app. A name like `Smith, Jo` breaks the columns: reopen the endpoint task, quote the field, add a test and repeat the checks.
-6. Set both tasks Done after verification; record the decision and check report, update the docs and report the outcome.
+A worked run, from the request to the report: [example](references/example.md).

@@ -12,13 +12,13 @@ function memory(initial: Record<string, string> = {}): KeyValueStorage {
 describe('notification preferences', () => {
     it('starts with the header, chat notifications and the requested sounds', () => {
         const p = new NotificationPreferences(memory());
-        expect([p.indicator, p.scope, p.delivery, p.completionSound, p.attentionSound, p.playInOpenChat]).toEqual([
+        expect([p.indicator, p.scope, p.delivery, p.completionSound, p.attentionSound, p.openChat]).toEqual([
             'header',
             'chats',
             'toast',
             'notification-3',
             'notification-6',
-            false,
+            'off',
         ]);
     });
 
@@ -30,7 +30,7 @@ describe('notification preferences', () => {
         p.setCompletionSound('none');
         p.setAttentionSound('senpai');
         p.setDelivery('system');
-        p.setPlayInOpenChat(true);
+        p.setOpenChat('sound');
         const restored = new NotificationPreferences(storage);
         expect(restored.delivery).toBe('system');
         expect([
@@ -38,8 +38,39 @@ describe('notification preferences', () => {
             restored.scope,
             restored.completionSound,
             restored.attentionSound,
-            restored.playInOpenChat,
-        ]).toEqual(['hidden', 'chats-and-threads', 'none', 'senpai', true]);
+            restored.openChat,
+        ]).toEqual(['hidden', 'chats-and-threads', 'none', 'senpai', 'sound']);
+    });
+
+    it('keeps the old open chat switch as sound and notification', () => {
+        expect(new NotificationPreferences(memory({ 'clowdy:notifications-play-in-open-chat': 'true' })).openChat).toBe(
+            'sound-and-notification'
+        );
+        expect(
+            new NotificationPreferences(memory({ 'clowdy:notifications-play-in-open-chat': 'false' })).openChat
+        ).toBe('off');
+        expect(
+            new NotificationPreferences(
+                memory({
+                    'clowdy:notifications-play-in-open-chat': 'true',
+                    'clowdy:notifications-open-chat': '"notification"',
+                })
+            ).openChat
+        ).toBe('notification');
+    });
+
+    it('says whether the open chat gets a sound and a notification', () => {
+        const p = new NotificationPreferences(memory());
+        const states = (['sound-and-notification', 'sound', 'notification', 'off'] as const).map(value => {
+            p.setOpenChat(value);
+            return [p.soundInOpenChat, p.notificationInOpenChat];
+        });
+        expect(states).toEqual([
+            [true, true],
+            [true, false],
+            [false, true],
+            [false, false],
+        ]);
     });
 
     it('falls back from unknown stored choices and ignores removed sounds', () => {

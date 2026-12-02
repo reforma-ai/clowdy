@@ -5,6 +5,8 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 export type IndicatorPlacement = 'header' | 'hidden';
 export type NotificationDelivery = 'system' | 'toast';
 export type NotificationScope = 'chats' | 'chats-and-threads' | 'attention' | 'none';
+/** What an event in the chat that is open and focused does: nothing, or a sound, a notification, or both. */
+export type OpenChatAlerts = 'sound-and-notification' | 'sound' | 'notification' | 'off';
 
 export const SOUND_OPTIONS = [
     { id: 'none', label: 'None' },
@@ -30,7 +32,9 @@ const KEYS = {
     delivery: 'clowdy:notifications-delivery',
     completionSound: 'clowdy:notifications-completion-sound',
     attentionSound: 'clowdy:notifications-attention-sound',
-    playInOpenChat: 'clowdy:notifications-play-in-open-chat',
+    /** The switch this setting replaced: on is `sound-and-notification`, off (or never set) is `off`. */
+    legacyPlayInOpenChat: 'clowdy:notifications-play-in-open-chat',
+    openChat: 'clowdy:notifications-open-chat',
 } as const;
 
 function storedChoice<T extends string>(
@@ -50,7 +54,7 @@ export class NotificationPreferences {
     delivery: NotificationDelivery;
     completionSound: string;
     attentionSound: string;
-    playInOpenChat: boolean;
+    openChat: OpenChatAlerts;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage?: KeyValueStorage) {
@@ -61,7 +65,12 @@ export class NotificationPreferences {
         const sounds = SOUND_OPTIONS.map(option => option.id);
         this.completionSound = storedChoice<SoundId>(storage, KEYS.completionSound, sounds, 'notification-3');
         this.attentionSound = storedChoice<SoundId>(storage, KEYS.attentionSound, sounds, 'notification-6');
-        this.playInOpenChat = readStored(storage, KEYS.playInOpenChat) === true;
+        this.openChat = storedChoice<OpenChatAlerts>(
+            storage,
+            KEYS.openChat,
+            ['sound-and-notification', 'sound', 'notification', 'off'],
+            readStored(storage, KEYS.legacyPlayInOpenChat) === true ? 'sound-and-notification' : 'off'
+        );
         makeAutoObservable(this);
     }
 
@@ -87,9 +96,15 @@ export class NotificationPreferences {
         this.attentionSound = value;
         writeStored(this.#storage, KEYS.attentionSound, value);
     }
-    setPlayInOpenChat(value: boolean): void {
-        this.playInOpenChat = value;
-        writeStored(this.#storage, KEYS.playInOpenChat, value);
+    setOpenChat(value: OpenChatAlerts): void {
+        this.openChat = value;
+        writeStored(this.#storage, KEYS.openChat, value);
+    }
+    get soundInOpenChat(): boolean {
+        return this.openChat === 'sound-and-notification' || this.openChat === 'sound';
+    }
+    get notificationInOpenChat(): boolean {
+        return this.openChat === 'sound-and-notification' || this.openChat === 'notification';
     }
 }
 
