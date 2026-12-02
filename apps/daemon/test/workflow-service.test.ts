@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -963,6 +963,37 @@ describe('restart (check 6)', () => {
         expect(third.host.notices).toHaveLength(1);
         expect(third.host.notices[0]).toMatchObject({ runId, state: 'interrupted' });
         expect(third.host.executed).toHaveLength(0);
+    });
+
+    test('holds a workflow report when direct delivery throws on every attempt', async () => {
+        const w = world();
+        const attempts: boolean[] = [];
+        spyOn(w.host, 'notify').mockImplementation((_chatId, _notice, hold = false) => {
+            attempts.push(hold);
+            if (!hold) throw new Error('delivery failed');
+            return 'delivered';
+        });
+        const runId = await begin(w, script(`return 'done'`));
+        await waitFor(() => getWorkflowRun(w.db, runId)?.notice === 'delivered', 'the report to be held');
+        expect(attempts).toEqual([false, false, false, false, false, true]);
+    });
+
+    test('keeps the reason when the final attempt to hold a report fails', async () => {
+        const w = world();
+        const error = new Error('queue unavailable');
+        const log = spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            spyOn(w.host, 'notify').mockImplementation((_chatId, _notice, hold = false) => {
+                if (hold) throw error;
+                return 'retry';
+            });
+            const runId = await begin(w, script(`return 'done'`));
+            await waitFor(() => log.mock.calls.length > 0, 'the failure to be reported');
+            expect(log).toHaveBeenCalledWith(expect.stringContaining('remains pending for recovery'), error);
+            expect(getWorkflowRun(w.db, runId)?.notice).toBe('pending');
+        } finally {
+            log.mockRestore();
+        }
     });
 
     test('a run that ended without its origin being told tells it after a restart', async () => {

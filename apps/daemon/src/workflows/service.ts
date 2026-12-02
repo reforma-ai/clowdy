@@ -879,15 +879,22 @@ export class WorkflowService {
         const run = getWorkflowRun(this.store.db, runId);
         if (!run || run.notice !== 'pending' || !isFinalRun(run.state)) return;
 
-        let verdict: ReturnType<WorkflowHost['notify']>;
+        let verdict: ReturnType<WorkflowHost['notify']> = 'retry';
+        let deliveryError: unknown;
         try {
             const notice = noticeOf(this.store.db, run, this.now(), this.stats.get(runId));
-            verdict = this.host.notify(run.originChatId, notice);
+            try {
+                verdict = this.host.notify(run.originChatId, notice);
+            } catch (error) {
+                // A failed direct send may still be safely held in the origin's queue.
+                deliveryError = error;
+            }
             if (verdict === 'retry' && tries >= NOTICE_MAX_TRIES) {
                 verdict = this.host.notify(run.originChatId, notice, true);
             }
-        } catch {
+        } catch (error) {
             verdict = 'retry';
+            deliveryError = error;
         }
 
         if (verdict !== 'retry') {
@@ -901,7 +908,7 @@ export class WorkflowService {
         if (tries >= NOTICE_MAX_TRIES) {
             this.report(
                 `Could not preserve workflow run ${runId}'s notice after ${tries} attempts; it remains pending for recovery`,
-                undefined
+                deliveryError
             );
             return;
         }
