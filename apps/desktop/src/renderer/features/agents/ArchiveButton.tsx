@@ -170,7 +170,15 @@ export function ArchiveList({
                                         const run = orchestratorOf(chat, project.runs);
                                         const hasChildren = (children.get(chat.id)?.length ?? 0) > 0;
                                         const icon = (
-                                            <ChatIcon chat={chat} run={run} unread={ui.hasUnreadCompletion(run)} />
+                                            <ChatIcon
+                                                chat={chat}
+                                                run={run}
+                                                unread={ui.hasUnreadChatCompletion(
+                                                    chat,
+                                                    run,
+                                                    root.activity.chatCompletions
+                                                )}
+                                            />
                                         );
                                         const archived = scoped.has(chat.id) && chat.archivedAt !== undefined;
 

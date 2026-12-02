@@ -938,7 +938,7 @@ export function AgentList({
               ? ('working' as const)
               : undefined;
         const draft = messageOf(draftOf(chat.id)) !== '' || filesOf(chat.id).length > 0;
-        const unread = ui.hasUnreadCompletion(run);
+        const unread = ui.hasUnreadChatCompletion(chat, run, root.activity.chatCompletions);
         const showPullRequests = !card || chatDotTone(run, threads, draft, unread) === undefined;
         const status = archivingIds.has(chat.id) ? (
             <span className={styles.archiveStatus} role="status" aria-label="Archiving chat" title="Archiving chat">

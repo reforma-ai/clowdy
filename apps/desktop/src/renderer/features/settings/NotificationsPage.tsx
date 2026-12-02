@@ -1,0 +1,151 @@
+import { Box } from '@clowdy/components/Box';
+import { Button } from '@clowdy/components/Button';
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Switch } from '@clowdy/components/Switch';
+import { observer } from 'mobx-react-lite';
+
+import { notificationPreferences, SOUND_OPTIONS } from '../notifications/notificationPreferences';
+
+const INDICATOR_OPTIONS = [
+    { id: 'header', label: 'In the header' },
+    { id: 'hidden', label: 'Hidden' },
+] as const;
+const SCOPE_OPTIONS = [
+    { id: 'chats', label: 'Chats' },
+    { id: 'chats-and-threads', label: 'Chats and threads' },
+    { id: 'attention', label: 'Chats needing attention' },
+    { id: 'none', label: 'None' },
+] as const;
+
+export const NotificationsPage = observer(function NotificationsPage({
+    playSound,
+    activitySupported = true,
+}: {
+    activitySupported?: boolean;
+    playSound: (sound: string) => void;
+}) {
+    const preferences = notificationPreferences;
+    return (
+        <SettingsLayout.Page description="Choose how Clowdy notifies you about agent activity">
+            <SettingsLayout.Section title="Activity indicator">
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row title="Show activity" description="Show running agents and unread chats">
+                        <Select
+                            aria-label="Show activity"
+                            size="sm"
+                            items={INDICATOR_OPTIONS}
+                            selectedKey={preferences.indicator}
+                            onSelectionChange={(key: unknown) => {
+                                const choice = INDICATOR_OPTIONS.find(option => option.id === key);
+                                if (choice) preferences.setIndicator(choice.id);
+                            }}
+                        >
+                            {option => <ListBoxItem id={option.id} text={option.label} />}
+                        </Select>
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section
+                title="Notifications"
+                description={
+                    window.desktop && !window.desktop.showNotification
+                        ? 'Update the app to show system notifications'
+                        : !activitySupported
+                          ? 'Update the daemon to enable notifications'
+                          : undefined
+                }
+            >
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Notify me about"
+                        description="Choose which chat events show a notification"
+                    >
+                        <Select
+                            aria-label="Notify me about"
+                            size="sm"
+                            items={SCOPE_OPTIONS}
+                            selectedKey={preferences.scope}
+                            onSelectionChange={(key: unknown) => {
+                                const choice = SCOPE_OPTIONS.find(option => option.id === key);
+                                if (choice) preferences.setScope(choice.id);
+                            }}
+                        >
+                            {option => <ListBoxItem id={option.id} text={option.label} />}
+                        </Select>
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section
+                title="Sounds"
+                description="Sounds play for chats and threads independently of system notifications"
+            >
+                <SettingsLayout.Card divided>
+                    <SoundRow
+                        title="Chat completed"
+                        value={preferences.completionSound}
+                        onSelect={value => preferences.setCompletionSound(value)}
+                        playSound={playSound}
+                    />
+                    <SoundRow
+                        title="Attention needed"
+                        value={preferences.attentionSound}
+                        onSelect={value => preferences.setAttentionSound(value)}
+                        playSound={playSound}
+                    />
+                    <SettingsLayout.Row
+                        title="Play sounds in the open chat"
+                        description="Play sounds even when the chat is open and the window is focused"
+                    >
+                        <Switch
+                            aria-label="Play sounds in the open chat"
+                            size="sm"
+                            isSelected={preferences.playInOpenChat}
+                            onChange={value => preferences.setPlayInOpenChat(value)}
+                        />
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+        </SettingsLayout.Page>
+    );
+});
+
+function SoundRow({
+    title,
+    value,
+    onSelect,
+    playSound,
+}: {
+    title: string;
+    value: string;
+    onSelect: (sound: string) => void;
+    playSound: (sound: string) => void;
+}) {
+    return (
+        <SettingsLayout.Row title={title}>
+            <Box direction="row" align="center" gap="sm">
+                <Select
+                    aria-label={`${title} sound`}
+                    size="sm"
+                    items={SOUND_OPTIONS}
+                    selectedKey={value}
+                    onSelectionChange={(key: unknown) => {
+                        if (typeof key === 'string' && SOUND_OPTIONS.some(option => option.id === key)) onSelect(key);
+                    }}
+                >
+                    {option => <ListBoxItem id={option.id} text={option.label} />}
+                </Select>
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Play ${title.toLowerCase()} sound`}
+                    isDisabled={value === 'none'}
+                    onPress={() => playSound(value)}
+                >
+                    Play
+                </Button>
+            </Box>
+        </SettingsLayout.Row>
+    );
+}

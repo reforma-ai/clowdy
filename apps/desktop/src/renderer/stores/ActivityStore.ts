@@ -20,6 +20,7 @@ export interface ActivityEntry {
     askingInside?: boolean;
     workingInside?: boolean;
     finishedAt?: number;
+    completionId?: string;
     context?: boolean;
     depth?: number;
 }
@@ -45,10 +46,12 @@ export class ActivityStore {
     readonly chats = new Map<string, ActivityChat>();
     readonly runs = new Map<string, ActivityRun>();
     supported = false;
+    chatCompletions = false;
     loaded = false;
     resyncing = false;
     cursor = 0;
     draftRevision = 0;
+    readonly #announcedCompletions = new Set<string>();
     readonly #unsubscribeDrafts: () => void;
     readonly #unsubscribeFiles: () => void;
 
@@ -73,12 +76,19 @@ export class ActivityStore {
         this.runs.clear();
         this.cursor = cursor;
         this.supported = snapshot !== undefined;
+        this.chatCompletions = snapshot?.chatCompletions === true;
         this.loaded = true;
         if (!snapshot) return;
 
         // Start tracking completions even for spaces the window has not opened yet.
         for (const project of projects) this.context.projectUi(project.id);
-        for (const chat of snapshot.chats) this.chats.set(chat.id, chat);
+        for (const chat of snapshot.chats) {
+            this.chats.set(chat.id, chat);
+            if (this.chatCompletions && chat.archivedAt === undefined) {
+                this.context.projectUi(chat.projectId).observeChatCompletion(chat);
+            }
+            if (chat.completion) this.#announcedCompletions.add(chat.completion.id);
+        }
         for (const run of snapshot.runs) this.runs.set(run.id, run);
     }
 
@@ -94,9 +104,28 @@ export class ActivityStore {
                 for (const [id, chat] of this.chats) if (chat.projectId === event.projectId) this.chats.delete(id);
                 for (const [id, run] of this.runs) if (run.projectId === event.projectId) this.runs.delete(id);
                 break;
-            case 'chat.upserted':
+            case 'chat.upserted': {
+                const before = this.chats.get(data.chat.id);
+                if (
+                    before &&
+                    before.archivedAt === undefined &&
+                    this.chatCompletions &&
+                    data.chat.completion &&
+                    data.chat.completion.legacyFinishedAt === undefined &&
+                    data.chat.completion.id !== before.completion?.id
+                ) {
+                    this.context.projectUi(event.projectId).noteChatCompletion(data.chat.id, data.chat.completion.id);
+                }
+                if (this.chatCompletions && data.chat.archivedAt === undefined) {
+                    if (!data.chat.completion)
+                        this.context.projectUi(event.projectId).clearKnownChatCompletion(data.chat.id);
+                    else if (!before || before.archivedAt !== undefined) {
+                        this.context.projectUi(event.projectId).observeChatCompletion(data.chat);
+                    }
+                }
                 this.chats.set(data.chat.id, data.chat);
                 break;
+            }
             case 'run.upserted':
                 this.runs.set(data.run.id, data.run);
                 break;
@@ -108,6 +137,12 @@ export class ActivityStore {
                 for (const id of data.removedRunIds) this.runs.delete(id);
                 break;
         }
+    }
+
+    claimCompletion(id: string): boolean {
+        if (this.#announcedCompletions.has(id)) return false;
+        this.#announcedCompletions.add(id);
+        return true;
     }
 
     get spaces(): SpaceActivity[] {
@@ -187,7 +222,7 @@ export class ActivityStore {
                 run &&
                 !draft &&
                 !busyBelow.has(chat.id) &&
-                this.context.projectUi(chat.projectId).hasUnreadCompletion(run)
+                this.context.projectUi(chat.projectId).hasUnreadChatCompletion(chat, run, this.chatCompletions)
             ) {
                 space.unread = true;
                 if (chat.parentChatId) continue;
@@ -201,7 +236,8 @@ export class ActivityStore {
                         this.context.projectState(chat.projectId)?.chats.get(chat.id)?.engine ??
                         run.engine,
                     unread: true,
-                    finishedAt: run.finishedAt,
+                    finishedAt: this.chatCompletions ? chat.completion?.at : run.finishedAt,
+                    completionId: chat.completion?.id,
                 });
             }
         }
@@ -311,10 +347,17 @@ export class ActivityStore {
         return this.spaces.reduce((total, space) => total + space.entries.filter(entry => entry.attention).length, 0);
     }
 
-    markSeen(projectId: ProjectId, runId: string, finishedAt: number | undefined): void {
+    markSeen(projectId: ProjectId, runId: string, finishedAt: number | undefined, completionId?: string): void {
         const run = this.runs.get(runId);
-        if (run?.projectId === projectId && finishedAt !== undefined && run.finishedAt === finishedAt) {
-            this.context.projectUi(projectId).markCompletionSeen(run);
+        const chat = [...this.chats.values()].find(
+            chat => chat.projectId === projectId && chat.orchestratorRunId === runId
+        );
+        if (
+            chat &&
+            finishedAt !== undefined &&
+            (this.chatCompletions ? chat.completion?.id === completionId : run?.finishedAt === finishedAt)
+        ) {
+            this.context.projectUi(projectId).markChatCompletionSeen(chat, run, this.chatCompletions);
         }
     }
 

@@ -43,6 +43,67 @@ describe('UiStore', () => {
         expect(restored.hasUnreadCompletion({ ...run, finishedAt: finishedAt + 1 })).toBe(true);
     });
 
+    it('remembers the seen generation and treats a new generation as unread even at the same time', () => {
+        const storage = memoryStorage({ 'clowdy:ui:p1:chat-completions': JSON.stringify({ since: 1, seen: {} }) });
+        const ui = new UiStore(storage).forProject('p1');
+        const chat = { id: 'c1', completion: { id: 'first', at: 10, runId: 'r1' } };
+        expect(ui.hasUnreadChatCompletion(chat, undefined, true)).toBe(true);
+        ui.markChatCompletionSeen(chat, undefined, true);
+        const restored = new UiStore(storage).forProject('p1');
+        expect(restored.hasUnreadChatCompletion(chat, undefined, true)).toBe(false);
+        expect(
+            restored.hasUnreadChatCompletion(
+                { ...chat, completion: { ...chat.completion, id: 'second' } },
+                undefined,
+                true
+            )
+        ).toBe(true);
+        expect(restored.hasUnreadChatCompletion({ id: 'c1' }, undefined, true)).toBe(false);
+    });
+
+    it('keeps historical unread and read state using the original turn time', () => {
+        const storage = memoryStorage({
+            'clowdy:ui:p1:chat-completions': JSON.stringify({ since: 100, seen: { 'r-seen': 220 } }),
+        });
+        const ui = new UiStore(storage).forProject('p1');
+        const completion = { id: 'legacy', at: 500, runId: 'r-new', legacyFinishedAt: 200 };
+        expect(ui.hasUnreadChatCompletion({ id: 'unread', completion }, undefined, true)).toBe(true);
+        expect(
+            ui.hasUnreadChatCompletion({ id: 'read', completion: { ...completion, runId: 'r-seen' } }, undefined, true)
+        ).toBe(false);
+        expect(
+            ui.hasUnreadChatCompletion(
+                { id: 'older', completion: { ...completion, legacyFinishedAt: 90 } },
+                undefined,
+                true
+            )
+        ).toBe(false);
+    });
+
+    it('keeps a live completion unread across restart even when the daemon clock is behind', () => {
+        const storage = memoryStorage({ 'clowdy:ui:p1:chat-completions': JSON.stringify({ since: 1000, seen: {} }) });
+        const ui = new UiStore(storage).forProject('p1');
+        const chat = { id: 'c1', completion: { id: 'remote-generation', at: 100, runId: 'r1' } };
+        ui.noteChatCompletion(chat.id, chat.completion.id);
+        const restored = new UiStore(storage).forProject('p1');
+        expect(restored.hasUnreadChatCompletion(chat, undefined, true)).toBe(true);
+        restored.markChatCompletionSeen(chat, undefined, true);
+        expect(new UiStore(storage).forProject('p1').hasUnreadChatCompletion(chat, undefined, true)).toBe(false);
+    });
+
+    it('recognizes a new snapshot generation after restart when the daemon clock is behind', () => {
+        const storage = memoryStorage({ 'clowdy:ui:p1:chat-completions': JSON.stringify({ since: 1000, seen: {} }) });
+        new UiStore(storage).forProject('p1').observeChatCompletion({ id: 'c1' });
+        const chat = { id: 'c1', completion: { id: 'remote-after-restart', at: 100, runId: 'r1' } };
+        const restored = new UiStore(storage).forProject('p1');
+        restored.observeChatCompletion(chat);
+        expect(restored.hasUnreadChatCompletion(chat, undefined, true)).toBe(true);
+        restored.markChatCompletionSeen(chat, undefined, true);
+        const again = new UiStore(storage).forProject('p1');
+        again.observeChatCompletion(chat);
+        expect(again.hasUnreadChatCompletion(chat, undefined, true)).toBe(false);
+    });
+
     it('opens a place of a project from elsewhere: a task (in the side panel), a run, a chat', () => {
         const ui = new UiStore().forProject('p1');
 

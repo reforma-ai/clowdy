@@ -63,6 +63,47 @@ function rootWith(chats: Chat[], runs: Run[]): RootStore {
 const activityOf = (root: RootStore) => root.activity.spaces.find(space => space.projectId === projectId)!;
 
 describe('Activity across spaces', () => {
+    it('waits for the shared completion generation before showing a parent as unread', async () => {
+        const parent = run('generation-parent', 'succeeded', { finishedAt: 10 });
+        const child = run('generation-child', 'running');
+        const parentChat = chat('chat-generation-parent', parent.id);
+        const root = rootWith([parentChat, chat('chat-generation-child', child.id, parentChat.id)], [parent, child]);
+        await root.load();
+        root.activity.chatCompletions = true;
+        const ui = root.ui.forProject(projectId);
+        ui.markChatCompletionSeen(parentChat, parent, true);
+        expect(activityOf(root).unread).toBe(false);
+        root.handleEvent(event({ type: 'run.upserted', run: { ...child, status: 'cancelled', finishedAt: 20 } }));
+        expect(activityOf(root).unread).toBe(false);
+        root.handleEvent(
+            event({
+                type: 'chat.upserted',
+                chat: { ...parentChat, completion: { id: 'final', at: 0, runId: parent.id } },
+            })
+        );
+        expect(activityOf(root).unread).toBe(true);
+        root.activity.markSeen(projectId, parent.id, 0, 'stale');
+        expect(activityOf(root).unread).toBe(true);
+        root.activity.markSeen(projectId, parent.id, 0, 'final');
+        expect(activityOf(root).unread).toBe(false);
+        root.dispose();
+    });
+
+    it('does not announce a snapshot generation when the same event is replayed', async () => {
+        const parent = run('snapshot-parent', 'succeeded', { finishedAt: 10 });
+        const target = {
+            ...chat('chat-snapshot-parent', parent.id),
+            completion: { id: 'snapshot-id', at: 10, runId: parent.id },
+        };
+        const root = rootWith([target], [parent]);
+        await root.load();
+        root.activity.applySnapshot({ chatCompletions: true, chats: [target], runs: [parent] }, root.projects, 1);
+        expect(root.activity.claimCompletion('snapshot-id')).toBe(false);
+        expect(root.activity.claimCompletion('new-id')).toBe(true);
+        expect(root.activity.claimCompletion('new-id')).toBe(false);
+        root.dispose();
+    });
+
     it('includes questions with their ancestors without counting them as working', async () => {
         const parent = run('attention-parent', 'succeeded');
         const question = run('attention-child', 'waiting_user', {
@@ -393,6 +434,56 @@ describe('Activity across spaces', () => {
         expect(activityOf(root)).toMatchObject({ working: false, unread: true });
         root.handleEvent({ cursor: 9, at: 9, projectId, data: { type: 'run.upserted', run: parent } });
         expect(activityOf(root).working).toBe(false);
+        root.dispose();
+    });
+    it('delivers events newer than the reconnect snapshot once to the notification handler', async () => {
+        const parent = run('notification-parent', 'running');
+        const data = createFixtureData();
+        data.chats = [chat('chat-notification-parent', parent.id)];
+        data.runs = [parent];
+        const base = new FixtureTransport({ data });
+        let resolveSnapshot: ((value: Awaited<ReturnType<typeof base.getRootSnapshot>>) => void) | undefined;
+        let reads = 0;
+        const activityEvent = vi.fn();
+        const root = new RootStore(
+            overrideTransport(base, {
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    if (++reads === 1) return snapshot;
+                    return new Promise(resolve => {
+                        resolveSnapshot = resolve;
+                    });
+                },
+            }),
+            { storage: memoryStorage(), activityEvent }
+        );
+        await root.load();
+        const snapshot = await base.getRootSnapshot();
+        const cursor = root.activity.cursor;
+        snapshot.cursor = cursor + 20;
+        root.handleFeedStatus('reconnecting');
+        root.handleFeedStatus('connected');
+        const fresh = {
+            cursor: cursor + 30,
+            at: 30,
+            projectId,
+            data: {
+                type: 'chat.upserted' as const,
+                chat: {
+                    ...chat('chat-notification-parent', parent.id),
+                    completion: { id: 'generation-1', at: 20, runId: parent.id },
+                },
+            },
+        };
+        root.handleEvent({ ...fresh, cursor: cursor + 10 });
+        root.handleEvent(fresh);
+        expect(activityEvent).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(resolveSnapshot).toBeDefined());
+        resolveSnapshot!(snapshot);
+        await vi.waitFor(() => expect(root.activity.status).toBe('ready'));
+        root.handleEvent(fresh);
+        expect(activityEvent).toHaveBeenCalledTimes(1);
+        expect(activityEvent).toHaveBeenCalledWith(fresh, root);
         root.dispose();
     });
     it('retries activity after a second disconnect interrupts the first refresh', async () => {

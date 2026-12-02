@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { ChevronLeft, ChevronRight } from '@clowdy/icons/16';
 
+import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { RemoteIndicator } from '../features/remote';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
@@ -48,7 +49,7 @@ export function TitleBand() {
                         >
                             <ChevronRight />
                         </Button>
-                        <ActivityStatus />
+                        {notificationPreferences.indicator === 'header' && <ActivityStatus />}
                         <RemoteIndicator />
                     </div>
                     <div className={styles.center}>{root.showsProjectScreen && <SearchButton />}</div>

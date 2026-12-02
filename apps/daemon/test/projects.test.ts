@@ -101,6 +101,7 @@ test('the root snapshot includes a compact view of work in every space', async (
     const { h, project } = await busyProject('activity');
     const { chat: personalChat } = h.ok('chat.create', { projectId: h.personal.id, title: 'Personal work' });
     const snapshot = (await (await h.fetch('/v1/snapshot')).json()) as ReturnType<typeof rootSnapshot>;
+    expect(snapshot.activity?.chatCompletions).toBe(true);
     const chats = snapshot.activity?.chats.filter(chat => chat.projectId === project.id);
     const runs = snapshot.activity?.runs.filter(run => run.projectId === project.id);
 

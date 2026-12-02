@@ -132,6 +132,8 @@ export type ActivityRun = Pick<
 > &
     Partial<Pick<Run, 'engine'>>;
 export interface ActivitySnapshot {
+    /** The daemon emits durable whole-chat completion generations. */
+    chatCompletions?: boolean;
     chats: ActivityChat[];
     runs: ActivityRun[];
 }

@@ -1,0 +1,88 @@
+import { makeAutoObservable } from 'mobx';
+
+import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
+
+export type IndicatorPlacement = 'header' | 'hidden';
+export type NotificationScope = 'chats' | 'chats-and-threads' | 'attention' | 'none';
+
+export const SOUND_OPTIONS = [
+    { id: 'none', label: 'None' },
+    { id: 'notification-1', label: 'Notification 1' },
+    { id: 'notification-2', label: 'Notification 2' },
+    { id: 'notification-3', label: 'Notification 3' },
+    { id: 'notification-4', label: 'Notification 4' },
+    { id: 'notification-5', label: 'Notification 5' },
+    { id: 'notification-6', label: 'Notification 6' },
+    { id: 'notification-7', label: 'Notification 7' },
+    { id: 'girl-sighs', label: 'Girl sighs' },
+    { id: 'senpai', label: 'Senpai' },
+    { id: 'interface-back', label: 'Interface back' },
+    { id: 'koto-hit', label: 'Koto hit' },
+    { id: 'water-droplet', label: 'Water droplet' },
+    { id: 'wow', label: 'Wow' },
+] as const;
+
+type SoundId = (typeof SOUND_OPTIONS)[number]['id'];
+const KEYS = {
+    indicator: 'clowdy:notifications-indicator',
+    scope: 'clowdy:notifications-scope',
+    completionSound: 'clowdy:notifications-completion-sound',
+    attentionSound: 'clowdy:notifications-attention-sound',
+    playInOpenChat: 'clowdy:notifications-play-in-open-chat',
+} as const;
+
+function storedChoice<T extends string>(
+    storage: KeyValueStorage | undefined,
+    key: string,
+    choices: readonly T[],
+    fallback: T
+): T {
+    const value = readStored(storage, key);
+    return choices.find(choice => choice === value) ?? fallback;
+}
+
+/** Notification settings belong to this computer, not to a space. */
+export class NotificationPreferences {
+    indicator: IndicatorPlacement;
+    scope: NotificationScope;
+    completionSound: string;
+    attentionSound: string;
+    playInOpenChat: boolean;
+    readonly #storage: KeyValueStorage | undefined;
+
+    constructor(storage?: KeyValueStorage) {
+        this.#storage = storage;
+        this.indicator = storedChoice(storage, KEYS.indicator, ['header', 'hidden'], 'header');
+        this.scope = storedChoice(storage, KEYS.scope, ['chats', 'chats-and-threads', 'attention', 'none'], 'chats');
+        const sounds = SOUND_OPTIONS.map(option => option.id);
+        this.completionSound = storedChoice<SoundId>(storage, KEYS.completionSound, sounds, 'notification-3');
+        this.attentionSound = storedChoice<SoundId>(storage, KEYS.attentionSound, sounds, 'notification-6');
+        this.playInOpenChat = readStored(storage, KEYS.playInOpenChat) === true;
+        makeAutoObservable(this);
+    }
+
+    setIndicator(value: IndicatorPlacement): void {
+        this.indicator = value;
+        writeStored(this.#storage, KEYS.indicator, value);
+    }
+    setScope(value: NotificationScope): void {
+        this.scope = value;
+        writeStored(this.#storage, KEYS.scope, value);
+    }
+    setCompletionSound(value: string): void {
+        if (!SOUND_OPTIONS.some(option => option.id === value)) return;
+        this.completionSound = value;
+        writeStored(this.#storage, KEYS.completionSound, value);
+    }
+    setAttentionSound(value: string): void {
+        if (!SOUND_OPTIONS.some(option => option.id === value)) return;
+        this.attentionSound = value;
+        writeStored(this.#storage, KEYS.attentionSound, value);
+    }
+    setPlayInOpenChat(value: boolean): void {
+        this.playInOpenChat = value;
+        writeStored(this.#storage, KEYS.playInOpenChat, value);
+    }
+}
+
+export const notificationPreferences = new NotificationPreferences(browserStorage());

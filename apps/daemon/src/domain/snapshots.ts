@@ -63,6 +63,7 @@ function activitySnapshot(store: Store): ActivitySnapshot {
         .all() as ActivityRun[];
 
     return {
+        chatCompletions: true,
         chats: chats.map(chat =>
             clean({ ...chat, completion: parseJson<ActivityChat['completion']>(chat.completion) })
         ),

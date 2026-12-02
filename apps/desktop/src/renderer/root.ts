@@ -2,6 +2,8 @@ import { toast } from '@clowdy/components/Toast';
 
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
+import { reportNotificationFailure } from './features/notifications/notificationErrors';
+import { notifyActivity } from './features/notifications/notifyActivity';
 import { remoteEnvironments } from './features/remote/remoteStore';
 import { installationReopen, takeReopen, watchInstallationReopen } from './features/remote/reopenSettings';
 import { type Notice, RootStore } from './stores/RootStore';
@@ -50,7 +52,18 @@ const stopUpdates = window.desktop && watchUpdates(window.desktop, transport);
 /** The app's one store. It starts loading when the module is first imported. */
 export const root = new RootStore(transport, {
     notify: showNotice,
+    activityEvent: notifyActivity,
     initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
+});
+
+const stopNotificationFailures = window.desktop?.onNotificationFailure?.(reportNotificationFailure);
+const stopNotificationClicks = window.desktop?.onNotificationClick?.(({ projectId, chatId }) => {
+    root.selectProject(projectId, {
+        after: () => {
+            root.ui.closeSettings();
+            root.ui.forProject(projectId).openChat(chatId);
+        },
+    });
 });
 
 // A change of environment from Settings > Environments reloaded the window, which shut Settings: it comes back once, so the person sees what became of the change.
@@ -74,6 +87,8 @@ if (import.meta.env.DEV) {
 // A replaced module must not leave its event feed open next to the new one.
 import.meta.hot?.dispose(() => {
     stopFollowing?.();
+    stopNotificationClicks?.();
+    stopNotificationFailures?.();
     stopUpdates?.();
     stopWatchingInstallation?.();
     remote.stop();
