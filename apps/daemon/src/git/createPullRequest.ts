@@ -5,6 +5,7 @@ import { gitAnswer, gitRead } from '../domain/git';
 import { conflict, invalid, unavailable } from '../errors';
 import { runProgram } from '../process/run';
 import { PullRequestDescriptionError } from '../providers/prDescription';
+import { PULL_REQUEST_ATTRIBUTION } from '../runs/prompts';
 import { parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString } from './pullRequestRollup';
 import { workingTreeRoot } from './state';
@@ -14,6 +15,14 @@ import type { Place } from '../domain/places';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { ProvidersService } from '../providers/service';
 import type { BaseOptions } from './status';
+
+/** The generated body plus the footer when attribution is on, without a second copy, and without a trailing footer when it is off. */
+function pullRequestBody(body: string, attribution: boolean | undefined): string {
+    const footer = `\n\n${PULL_REQUEST_ATTRIBUTION}`;
+    if (attribution) return body.includes(PULL_REQUEST_ATTRIBUTION) ? body : `${body}${footer}`;
+    if (body.trim() === PULL_REQUEST_ATTRIBUTION) return '';
+    return body.endsWith(footer) ? body.slice(0, -footer.length) : body;
+}
 
 interface DescriptionWriter {
     generate(input: {
@@ -44,7 +53,7 @@ export class CreatePullRequests {
 
     async create(
         place: Place,
-        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
         requestSignal: AbortSignal,
         current: () => Promise<{ place: Place; options: BaseOptions }> = async () => ({ place, options: {} })
     ): Promise<{ url: string }> {
@@ -59,7 +68,7 @@ export class CreatePullRequests {
         this.#running.add(key);
         try {
             const provider = COMMIT_MESSAGE_PROVIDERS.find(id => this.agents.setting(id, COMMIT_MESSAGE_SETTING_ID));
-            if (!provider) throw invalid('Choose an agent for commit messages in Settings');
+            if (!provider) throw invalid('Choose a Git text provider in Settings');
             if (!(await this.providers.signedIn(provider))) throw invalid('Sign in to the selected agent');
             const gh =
                 Bun.which('gh', { PATH: process.env.PATH ?? '' }) ??
@@ -173,13 +182,15 @@ export class CreatePullRequests {
                 signal.throwIfAborted();
                 if (error instanceof PullRequestDescriptionError) {
                     if (error.reason === 'unsupported')
-                        throw invalid('Select Codex for commit messages in Settings to create a pull request');
+                        throw invalid('The selected agent cannot describe pull requests');
                     if (error.reason === 'configuration')
                         throw invalid(
                             'Check Codex configuration: PR creation supports the default OpenAI provider without a profile'
                         );
                     if (error.reason === 'unavailable')
                         throw unavailable('Install and enable the selected agent, then try again');
+                    if (error.reason === 'too_large')
+                        throw invalid('The branch comparison is too large for Cursor to describe');
                     if (error.reason === 'timed_out')
                         throw unavailable('The agent took too long to describe the pull request; try again');
                 }
@@ -225,7 +236,7 @@ export class CreatePullRequests {
                     '-f',
                     `title=${description.title}`,
                     '-f',
-                    `body=${description.body}`,
+                    `body=${pullRequestBody(description.body, target.attribution)}`,
                     '-f',
                     `head=${target.branch}`,
                     '-f',

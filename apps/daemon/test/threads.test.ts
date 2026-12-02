@@ -18,6 +18,7 @@ import {
     git,
     latch,
     makeRepo,
+    messageOf,
     restartHarness,
     ScriptEngine,
     SHORT_TIMINGS,
@@ -27,6 +28,7 @@ import {
     toolDeps,
     untilAborted,
     waitFor,
+    withAttribution,
 } from './helpers';
 
 import type { Chat, MessageSource, Run, StreamItemBody, ThreadNotice } from '@clowdy/protocol';
@@ -77,9 +79,9 @@ function answers(gate: Latch, answer: string): Script {
 }
 
 /**
- * A daemon whose one engine runs a script per message: the turn whose prompt ends with a route's text runs that route (a first message is the entry line
- * and then the text, a thread's message the line naming its sender and then the text), or whose prompt passes a route's test (`onPrompt`); any other turn
- * answers "Done", the notices of threads that stopped included.
+ * A daemon whose one engine runs a script per message: the turn whose message ends with a route's text runs that route (a first message is the entry line
+ * and then the text, a thread's message the line naming its sender and then the text; the attribution instruction after it is not part of the route), or
+ * whose prompt passes a route's test (`onPrompt`); any other turn answers "Done", the notices of threads that stopped included.
  */
 async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
     const routes: [(prompt: string) => boolean, Script][] = [];
@@ -103,7 +105,7 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
     const chatOf = (chatId: string) => getChat(store.db, chatId) as Chat;
     const runOf = (chatId: string) => h.run(chatOf(chatId).orchestratorRunId as string);
     const bodies = (runId: string): StreamItemBody[] => listItems(store.db, runId, 0).map(item => item.body);
-    const on = (ending: string, script: Script) => routes.push([prompt => prompt.endsWith(ending), script]);
+    const on = (ending: string, script: Script) => routes.push([prompt => messageOf(prompt).endsWith(ending), script]);
     const onPrompt = (matches: (prompt: string) => boolean, script: Script) => routes.push([matches, script]);
     /** Runs a tool of `run` as its agent would: the very definition its turn gets. */
     const exec = async (
@@ -127,7 +129,7 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
         bodies(runOf(chatId).id).flatMap(body =>
             body.kind === 'user' && body.from?.kind === 'threadNotice' ? [body.from.threads] : []
         );
-    const turnOf = (ending: string) => engine.turns.find(turn => turn.prompt.endsWith(ending));
+    const turnOf = (ending: string) => engine.turns.find(turn => messageOf(turn.prompt).endsWith(ending));
     /** Waits until the turn of the chat's message that ends with `ending` runs. */
     const running = (chatId: string, ending: string) =>
         waitFor(() => turnOf(ending) && runOf(chatId).status === 'running', `the turn on "${ending}"`);
@@ -227,8 +229,11 @@ describe('chat.promote', () => {
         const previous = runOf(child.threadId).sessionId;
         h.ok('chat.promote', { chatId: child.threadId });
         h.ok('chat.send', { chatId: child.threadId, text: 'Continue development' });
-        await waitFor(() => engine.turns.some(turn => turn.prompt.endsWith('Continue development')), 'continued turn');
-        const next = engine.turns.find(turn => turn.prompt.endsWith('Continue development'))!;
+        await waitFor(
+            () => engine.turns.some(turn => messageOf(turn.prompt).endsWith('Continue development')),
+            'continued turn'
+        );
+        const next = engine.turns.find(turn => messageOf(turn.prompt).endsWith('Continue development'))!;
         expect(next.resumeSessionId).toBeUndefined();
         expect(next.history?.()).toContain('Research result');
         expect(next.systemPrompt).not.toContain(`(${parent.chat.id}) started it`);
@@ -438,7 +443,7 @@ describe('thread_spawn', () => {
             from: fromChat(parent.chat),
         });
         expect(turnOf('and report what you find')).toMatchObject({
-            prompt: 'Follow clowdy:orchestrate.\n\nLook into the cache\nand report what you find',
+            prompt: withAttribution('Follow clowdy:orchestrate.\n\nLook into the cache\nand report what you find'),
             model: 'big',
             effort: 'high',
         });
@@ -689,7 +694,7 @@ describe('thread_tell', () => {
         ]);
         gate.release();
         await waitFor(
-            () => engine.turns.some(turn => turn.prompt === told(parent.chat, 'Then the header')),
+            () => engine.turns.some(turn => messageOf(turn.prompt) === told(parent.chat, 'Then the header')),
             'the queued turn'
         );
         await waitFor(() => thread.run().status === 'succeeded', 'the thread to rest');
@@ -700,7 +705,7 @@ describe('thread_tell', () => {
             delivery: 'started',
         });
         await waitFor(
-            () => engine.turns.some(turn => turn.prompt === told(parent.chat, 'One more thing')),
+            () => engine.turns.some(turn => messageOf(turn.prompt) === told(parent.chat, 'One more thing')),
             'the turn at rest'
         );
         expect(users()[3]).toEqual({ kind: 'user', text: 'One more thing', from: fromChat(parent.chat) });
@@ -865,7 +870,7 @@ describe('thread_output and thread_log', () => {
         await exec(parent.run, 'thread_tell', { thread: answered.threadId, message: 'And the database?' });
         await waitFor(
             () =>
-                engine.turns.some(turn => turn.prompt.endsWith('And the database?')) &&
+                engine.turns.some(turn => messageOf(turn.prompt).endsWith('And the database?')) &&
                 answered.run().status === 'succeeded',
             'the second answer'
         );
@@ -1091,6 +1096,20 @@ describe('thread_list', () => {
 });
 
 describe('thread limits', () => {
+    test('workflow concurrency persists independently of thread limits after restart', async () => {
+        const { h, engine } = await setup({ workflowMaxConcurrentAgents: 12 });
+        expect((await (await h.fetch('/v1/snapshot')).json()).workflowMaxConcurrentAgents).toBe(12);
+        h.ok('settings.setWorkflowConcurrency', { value: 4 });
+        h.ok('settings.setThreadLimit', { key: 'maxThreads', value: 50 });
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        expect(await (await restarted.fetch('/v1/snapshot')).json()).toMatchObject({
+            workflowMaxConcurrentAgents: 4,
+            threadLimits: { maxThreads: 50 },
+        });
+    });
+
     test('snapshot keeps each configured limit and role independently after restart', async () => {
         const { h, engine } = await setup({ maxActiveThreads: 12, maxThreads: 120 });
         h.ok('settings.setThreadLimit', { key: 'maxThreads', value: 50 });
@@ -1343,7 +1362,7 @@ describe('a scripted orchestrator', () => {
             await waitFor(
                 () =>
                     runOf(thread).status === 'running' &&
-                    engine.turns.some(options => options.prompt.endsWith('Worker job')),
+                    engine.turns.some(options => messageOf(options.prompt).endsWith('Worker job')),
                 'the worker to run'
             );
             results.steer = yield* turn.call('thread_tell', { thread, message: 'Steer this' });
@@ -1418,7 +1437,7 @@ describe('notices to the parent', () => {
         await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'the parent to rest');
         threadGate.release();
         await waitFor(
-            () => engine.prompts.includes(content) && h.run(parent.run.id).status === 'succeeded',
+            () => engine.prompts.includes(withAttribution(content)) && h.run(parent.run.id).status === 'succeeded',
             "the parent's turn on the notice"
         );
 
@@ -1435,7 +1454,7 @@ describe('notices to the parent', () => {
                 threads: [finished(thread.threadId, 'Check the cache', 'The cache is fine')],
             },
         });
-        expect(engine.turns.find(turn => turn.prompt === content)?.resumeSessionId).toBe('s-1');
+        expect(engine.turns.find(turn => turn.prompt === withAttribution(content))?.resumeSessionId).toBe('s-1');
         expect(chatOf(parent.chat.id).queue).toBeUndefined();
         await Bun.sleep(QUIET_MS);
         expect(noticesTo(parent.chat.id)).toHaveLength(1);
@@ -1477,7 +1496,7 @@ describe('notices to the parent', () => {
 
         expect(noticesTo(parent.chat.id)).toEqual([[finished(thread.threadId, 'Check the cache', 'Second answer')]]);
         expect(engine.prompts.filter(prompt => prompt.includes('[Thread "Check the cache"'))).toEqual([
-            `[Thread "Check the cache" (${thread.threadId}) finished]\n\nSecond answer\n\n${RULE}`,
+            withAttribution(`[Thread "Check the cache" (${thread.threadId}) finished]\n\nSecond answer\n\n${RULE}`),
         ]);
     });
 
@@ -1511,7 +1530,7 @@ describe('notices to the parent', () => {
             finished(b.threadId, 'Job B', 'B is done'),
         ]);
         expect(engine.prompts).toContain(
-            `Threads that stopped:\n\n${block(notice[0])}\n\n${block(notice[1])}\n\n${RULE}`
+            withAttribution(`Threads that stopped:\n\n${block(notice[0])}\n\n${block(notice[1])}\n\n${RULE}`)
         );
     });
 
@@ -1548,7 +1567,7 @@ describe('notices to the parent', () => {
         await waitFor(() => h.run(parent.run.id).status === 'succeeded', 'the parent to rest');
         begin.release();
         await waitFor(
-            () => engine.prompts.includes(waiting) && h.run(parent.run.id).status === 'succeeded',
+            () => engine.prompts.includes(withAttribution(waiting)) && h.run(parent.run.id).status === 'succeeded',
             'the first notice'
         );
         expect(thread.run().status).toBe('waiting_background');
@@ -1573,7 +1592,7 @@ describe('notices to the parent', () => {
             finished(thread.threadId, 'Start the build', 'The build passed'),
         ]);
         expect(engine.prompts).toContain(
-            `[Thread "Start the build" (${thread.threadId}) finished]\n\nThe build passed\n\n${RULE}`
+            withAttribution(`[Thread "Start the build" (${thread.threadId}) finished]\n\nThe build passed\n\n${RULE}`)
         );
 
         // The session's end after the report is no turn of its own: the parent was told already.
@@ -1792,7 +1811,9 @@ describe('notices to the parent', () => {
             [{ chatId: thread.threadId, title: 'Fall over', outcome: 'failed', text: 'The agent fell over' }],
         ]);
         expect(engine.prompts).toContain(
-            `[Thread "Fall over" (${thread.threadId}) failed]\n\nThe agent fell over\n\nLook at it with clowdy thread log ${thread.threadId} before deciding what to do.\n\n${RULE}`
+            withAttribution(
+                `[Thread "Fall over" (${thread.threadId}) failed]\n\nThe agent fell over\n\nLook at it with clowdy thread log ${thread.threadId} before deciding what to do.\n\n${RULE}`
+            )
         );
     });
 
@@ -1821,7 +1842,7 @@ describe('notices to the parent', () => {
 
         harnesses.push(second);
         await waitFor(
-            () => engine.prompts.includes(content) && second.run(parent.run.id).status === 'succeeded',
+            () => engine.prompts.includes(withAttribution(content)) && second.run(parent.run.id).status === 'succeeded',
             "the parent's turn on the notice"
         );
         expect(second.run(threadRunId).status).toBe('interrupted');
@@ -1843,7 +1864,7 @@ describe('notices to the parent', () => {
         harnesses.push(third);
         await Bun.sleep(QUIET_MS);
         expect(notices(third)).toHaveLength(1);
-        expect(engine.prompts.filter(prompt => prompt === content)).toHaveLength(1);
+        expect(engine.prompts.filter(prompt => prompt === withAttribution(content))).toHaveLength(1);
     });
 
     test('a notice that waits in the queue survives a restart, held with the queue of the parent the restart interrupted', async () => {
@@ -1924,7 +1945,7 @@ describe('notices to the parent', () => {
         // Nothing steers the running turn: it goes when the parent rests.
         gate.release();
         await waitFor(
-            () => engine.prompts.includes(content) && h.run(parent.run.id).status === 'succeeded',
+            () => engine.prompts.includes(withAttribution(content)) && h.run(parent.run.id).status === 'succeeded',
             "the parent's turn on the notice"
         );
         expect(chatOf(parent.chat.id).queue).toBeUndefined();
@@ -1991,7 +2012,7 @@ describe('notices to the parent', () => {
 
         h.ok('chat.sendQueued', { chatId: other.chat.id, itemId: (chatOf(other.chat.id).queue ?? [])[0].id });
         await waitFor(
-            () => engine.prompts.includes(content) && h.run(other.run.id).status === 'succeeded',
+            () => engine.prompts.includes(withAttribution(content)) && h.run(other.run.id).status === 'succeeded',
             "the other parent's turn on the notice"
         );
         expect(noticesTo(other.chat.id)).toEqual([
@@ -2029,7 +2050,7 @@ describe('notices to the parent', () => {
         threadGate.release();
         await waitFor(
             () =>
-                engine.sent.includes(content) &&
+                engine.sent.includes(withAttribution(content)) &&
                 runOf(chat.id).status === 'waiting_background' &&
                 runOf(chat.id).statusReason === 'Waiting for background work' &&
                 noticesTo(chat.id).length === 1,
@@ -2037,7 +2058,7 @@ describe('notices to the parent', () => {
         );
         // No new session for the parent: only the thread's turn started.
         expect(engine.turns).toHaveLength(sessions + 1);
-        expect(engine.sent).toEqual([content]);
+        expect(engine.sent).toEqual([withAttribution(content)]);
     });
 
     test('an archived parent is told nothing', async () => {

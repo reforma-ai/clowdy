@@ -18,7 +18,15 @@
 }
 
 .affix {
+    position: relative;
+    display: inline-flex;
+}
+
+.indicators {
+    position: absolute;
+    inset: 0;
     display: flex;
     align-items: center;
-    gap: var(--spacing-sm);
+    justify-content: center;
+    pointer-events: none;
 }

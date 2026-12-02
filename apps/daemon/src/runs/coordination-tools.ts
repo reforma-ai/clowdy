@@ -1,0 +1,130 @@
+import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { z } from 'zod';
+
+import { gitRead } from '../domain/git';
+import { defineTool } from './tool-kit';
+
+import type { Run } from '@clowdy/protocol';
+import type { Store } from '../store';
+
+type Note = { text: string; cwd: string; createdAt: string; time: number; timer: ReturnType<typeof setTimeout> };
+type Lock = { token: string; runId: string; cwd: string; createdAt: string };
+const registries = new WeakMap<Store, { notes: Map<string, Note[]>; locks: Map<string, Lock> }>();
+const cwd = z.string().min(1).max(8192);
+const name = z.string().min(1).max(100);
+const MAX_NOTE_LENGTH = 280;
+
+function registry(store: Store) {
+    let value = registries.get(store);
+    if (!value) {
+        value = { notes: new Map(), locks: new Map() };
+        registries.set(store, value);
+    }
+    return value;
+}
+
+async function place(path: string): Promise<string> {
+    const actual = realpathSync(path);
+    const git = await gitRead(actual, ['rev-parse', '--show-toplevel']);
+    if (git.ok) return realpathSync(git.stdout.trim());
+    if (git.reason === 'unavailable') throw new Error('Cannot determine the worktree: Git is unavailable');
+    return actual;
+}
+
+export function coordinationTools(store: Store, run: Run) {
+    const state = registry(store);
+    return [
+        defineTool(
+            'board_post',
+            'Post a note of up to 280 Unicode code points to the space board for 30 minutes; longer notes are truncated, up to an input limit of 32768 UTF-16 units',
+            z.object({ text: z.string().trim().min(1).max(32768), cwd: cwd.optional() }),
+            input => {
+                if (!input.cwd) throw new Error('Calling cwd is required');
+                const characters = Array.from(input.text);
+                const text = characters.slice(0, MAX_NOTE_LENGTH).join('');
+                const time = Date.now();
+                const actual = realpathSync(input.cwd);
+                const notes = state.notes.get(run.projectId) ?? [];
+                const timer = setTimeout(() => {
+                    const current = state.notes.get(run.projectId);
+                    if (!current) return;
+                    const remaining = current.filter(entry => entry.timer !== timer);
+                    if (remaining.length) state.notes.set(run.projectId, remaining);
+                    else state.notes.delete(run.projectId);
+                }, 1_800_000);
+                timer.unref();
+                const note = {
+                    text,
+                    cwd: actual,
+                    createdAt: new Date(time).toISOString(),
+                    time,
+                    timer,
+                };
+                notes.push(note);
+                while (notes.length > 100) clearTimeout(notes.shift()!.timer);
+                state.notes.set(run.projectId, notes);
+                return {
+                    text: note.text,
+                    cwd: note.cwd,
+                    createdAt: note.createdAt,
+                    ...(characters.length > MAX_NOTE_LENGTH && { truncated: true }),
+                };
+            },
+            { cli: { positional: ['text'] } }
+        ),
+        defineTool(
+            'board_list',
+            'List the unexpired coordination notes in this space',
+            z.object({}),
+            () => {
+                const notes = (state.notes.get(run.projectId) ?? []).filter(note => {
+                    if (Date.now() - note.time < 1_800_000) return true;
+                    clearTimeout(note.timer);
+                    return false;
+                });
+                if (notes.length) state.notes.set(run.projectId, notes);
+                else state.notes.delete(run.projectId);
+                return { notes: notes.map(({ time: _time, timer: _timer, ...note }) => note) };
+            },
+            { cli: {} }
+        ),
+        defineTool(
+            'lock_acquire',
+            'Acquire a worktree lock for the local command wrapper',
+            z.object({ name, cwd }),
+            async input => {
+                const key = JSON.stringify([await place(input.cwd), input.name]);
+                const held = state.locks.get(key);
+                if (held)
+                    throw new Error(
+                        `Lock ${input.name} is held by run ${held.runId} from ${held.cwd} since ${held.createdAt}`
+                    );
+                const token = randomUUID();
+                state.locks.set(key, {
+                    token,
+                    runId: run.id,
+                    cwd: realpathSync(input.cwd),
+                    createdAt: new Date().toISOString(),
+                });
+                return { token };
+            },
+            { cli: {} }
+        ),
+        defineTool(
+            'lock_release',
+            'Release a worktree lock acquired by this run',
+            z.object({ token: z.string().uuid() }),
+            input => {
+                for (const [key, held] of state.locks) {
+                    if (held.token === input.token && held.runId === run.id) {
+                        state.locks.delete(key);
+                        return { released: true };
+                    }
+                }
+                throw new Error('Lock is not held by this run');
+            },
+            { cli: {} }
+        ),
+    ];
+}

@@ -20,6 +20,23 @@ export interface AssistantMessageProps {
     actions?: MessageActionsConfig;
 }
 
+function displayText(text: string, streaming?: boolean): string {
+    const trimmed = text.trim();
+    if (
+        streaming ||
+        !((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']')))
+    )
+        return text;
+    try {
+        const formatted = JSON.stringify(JSON.parse(trimmed), null, 2);
+        const longest = Math.max(2, ...Array.from(formatted.matchAll(/`+/g), match => match[0].length));
+        const fence = '`'.repeat(longest + 1);
+        return `${fence}json\n${formatted}\n${fence}`;
+    } catch {
+        return text;
+    }
+}
+
 /**
  * What an agent wrote: its text, which is Markdown, across the width, with a row of actions under it when it is given one. The root is marked
  * `data-message`: a selection is quoted by `SelectionReply` only when it lies inside one such element.
@@ -35,7 +52,7 @@ export function AssistantMessage({ itemId, text, streaming, question, at, action
             <Show when={swipes}>
                 <SwipeHint />
             </Show>
-            <Markdown text={text} streaming={streaming} question={question} />
+            <Markdown text={displayText(text, streaming)} streaming={streaming} question={question} />
             <Show when={actions}>
                 {config => <MessageActions text={text} at={at} align="start" actions={config} />}
             </Show>

@@ -1,0 +1,28 @@
+.indicator {
+    position: relative;
+    display: inline-block;
+    flex-shrink: 0;
+    width: calc(var(--spacing-sm) + 3px);
+    height: var(--spacing-sm);
+}
+
+.indicator > span {
+    position: absolute;
+    top: 0;
+    width: var(--spacing-sm);
+    height: var(--spacing-sm);
+}
+
+.single {
+    left: 50%;
+    transform: translateX(-50%);
+}
+
+.back {
+    left: 0;
+    mask-image: radial-gradient(circle 4px at calc(50% + 3px) 50%, transparent 99%, black 100%);
+}
+
+.front {
+    right: 0;
+}

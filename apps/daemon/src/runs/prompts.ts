@@ -339,3 +339,19 @@ export function lostBackgroundMessage(items: readonly BackgroundItem[]): string 
         ...items.map(item => `- ${BACKGROUND_KINDS[item.kind]}: ${namedTitle(item.title)}`),
     ].join('\n');
 }
+
+/** The link added to a pull request when attribution is on. Generation and the turn instruction share it. */
+export const PULL_REQUEST_ATTRIBUTION = 'Made with [Clowdy](https://github.com/reforma-ai/clowdy)';
+
+/**
+ * On every non-compact turn, including one that resumes a session: the preference can change between turns, and a
+ * resumed session does not see an instruction that lived only in an earlier message.
+ */
+export const PULL_REQUEST_ATTRIBUTION_TURN = [
+    'Before creating any pull request, consult `clowdy git pr-attribution`',
+    '(or `"$CLOWDY_CLI" git pr-attribution`) and use its current enabled value.',
+    `When enabled, end the body with \`${PULL_REQUEST_ATTRIBUTION}\` once; when disabled, omit it.`,
+    'The user’s explicit instructions for that PR take precedence.',
+    'If the setting cannot be read, do not assume it is enabled.',
+    'Pass this instruction to delegated agents creating PRs.',
+].join(' ');

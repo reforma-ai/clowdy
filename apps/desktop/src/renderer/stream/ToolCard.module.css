@@ -114,8 +114,24 @@
 
 .header:hover .chevron,
 .header:focus-visible .chevron,
+.header:focus-within .chevron,
 .chevron[aria-expanded='true'] {
     opacity: 1;
+}
+
+.disclosure {
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--spacing-20);
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.headerText a,
+.headerText button {
+    position: relative;
 }
 
 /* Pulls the root's gap into this box, so closing it does not snap the leftover space. */

@@ -1,7 +1,12 @@
+import { z } from 'zod';
+
+import { readPullRequestAttribution } from '../db/appSettings';
 import { chatContactTools, chatReadTool } from './chat-tools';
+import { coordinationTools } from './coordination-tools';
 import { askUserTool } from './run-tools';
 import { orchestratorTaskTools } from './task-tools';
 import { threadTools } from './thread-tools';
+import { defineTool } from './tool-kit';
 import { workerTools } from './worker-tools';
 import { workflowTools } from './workflow-tools';
 import { worktreeTools } from './worktree-tools';
@@ -29,6 +34,14 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
     const tasks = orchestratorTaskTools(deps, run);
 
     return [
+        defineTool(
+            'git_pr_attribution',
+            'Reads the current Clowdy pull request attribution preference',
+            z.object({}),
+            () => ({ enabled: readPullRequestAttribution(deps.store.db) }),
+            { cli: {} }
+        ),
+        ...coordinationTools(deps.store, run),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
         ...(run.chatId
             ? [

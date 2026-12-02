@@ -30,6 +30,7 @@ import {
 } from 'react';
 
 import { hotkeys, useCommands, useHotkeyScope } from '../../hotkeys';
+import { undoStack } from '../../hotkeys/undo';
 import { SidebarHeading, useRunLabel } from '../../shared';
 import { useFileDragHover } from '../../shared/useFileDragHover';
 import { ProjectSelect } from '../../shell/ProjectSelect';
@@ -562,12 +563,22 @@ export function AgentList({
     useHotkeyScope(AGENTS_SCOPE, hotkeys, !preview);
     useCommands(
         AGENTS_SCOPE,
-        agentCommands({
-            list: () => list.current,
-            // The headings are rows the arrows stop on, so they are in the order J and K step through; a group's note has no focus.
-            ids: () => navigationIds,
-            openId: () => selectedId,
-        }),
+        [
+            ...agentCommands({
+                list: () => list.current,
+                // The headings are rows the arrows stop on, so they are in the order J and K step through; a group's note has no focus.
+                ids: () => navigationIds,
+                openId: () => selectedId,
+            }),
+            {
+                id: 'agents.undo',
+                title: 'Undo',
+                group: 'Agents',
+                keys: '$mod+z',
+                when: () => undoStack.canUndo(project.id),
+                handler: () => void undoStack.undoLatest(project.id),
+            },
+        ],
         hotkeys,
         !preview
     );

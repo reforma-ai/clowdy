@@ -14,7 +14,7 @@ const MAX_BODY_BYTES = 24_000;
 const MAX_DESCRIPTION_CHARS = 1_000;
 const ALLOWED_KEYS = new Set(['name', 'description', 'allowed-tools']);
 
-/** The Clowdy tools an agent may be told to call (bare names; the harness adds the MCP prefix). Tasks, threads, workflows and chat reads are shell commands. */
+/** The Clowdy tools an agent may be told to call (bare names; the harness adds the MCP prefix). Tasks, threads, workflows, chat reads and `clowdy git pr-attribution` are shell commands. */
 const TOOLS = new Set(['ask_user']);
 /**
  * The commands of `clowdy task` an agent may be told to run in its shell. They are the daemon's task tools marked as shell commands, which no skill
@@ -40,11 +40,19 @@ const THREAD_COMMANDS = new Set(['spawn', 'tell', 'stop', 'wait', 'output', 'log
 const CHAT_COMMANDS = new Set(['read', 'find', 'field', 'search', 'tell']);
 /** The commands of `clowdy workflow`, the daemon's workflow tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const WORKFLOW_COMMANDS = new Set(['validate', 'run', 'status', 'history', 'list', 'stop']);
+/** The commands of `clowdy git`, the daemon's git tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
+const GIT_COMMANDS = new Set(['pr-attribution']);
+/** The board commands are public; lock acquire and release are internal to the local wrapper. */
+const BOARD_COMMANDS = new Set(['post', 'list']);
+const LOCAL_COMMANDS = new Set(['with-lock']);
 const COMMANDS: Record<string, ReadonlySet<string>> = {
     task: TASK_COMMANDS,
     thread: THREAD_COMMANDS,
     chat: CHAT_COMMANDS,
     workflow: WORKFLOW_COMMANDS,
+    git: GIT_COMMANDS,
+    board: BOARD_COMMANDS,
+    lock: new Set(),
 };
 /** A snake_case word that looks like a tool name but is not one of ours. */
 const TOOL_LIKE =
@@ -106,15 +114,22 @@ function lintText(label: string, text: string) {
     for (const match of text.matchAll(/`([a-z]+(?:_[a-z]+)+)(?:\(|`)/g)) {
         if (TOOL_LIKE.test(match[1]) && !TOOLS.has(match[1]))
             problems.push(
-                `${label}: \`${match[1]}\` is not a Clowdy tool (use shell commands: \`clowdy task get\`, \`clowdy thread spawn\`, \`clowdy chat read\`, \`clowdy workflow run\`)`
+                `${label}: \`${match[1]}\` is not a Clowdy tool (use shell commands: \`clowdy task get\`, \`clowdy thread spawn\`, ` +
+                    `\`clowdy chat read\`, \`clowdy workflow run\`, \`clowdy git pr-attribution\`)`
             );
     }
 
-    for (const [, group, command] of text.matchAll(/\bclowdy (task|thread|chat|workflow) ([a-z][a-z-]*)/g)) {
+    for (const [, group, command] of text.matchAll(
+        /\bclowdy (task|thread|chat|workflow|git|board|lock) ([a-z][a-z-]*)/g
+    )) {
         if (!COMMANDS[group].has(command))
             problems.push(
                 `${label}: \`clowdy ${group} ${command}\` is not a command (${[...COMMANDS[group]].join(', ')})`
             );
+    }
+
+    for (const [, command] of text.matchAll(/\bclowdy (with-[a-z-]+)\b/g)) {
+        if (!LOCAL_COMMANDS.has(command)) problems.push(`${label}: \`clowdy ${command}\` is not a command`);
     }
 }
 

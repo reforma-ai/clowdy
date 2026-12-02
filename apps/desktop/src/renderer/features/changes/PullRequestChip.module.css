@@ -12,21 +12,16 @@
     padding-block: var(--spacing-xs);
 }
 
-.prMark {
-    flex-shrink: 0;
-    color: var(--color-secondary-muted-text);
-}
-
-.prMark[data-state='open'],
+.status[data-state='open'],
 .passed {
     color: var(--color-success-text);
 }
 
-.prMark[data-state='merged'] {
+.status[data-state='merged'] {
     color: var(--color-accent-text);
 }
 
-.prMark[data-state='closed'] {
+.status[data-state='closed'] {
     color: var(--color-danger-text);
 }
 
@@ -47,7 +42,10 @@
 }
 
 .status {
-    gap: var(--spacing-2);
+    gap: var(--spacing-4);
+    color: var(--color-secondary-muted-text);
+    font-size: calc(var(--text-xs) - var(--spacing-1));
+    font-weight: 500;
 }
 
 .indicators,

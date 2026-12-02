@@ -143,7 +143,9 @@ The user does not need to hear about a worktree that was opened, merged and remo
 - Every action in `.github/workflows` is pinned to a commit SHA, with its release in a comment: `uses: actions/checkout@<sha> # v5.1.0`. To move one, resolve the new release tag to its commit and change both.
 - Direct pushes to `main` are not part of the flow.
 
-Before you push, run the checks for what you changed (no CI runs them for you):
+Before you push, choose checks proportional to the change and its risks. A small change can be verified with focused tests, lint, or a direct UI check; broader changes may need integrated checks. Report what ran and any material gaps. There is no CI gate, so use judgment rather than running the full suite for every edit.
+
+When a broad affected check is warranted, run:
 
 ```
 bunx turbo run build lint typecheck test --affected --concurrency=1

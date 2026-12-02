@@ -12,6 +12,7 @@ import {
     listWorkflowLogs,
     listWorkflowRuns,
 } from '../db/workflowRuns';
+import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { requireWorkflowRun, saveWorkflowCall, saveWorkflowRun } from '../domain/workflowRuns';
 import { conflict, errorMessage, invalid, notFound } from '../errors';
 import { newId } from '../ids';
@@ -233,7 +234,7 @@ export class WorkflowService {
             ...(args !== null && { args }),
             state: place ? 'running' : 'queued',
             limits: {
-                maxConcurrentAgents: this.config.workflowMaxConcurrentAgents,
+                maxConcurrentAgents: readWorkflowConcurrency(this.store.db, this.config.workflowMaxConcurrentAgents),
                 maxAgentCalls: this.config.workflowMaxAgentCalls,
                 runTimeoutMs: this.config.workflowRunTimeoutMs,
                 callTimeoutMs: this.config.workflowCallTimeoutMs,

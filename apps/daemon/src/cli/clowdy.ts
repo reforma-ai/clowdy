@@ -4,7 +4,10 @@
  * process), lists the commands the session may use (`GET /cli/tools`), and calls the one named (`POST /call`). It runs in the agent's process tree,
  * started by the shim the daemon writes (`shim.ts`), and imports nothing of the daemon's but the parser.
  */
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { constants } from 'node:os';
 import { isatty } from 'node:tty';
 
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
@@ -150,6 +153,9 @@ function overview(tools: readonly CliTool[], group?: string): string {
         '',
         'The commands of this Clowdy session, run from your shell. Each one reaches the Clowdy daemon with the credential of your session.',
         '',
+        ...(group === undefined
+            ? ['  with-lock <name> -- <command>  Run a local command under a worktree lock', '']
+            : []),
         'Commands:',
         ...shown.map(
             (tool, index) => `  ${names[index].padEnd(width)}${commandText(summaryOf(tool.description), tools)}`
@@ -242,6 +248,66 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return EXIT.done;
     }
 
+    if (group === 'with-lock') {
+        if (isHelp(command)) {
+            await io.stdout(
+                'Usage: clowdy with-lock <name> -- <command> [arguments]\nRun a local command while holding a worktree lock'
+            );
+            return EXIT.done;
+        }
+        if (!command || rest[0] !== '--' || !rest[1]) {
+            return fail('usage', 'Usage: clowdy with-lock <name> -- <command> [arguments]');
+        }
+        const call = async (name: string, args: Record<string, unknown>) => {
+            const response = await io.fetch(`${base}/call`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ name, arguments: args }),
+                timeout: false,
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return (await response.json()) as { isError: boolean; text: string };
+        };
+        let token: string;
+        try {
+            const acquired = await call('lock_acquire', { name: command, cwd: process.cwd() });
+            if (acquired.isError) return fail('refused', acquired.text);
+            token = (JSON.parse(acquired.text) as { token: string }).token;
+        } catch (error) {
+            return fail('unreachable', unreachable(error));
+        }
+        let code = 1;
+        try {
+            code = await new Promise<number>(resolve => {
+                const child = spawn(rest[1]!, rest.slice(2), { stdio: 'inherit', env: process.env });
+                const signals = ['SIGINT', 'SIGTERM'] as const;
+                const forward = (signal: (typeof signals)[number]) => child.kill(signal);
+                const onInt = () => forward('SIGINT');
+                const onTerm = () => forward('SIGTERM');
+                process.on('SIGINT', onInt);
+                process.on('SIGTERM', onTerm);
+                let failedToStart = false;
+                child.on('error', error => {
+                    failedToStart = true;
+                    void io.stderr(`Cannot start command: ${error.message}`);
+                });
+                child.on('close', (status, signal) => {
+                    (process as EventEmitter).removeListener('SIGINT', onInt);
+                    (process as EventEmitter).removeListener('SIGTERM', onTerm);
+                    resolve(failedToStart ? 1 : (status ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1)));
+                });
+            });
+        } finally {
+            try {
+                const released = await call('lock_release', { token });
+                if (released.isError) await io.stderr(`Could not release lock: ${released.text}`);
+            } catch (error) {
+                await io.stderr(`Could not release lock: ${(error as Error).message}`);
+            }
+        }
+        return code;
+    }
+
     if (!tools.some(tool => commandOf(tool).group === group)) {
         return fail('usage', `Unknown command "${group}"\n\n${overview(tools)}`);
     }
@@ -272,6 +338,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         }
 
         input = parsed.arguments;
+        if (tool.name === 'board_post') input.cwd = process.cwd();
 
         for (const [name, source] of Object.entries(parsed.files)) {
             input[name] = await io.readText(source);

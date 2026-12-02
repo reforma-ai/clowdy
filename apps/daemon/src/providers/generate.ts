@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { runProgram } from '../process/run';
+import { CursorGenerationError, generateWithCursor } from './cursor/generate';
 
 import type { RunResult } from '../process/run';
 
@@ -228,6 +229,25 @@ export class TextGeneration {
     ): Promise<string> {
         const stop = signal ? AbortSignal.any([signal, this.#stopper.signal]) : this.#stopper.signal;
         stop.throwIfAborted();
+        if (agentId === 'cursor') {
+            const target = await this.#options.target(agentId);
+            stop.throwIfAborted();
+            if (!target) throw new GenerateFailure('failed');
+            try {
+                return await generateWithCursor(
+                    target,
+                    `${INSTRUCTIONS}\n\n${prompt}`,
+                    stop,
+                    this.#options.timeoutMs ?? RUN_TIMEOUT_MS,
+                    beforeStart
+                );
+            } catch (error) {
+                stop.throwIfAborted();
+                if (error instanceof CursorGenerationError)
+                    throw new GenerateFailure(error.reason === 'timed_out' ? 'timed_out' : 'failed');
+                throw error;
+            }
+        }
         const recipe = RECIPES[agentId];
         const target = recipe ? await this.#options.target(agentId) : undefined;
 

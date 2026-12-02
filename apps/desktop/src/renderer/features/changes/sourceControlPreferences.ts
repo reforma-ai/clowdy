@@ -1,10 +1,15 @@
 import { makeAutoObservable } from 'mobx';
 
-import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
+import { browserStorage, type KeyValueStorage, readStored, removeStored, writeStored } from '../../stores/storage';
+
+import type { Transport } from '../../daemon/transport';
+
+type AttributionTransport = Pick<Transport, 'getPullRequestAttribution' | 'setPullRequestAttribution'>;
 
 const COLLAPSE_DIFFS_KEY = 'clowdy:collapse-diffs-by-default';
 // Keep the saved preference from the earlier Push after commit and merge setting.
 const AUTO_SYNC_KEY = 'clowdy:push-after-commit-and-merge';
+const PR_ATTRIBUTION_KEY = 'clowdy:pull-request-attribution';
 
 /** Source Control preferences for this device, shared by all projects. */
 export class SourceControlPreferences {
@@ -31,3 +36,28 @@ export class SourceControlPreferences {
 }
 
 export const sourceControlPreferences = new SourceControlPreferences(browserStorage());
+
+/** Drop the legacy opt-out after the daemon has accepted a choice. A failed delete must not leave the opt-out to migrate again. */
+function clearLegacyPullRequestAttribution(): void {
+    const storage = browserStorage();
+    removeStored(storage, PR_ATTRIBUTION_KEY);
+    if (readStored(storage, PR_ATTRIBUTION_KEY) === false) writeStored(storage, PR_ATTRIBUTION_KEY, null);
+}
+
+/** Import an old opt-out only if the daemon has no explicit value. Keep a conflicting opt-out for the user to resolve. */
+export async function currentPullRequestAttribution(transport: AttributionTransport): Promise<boolean> {
+    const storage = browserStorage();
+    if (readStored(storage, PR_ATTRIBUTION_KEY) === false) {
+        const result = await transport.setPullRequestAttribution(false, true);
+        if (result.enabled) throw new Error('The saved attribution preference differs from this daemon’s setting');
+        clearLegacyPullRequestAttribution();
+        return false;
+    }
+    return (await transport.getPullRequestAttribution()).enabled;
+}
+
+export async function savePullRequestAttribution(transport: AttributionTransport, enabled: boolean): Promise<boolean> {
+    const result = await transport.setPullRequestAttribution(enabled);
+    clearLegacyPullRequestAttribution();
+    return result.enabled;
+}

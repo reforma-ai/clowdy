@@ -1,10 +1,13 @@
+import { Button } from '@clowdy/components/Button';
 import { PanelLoadingState } from '@clowdy/components/Panel';
+import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
 import { lazy, Suspense } from 'react';
 
 import { useProjectUi } from '../../stores';
 import { InfoTab } from '../chats/InfoTab';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
 import styles from './SidePanel.module.css';
+import { useSidePanel } from './useSidePanel';
 
 // Its own chunk, loaded when the Files or the Docs tab is first shown (they are one view): the editor and the file tree are the heaviest part of the panel.
 const FilesTab = lazy(() => import('../files/FilesTab'));
@@ -24,6 +27,7 @@ const ChangesTab = lazy(() => import('../changes/ChangesTab'));
  */
 export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; animateOnMount: boolean }) {
     const { sidePanelTab: chosen } = useProjectUi();
+    const { noHalf, setSize } = useSidePanel();
 
     return (
         <aside
@@ -33,6 +37,23 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
             data-expanded={expanded || undefined}
             data-opening={animateOnMount || undefined}
         >
+            {chosen !== 'info' && !noHalf && (
+                <div className={styles.sizeHandle}>
+                    <Button
+                        className={styles.sizeButton}
+                        data-side-panel-size=""
+                        variant="filled"
+                        color="primary"
+                        size="xs"
+                        iconOnly
+                        aria-label={expanded ? 'Use half width' : 'Expand side panel'}
+                        tooltip={expanded ? 'Use half width' : 'Expand side panel'}
+                        onPress={() => setSize(expanded ? 'half' : 'wide')}
+                    >
+                        {expanded ? <ArrowRight size={12} /> : <ArrowLeft size={12} />}
+                    </Button>
+                </div>
+            )}
             <section className={styles.plate} data-tab={chosen} aria-label={SIDE_PANEL_TAB_LABELS[chosen]}>
                 <div className={styles.content}>
                     {chosen === 'info' && <InfoTab />}

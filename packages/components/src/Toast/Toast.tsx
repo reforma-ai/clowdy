@@ -22,7 +22,7 @@ export type ToastOptions = {
     type?: 'default' | 'info' | 'warning' | 'success' | 'error';
     timeout?: number;
     progress?: ToastProgress;
-    /** A button under the message. Pressing it runs `onPress` and closes the toast. */
+    /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
     action?: { label: string; onPress: () => void };
     /** Dark on a light page, light on a dark page. On unless set to false. */
     contrast?: boolean;
@@ -84,6 +84,21 @@ export function ToastRegion() {
                         </div>
                     </div>
 
+                    <Show when={t.content.action != null}>
+                        <Button
+                            variant="filled"
+                            color="secondary"
+                            size="xs"
+                            className={styles.action}
+                            onPress={() => {
+                                t.content.action?.onPress();
+                                queue.close(t.key);
+                            }}
+                        >
+                            {t.content.action?.label}
+                        </Button>
+                    </Show>
+
                     <Button
                         iconOnly
                         slot="close"
@@ -95,20 +110,6 @@ export function ToastRegion() {
                     >
                         <CloseIcon />
                     </Button>
-
-                    <Show when={t.content.action != null}>
-                        <Button
-                            color="primary"
-                            fullWidth
-                            className={styles.action}
-                            onPress={() => {
-                                t.content.action?.onPress();
-                                queue.close(t.key);
-                            }}
-                        >
-                            {t.content.action?.label}
-                        </Button>
-                    </Show>
                 </Toast>
             )}
         </AriaToastRegion>

@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureData, FIXTURE_PROJECT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { hotkeys } from '../../hotkeys';
+import { undoStack } from '../../hotkeys/undo';
 import { RootStore } from '../../stores';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { archiveChat, archiveRun, openChat, openRun, unarchiveChat } from './archiveChat';
@@ -10,7 +12,9 @@ import { archiveChat, archiveRun, openChat, openRun, unarchiveChat } from './arc
 import type { KeyValueStorage } from '../../stores/storage';
 
 // The refusal of the daemon is a toast, which has no host here.
-vi.mock('@clowdy/components/Toast', () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
+vi.mock('@clowdy/components/Toast', () => ({
+    toast: { error: vi.fn(), info: vi.fn(), show: vi.fn(() => 'toast'), success: vi.fn(), queue: { close: vi.fn() } },
+}));
 
 const memoryStorage = (): KeyValueStorage => {
     const data: Record<string, string> = {};
@@ -28,6 +32,7 @@ const isArchived = (chatId: string) => project().chats.get(chatId)?.archivedAt !
 const archived = (chatId: string, expected: boolean) => vi.waitFor(() => expect(isArchived(chatId)).toBe(expected));
 
 beforeEach(async () => {
+    undoStack.clear();
     store = new RootStore(new FixtureTransport(), { storage: memoryStorage() });
     await store.load();
 });
@@ -35,13 +40,74 @@ beforeEach(async () => {
 afterEach(() => store.dispose());
 
 describe('archiveChat', () => {
+    it.each([
+        ['mac', 'Press ⌘Z to undo'],
+        ['win', 'Press Ctrl+Z to undo'],
+    ])('shows the undo shortcut for %s', async (family, hint) => {
+        const original = Object.getOwnPropertyDescriptor(hotkeys, 'family')!;
+        Object.defineProperty(hotkeys, 'family', { ...original, value: family });
+        try {
+            await archiveChat(store, ui(), project().chats.get('c-4')!, false);
+            expect(vi.mocked(toast.show).mock.lastCall?.[0]).toMatchObject({ title: 'Archived chat', message: hint });
+            expect(vi.mocked(toast.show).mock.lastCall?.[0].action).toBeUndefined();
+        } finally {
+            Object.defineProperty(hotkeys, 'family', original);
+        }
+    });
+
+    it('restores the chat and only the threads archived with it', async () => {
+        await store.command({ type: 'run.cancel', runId: 'r-orch-6a' });
+        await store.command({ type: 'run.cancel', runId: 'r-orch-6e' });
+        await vi.waitFor(() => expect(project().runs.get('r-orch-6e')?.status).toBe('cancelled'));
+        await store.command({ type: 'chat.setArchived', chatId: 'c-6b', archived: true });
+        await archived('c-6b', true);
+        await archiveChat(store, ui(), project().chats.get('c-6')!, false);
+        await archived('c-6a', true);
+        expect(await undoStack.undoLatest(FIXTURE_PROJECT_ID)).toBe(true);
+        await archived('c-6', false);
+        await archived('c-6a', false);
+        expect(isArchived('c-6b')).toBe(true);
+    });
+
+    it('leaves a rearchived thread and its descendants alone and restores the rest', async () => {
+        await store.command({ type: 'run.cancel', runId: 'r-orch-6a' });
+        await store.command({ type: 'run.cancel', runId: 'r-orch-6e' });
+        await vi.waitFor(() => expect(project().runs.get('r-orch-6e')?.status).toBe('cancelled'));
+        await archiveChat(store, ui(), project().chats.get('c-6')!, false);
+        await archived('c-6a', true);
+        await store.command({ type: 'chat.setArchived', chatId: 'c-6a', archived: false });
+        await archived('c-6a', false);
+        const now = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 10000);
+        await store.command({ type: 'chat.setArchived', chatId: 'c-6a', archived: true });
+        clock.mockRestore();
+        await archived('c-6a', true);
+
+        expect(await undoStack.undoLatest(FIXTURE_PROJECT_ID)).toBe(false);
+        await archived('c-6', false);
+        await archived('c-6b', false);
+        expect(isArchived('c-6a')).toBe(true);
+        expect(isArchived('c-6a1')).toBe(true);
+        expect(toast.error).toHaveBeenCalled();
+    });
+
     it('puts the chat in the archive, and moves the page off it when it was the one open', async () => {
         ui().openChat('c-4');
-        await archiveChat(store, ui(), project().chats.get('c-4')!, true);
+        const chat = project().chats.get('c-4')!;
+        await archiveChat(store, ui(), chat, true);
         await archived('c-4', true);
 
         expect(ui().chatId).not.toBe('c-4');
         expect(project().chats.get(ui().chatId!)?.archivedAt).toBeUndefined();
+        expect(toast.show).toHaveBeenCalledWith(
+            expect.objectContaining({
+                title: 'Archived chat',
+                message: `Press ${hotkeys.family === 'mac' ? '⌘Z' : 'Ctrl+Z'} to undo`,
+            })
+        );
+        expect(vi.mocked(toast.show).mock.lastCall?.[0].action).toBeUndefined();
+        expect(await undoStack.undoLatest(FIXTURE_PROJECT_ID)).toBe(true);
+        expect(toast.success).toHaveBeenCalledWith({ message: 'Undone: Archived chat' });
     });
 
     it('keeps the side panel in the worktree of the chat shown after archiving', async () => {
@@ -93,6 +159,7 @@ describe('archiveChat', () => {
 
         expect(isArchived('c-1')).toBe(false);
         expect(ui().chatId).toBe('c-1');
+        expect(undoStack.canUndo(FIXTURE_PROJECT_ID)).toBe(false);
     });
 });
 

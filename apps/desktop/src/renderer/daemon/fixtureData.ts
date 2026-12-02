@@ -513,13 +513,6 @@ function fixtureAgents(now: number): AgentInfo[] {
                     default: true,
                 },
                 {
-                    id: 'workflows',
-                    label: 'Enable workflow tool',
-                    description: 'Let Claude Code run its Workflow tool',
-                    value: true,
-                    default: true,
-                },
-                {
                     id: 'longContext',
                     label: '1M context window',
                     description: 'Use the 1M-token context window on the models that have one',
@@ -615,6 +608,7 @@ function fixtureAgents(now: number): AgentInfo[] {
                 windows: [{ id: 'plan', label: 'Plan usage', usedPercent: 5, resetsAt: inMinutes(26 * 24 * 60) }],
             },
             settings: [
+                { id: COMMIT_MESSAGE_SETTING_ID, label: 'Commit messages', value: false, default: false },
                 {
                     id: 'promptSuggestions',
                     label: 'Suggest next messages',

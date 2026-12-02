@@ -30,7 +30,11 @@
     stroke: currentColor;
 }
 
-/* The agent icon of a chat with an agent working inside: green like a running command's icon, in the dot's place. */
-.agents {
-    color: var(--color-success);
+/* A ring marks work inside the chat. */
+.agents[data-tone='success'] {
+    width: var(--spacing-sm);
+    height: var(--spacing-sm);
+    box-sizing: border-box;
+    border: 1px solid var(--color-success);
+    background: transparent;
 }

@@ -7,7 +7,7 @@ import { ChangesItem as SummaryRow } from './ChangesItem';
 import type { GitBase } from '@clowdy/protocol';
 import type { PlaceFacts } from '../changes/gitFacts';
 
-/** The worktree's comparison base, selectable when the worktree is ready. */
+/** The comparison base of the current checkout or worktree. */
 export function ComparisonBaseRow({ base, facts }: { base: GitBase; facts: PlaceFacts | undefined }) {
     const anchor = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState(false);
@@ -22,7 +22,7 @@ export function ComparisonBaseRow({ base, facts }: { base: GitBase; facts: Place
               : base.state === 'no_merge_base'
                 ? `${base.name}, no shared history`
                 : 'Unavailable';
-    const selectable = facts?.key.workspaceId !== undefined;
+    const selectable = facts !== undefined;
 
     return (
         <SummaryRow
@@ -30,6 +30,8 @@ export function ComparisonBaseRow({ base, facts }: { base: GitBase; facts: Place
             detail={label}
             pressLabel={selectable ? `Comparison base ${label}` : undefined}
             pressRef={anchor}
+            tooltip="Branch commits and changes in Info and Changes are measured from where this branch diverged from the selected base"
+            tooltipDisabled={open}
             onPress={selectable ? () => setOpen(true) : undefined}
             after={
                 open &&

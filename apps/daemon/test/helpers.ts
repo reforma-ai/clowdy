@@ -7,6 +7,7 @@ import { startDaemon } from '../src/daemon';
 import { getPersonalProject, listStatuses } from '../src/db/projects';
 import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
+import { PULL_REQUEST_ATTRIBUTION_TURN } from '../src/runs/prompts';
 
 import type { ClowdyEvent, Command, CommandResult, EngineId, Project, Run, TaskStatus } from '@clowdy/protocol';
 import type { Config } from '../src/config';
@@ -23,6 +24,16 @@ import type { Provider } from '../src/providers/types';
 import type { ToolDeps } from '../src/runs/tool-kit';
 
 const roots: string[] = [];
+
+const ATTRIBUTION_SUFFIX = `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`;
+
+/** A non-compact turn: the message, then the pull request attribution instruction. Compact turns stay the command alone. */
+export const withAttribution = (prompt: string) =>
+    prompt.endsWith(ATTRIBUTION_SUFFIX) ? prompt : `${prompt}${ATTRIBUTION_SUFFIX}`;
+
+/** The message a turn carried, without the attribution instruction appended to every non-compact turn. */
+export const messageOf = (prompt: string) =>
+    prompt.endsWith(ATTRIBUTION_SUFFIX) ? prompt.slice(0, -ATTRIBUTION_SUFFIX.length) : prompt;
 
 /** The `spec` of a provider a test makes up: it names an agent and starts nothing. */
 export function testSpec(id: string): Pick<Provider, 'spec'> {

@@ -16,6 +16,9 @@ export interface ActivityEntry {
     kind: 'chat' | 'subagent';
     engine?: string;
     unread?: boolean;
+    attention?: boolean;
+    askingInside?: boolean;
+    workingInside?: boolean;
     finishedAt?: number;
     context?: boolean;
     depth?: number;
@@ -25,6 +28,7 @@ export interface SpaceActivity {
     projectId: ProjectId;
     working: boolean;
     unread: boolean;
+    attention: boolean;
     entries: ActivityEntry[];
 }
 
@@ -113,6 +117,7 @@ export class ActivityStore {
             projectId: project.id,
             working: false,
             unread: false,
+            attention: false,
             entries: [] as ActivityEntry[],
         }));
         const byProject = new Map(spaces.map(space => [space.projectId, space]));
@@ -140,7 +145,7 @@ export class ActivityStore {
             const space = byProject.get(chat.projectId);
             if (!run || !space) continue;
             if (!isTerminalRunStatus(run.status)) markAncestors(chat, false);
-            if (working(run)) {
+            if (working(run) || (run.archivedAt === undefined && shownRunStatus(run) === 'waiting_user')) {
                 // Older daemons omit the provider from the compact snapshot. Reuse a loaded Space, without opening one for this indicator.
                 const loaded = this.context.projectState(chat.projectId);
                 space.entries.push({
@@ -148,6 +153,7 @@ export class ActivityStore {
                     chatId: chat.id,
                     title: chat.title,
                     kind: 'chat',
+                    attention: shownRunStatus(run) === 'waiting_user',
                     engine:
                         chat.engine ??
                         loaded?.chats.get(chat.id)?.engine ??
@@ -162,13 +168,14 @@ export class ActivityStore {
             const space = chat && byProject.get(chat.projectId);
             if (!chat || !space) continue;
             if (!isTerminalRunStatus(run.status)) markAncestors(chat, true);
-            if (working(run))
+            if (working(run) || shownRunStatus(run) === 'waiting_user')
                 space.entries.push({
                     id: run.id,
                     chatId: chat.id,
                     runId: run.id,
                     title: run.summary || run.name,
                     kind: 'subagent',
+                    attention: shownRunStatus(run) === 'waiting_user',
                 });
         }
         for (const chat of chats) {
@@ -199,7 +206,8 @@ export class ActivityStore {
             }
         }
         for (const space of spaces) {
-            space.working = space.entries.some(entry => !entry.unread);
+            space.working = space.entries.some(entry => !entry.unread && !entry.attention);
+            space.attention = space.entries.some(entry => entry.attention);
             const selected = new Map(space.entries.map(entry => [entry.id, entry]));
             const nodes = new Map<string, { entry: ActivityEntry; parent?: string }>();
             for (const chat of chats) {
@@ -246,6 +254,8 @@ export class ActivityStore {
                 }
             }
             const included = new Set<string>();
+            const askingInside = new Set<string>();
+            const workingInside = new Set<string>();
             for (const [key, node] of nodes) {
                 if (node.entry.context) continue;
                 let current: string | undefined = key;
@@ -254,6 +264,9 @@ export class ActivityStore {
                     visited.add(current);
                     included.add(current);
                     current = nodes.get(current)?.parent;
+                    if (current && node.entry.attention && node.entry.kind === 'chat') askingInside.add(current);
+                    if (current && !node.entry.unread && (!node.entry.attention || node.entry.kind === 'subagent'))
+                        workingInside.add(current);
                 }
             }
             const ordered: ActivityEntry[] = [];
@@ -262,7 +275,12 @@ export class ActivityStore {
                 if (emitted.has(key)) return;
                 emitted.add(key);
                 const node = nodes.get(key)!;
-                ordered.push({ ...node.entry, depth });
+                ordered.push({
+                    ...node.entry,
+                    depth,
+                    askingInside: askingInside.has(key),
+                    workingInside: workingInside.has(key),
+                });
                 for (const [child, candidate] of nodes) {
                     if (included.has(child) && candidate.parent === key) emit(child, depth + 1);
                 }
@@ -279,13 +297,18 @@ export class ActivityStore {
 
     get total(): number {
         return this.spaces.reduce(
-            (total, space) => total + space.entries.filter(entry => !entry.unread && !entry.context).length,
+            (total, space) =>
+                total + space.entries.filter(entry => !entry.unread && !entry.context && !entry.attention).length,
             0
         );
     }
 
     get unreadTotal(): number {
         return this.spaces.reduce((total, space) => total + space.entries.filter(entry => entry.unread).length, 0);
+    }
+
+    get attentionTotal(): number {
+        return this.spaces.reduce((total, space) => total + space.entries.filter(entry => entry.attention).length, 0);
     }
 
     markSeen(projectId: ProjectId, runId: string, finishedAt: number | undefined): void {

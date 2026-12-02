@@ -21,6 +21,7 @@ import {
     cleanTempDirs,
     git,
     latch,
+    messageOf,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -254,7 +255,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     async function setup(worktree = false) {
         const routes: [string, Script][] = [];
         const engine = new ScriptEngine(async function* (turn) {
-            const route = routes.find(([ending]) => turn.options.prompt.endsWith(ending));
+            const route = routes.find(([ending]) => messageOf(turn.options.prompt).endsWith(ending));
 
             if (route) {
                 yield* route[1](turn);
@@ -313,8 +314,182 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             return JSON.parse(ran.stdout);
         };
 
-        return { h, project, engine, store, chat: chatOf(chat.id), tools, access, chatOf, runOf, on, shell, json };
+        return {
+            h,
+            project,
+            engine,
+            store,
+            chat: chatOf(chat.id),
+            tools,
+            access,
+            bridge,
+            env,
+            parent,
+            chatOf,
+            runOf,
+            on,
+            shell,
+            json,
+        };
     }
+
+    test('coordinates notes and expiry through the shim', async () => {
+        const { project, shell, json } = await setup();
+        const nested = join(project.path, 'nested');
+        mkdirSync(nested);
+        const posted = await json(`cd ${JSON.stringify(nested)} && clowdy board post "Editing shared config" --json`);
+        expect(posted.result).toMatchObject({ text: 'Editing shared config', cwd: nested });
+        expect((await json('clowdy board list --json')).result.notes).toEqual([posted.result]);
+        const now = Date.now;
+        try {
+            Date.now = () => now() + 1_800_000;
+            expect((await json('clowdy board list --json')).result.notes).toEqual([]);
+        } finally {
+            Date.now = now;
+        }
+        expect((await shell('clowdy board post ""')).code).toBe(1);
+    });
+
+    test('truncates long notes without splitting Unicode characters', async () => {
+        const { json } = await setup();
+        const posted = await json(`clowdy board post "${'😀'.repeat(281)}" --json`);
+        expect(posted.result).toMatchObject({ text: '😀'.repeat(280), truncated: true });
+        expect((await json('clowdy board list --json')).result.notes).toEqual([
+            { text: '😀'.repeat(280), cwd: posted.result.cwd, createdAt: posted.result.createdAt },
+        ]);
+    });
+
+    test('keeps a note of exactly 280 Unicode code points without marking it truncated', async () => {
+        const { json } = await setup();
+        const posted = await json(`clowdy board post "${'😀'.repeat(280)}" --json`);
+        expect(posted.result).toEqual({
+            text: '😀'.repeat(280),
+            cwd: posted.result.cwd,
+            createdAt: posted.result.createdAt,
+        });
+        expect((await json('clowdy board list --json')).result.notes).toEqual([posted.result]);
+    });
+
+    test('refuses an oversized note without publishing it', async () => {
+        const { json, shell } = await setup();
+        expect((await shell(`clowdy board post "${'x'.repeat(32769)}"`)).code).toBe(1);
+        expect((await json('clowdy board list --json')).result.notes).toEqual([]);
+    });
+
+    test('keeps notes private to their space', async () => {
+        const { shell, bridge, env, h, parent, project } = await setup();
+        const otherAccess = bridge.register(
+            toolsFor(toolDeps(h.daemon.services), { ...parent, projectId: 'prj_other' }, 'default'),
+            new AbortController().signal
+        );
+        expect((await shell('clowdy board post "Space one"')).code).toBe(0);
+        const other = await run(['clowdy', 'board', 'list', '--json'], {
+            cwd: project.path,
+            env: { ...env, CLOWDY_CLI_URL: otherAccess.cli?.url, CLOWDY_CLI_AUTH: otherAccess.cli?.auth },
+        });
+        expect(other.code).toBe(0);
+        expect(JSON.parse(other.stdout).result.notes).toEqual([]);
+    });
+
+    test('removes expired notes even when nobody reads the board', async () => {
+        const { shell, json } = await setup();
+        const setTimer = globalThis.setTimeout;
+        try {
+            globalThis.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) =>
+                setTimer(callback, delay === 1_800_000 ? 20 : delay, ...args)) as typeof setTimeout;
+            expect((await shell('clowdy board post "Short-lived"')).code).toBe(0);
+        } finally {
+            globalThis.setTimeout = setTimer;
+        }
+        await Bun.sleep(50);
+        expect((await json('clowdy board list --json')).result.notes).toEqual([]);
+    });
+
+    test('releases a lock after a terminated command exits', async () => {
+        const { project, env, shell } = await setup();
+        const marker = join(tempDir(), 'ready');
+        const holder = Bun.spawn(
+            [
+                'clowdy',
+                'with-lock',
+                'tests',
+                '--',
+                'sh',
+                '-c',
+                'trap "exit 42" TERM; echo ready > "$1"; while :; do sleep 0.1; done',
+                'sh',
+                marker,
+            ],
+            { cwd: project.path, env: { ...process.env, ...env }, stdout: 'ignore', stderr: 'pipe' }
+        );
+        await waitFor(() => existsSync(marker), 'lock holder starts');
+        holder.kill('SIGTERM');
+        const code = await holder.exited;
+        const stderr = await new Response(holder.stderr).text();
+        expect({ code, stderr }).toEqual({ code: 42, stderr: '' });
+        expect((await shell('clowdy with-lock tests -- true')).code).toBe(0);
+    });
+
+    test('locks non-git callers by their canonical current directory', async () => {
+        const { shell } = await setup();
+        const dir = tempDir();
+        const marker = join(tempDir(), 'ready');
+        const holder = shell(
+            `cd ${JSON.stringify(dir)} && clowdy with-lock tests -- sh -c 'echo ready > "$1"; sleep 2' sh ${JSON.stringify(marker)}`
+        );
+        await waitFor(() => existsSync(marker), 'non-git lock holder starts');
+        expect((await shell(`cd ${JSON.stringify(dir)} && clowdy with-lock tests -- true`)).code).toBe(1);
+        expect((await holder).code).toBe(0);
+    });
+
+    test('releases the lock when the local command cannot start', async () => {
+        const { shell } = await setup();
+        expect((await shell('clowdy with-lock tests -- clowdy-no-such-command')).code).toBe(1);
+        expect((await shell('clowdy with-lock tests -- true')).code).toBe(0);
+    });
+
+    test('returns the shell status of a command killed by a signal', async () => {
+        const { shell } = await setup();
+        expect((await shell("clowdy with-lock tests -- sh -c 'kill -KILL $$'")).code).toBe(137);
+        expect((await shell('clowdy with-lock tests -- true')).code).toBe(0);
+    });
+
+    test('allows only one simultaneous claimant of a lock', async () => {
+        const { shell } = await setup();
+        const results = await Promise.all([
+            shell('clowdy with-lock tests -- sh -c "sleep 1"'),
+            shell('clowdy with-lock tests -- sh -c "sleep 1"'),
+        ]);
+        expect(results.map(result => result.code).sort()).toEqual([0, 1]);
+    });
+
+    test('locks a worktree across nested callers and releases after a failed command', async () => {
+        const { project, shell, bridge, env, h, parent } = await setup();
+        const otherRun = { ...parent, id: 'run_other' };
+        const otherAccess = bridge.register(
+            toolsFor(toolDeps(h.daemon.services), otherRun, 'default'),
+            new AbortController().signal
+        );
+        const nested = join(project.path, 'nested');
+        const marker = join(tempDir(), 'ready');
+        const other = join(tempDir(), 'other');
+        mkdirSync(nested);
+        git(project.path, 'worktree', 'add', '--detach', other, 'HEAD');
+        const holder = shell(
+            `clowdy with-lock tests -- sh -c 'echo ready > "$1"; sleep 2; echo output; exit 7' sh ${JSON.stringify(marker)}`
+        );
+        await waitFor(() => existsSync(marker), 'lock holder starts');
+        const refused = await run(['clowdy', 'with-lock', 'tests', '--', 'true'], {
+            cwd: nested,
+            env: { ...env, CLOWDY_CLI_URL: otherAccess.cli?.url, CLOWDY_CLI_AUTH: otherAccess.cli?.auth },
+        });
+        expect(refused.code).toBe(1);
+        expect(refused.stderr).toContain('Lock tests is held by run');
+        const separate = await shell(`cd ${JSON.stringify(other)} && clowdy with-lock tests -- sh -c 'echo separate'`);
+        expect(separate).toEqual({ code: 0, stdout: 'separate\n', stderr: '' });
+        expect(await holder).toEqual({ code: 7, stdout: 'output\n', stderr: '' });
+        expect((await shell('clowdy with-lock tests -- true')).code).toBe(0);
+    });
 
     test('reads a mentioned project chat in pages without waking it or disclosing another project', async () => {
         const { h, chat, chatOf, runOf, shell, json } = await setup();
@@ -593,7 +768,8 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         await waitFor(
             () =>
                 engine.turns.some(
-                    turn => turn.prompt.includes('[Message from chat') && turn.prompt.endsWith('Please check')
+                    turn =>
+                        turn.prompt.includes('[Message from chat') && messageOf(turn.prompt).endsWith('Please check')
                 ),
             'queued message'
         );
@@ -651,8 +827,13 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         await waitFor(() => runOf(target.id).status === 'succeeded', 'target worktree ready');
         expect(chat.workspace?.path).not.toBe(target.workspace?.path);
         expect(await json(`clowdy chat tell ${target.id} Continue work`)).toEqual({ delivery: 'started' });
-        await waitFor(() => engine.turns.some(turn => turn.prompt.endsWith('Continue work')), 'continued turn');
-        expect(engine.turns.find(turn => turn.prompt.endsWith('Continue work'))?.cwd).toBe(target.workspace?.path);
+        await waitFor(
+            () => engine.turns.some(turn => messageOf(turn.prompt).endsWith('Continue work')),
+            'continued turn'
+        );
+        expect(engine.turns.find(turn => messageOf(turn.prompt).endsWith('Continue work'))?.cwd).toBe(
+            target.workspace?.path
+        );
         expect((await json(`clowdy chat read ${target.id}`)).messages).toContainEqual(
             expect.objectContaining({
                 text: 'Continue work',
@@ -769,7 +950,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
 
         // Its first turn makes the worktree, and its agent starts in it.
         const turn = await waitFor(
-            () => engine.turns.find(candidate => candidate.prompt.endsWith('Rework the importer')),
+            () => engine.turns.find(candidate => messageOf(candidate.prompt).endsWith('Rework the importer')),
             "the thread's agent to start"
         );
 
@@ -1359,11 +1540,16 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         );
 
         expect([...commands.keys()].sort()).toEqual([
+            'board_list',
+            'board_post',
             'chat_field',
             'chat_find',
             'chat_read',
             'chat_search',
             'chat_tell',
+            'git_pr_attribution',
+            'lock_acquire',
+            'lock_release',
             'task_archive',
             'task_comment',
             'task_comments',

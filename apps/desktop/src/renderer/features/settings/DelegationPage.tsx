@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAgents, useRootStore } from '../../stores';
 import { ModelPicker } from '../chats/ModelPicker';
 import { useModelChoice } from '../chats/useModelChoice';
+import styles from './DelegationPage.module.css';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 
 import type { DelegationSettings, RootSnapshot } from '@clowdy/protocol';
@@ -39,6 +40,9 @@ export const DelegationPage = observer(function DelegationPage() {
     const models = useModelChoice({ chat: undefined, made: undefined, run: undefined });
     const [settings, setSettings] = useState<DelegationSettings>();
     const [limits, setLimits] = useState<RootSnapshot['threadLimits']>();
+    const [workflowLimit, setWorkflowLimit] = useState<number>();
+    const [savingWorkflowLimit, setSavingWorkflowLimit] = useState(false);
+    const savingWorkflowRef = useRef(false);
     const [savingLimits, setSavingLimits] = useState<Set<string>>(new Set());
     const savingLimitsRef = useRef(new Set<string>());
     const current = useRef<DelegationSettings | undefined>(undefined);
@@ -52,6 +56,7 @@ export const DelegationPage = observer(function DelegationPage() {
             .then(snapshot => {
                 if (live) {
                     setLimits(snapshot.threadLimits);
+                    setWorkflowLimit(snapshot.workflowMaxConcurrentAgents);
                     current.current = snapshot.delegation ?? {};
                     confirmed.current = current.current;
                     setSettings(current.current);
@@ -111,6 +116,25 @@ export const DelegationPage = observer(function DelegationPage() {
         setSavingLimits(new Set(savingLimitsRef.current));
     }
 
+    async function saveWorkflowLimit(value: number) {
+        if (!Number.isSafeInteger(value) || value < 1 || value > 64 || savingWorkflowRef.current) return;
+        savingWorkflowRef.current = true;
+        setSavingWorkflowLimit(true);
+        try {
+            const result = await root.command({ type: 'settings.setWorkflowConcurrency', value });
+            if (result.ok) setWorkflowLimit(value);
+            else {
+                toast.error({ message: result.error.message });
+                const snapshot = await root.transport.getRootSnapshot().catch(() => undefined);
+                if (snapshot?.workflowMaxConcurrentAgents !== undefined)
+                    setWorkflowLimit(snapshot.workflowMaxConcurrentAgents);
+            }
+        } finally {
+            savingWorkflowRef.current = false;
+            setSavingWorkflowLimit(false);
+        }
+    }
+
     return (
         <SettingsLayout.Page description="Choose agents and limits for delegation">
             <SettingsLayout.Section title="Native subagents">
@@ -134,7 +158,7 @@ export const DelegationPage = observer(function DelegationPage() {
                             <Input
                                 type="number"
                                 size="sm"
-                                hug
+                                className={styles.limitInput}
                                 minValue={1}
                                 maxValue={Number.MAX_SAFE_INTEGER}
                                 aria-label={title}
@@ -144,6 +168,27 @@ export const DelegationPage = observer(function DelegationPage() {
                             />
                         </SettingsLayout.Row>
                     ))}
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title="Workflow limits">
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Concurrent workers"
+                        description="Workers each new workflow can run at once"
+                        footer={savingWorkflowLimit ? 'Saving…' : undefined}
+                    >
+                        <Input
+                            type="number"
+                            size="sm"
+                            className={styles.limitInput}
+                            minValue={1}
+                            maxValue={64}
+                            aria-label="Concurrent workers"
+                            isDisabled={workflowLimit === undefined || savingWorkflowLimit}
+                            value={workflowLimit ?? Number.NaN}
+                            onChange={value => void saveWorkflowLimit(value)}
+                        />
+                    </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Thread roles">

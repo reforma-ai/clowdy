@@ -23,6 +23,7 @@ import { currentPlace, placeOf } from '../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { findChipFiles, useFoundFiles } from './chipFind';
 import { chipLabelFromPath, isDirectoryPath, normalizeChipPath } from './chipPath';
+import { useSelectionPress } from './selectionPress';
 
 import type { PressEvent } from 'react-aria-components';
 import type { Place } from '../../features/sidePanel/currentPlace';
@@ -185,12 +186,15 @@ export function FileChip({ path, lines, className }: FileChipProps) {
     const project = useProjectState();
     const ui = useProjectUi();
     const contextMenu = useContextMenu();
+    const { onPressStart, isSelectionPress } = useSelectionPress();
     const clean = normalizeChipPath(path);
     const written = path.trim();
     const label = lines ? `${chipLabelFromPath(clean)} (${lines})` : chipLabelFromPath(clean);
     const current = currentPlace(project, ui);
 
     const open = async (event: PressEvent) => {
+        if (isSelectionPress(event)) return;
+
         // Where the menu opens if there is nothing to open: at the pointer, or under the chip for a press from the keyboard or a screen reader (which have no
         // pointer). Read before waiting, since the chip may be gone after that.
         const { left, top, bottom } = (event.target as Element).getBoundingClientRect();
@@ -239,6 +243,7 @@ export function FileChip({ path, lines, className }: FileChipProps) {
                 icon={<FileIcon path={clean} kind={isDirectoryPath(path) ? 'directory' : 'file'} />}
                 tooltip={clean}
                 aria-label={`Open ${clean || 'workspace'}`}
+                onPressStart={onPressStart}
                 onPress={event => void open(event)}
                 {...contextMenu.areaProps}
             >

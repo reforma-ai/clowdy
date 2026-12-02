@@ -6,6 +6,8 @@ import { currentPlace } from '../../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../../stores';
 import { StreamLinksContext } from '../../StreamLinks';
 import { ChatReferenceChip } from '../ChatReferenceChip';
+import { ClipboardChip } from '../ClipboardChip';
+import { chipLabelFromPath } from '../chipPath';
 import { isFilePathLike, normalizeFileReferencePath } from '../codeCitation';
 import { FileChip } from '../FileChip';
 import { isExplicitSpacedPath, isSpacedPathCandidate, pathExists } from '../pathCandidate';
@@ -26,9 +28,17 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
 
     if (chat) {
         return (
-            <span data-streamdown="inline-code-chip">
+            <ClipboardChip
+                mention={{
+                    id: `chat:${chat.id}`,
+                    label: chat.title,
+                    kind: 'chat',
+                    trigger: '@',
+                    data: { chatId: chat.id, title: chat.title },
+                }}
+            >
                 <ChatReferenceChip chat={chat} />
-            </span>
+            </ClipboardChip>
         );
     }
 
@@ -36,9 +46,17 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
 
     if (task) {
         return (
-            <span data-streamdown="inline-code-chip">
+            <ClipboardChip
+                mention={{
+                    id: `task:${task.key}`,
+                    label: task.key,
+                    kind: 'task',
+                    trigger: '@',
+                    data: { key: task.key, title: task.title },
+                }}
+            >
                 <TaskKeyChip task={task} />
-            </span>
+            </ClipboardChip>
         );
     }
 
@@ -46,9 +64,17 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
 
     if (skill) {
         return (
-            <span data-streamdown="inline-code-chip">
+            <ClipboardChip
+                mention={{
+                    id: `skill:${skill.name}`,
+                    label: `/${skill.name}`,
+                    kind: 'command',
+                    trigger: '/',
+                    data: { name: skill.name },
+                }}
+            >
                 <SkillChip name={skill.name} description={skill.description} />
-            </span>
+            </ClipboardChip>
         );
     }
 
@@ -56,17 +82,33 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
 
     if (isFilePathLike(path)) {
         return (
-            <span data-streamdown="inline-code-chip">
+            <ClipboardChip
+                mention={{
+                    id: `file:${path}`,
+                    label: chipLabelFromPath(path),
+                    kind: 'file',
+                    trigger: '@',
+                    data: { path },
+                }}
+            >
                 <FileChip path={path} />
-            </span>
+            </ClipboardChip>
         );
     }
 
     if (isExplicitSpacedPath(text, path)) {
         return (
-            <span data-streamdown="inline-code-chip">
+            <ClipboardChip
+                mention={{
+                    id: `file:${path}`,
+                    label: chipLabelFromPath(path),
+                    kind: 'file',
+                    trigger: '@',
+                    data: { path },
+                }}
+            >
                 <FileChip path={path} />
-            </span>
+            </ClipboardChip>
         );
     }
 
@@ -142,9 +184,17 @@ const CandidateCode = observer(function CandidateCode({
     }, [root.transport, project.id, place.folder.id, place.workspace?.id, path, key]);
     if (found === key)
         return (
-            <span data-streamdown="inline-code-chip">
+            <ClipboardChip
+                mention={{
+                    id: `file:${path}`,
+                    label: chipLabelFromPath(path),
+                    kind: 'file',
+                    trigger: '@',
+                    data: { path },
+                }}
+            >
                 <FileChip path={path} />
-            </span>
+            </ClipboardChip>
         );
     return (
         <code data-streamdown="inline-code" {...codeProps}>

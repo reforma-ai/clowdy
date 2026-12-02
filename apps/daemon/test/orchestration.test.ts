@@ -20,6 +20,7 @@ import {
     toolDeps,
     untilAborted,
     waitFor,
+    withAttribution,
 } from './helpers';
 
 import type { Chat, Project, Task } from '@clowdy/protocol';
@@ -119,7 +120,7 @@ describe('task.start', () => {
             'This chat is bound to REP-1; read it with `clowdy task get REP-1`, do the work, and finish with a short report.',
         ].join('\n\n');
 
-        expect(engine.turns[0].prompt).toBe(`Follow clowdy:orchestrate.\n\n${message}`);
+        expect(engine.turns[0].prompt).toBe(withAttribution(`Follow clowdy:orchestrate.\n\n${message}`));
         expect(
             h.store.db
                 .query('SELECT body FROM stream_items WHERE run_id = ?')
@@ -201,7 +202,10 @@ describe('task.start', () => {
         );
         expect(h.ok('chat.send', { chatId, text: 'And the header?' })).toEqual({ chatId, runId });
         await waitFor(() => engine.turns.length === 2, 'the second turn');
-        expect(engine.turns[1]).toMatchObject({ resumeSessionId: 's1', prompt: 'And the header?' });
+        expect(engine.turns[1]).toMatchObject({
+            resumeSessionId: 's1',
+            prompt: withAttribution('And the header?'),
+        });
     });
 });
 
@@ -228,7 +232,9 @@ describe('chat.create with a taskId', () => {
             { run_id: runId, relation: 'assigned' },
         ]);
         // The agent is told the chat is bound to the task; the stream shows only what the person wrote.
-        expect(engine.turns[0].prompt).toBe(`Follow clowdy:orchestrate.\n\nComplete task REP-1\n\n${bound('REP-1')}`);
+        expect(engine.turns[0].prompt).toBe(
+            withAttribution(`Follow clowdy:orchestrate.\n\nComplete task REP-1\n\n${bound('REP-1')}`)
+        );
         expect(
             h.store.db
                 .query('SELECT body FROM stream_items WHERE run_id = ?')
@@ -369,7 +375,7 @@ describe('chat.create with a taskId', () => {
         h.ok('chat.send', { chatId: chat.id, text: 'Anything else' });
 
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect(engine.turns[0].prompt).toBe('Follow clowdy:orchestrate.\n\nAnything else');
+        expect(engine.turns[0].prompt).toBe(withAttribution('Follow clowdy:orchestrate.\n\nAnything else'));
         expect(h.store.db.query('SELECT COUNT(*) AS n FROM run_task_links').get()).toEqual({ n: 0 });
     });
 

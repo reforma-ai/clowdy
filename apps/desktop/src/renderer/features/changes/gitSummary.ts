@@ -40,40 +40,23 @@ export const deletionsWords = (summary: BranchSummary) => (summary.deletions ? `
 export const filesWords = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
 
 /**
- * What the sidebar says when GitHub cannot be asked. An unknown host may not be GitHub Enterprise, so its hint does not assume a provider. Offline reads the same as not signed in
- * for a few seconds, which is why it is a hint and not a button. A folder whose `origin` names no repository has none.
+ * Actionable guidance when GitHub.com cannot be asked. Other hosts cannot be identified reliably from their addresses.
  */
 export function accessHint(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
-    if (!repo) return undefined;
+    if (repo?.host !== 'github.com') return undefined;
 
-    if (access === 'unsupported') return 'GitLab merge request status is unavailable';
-    if (access === 'unknown_host') return 'Pull requests unavailable for this host';
-
-    if (access === 'no_gh')
-        return repo.host === 'github.com' ? 'Install gh to see pull requests' : 'GitHub pull requests unavailable';
-
-    if (access === 'not_signed_in')
-        return repo.host === 'github.com' ? 'Sign in with gh' : 'GitHub pull requests unavailable';
+    if (access === 'no_gh') return 'Install gh to see pull requests';
+    if (access === 'not_signed_in') return 'Sign in with gh';
 
     return undefined;
 }
 
 /** What the hint's tooltip tells the person to do, as the daemon's own words are not shown. */
 export function accessHintTitle(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
-    if (!repo) return undefined;
+    if (repo?.host !== 'github.com') return undefined;
 
-    if (access === 'unsupported') return 'GitLab merge request status is unavailable';
-    if (access === 'unknown_host') return 'The hosting provider could not be identified from this remote';
-
-    if (access === 'no_gh')
-        return repo.host === 'github.com'
-            ? 'Install gh on the machine running the daemon to see pull requests'
-            : 'If this is a GitHub Enterprise host, install gh on the machine running the daemon';
-
-    if (access === 'not_signed_in')
-        return repo.host === 'github.com'
-            ? 'Run gh auth login in a terminal on the machine running the daemon'
-            : `If ${repo.host} is a GitHub Enterprise host, run gh auth login --hostname ${repo.host} on the machine running the daemon`;
+    if (access === 'no_gh') return 'Install gh on the machine running the daemon to see pull requests';
+    if (access === 'not_signed_in') return 'Run gh auth login in a terminal on the machine running the daemon';
 
     return undefined;
 }

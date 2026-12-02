@@ -1,8 +1,11 @@
 import { GridListItem } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import { TooltipContent, useTooltipTriggerState } from '@clowdy/components/Tooltip';
 import { ChevronRight } from '@clowdy/icons/14';
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useTooltipTrigger } from 'react-aria';
+import { Provider, TooltipContext, TooltipTriggerStateContext } from 'react-aria-components';
 
 import styles from './ChangesItem.module.css';
 import { useCloseSummary } from './summaryContext';
@@ -30,6 +33,8 @@ export function ChangesItem({
     onPress,
     pressRef,
     after,
+    tooltip,
+    tooltipDisabled,
 }: {
     children: ReactNode;
     icon?: ReactNode;
@@ -39,6 +44,8 @@ export function ChangesItem({
     onPress?: () => void;
     pressRef?: RefObject<HTMLDivElement | null>;
     after?: ReactNode;
+    tooltip?: ReactNode;
+    tooltipDisabled?: boolean;
 }) {
     const id = useId();
     const ownRef = useRef<HTMLDivElement>(null);
@@ -215,6 +222,11 @@ export function ChangesItem({
                         </Popover>
                     )}
                     {after}
+                    {tooltip && (
+                        <RowTooltip rowRef={rowRef} disabled={tooltipDisabled}>
+                            {tooltip}
+                        </RowTooltip>
+                    )}
                 </>
             }
         >
@@ -222,6 +234,69 @@ export function ChangesItem({
                 {children}
             </Text>
         </GridListItem>
+    );
+}
+
+function RowTooltip({
+    rowRef,
+    disabled,
+    children,
+}: {
+    rowRef: RefObject<HTMLDivElement | null>;
+    disabled?: boolean;
+    children: ReactNode;
+}) {
+    const markerRef = useRef<HTMLSpanElement>(null);
+    const tooltipState = useTooltipTriggerState({ isDisabled: disabled, shouldCloseOnPress: true });
+    const { triggerProps, tooltipProps } = useTooltipTrigger(
+        { isDisabled: disabled, shouldCloseOnPress: true },
+        tooltipState,
+        rowRef
+    );
+    // GridListItem filters focus and description props. Attach the tooltip to its
+    // rendered row, after the collection has mounted it.
+    useLayoutEffect(() => {
+        const row = markerRef.current?.closest<HTMLElement>('[role="row"]');
+        if (!row) return;
+        const handlers = [
+            ['focusin', triggerProps.onFocus],
+            ['focusout', triggerProps.onBlur],
+            ['pointerenter', triggerProps.onPointerEnter],
+            ['pointerleave', triggerProps.onPointerLeave],
+            ['pointerdown', triggerProps.onPointerDown],
+            ['keydown', triggerProps.onKeyDown],
+        ] as const;
+        for (const [event, handler] of handlers) {
+            if (handler) row.addEventListener(event, handler as unknown as EventListener);
+        }
+        const describedBy = triggerProps['aria-describedby'];
+        const existingDescription = row.getAttribute('aria-describedby');
+        if (describedBy)
+            row.setAttribute('aria-describedby', [existingDescription, describedBy].filter(Boolean).join(' '));
+        return () => {
+            for (const [event, handler] of handlers) {
+                if (handler) row.removeEventListener(event, handler as unknown as EventListener);
+            }
+            if (describedBy) {
+                const remaining = row
+                    .getAttribute('aria-describedby')
+                    ?.split(/\s+/)
+                    .filter(id => id !== describedBy);
+                if (remaining?.length) row.setAttribute('aria-describedby', remaining.join(' '));
+                else row.removeAttribute('aria-describedby');
+            }
+        };
+    });
+    return (
+        <Provider
+            values={[
+                [TooltipTriggerStateContext, tooltipState],
+                [TooltipContext, { ...tooltipProps, triggerRef: rowRef }],
+            ]}
+        >
+            <span ref={markerRef} hidden />
+            <TooltipContent placement="top">{children}</TooltipContent>
+        </Provider>
     );
 }
 

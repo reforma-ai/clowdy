@@ -6,15 +6,23 @@ import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
 import { COMMIT_MESSAGE_PROVIDERS, commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../stores';
-import { sourceControlPreferences } from '../changes/sourceControlPreferences';
+import {
+    currentPullRequestAttribution,
+    savePullRequestAttribution,
+    sourceControlPreferences,
+} from '../changes/sourceControlPreferences';
 import { BranchPrefixRow } from './BranchPrefixRow';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
 
-const PROVIDER_NAMES: Record<CommitMessageProvider, string> = { codex: 'Codex', claude: 'Claude Code' };
+const PROVIDER_NAMES: Record<CommitMessageProvider, string> = {
+    codex: 'Codex',
+    claude: 'Claude Code',
+    cursor: 'Cursor',
+};
 const PROVIDER_OPTIONS = [
     { id: 'off', label: 'Off', provider: null },
     ...COMMIT_MESSAGE_PROVIDERS.map(id => ({ id, label: PROVIDER_NAMES[id], provider: id })),
@@ -24,7 +32,58 @@ export const SourceControlPage = observer(function SourceControlPage() {
     const root = useRootStore();
     const { agents, status, refresh } = useAgents();
     const [saving, setSaving] = useState(false);
+    const [attribution, setAttribution] = useState<boolean>();
+    const [attributionError, setAttributionError] = useState(false);
+    const [savingAttribution, setSavingAttribution] = useState(false);
+    const attributionEpoch = useRef(0);
+    const savingAttributionRef = useRef(false);
     const selected = commitMessageAgent(agents);
+
+    useEffect(() => {
+        let active = true;
+        const load = () => {
+            if (savingAttributionRef.current) return;
+            const epoch = attributionEpoch.current;
+            void currentPullRequestAttribution(root.transport).then(
+                enabled => {
+                    if (active && !savingAttributionRef.current && epoch === attributionEpoch.current) {
+                        setAttribution(enabled);
+                        setAttributionError(false);
+                    }
+                },
+                () => {
+                    if (active && !savingAttributionRef.current && epoch === attributionEpoch.current)
+                        setAttributionError(true);
+                }
+            );
+        };
+        load();
+        window.addEventListener('focus', load);
+        return () => {
+            active = false;
+            window.removeEventListener('focus', load);
+        };
+    }, [root.transport]);
+
+    async function selectAttribution(enabled: boolean) {
+        const epoch = ++attributionEpoch.current;
+        savingAttributionRef.current = true;
+        setSavingAttribution(true);
+        try {
+            const saved = await savePullRequestAttribution(root.transport, enabled);
+            if (epoch === attributionEpoch.current) {
+                setAttribution(saved);
+                setAttributionError(false);
+            }
+        } catch {
+            if (epoch === attributionEpoch.current) toast.error({ message: 'Could not save attribution setting' });
+        } finally {
+            if (epoch === attributionEpoch.current) {
+                savingAttributionRef.current = false;
+                setSavingAttribution(false);
+            }
+        }
+    }
 
     async function selectProvider(provider: CommitMessageProvider | null) {
         setSaving(true);
@@ -38,11 +97,11 @@ export const SourceControlPage = observer(function SourceControlPage() {
 
     return (
         <SettingsLayout.Page>
-            <SettingsLayout.Section title="Commits">
+            <SettingsLayout.Section title="Commit messages and pull requests">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Commit message provider"
-                        description="Generate sends selected changes to this provider"
+                        title="Git text provider"
+                        description="Generate sends changes to this provider for commit messages and pull request descriptions"
                         footer={
                             selected &&
                             !writesCommitMessages(selected) && (
@@ -71,6 +130,44 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         >
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title="Pull requests">
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Clowdy attribution"
+                        description={
+                            attributionError
+                                ? 'Could not load the attribution setting; try choosing a preference again'
+                                : 'Add a link to pull requests created by Clowdy'
+                        }
+                    >
+                        {attributionError ? (
+                            <>
+                                <Button
+                                    size="sm"
+                                    isDisabled={savingAttribution}
+                                    onPress={() => void selectAttribution(false)}
+                                >
+                                    Disable
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    isDisabled={savingAttribution}
+                                    onPress={() => void selectAttribution(true)}
+                                >
+                                    Enable
+                                </Button>
+                            </>
+                        ) : (
+                            <Switch
+                                size="sm"
+                                isDisabled={attribution === undefined || savingAttribution}
+                                isSelected={attribution ?? false}
+                                onChange={enabled => void selectAttribution(enabled)}
+                            />
+                        )}
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>

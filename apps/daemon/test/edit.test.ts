@@ -7,7 +7,16 @@ import { getChatLastRun } from '../src/db/chats';
 import { getRunWork } from '../src/db/runs';
 import { appendItem } from '../src/domain/items';
 import { EngineFailure } from '../src/errors';
-import { cleanTempDirs, command, latch, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    command,
+    latch,
+    ScriptEngine,
+    scriptEngines,
+    startHarness,
+    waitFor,
+    withAttribution,
+} from './helpers';
 
 import type { Attachment, Chat, CommandResult, StreamItem } from '@clowdy/protocol';
 import type { EngineEvent } from '../src/engine/types';
@@ -180,7 +189,10 @@ describe('chat.edit', () => {
         await waitFor(() => engine.turns.length === 4 && h.run(runId).status === 'succeeded', 'the new turn to end');
 
         // An ordinary turn: the new text and no first-message prefix, on the copy.
-        expect(engine.turns[3]).toMatchObject({ prompt: 'two, again', resumeSessionId: 's1-fork-1' });
+        expect(engine.turns[3]).toMatchObject({
+            prompt: withAttribution('two, again'),
+            resumeSessionId: 's1-fork-1',
+        });
         expect(h.run(runId).sessionId).toBe('s1-fork-1');
 
         const after = await read();
@@ -301,7 +313,7 @@ describe('chat.edit', () => {
         // Nothing is behind the new session: it has to be told the entry skill and the mode, as the first message of a chat is.
         expect(engine.turns[3].resumeSessionId).toBeUndefined();
         expect(engine.turns[3].prompt).toStartWith('Follow clowdy:orchestrate.');
-        expect(engine.turns[3].prompt).toEndWith('\n\nuno');
+        expect(engine.turns[3].prompt).toEndWith(withAttribution('\n\nuno'));
         expect(engine.turns[3].history).toBeUndefined();
         expect(h.run(runId).sessionId).toBe('s4');
         expect((await read()).map(item => [item.seq, textOf(item)])).toEqual([
@@ -313,7 +325,7 @@ describe('chat.edit', () => {
         // The turn that follows a first message that was rewritten is an ordinary one again.
         await h.ok('chat.send', { chatId: chat.id, text: 'next' });
         await waitFor(() => engine.turns.length === 5 && h.run(runId).status === 'succeeded', 'the next turn to end');
-        expect(engine.turns[4]).toMatchObject({ prompt: 'next', resumeSessionId: 's4' });
+        expect(engine.turns[4]).toMatchObject({ prompt: withAttribution('next'), resumeSessionId: 's4' });
     });
 
     test('tells the new session again that the chat is bound to its task when the first message is rewritten', async () => {
@@ -335,12 +347,12 @@ describe('chat.edit', () => {
         const bound =
             'This chat is bound to REP-1; read it with `clowdy task get REP-1`, do the work, and finish with a short report.';
 
-        expect(engine.turns[0].prompt).toEndWith(`Complete task REP-1\n\n${bound}`);
+        expect(engine.turns[0].prompt).toEndWith(withAttribution(`Complete task REP-1\n\n${bound}`));
         expect((await edit(h, chat.id, first.id, 'Complete task REP-1, quickly')).ok).toBe(true);
         await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'succeeded', 'the new turn to end');
         expect(engine.turns[1].resumeSessionId).toBeUndefined();
         expect(engine.turns[1].prompt).toStartWith('Follow clowdy:orchestrate.');
-        expect(engine.turns[1].prompt).toEndWith(`Complete task REP-1, quickly\n\n${bound}`);
+        expect(engine.turns[1].prompt).toEndWith(withAttribution(`Complete task REP-1, quickly\n\n${bound}`));
     });
 
     test('takes the first words of the new first message as the title when the chat was named for the old one, and keeps a title the person chose', async () => {
@@ -392,7 +404,7 @@ describe('chat.edit', () => {
         await waitFor(() => engine.turns.length === 4 && h.run(runId).status === 'succeeded', 'the new turn to end');
 
         // The turn is told the new message alone: no leftover prompt, no background work that the dropped part started and lost.
-        expect(engine.turns[3].prompt).toBe('two, again');
+        expect(engine.turns[3].prompt).toBe(withAttribution('two, again'));
         expect(h.run(runId)).toMatchObject({ usage });
         expect(h.run(runId).context).toBeUndefined();
         expect(getRunWork(h.store.db, runId).lostBackground).toBeUndefined();

@@ -63,6 +63,46 @@ function rootWith(chats: Chat[], runs: Run[]): RootStore {
 const activityOf = (root: RootStore) => root.activity.spaces.find(space => space.projectId === projectId)!;
 
 describe('Activity across spaces', () => {
+    it('includes questions with their ancestors without counting them as working', async () => {
+        const parent = run('attention-parent', 'succeeded');
+        const question = run('attention-child', 'waiting_user', {
+            parentRunId: parent.id,
+            rootRunId: parent.id,
+            chatId: undefined,
+            role: 'executor',
+            origin: 'native',
+        });
+        const root = rootWith([chat('chat-attention-parent', parent.id)], [parent, question]);
+        await root.load();
+
+        expect(activityOf(root)).toMatchObject({ working: false, attention: true });
+        expect(
+            activityOf(root).entries.map(entry => [entry.id, entry.context, entry.attention, entry.workingInside])
+        ).toEqual([
+            ['attention-parent', true, undefined, true],
+            ['attention-child', undefined, true, false],
+        ]);
+        expect([root.activity.total, root.activity.attentionTotal]).toEqual([0, 1]);
+        root.dispose();
+    });
+
+    it('marks a parent chat when a thread asks for the user', async () => {
+        const parent = run('thread-parent', 'running');
+        const child = run('thread-question', 'running', { awaitingUser: true });
+        const root = rootWith(
+            [chat('chat-thread-parent', parent.id), chat('chat-thread-question', child.id, 'chat-thread-parent')],
+            [parent, child]
+        );
+        await root.load();
+
+        expect(activityOf(root).entries.map(entry => [entry.id, entry.attention, entry.askingInside])).toEqual([
+            ['thread-parent', false, true],
+            ['thread-question', true, false],
+        ]);
+        expect([root.activity.total, root.activity.attentionTotal]).toEqual([1, 1]);
+        root.dispose();
+    });
+
     it('keeps the chat provider or its run provider for active chats in an unopened space', async () => {
         const first = { ...chat('chat-provider-first', 'provider-first'), engine: 'claude' };
         const second = chat('chat-provider-second', 'provider-second');

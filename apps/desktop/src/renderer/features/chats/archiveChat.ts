@@ -1,4 +1,10 @@
+import { toast } from '@clowdy/components/Toast';
+import { when } from 'mobx';
+
+import { hotkeys } from '../../hotkeys';
+import { undoStack } from '../../hotkeys/undo';
 import { ancestorChats, ancestorRuns, chatOfRun, visibleChats } from '../agents/agentTree';
+import { recordUndo, showUndone } from '../tasks/taskUndo';
 import { perform } from './commands';
 
 import type { Chat, ChatId, Run, RunId } from '@clowdy/protocol';
@@ -10,7 +16,55 @@ import type { ProjectState, ProjectUi, RootStore } from '../../stores';
  */
 export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, isOpen: boolean): Promise<boolean> {
     const navigationVersion = ui.navigationVersion;
+    const project = root.projectState(chat.projectId);
+    const affected = project
+        ? [chat, ...project.threadsBelow(chat.id)].filter(item => item.archivedAt === undefined)
+        : [];
     const result = await perform(root, { type: 'chat.setArchived', chatId: chat.id, archived: true });
+
+    if (result.ok && affected.length > 0 && project) {
+        const archivedAt = (result.data as { chat: Chat }).chat.archivedAt;
+        if (archivedAt !== undefined) {
+            const label = 'Archived chat';
+            recordUndo(
+                undoStack,
+                chat.projectId,
+                label,
+                async () => {
+                    // Wait for the archive events before checking whether a later change superseded them.
+                    try {
+                        await when(() => project.chats.get(chat.id)?.archivedAt === archivedAt, {
+                            timeout: 3000,
+                        });
+                    } catch {
+                        toast.error({ message: 'Could not check the archived chats' });
+                        return false;
+                    }
+                    let restored = 0;
+                    const blocked = new Set<ChatId>();
+                    for (const item of affected) {
+                        const current = project.chats.get(item.id);
+                        const parentBlocked = ancestorChats(project.chats, item.id).some(parent =>
+                            blocked.has(parent.id)
+                        );
+                        if (parentBlocked || current?.archivedAt !== archivedAt) {
+                            if (parentBlocked || !current || current.archivedAt !== undefined) blocked.add(item.id);
+                            continue;
+                        }
+                        if (!(await unarchiveChat(root, item))) return false;
+                        restored++;
+                    }
+                    if (restored !== affected.length) {
+                        toast.error({ message: 'Some chats changed since they were archived' });
+                        return false;
+                    }
+                    showUndone(label);
+                    return true;
+                },
+                `Press ${hotkeys.family === 'mac' ? '⌘Z' : 'Ctrl+Z'} to undo`
+            );
+        }
+    }
 
     if (result.ok && isOpen && ui.navigationVersion === navigationVersion) {
         const project = root.projectState(chat.projectId);

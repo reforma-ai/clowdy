@@ -172,6 +172,39 @@ afterEach(() => {
 });
 
 describe('Composer', () => {
+    it('focuses the composer when an existing chat opens', async () => {
+        chat.orchestratorRunId = 'r-1';
+        await mount(accepted, runWith('succeeded'));
+        await act(async () => new Promise(requestAnimationFrame));
+
+        expect(document.activeElement).toBe(field());
+    });
+
+    it('keeps focus on a control selected immediately after opening a chat', async () => {
+        chat.orchestratorRunId = 'r-1';
+        const elsewhere = document.body.appendChild(document.createElement('button'));
+        await mount(accepted, runWith('succeeded'));
+        elsewhere.focus();
+        await act(async () => new Promise(requestAnimationFrame));
+
+        expect(document.activeElement).toBe(elsewhere);
+        elsewhere.remove();
+    });
+
+    it('keeps a selection made immediately after opening a chat', async () => {
+        chat.orchestratorRunId = 'r-1';
+        await mount(accepted, runWith('succeeded'));
+        type('Hello world');
+        act(() => editor().commands.setTextSelection({ from: 1, to: 6 }));
+        await act(async () => new Promise(requestAnimationFrame));
+
+        expect({
+            focus: document.activeElement,
+            from: editor().state.selection.from,
+            to: editor().state.selection.to,
+        }).toEqual({ focus: field(), from: 1, to: 6 });
+    });
+
     it('accepts a completed turn prediction with Tab without sending it', async () => {
         await mount(accepted, runWith('running'));
         await mount(accepted, { ...runWith('succeeded'), finishedAt: 123 });

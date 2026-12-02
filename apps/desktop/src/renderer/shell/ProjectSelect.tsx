@@ -5,8 +5,8 @@ import { Text } from '@clowdy/components/Text';
 import { ChevronDown, Folder, Home, Sliders } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
+import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { ProjectIcon } from '../shared/ProjectIcon';
-import { StatusDot } from '../shared/StatusDot';
 import { SCREEN_TITLE } from '../shared/screenTitle';
 import { useProjectState, useRootStore } from '../stores';
 import { ProjectCard, useProjectRow } from './ProjectCard';
@@ -77,6 +77,7 @@ export function ProjectSelect() {
 
         if (activity?.working) parts.push('Agents working');
         if (activity?.unread) parts.push('Unseen completed chats');
+        if (activity?.attention) parts.push('Waiting for you');
 
         return parts.join(', ');
     };
@@ -85,16 +86,13 @@ export function ProjectSelect() {
 
         return (
             <span className={styles.affix}>
-                {activity?.working && (
-                    <span role="img" aria-label="Agents working">
-                        <StatusDot tone="success" />
-                    </span>
-                )}
-                {activity?.unread && (
-                    <span role="img" aria-label="Unseen completed chats">
-                        <StatusDot tone="warning" />
-                    </span>
-                )}
+                <span className={styles.indicators} data-show={listBoxItemDataShow.itemRest}>
+                    <ActivityIndicator
+                        working={!!activity?.working}
+                        unread={!!activity?.unread}
+                        attention={!!activity?.attention}
+                    />
+                </span>
                 <SettingsButton
                     project={project}
                     held={held}

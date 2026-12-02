@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { splitThought, thoughtLabel } from './reasoning';
+import { headingLabel, splitThought, thoughtLabel } from './reasoning';
 
 describe('splitThought', () => {
     it('extracts a heading and preserves the following reasoning and headings', () => {
@@ -15,6 +15,18 @@ describe('splitThought', () => {
         expect(splitThought('**Checking')).toEqual({ body: '**Checking' });
         expect(splitThought('**Checking** the tests')).toEqual({ body: '**Checking** the tests' });
         expect(splitThought('Text\n\n**Heading**')).toEqual({ body: 'Text\n\n**Heading**' });
+    });
+});
+
+describe('headingLabel', () => {
+    it('replaces Thought and keeps a dollar sign in the heading as text', () => {
+        expect(headingLabel('Thought 2s', 'Match $&')).toBe('Match $& 2s');
+        expect(headingLabel('Thought 2s', "Tail $'")).toBe("Tail $' 2s");
+        expect(headingLabel('Thought 2s', 'Prefix $`')).toBe('Prefix $` 2s');
+        expect(headingLabel('Thought 2s', 'Price $$')).toBe('Price $$ 2s');
+        expect(headingLabel('Thought', 'Checking tests')).toBe('Checking tests');
+        expect(headingLabel('Thought 1m 5s', 'Checking tests')).toBe('Checking tests 1m 5s');
+        expect(headingLabel('Thinking…', 'Checking tests')).toBe('Thinking…');
     });
 });
 

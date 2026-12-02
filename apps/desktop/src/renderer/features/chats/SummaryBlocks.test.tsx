@@ -1053,11 +1053,11 @@ describe('the rows of the environment', () => {
         expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
     });
 
-    it('does not offer comparison base selection for the main folder', async () => {
+    it('offers comparison base selection for the main folder', async () => {
         await start({ chat: CHECKOUT_CHAT_ID });
         await open();
         await press(rowIn('Workspace', 'Comparison base'));
-        expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
+        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
     });
 
     it('switches the chat worktree and leaves the main checkout alone', async () => {

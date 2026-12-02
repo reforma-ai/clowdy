@@ -267,7 +267,7 @@ export class HttpTransport implements Transport {
     createGitPullRequest(
         projectId: ProjectId,
         place: PlaceRef,
-        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
         signal?: AbortSignal
     ): Promise<{ url: string }> {
         return this.#write(ROUTES.projectGitPullRequestCreate(projectId), { ...place, ...target }, signal);
@@ -589,6 +589,14 @@ export class HttpTransport implements Transport {
 
     setSleepMode(sleepMode: SleepMode): Promise<PowerSettings> {
         return this.#write(ROUTES.power, { sleepMode });
+    }
+
+    getPullRequestAttribution(): Promise<{ enabled: boolean }> {
+        return this.#get(ROUTES.pullRequestAttribution);
+    }
+
+    setPullRequestAttribution(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
+        return this.#write(ROUTES.pullRequestAttribution, { enabled, migrate });
     }
 
     getHealth(): Promise<Health> {

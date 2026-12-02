@@ -11,10 +11,11 @@ import { z } from 'zod';
 
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { executeCommandAsync, waitsForAgent } from '../commands';
-import { readThreadLimits } from '../db/appSettings';
+import { readPullRequestAttribution, readThreadLimits, writePullRequestAttribution } from '../db/appSettings';
 import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
+import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { readDocsTree } from '../docs/tree';
 import { requireChat } from '../domain/chats';
 import { streamItems } from '../domain/items';
@@ -137,6 +138,7 @@ const gitCreatePullRequestBody = gitRemoteBody.extend({
     branch: z.string().min(1).max(250),
     commit: gitCommitHash,
     base: z.object({ name: z.string().min(1).max(250), commit: gitCommitHash }),
+    attribution: z.boolean().optional(),
 });
 const gitSyncBase = gitRemoteBody.extend({ branch: z.string().min(1).max(250) });
 const gitSyncBody = z.union([
@@ -282,6 +284,22 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
         {
+            method: 'GET',
+            pattern: /^\/v1\/pull-request-attribution$/,
+            handle: () => json({ enabled: readPullRequestAttribution(store.db) }),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/pull-request-attribution$/,
+            handle: async request => {
+                const { enabled, migrate } = await readJson(
+                    request,
+                    z.object({ enabled: z.boolean(), migrate: z.boolean().optional() })
+                );
+                return json({ enabled: writePullRequestAttribution(store.db, enabled, migrate) });
+            },
+        },
+        {
             method: 'POST',
             pattern: /^\/v1\/power$/,
             handle: async request => {
@@ -310,6 +328,10 @@ export function createRoutes(context: RouteContext): Route[] {
                 json({
                     ...rootSnapshot(store),
                     threadLimits: readThreadLimits(store.db, services.config),
+                    workflowMaxConcurrentAgents: readWorkflowConcurrency(
+                        store.db,
+                        services.config.workflowMaxConcurrentAgents
+                    ),
                 }),
         },
         // `info` is not a project id (they all start with `prj_`), and the pattern is exact, so no route below can take it for one.

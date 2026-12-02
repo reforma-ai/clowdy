@@ -256,10 +256,22 @@ describe('the sync button in the sidebar', () => {
         expect(await read()).toMatchObject({ base: { name: 'feature/payments' } });
     });
 
-    it('does not offer changing the worktree base in the main checkout', async () => {
-        await start({ key: CHECKOUT });
+    it('changes the folder base from the main checkout without switching branches', async () => {
+        await start({ key: CHECKOUT, branches: ['held'] });
+        const before = await transport.getGitStatus(FIXTURE_PROJECT_ID, CHECKOUT);
         await openMenu();
-        expect(items().some(candidate => candidate.textContent?.startsWith('Change base'))).toBe(false);
+        await press(item('Change base'));
+        await settle();
+        await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
+        await settle();
+        const after = await transport.getGitStatus(FIXTURE_PROJECT_ID, CHECKOUT);
+        expect(after).toMatchObject({
+            head: before.isRepository ? before.head : {},
+            base: { name: 'feature/payments' },
+        });
+        expect(
+            store.selectedProject!.project.folders.find(folder => folder.id === CHECKOUT.folderId)?.settings?.baseBranch
+        ).toBe('feature/payments');
     });
 
     it('uses Sync to publish an unpublished branch and keeps Update from the base available', async () => {
@@ -1424,6 +1436,22 @@ describe('merging branches from the sync menu', () => {
 });
 
 describe('Create PR in the sidebar', () => {
+    it('sends the disabled attribution preference when generating a PR', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        try {
+            await transport.setPullRequestAttribution(false);
+            await press(createPRButton()!);
+            expect(create).toHaveBeenCalledWith(
+                FIXTURE_PROJECT_ID,
+                { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
+                expect.objectContaining({ attribution: false })
+            );
+        } finally {
+            await transport.setPullRequestAttribution(true);
+        }
+    });
+
     it('shows progress, prevents repeated requests and refreshes the PR on success', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         act(() =>
@@ -1449,7 +1477,7 @@ describe('Create PR in the sidebar', () => {
         expect(create).toHaveBeenCalledWith(
             FIXTURE_PROJECT_ID,
             { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
-            expect.objectContaining({ base: { name: 'origin/main', commit: '2'.repeat(40) } })
+            expect.objectContaining({ base: { name: 'origin/main', commit: '2'.repeat(40) }, attribution: true })
         );
         await press(createPRButton()!);
         expect(create).toHaveBeenCalledTimes(1);
@@ -1616,7 +1644,7 @@ describe('Create PR in the sidebar', () => {
         expect(row(124)?.querySelector('svg[data-state] path')?.getAttribute('d')).not.toBe(
             row(125)?.querySelector('svg[data-state] path')?.getAttribute('d')
         );
-        expect(row(124)?.textContent).toBe('Try a new booking flowPR #124');
+        expect(row(124)?.textContent).toContain('Try a new booking flowPR #124');
         expect(row(124)?.getAttribute('aria-label')).toContain('Closed');
         expect(buttonOf('Archived PR')?.getAttribute('aria-expanded')).toBe('true');
         expect(
@@ -1819,7 +1847,7 @@ describe('Create PR in the sidebar', () => {
         const pr = container.querySelector('[role="row"][aria-label^="Open pull request 54"]')!;
 
         expect(pr.textContent).toContain('PR #54');
-        expect(pr.textContent).not.toContain('PR #54Draft');
+        expect(pr.textContent).toContain('PR #54Draft');
         expect(pr.querySelector('svg[data-state="draft"]')).not.toBeNull();
         expect(pr.getAttribute('aria-label')).toContain('Draft');
         expect(pr.querySelector('[data-check]')).toBeNull();
@@ -1954,7 +1982,10 @@ describe('Create PR in the sidebar', () => {
 
         expect(createPRButton()).toBeUndefined();
         expect(buttonOf('Publish first')).toBeUndefined();
-        expect(container.querySelector('[title^="If git.example.com is a GitHub Enterprise host"]')).not.toBeNull();
+        expect(container.textContent).not.toContain('GitHub pull requests');
+        expect(container.textContent).not.toContain('Pull requests unavailable');
+        await press(buttonOf('Open repository in browser')!);
+        expect(opened).toEqual(['https://git.example.com/acme/app']);
     });
 
     it('opens GitLab creation for the published branch without starting GitHub creation', async () => {
@@ -1966,6 +1997,10 @@ describe('Create PR in the sidebar', () => {
             gitWrites: { remote: 'behind' },
         });
         const create = vi.spyOn(transport, 'createGitPullRequest');
+        expect(container.textContent).not.toContain('merge request status is unavailable');
+        await press(buttonOf('Open the repository on GitLab')!);
+        expect(opened).toEqual(['https://gitlab.com/acme/app']);
+        opened = [];
         act(() =>
             runInAction(() => {
                 model.facts.pullRequest.value = {

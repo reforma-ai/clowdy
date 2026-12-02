@@ -1514,12 +1514,15 @@ describe('FixtureTransport projects', () => {
         });
     });
 
-    it('refuses settings for the personal space, a folder the project does not have, a project that is not there, and a file outside the folder', async () => {
+    it('allows a personal base and refuses unsupported settings and unknown folders or projects', async () => {
         const { transport } = await connected();
         const update = (projectId: string, folderId: string, settings: object) =>
             transport.command({ type: 'project.updateFolder', projectId, folderId, settings });
 
         expect(await update(FIXTURE_PERSONAL_PROJECT_ID, 'fld_personal', { baseBranch: 'main' })).toMatchObject({
+            ok: true,
+        });
+        expect(await update(FIXTURE_PERSONAL_PROJECT_ID, 'fld_personal', { setup: { files: [] } })).toMatchObject({
             ok: false,
             error: { code: 'conflict' },
         });
@@ -1711,7 +1714,12 @@ describe('HttpTransport git writes', () => {
             await transport.createGitPullRequest(
                 'prj a',
                 { folderId: 'fld/b', workspaceId: 'wks 1' },
-                { branch: 'feature/a', commit: 'abc', base: { name: 'origin/next', commit: 'def' } },
+                {
+                    branch: 'feature/a',
+                    commit: 'abc',
+                    base: { name: 'origin/next', commit: 'def' },
+                    attribution: false,
+                },
                 signal
             )
         ).toEqual({ url: 'https://github.com/acme/repo/pull/1' });
@@ -1725,6 +1733,7 @@ describe('HttpTransport git writes', () => {
                     branch: 'feature/a',
                     commit: 'abc',
                     base: { name: 'origin/next', commit: 'def' },
+                    attribution: false,
                 },
             ],
         ]);

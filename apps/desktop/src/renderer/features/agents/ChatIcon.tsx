@@ -1,6 +1,5 @@
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { BoltBordered, Edit } from '@clowdy/icons/12';
-import { Robot2 } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
 
 import { RUN_STATUS_VIEW, StatusDot } from '../../shared';
@@ -87,7 +86,7 @@ export function ChatStatus({
         <Tooltip content={label}>
             <span className={className} role="img" aria-label={label} tabIndex={-1}>
                 {showAgents ? (
-                    <Robot2 className={styles.agents} aria-hidden />
+                    <StatusDot tone="success" className={styles.agents} />
                 ) : showDraft ? (
                     <Edit className={styles.draft} aria-hidden />
                 ) : showBackground ? (

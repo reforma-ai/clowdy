@@ -275,6 +275,7 @@ export class FixtureTransport implements Transport {
     readonly #data: FixtureData;
     #systemSkillsEnabled = true;
     #delegation: NonNullable<RootSnapshot['delegation']> = {};
+    #workflowMaxConcurrentAgents = 8;
     #threadLimits: NonNullable<RootSnapshot['threadLimits']> = {
         maxThreadDepth: 3,
         maxActiveThreads: 30,
@@ -419,6 +420,7 @@ export class FixtureTransport implements Transport {
             home: '/Users/dev',
             delegation: this.#delegation,
             threadLimits: this.#threadLimits,
+            workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
         });
     }
 
@@ -1053,7 +1055,7 @@ export class FixtureTransport implements Transport {
     async createGitPullRequest(
         projectId: ProjectId,
         place: PlaceRef,
-        target: { branch: string; commit: string; base: { name: string; commit: string } },
+        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
         signal?: AbortSignal
     ): Promise<{ url: string }> {
         signal?.throwIfAborted();
@@ -1763,6 +1765,31 @@ export class FixtureTransport implements Transport {
     }
 
     #sleepMode: SleepMode = DEFAULT_SLEEP_MODE;
+    #pullRequestAttribution: boolean | undefined;
+    #pullRequestAttributionConflict = false;
+
+    async getPullRequestAttribution(): Promise<{ enabled: boolean }> {
+        if (this.#pullRequestAttributionConflict) {
+            throw new TransportError(
+                'Pull request attribution preferences conflict; resolve this in Source Control settings',
+                409
+            );
+        }
+        return { enabled: this.#pullRequestAttribution ?? true };
+    }
+
+    async setPullRequestAttribution(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
+        if (migrate && !enabled && this.#pullRequestAttribution === true) {
+            this.#pullRequestAttributionConflict = true;
+            throw new TransportError(
+                'Pull request attribution preferences conflict; resolve this in Source Control settings',
+                409
+            );
+        }
+        if (!migrate) this.#pullRequestAttributionConflict = false;
+        if (!migrate || this.#pullRequestAttribution === undefined) this.#pullRequestAttribution = enabled;
+        return this.getPullRequestAttribution();
+    }
 
     async getPowerSettings(): Promise<PowerSettings> {
         return { sleepMode: this.#sleepMode };
@@ -2806,6 +2833,9 @@ export class FixtureTransport implements Transport {
                 return fail('unavailable', 'The demo data cannot add or remove agents');
             case 'agent.update':
                 return this.#updateAgent(command);
+            case 'settings.setWorkflowConcurrency':
+                this.#workflowMaxConcurrentAgents = command.value;
+                return ok({ value: command.value });
             case 'settings.setThreadLimit':
                 this.#threadLimits = { ...this.#threadLimits, [command.key]: command.value };
                 return ok({ value: command.value });

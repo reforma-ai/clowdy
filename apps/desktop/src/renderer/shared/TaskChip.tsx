@@ -4,11 +4,13 @@ import { StatusIcon, statusTone } from '../features/tasks/status';
 import { useProjectState, useProjectUi } from '../stores';
 
 import type { Task, TaskStatus } from '@clowdy/protocol';
+import type { PressEvent } from 'react-aria-components';
 
 export interface TaskChipProps {
     task: Pick<Task, 'id' | 'key' | 'title'> & Partial<Pick<Task, 'statusId'>>;
     /** What a press does. By default it opens the task in the Tasks tab of the side panel. */
-    onPress?: () => void;
+    onPress?: (event: PressEvent) => void;
+    onPressStart?: (event: PressEvent) => void;
     className?: string;
 }
 
@@ -18,7 +20,7 @@ export function taskChipIcon(status: TaskStatus | undefined) {
 }
 
 /** A task key with the current status's icon and tone, opening the task when pressed. Its name carries the status, which the icon shows. */
-export function TaskChipButton({ task, onPress, className }: TaskChipProps) {
+export function TaskChipButton({ task, onPress, onPressStart, className }: TaskChipProps) {
     const project = useProjectState();
     const statusId = project.taskById(task.id)?.statusId ?? task.statusId;
     const status = project.statuses.find(candidate => candidate.id === statusId);
@@ -31,6 +33,7 @@ export function TaskChipButton({ task, onPress, className }: TaskChipProps) {
             tooltip={task.title}
             aria-label={status ? `${task.key}, ${status.name}` : undefined}
             onPress={onPress}
+            onPressStart={onPressStart}
         >
             {task.key}
         </Chip>

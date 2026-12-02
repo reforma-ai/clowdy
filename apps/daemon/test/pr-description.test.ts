@@ -98,9 +98,121 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
 
     test('rejects an unsupported agent before starting it', async () => {
         const { service, input } = setup('');
-        await expect(service.generate({ ...input, agentId: 'claude' })).rejects.toMatchObject({
+        await expect(service.generate({ ...input, agentId: 'unsupported' })).rejects.toMatchObject({
             reason: 'unsupported',
         });
+    });
+
+    test('gives Claude the complete pinned comparison without tools', async () => {
+        const { dir, service } = setup(
+            JSON.stringify({ result: JSON.stringify({ title: 'Large change', body: 'Full description' }) })
+        );
+        const git = (...args: string[]) => {
+            const result = Bun.spawnSync(['git', ...args], {
+                cwd: dir,
+                env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
+            });
+            if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+            return result.stdout.toString().trim();
+        };
+        git('init');
+        git('config', 'user.name', 'Test');
+        git('config', 'user.email', 'test@example.com');
+        writeFileSync(join(dir, 'file'), 'before\n');
+        git('add', 'file');
+        git('commit', '-m', 'base');
+        const before = git('rev-parse', 'HEAD');
+        writeFileSync(join(dir, 'file'), `${'large change\n'.repeat(100000)}final marker\n`);
+        git('add', 'file');
+        git('update-index', '--add', '--cacheinfo', `160000,${before},submodule`);
+        git('config', 'diff.ignoreSubmodules', 'all');
+        git('commit', '-m', 'large change');
+        const after = git('rev-parse', 'HEAD');
+        writeFileSync(join(dir, 'file'), 'uncommitted work\n');
+        expect(await service.generate({ agentId: 'claude', cwd: dir, base: before, head: after })).toEqual({
+            title: 'Large change',
+            body: 'Full description',
+        });
+        const prompt = readFileSync(join(dir, 'prompt'), 'utf8');
+        expect(prompt).toContain('+final marker');
+        expect(prompt).toContain(`+Subproject commit ${before}`);
+        expect(prompt).not.toContain('uncommitted work');
+        const args = readFileSync(join(dir, 'args'), 'utf8');
+        expect(args).toContain('--tools\n\n');
+        expect(args).toContain('--strict-mcp-config');
+        expect(readFileSync(join(dir, 'file'), 'utf8')).toBe('uncommitted work\n');
+    });
+
+    test('gives Cursor a complete pinned comparison in an isolated workspace', async () => {
+        const { dir, service } = setup(
+            JSON.stringify({
+                type: 'result',
+                subtype: 'success',
+                is_error: false,
+                result: JSON.stringify({ title: 'Large change', body: 'Full description' }),
+            })
+        );
+        const git = (...args: string[]) => {
+            const result = Bun.spawnSync(['git', ...args], {
+                cwd: dir,
+                env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
+            });
+            if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+            return result.stdout.toString().trim();
+        };
+        git('init');
+        git('config', 'user.name', 'Test');
+        git('config', 'user.email', 'test@example.com');
+        writeFileSync(join(dir, 'file'), 'before\n');
+        git('add', 'file');
+        git('commit', '-m', 'base');
+        const before = git('rev-parse', 'HEAD');
+        writeFileSync(join(dir, 'file'), `${'large change\n'.repeat(10000)}final marker\n`);
+        git('add', 'file');
+        git('update-index', '--add', '--cacheinfo', `160000,${before},submodule`);
+        git('config', 'diff.ignoreSubmodules', 'all');
+        git('commit', '-m', 'large change');
+        const after = git('rev-parse', 'HEAD');
+        writeFileSync(join(dir, 'file'), 'uncommitted work\n');
+        expect(await service.generate({ agentId: 'cursor', cwd: dir, base: before, head: after })).toEqual({
+            title: 'Large change',
+            body: 'Full description',
+        });
+        const prompt = readFileSync(join(dir, 'prompt'), 'utf8');
+        expect(prompt).toContain('+final marker');
+        expect(prompt).toContain(`+Subproject commit ${before}`);
+        expect(prompt).not.toContain('uncommitted work');
+        const args = readFileSync(join(dir, 'args'), 'utf8');
+        expect(args).toContain('--mode\nask\n');
+        expect(args).toContain('--sandbox\nenabled\n');
+        expect(readFileSync(join(dir, 'file'), 'utf8')).toBe('uncommitted work\n');
+    });
+
+    test('rejects a Cursor comparison over its input limit rather than sending an excerpt', async () => {
+        const { dir, service } = setup('');
+        const git = (...args: string[]) => {
+            const result = Bun.spawnSync(['git', ...args], {
+                cwd: dir,
+                env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
+            });
+            if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+            return result.stdout.toString().trim();
+        };
+        git('init');
+        git('config', 'user.name', 'Test');
+        git('config', 'user.email', 'test@example.com');
+        writeFileSync(join(dir, 'file'), 'base\n');
+        git('add', 'file');
+        git('commit', '-m', 'base');
+        const before = git('rev-parse', 'HEAD');
+        writeFileSync(join(dir, 'file'), 'large comparison\n'.repeat(35000));
+        git('add', 'file');
+        git('commit', '-m', 'large');
+        const after = git('rev-parse', 'HEAD');
+        await expect(
+            service.generate({ agentId: 'cursor', cwd: dir, base: before, head: after })
+        ).rejects.toMatchObject({ reason: 'too_large' });
+        expect(existsSync(join(dir, 'args'))).toBe(false);
     });
 
     test('rejects a malformed commit before starting the agent', async () => {
@@ -164,6 +276,31 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
         const running = service.generate({ ...input, signal: controller.signal });
         controller.abort();
         await expect(running).rejects.toBeDefined();
+    });
+
+    test('cancels a pending Claude comparison read', async () => {
+        const { dir, service, input } = setup('');
+        const git = join(dir, 'git');
+        writeFileSync(git, '#!/bin/sh\nexec /bin/sleep 10\n');
+        chmodSync(git, 0o755);
+        const oldPath = process.env.PATH;
+        process.env.PATH = `${dir}:${oldPath ?? ''}`;
+        try {
+            const controller = new AbortController();
+            const running = service.generate({ ...input, agentId: 'claude', signal: controller.signal });
+            await new Promise(resolve => setTimeout(resolve, 100));
+            controller.abort();
+            const outcome = await Promise.race([
+                running.then(
+                    () => 'answered',
+                    () => 'cancelled'
+                ),
+                new Promise(resolve => setTimeout(() => resolve('still running'), 2000)),
+            ]);
+            expect(outcome).toBe('cancelled');
+        } finally {
+            process.env.PATH = oldPath;
+        }
     });
 
     test('reports a timed out agent', async () => {

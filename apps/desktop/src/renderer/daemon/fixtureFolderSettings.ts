@@ -22,7 +22,8 @@ export function applyFolderSettings(
 ): Outcome {
     if (!project) return fail('not_found', 'No such space');
 
-    if (project.personal) return fail('conflict', 'The personal space has no worktrees to set up');
+    if (project.personal && (patch.baseBranch === undefined || patch.name !== undefined || patch.setup !== undefined))
+        return fail('conflict', 'The personal space has no worktrees to set up');
 
     const folder = project.folders.find(candidate => candidate.id === folderId);
 

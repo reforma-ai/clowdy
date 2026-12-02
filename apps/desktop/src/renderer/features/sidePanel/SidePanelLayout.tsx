@@ -2,6 +2,8 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } fro
 import { cn } from '@clowdy/lib';
 import { useEffect, useId, useRef, useState } from 'react';
 
+import { SidebarWidthContext } from '../../shared/SidebarWidthContext';
+import { SIDEBAR_MIN_WIDTH } from '../../shared/sidebarWidth';
 import { browserStorage } from '../../stores/storage';
 import {
     INFO_PANEL_DEFAULT_WIDTH,
@@ -25,9 +27,25 @@ import type { PanelWidthKind } from './panelWidth';
  * the panel is open or not, so opening it moves nothing: no page is built again, and no draft or scroll position is lost.
  */
 export function SidePanelLayout({ children }: { children: ReactNode }) {
-    const { open, tab } = useSidePanel();
+    const { open, tab, tabHasTree, expanded } = useSidePanel();
     const kind = tab === 'info' ? 'info' : 'shared';
     const group = useRef<HTMLDivElement>(null);
+    const [sidebarWidth, setSidebarWidth] = useState(0);
+    const [groupWidth, setGroupWidth] = useState(0);
+    useEffect(() => {
+        const element = group.current;
+        if (!element) return;
+        let frame = 0;
+        const observer = new ResizeObserver(() => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => setGroupWidth(element.getBoundingClientRect().width));
+        });
+        observer.observe(element);
+        return () => {
+            observer.disconnect();
+            cancelAnimationFrame(frame);
+        };
+    }, []);
     const panel = usePanelRef();
     const interaction = useRef<{ generation: number; pointer: boolean } | null>(null);
     const current = useRef<{ kind: PanelWidthKind; open: boolean; generation: number }>({ kind, open, generation: 0 });
@@ -53,52 +71,61 @@ export function SidePanelLayout({ children }: { children: ReactNode }) {
         initiallyOpen.current = false;
     }, []);
 
-    return (
-        <ResizablePanelGroup
-            orientation="horizontal"
-            elementRef={group}
-            className={styles.layout}
-            onPointerDownCapture={() => {
-                interaction.current = { generation: current.current.generation, pointer: true };
-            }}
-            onKeyDownCapture={() => {
-                if (!interaction.current?.pointer) {
-                    interaction.current = { generation: current.current.generation, pointer: false };
-                }
-            }}
-            onLayoutChanged={(layout, meta) => {
-                if (
-                    !meta.isUserInteraction ||
-                    !group.current ||
-                    interaction.current?.generation !== current.current.generation
-                )
-                    return;
-                const side = Object.entries(layout).find(([id]) => id !== 'window');
-                if (side)
-                    writeSidePanelWidth(
-                        browserStorage(),
-                        (side[1] * group.current.getBoundingClientRect().width) / 100,
-                        kind
-                    );
-            }}
-        >
-            <ResizablePanel id="window" className={styles.window} minSize={WINDOW_MIN_WIDTH}>
-                {children}
-            </ResizablePanel>
+    const sideMinimum = tabHasTree && !expanded ? TREE_PANEL_MIN_WIDTH : SIDE_PANEL_MIN_WIDTH;
+    const desiredMinimum = WINDOW_MIN_WIDTH + Math.max(0, sidebarWidth - SIDEBAR_MIN_WIDTH);
+    const windowMinimum =
+        open && groupWidth > 0
+            ? Math.max(WINDOW_MIN_WIDTH, Math.min(desiredMinimum, groupWidth - sideMinimum))
+            : desiredMinimum;
 
-            {open && (
-                <SideColumn
-                    key={kind}
-                    panel={panel}
-                    group={group}
-                    kind={kind}
-                    interaction={interaction}
-                    current={current}
-                    generation={current.current.generation}
-                    animateOnMount={!initiallyOpen.current && !kindChanged}
-                />
-            )}
-        </ResizablePanelGroup>
+    return (
+        <SidebarWidthContext value={setSidebarWidth}>
+            <ResizablePanelGroup
+                orientation="horizontal"
+                elementRef={group}
+                className={styles.layout}
+                onPointerDownCapture={() => {
+                    interaction.current = { generation: current.current.generation, pointer: true };
+                }}
+                onKeyDownCapture={() => {
+                    if (!interaction.current?.pointer) {
+                        interaction.current = { generation: current.current.generation, pointer: false };
+                    }
+                }}
+                onLayoutChanged={(layout, meta) => {
+                    if (
+                        !meta.isUserInteraction ||
+                        !group.current ||
+                        interaction.current?.generation !== current.current.generation
+                    )
+                        return;
+                    const side = Object.entries(layout).find(([id]) => id !== 'window');
+                    if (side)
+                        writeSidePanelWidth(
+                            browserStorage(),
+                            (side[1] * group.current.getBoundingClientRect().width) / 100,
+                            kind
+                        );
+                }}
+            >
+                <ResizablePanel id="window" className={styles.window} minSize={windowMinimum}>
+                    {children}
+                </ResizablePanel>
+
+                {open && (
+                    <SideColumn
+                        key={kind}
+                        panel={panel}
+                        group={group}
+                        kind={kind}
+                        interaction={interaction}
+                        current={current}
+                        generation={current.current.generation}
+                        animateOnMount={!initiallyOpen.current && !kindChanged}
+                    />
+                )}
+            </ResizablePanelGroup>
+        </SidebarWidthContext>
     );
 }
 

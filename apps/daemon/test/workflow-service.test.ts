@@ -11,6 +11,7 @@ import {
     listWorkflowLogs,
     listWorkflowRuns,
 } from '../src/db/workflowRuns';
+import { readWorkflowConcurrency, writeWorkflowConcurrency } from '../src/db/workflowSettings';
 import { Store } from '../src/store';
 import { sandboxStats } from '../src/workflows/sandbox';
 import { MAX_LOG_LINES, WorkflowService } from '../src/workflows/service';
@@ -399,6 +400,35 @@ describe('sequential and parallel (check 1)', () => {
 });
 
 describe('bounded concurrency (check 2)', () => {
+    test('new runs capture the saved concurrency while existing runs retain theirs', async () => {
+        const w = world({ workflowMaxConcurrentAgents: 3 });
+        const gate = new Gate();
+        w.host.on('hold', gate.behavior);
+        const first = await begin(w, script(`return await agent('hold')`));
+        await waitFor(() => gate.starts === 1, 'first worker to start');
+        expect(getWorkflowRun(w.db, first)?.limits.maxConcurrentAgents).toBe(3);
+        writeWorkflowConcurrency(w.db, 1);
+        expect(readWorkflowConcurrency(w.db, 3)).toBe(1);
+        const second = await begin(w, script(`return await agent('hold')`));
+        expect(getWorkflowRun(w.db, second)?.limits.maxConcurrentAgents).toBe(1);
+        expect(getWorkflowRun(w.db, first)?.limits.maxConcurrentAgents).toBe(3);
+        gate.release('ok');
+        await ended(w, first);
+        await ended(w, second);
+    });
+
+    test('a saved limit bounds parallel workers in a new run', async () => {
+        const w = world();
+        writeWorkflowConcurrency(w.db, 2);
+        w.host.on(/^p/, async (request, chatId) => {
+            await new Promise(resolve => setTimeout(resolve, 10));
+            return { kind: 'succeeded', value: request.prompt, chatId };
+        });
+        const run = await begin(w, script(`return await parallel([0, 1, 2, 3].map(i => () => agent('p' + i)))`));
+        expect(resultOf(await ended(w, run))).toEqual(['p0', 'p1', 'p2', 'p3']);
+        expect(w.host.peak).toBe(2);
+    });
+
     test('with two workers at most, six calls never run more than two at once and all finish', async () => {
         const w = world({ workflowMaxConcurrentAgents: 2 });
 

@@ -173,9 +173,13 @@ describe('ComposerHandle.quote', () => {
     it('focuses the field with the caret at the end, on the line under the quote', async () => {
         await mount();
 
-        expect(document.activeElement).not.toBe(field());
+        const elsewhere = document.createElement('button');
+        document.body.append(elsewhere);
+        elsewhere.focus();
+        expect(document.activeElement).toBe(elsewhere);
 
         await quote('one\ntwo');
+        elsewhere.remove();
 
         expect(document.activeElement).toBe(field());
         expect(atEnd()).toBe(true);

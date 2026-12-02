@@ -134,9 +134,22 @@
     }
 
     [data-streamdown='inline-code-chip'] {
-        display: inline-flex;
+        display: inline;
         vertical-align: middle;
         margin-block: 0 !important;
+    }
+
+    /* Keep chip labels in the text selection and on the same line when copied. */
+    [data-streamdown='inline-code-chip'] > *,
+    [data-streamdown='code-block-header'] > * {
+        display: inline;
+        /* React Aria disables selection inline while the button is pressed. */
+        user-select: text !important;
+    }
+
+    [data-streamdown='inline-code-chip'] > * > span:first-child:not(:last-child) {
+        margin-inline-end: var(--spacing-xs);
+        vertical-align: middle;
     }
 
     /* Lists */

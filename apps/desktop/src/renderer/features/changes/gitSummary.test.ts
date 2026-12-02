@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CHANGE_KIND_VIEW, splitPath } from './gitSummary';
+import { accessHint, accessHintTitle, CHANGE_KIND_VIEW, splitPath } from './gitSummary';
 
 import type { GitChangeKind } from '@clowdy/protocol';
 
@@ -28,4 +28,16 @@ describe('a changed file', () => {
         expect(splitPath('README.md')).toEqual({ folder: '', name: 'README.md' });
         expect(splitPath('a/b')).toEqual({ folder: 'a/', name: 'b' });
     });
+});
+
+describe('a repository on an unidentified host', () => {
+    it.each(['no_gh', 'not_signed_in', 'unknown_host', 'unsupported'] as const)(
+        'shows no hint when access is %s',
+        access => {
+            const repo = { host: 'git.example.com', owner: 'team', name: 'project' };
+
+            expect(accessHint(access, repo)).toBeUndefined();
+            expect(accessHintTitle(access, repo)).toBeUndefined();
+        }
+    );
 });

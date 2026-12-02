@@ -469,7 +469,7 @@ export function updateProject(
 
 /**
  * Changes the settings of one folder of the project (see `FolderSettings`; a field set to `null` is cleared). The settings belong to the project's row of the folder, so
- * the same path in another project is not touched. `conflict` for the personal space, `not_found` for a folder the project does not have, `invalid` for a branch or a
+ * the same path in another project is not touched. The personal space accepts only a base branch change. `not_found` for a folder the project does not have, `invalid` for a branch or a
  * setup that is refused. The agents need not be stopped: a worktree reads the settings when it is made.
  */
 export function updateProjectFolder(
@@ -481,7 +481,10 @@ export function updateProjectFolder(
     return store.tx(() => {
         const current = requireProject(store, projectId);
 
-        if (current.personal) {
+        if (
+            current.personal &&
+            (patch.baseBranch === undefined || patch.name !== undefined || patch.setup !== undefined)
+        ) {
             throw conflict('The personal space has no worktrees to set up');
         }
 

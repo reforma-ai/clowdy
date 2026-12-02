@@ -18,6 +18,7 @@ import {
     startHarness,
     untilAborted,
     waitFor,
+    withAttribution,
 } from './helpers';
 
 import type { Attachment, ChatMode } from '@clowdy/protocol';
@@ -341,15 +342,17 @@ describe('chat.send with files', () => {
 
         expect(userItems(h, runId)).toEqual([{ kind: 'user', text: 'The footer looks off', attachments: [shot, log] }]);
         expect(engine.turns[0].prompt).toBe(
-            [
-                'Follow clowdy:orchestrate.',
-                '',
-                'The footer looks off',
-                '',
-                'Attached files:',
-                `- @"${pathOf(h, shot)}" (image/png, 214 KB)`,
-                `- @${pathOf(h, log)} (text/plain, 3 KB)`,
-            ].join('\n')
+            withAttribution(
+                [
+                    'Follow clowdy:orchestrate.',
+                    '',
+                    'The footer looks off',
+                    '',
+                    'Attached files:',
+                    `- @"${pathOf(h, shot)}" (image/png, 214 KB)`,
+                    `- @${pathOf(h, log)} (text/plain, 3 KB)`,
+                ].join('\n')
+            )
         );
         expect(readFileSync(pathOf(h, shot)).length).toBe(214 * 1024);
         expect(engine.turns[0].files).toEqual([
@@ -389,7 +392,7 @@ describe('chat.send with files', () => {
         await waitFor(() => engine.turns.length === 2, "the queued message's turn");
 
         expect(engine.turns[1].prompt).toBe(
-            `Why does it fail?\n\nAttached files:\n- @${pathOf(h, file)} (text/plain, 2 KB)`
+            withAttribution(`Why does it fail?\n\nAttached files:\n- @${pathOf(h, file)} (text/plain, 2 KB)`)
         );
         expect(engine.turns[1].files).toEqual([{ path: pathOf(h, file), mediaType: file.mediaType, size: file.size }]);
         expect(
@@ -436,7 +439,9 @@ describe('chat.send with files', () => {
 
         expect(engine.turns[1]).toMatchObject({
             resumeSessionId: 's1',
-            prompt: `Use this spec\n\nAttached files:\n- @${pathOf(h, file)} (application/pdf, 1.5 KB)`,
+            prompt: withAttribution(
+                `Use this spec\n\nAttached files:\n- @${pathOf(h, file)} (application/pdf, 1.5 KB)`
+            ),
         });
         expect(engine.turns[1].files).toEqual([{ path: pathOf(h, file), mediaType: file.mediaType, size: file.size }]);
     });
@@ -450,7 +455,7 @@ describe('chat.send with files', () => {
 
         expect(userItems(h, runId)).toEqual([{ kind: 'user', text: '', attachments: [file] }]);
         expect(engine.turns[0].prompt).toBe(
-            `Follow clowdy:orchestrate.\n\nAttached files:\n- @${pathOf(h, file)} (image/png, 5 B)`
+            withAttribution(`Follow clowdy:orchestrate.\n\nAttached files:\n- @${pathOf(h, file)} (image/png, 5 B)`)
         );
     });
 
@@ -493,7 +498,7 @@ describe('chat.send with files', () => {
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
 
         expect(userItems(h, runId)).toEqual([{ kind: 'user', text: 'Add dark mode' }]);
-        expect(engine.turns[0].prompt).toBe('Follow clowdy:orchestrate.\n\nAdd dark mode');
+        expect(engine.turns[0].prompt).toBe(withAttribution('Follow clowdy:orchestrate.\n\nAdd dark mode'));
     });
 
     test("refuses ids it cannot use and changes nothing: unknown, another project's, listed twice, sent already", async () => {

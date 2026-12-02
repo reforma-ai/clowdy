@@ -129,6 +129,21 @@ describe('Settings', () => {
         }
     });
 
+    it('enables PR attribution by default and remembers when it is turned off', async () => {
+        store.ui.openSettings('source-control');
+        await draw();
+
+        const toggle = named<HTMLInputElement>(container, 'input', 'Clowdy attribution')!;
+        expect(toggle.checked).toBe(true);
+        try {
+            await press(toggle);
+            expect(toggle.checked).toBe(false);
+            expect(await store.transport.getPullRequestAttribution()).toEqual({ enabled: false });
+        } finally {
+            await store.transport.setPullRequestAttribution(true);
+        }
+    });
+
     it('enables automatic sync by default and remembers when it is turned off', async () => {
         store.ui.openSettings('source-control');
         await draw();
@@ -179,7 +194,7 @@ describe('Settings', () => {
         store.ui.openSettings('source-control');
         await draw();
 
-        const select = () => named(container, 'button', 'Commit message provider');
+        const select = () => named(container, 'button', 'Git text provider');
         const pick = async (name: string) => {
             await press(select());
             const item = [...document.body.querySelectorAll('[role="listbox"] [role="option"]')].find(
@@ -194,6 +209,9 @@ describe('Settings', () => {
 
         await pick('Claude Code');
         expect(commitMessageAgent(await store.transport.getAgents())?.id).toBe('claude');
+
+        await pick('Cursor');
+        expect(commitMessageAgent(await store.transport.getAgents())?.id).toBe('cursor');
 
         await pick('Off');
         expect(commitMessageAgent(await store.transport.getAgents())).toBeUndefined();

@@ -16,6 +16,7 @@ import {
     scriptEngines,
     startHarness,
     waitFor,
+    withAttribution,
 } from './helpers';
 
 import type { BackgroundItem, Chat, ChatMode, Run, RunStatus } from '@clowdy/protocol';
@@ -468,7 +469,7 @@ describe('a message to a run that waits', () => {
             () => status() === 'running' && engine.sent.length === 1,
             'the run to take a slot and the message to reach the session'
         );
-        expect(engine.sent).toEqual(['How is it going']);
+        expect(engine.sent).toEqual([withAttribution('How is it going')]);
         expect(engine.turns).toHaveLength(1);
         expect(runningCounts(h.store.db)).toEqual([{ engine: 'fake', projectId: h.run(runId).projectId, count: 1 }]);
         expect(h.run(runId).background).toEqual([command]);
@@ -485,12 +486,15 @@ describe('a message to a run that waits', () => {
         send('And now');
         await waitFor(() => engine.sent.length === 2, 'the second message');
         await waitFor(
-            () => bodies().some(body => body.kind === 'assistant' && body.text === 'Heard: And now'),
+            () =>
+                bodies().some(
+                    body => body.kind === 'assistant' && body.text === `Heard: ${withAttribution('And now')}`
+                ),
             'the second answer'
         );
         await waitFor(() => status() === 'waiting_background', 'the run to wait again');
 
-        expect(engine.sent).toEqual(['How is it going', 'And now']);
+        expect(engine.sent).toEqual([withAttribution('How is it going'), withAttribution('And now')]);
         expect(engine.turns).toHaveLength(1);
         expect(said()).toEqual(['Do the work', 'How is it going', 'And now']);
         expect(bodies().map(body => body.kind)).toEqual([
@@ -530,12 +534,15 @@ describe('a message to a run that waits', () => {
         gate.release();
         await waitFor(() => engine.sent.length === 1, 'the queued message to be handed to the session');
         await waitFor(
-            () => bodies().some(body => body.kind === 'assistant' && body.text === 'Heard: Also the footer'),
+            () =>
+                bodies().some(
+                    body => body.kind === 'assistant' && body.text === `Heard: ${withAttribution('Also the footer')}`
+                ),
             'its answer'
         );
         await waits();
 
-        expect(engine.sent).toEqual(['Also the footer']);
+        expect(engine.sent).toEqual([withAttribution('Also the footer')]);
         expect(engine.turns).toHaveLength(1);
         expect(getChat(h.store.db, chat.id)?.queue ?? []).toEqual([]);
         expect(said(runId)).toEqual(['Do the work', 'Also the footer']);
@@ -585,7 +592,7 @@ describe('a message to a run that waits', () => {
             'the run to wait again, for the build'
         );
 
-        expect(engine.sent).toEqual(['Is the build done']);
+        expect(engine.sent).toEqual([withAttribution('Is the build done')]);
         expect(engine.turns).toHaveLength(1);
         expect(h.run(runId).background).toEqual([{ id: 'bg-2', kind: 'task', title: 'Build' }]);
         // The message took a slot and gave it back; the agent's turn took none.
@@ -617,7 +624,7 @@ describe('a message to a run that waits', () => {
 
         const [first, second] = engine.turns;
 
-        expect(engine.sent).toEqual(['Are you there']);
+        expect(engine.sent).toEqual([withAttribution('Are you there')]);
         expect(second).toMatchObject({ resumeSessionId: 's-1' });
         expect(second.prompt.startsWith('Are you there')).toBe(true);
         expect(second.prompt).toContain('lost');
@@ -663,7 +670,7 @@ describe('messages that follow each other into a session that waits', () => {
 
         // The second waits in the chat's queue while the first is answered, then goes the same way.
         await waitFor(() => engine.sent.length === 1, 'the first message to reach the session');
-        expect(engine.sent).toEqual(['First']);
+        expect(engine.sent).toEqual([withAttribution('First')]);
         expect(status()).toBe('running');
 
         gate.release();
@@ -671,7 +678,7 @@ describe('messages that follow each other into a session that waits', () => {
             () => engine.sent.length === 2 && status() === 'waiting_background' && said().length === 3,
             'the second message to be answered'
         );
-        expect(engine.sent).toEqual(['First', 'Second']);
+        expect(engine.sent).toEqual([withAttribution('First'), withAttribution('Second')]);
         expect(said()).toEqual(['Do the work', 'First', 'Second']);
         expect(engine.turns).toHaveLength(1);
     });
@@ -734,7 +741,7 @@ describe('messages that follow each other into a session that waits', () => {
         );
         expect(engine.sent).toEqual([]);
         expect(engine.turns[2]).toMatchObject({ resumeSessionId: 's-1' });
-        expect(engine.turns[2].prompt).toBe('Anyone there');
+        expect(engine.turns[2].prompt).toBe(withAttribution('Anyone there'));
         expect(said()).toEqual(['Do the work', 'Anyone there']);
     });
 });
@@ -777,7 +784,7 @@ describe('steering a run that waits', () => {
         await waitFor(() => engine.sent.length === 2, 'both messages to reach the session');
 
         // The agent of this engine takes no steer, so the steer waited for the turn's end and went as a message of its own.
-        expect(engine.sent).toEqual(['First', 'Urgent']);
+        expect(engine.sent).toEqual([withAttribution('First'), withAttribution('Urgent')]);
         expect(engine.steered).toEqual(['Urgent']);
         expect(engine.turns.length).toBe(2);
         await waitFor(() => status() === 'waiting_background' && said().length === 3, 'the run to wait again');
@@ -1265,7 +1272,7 @@ describe('background work that a session lost', () => {
 
         send('Anything new');
         await waitFor(() => engine.turns.length === 2 && status() === 'succeeded', 'the next turn');
-        expect(engine.turns[1].prompt).toBe('Anything new');
+        expect(engine.turns[1].prompt).toBe(withAttribution('Anything new'));
     });
 });
 
@@ -1315,7 +1322,7 @@ describe('a message that joins a turn the agent started', () => {
             'user: Do the work',
             'assistant: The command finished. ',
             'user: Is the build done',
-            'assistant: About "Is the build done": ready',
+            `assistant: About "${withAttribution('Is the build done')}": ready`,
         ]);
     });
 });
@@ -1944,7 +1951,7 @@ describe('stopping one sub-agent of the work that waits', () => {
 
         expect(getChat(h.store.db, chat.id)?.queuePaused).toBeUndefined();
         send('Carry on');
-        await waitFor(() => engine.sent.includes('Carry on'), 'the message to reach the live session');
+        await waitFor(() => engine.sent.includes(withAttribution('Carry on')), 'the message to reach the live session');
         expect(said()).toContain('Carry on');
         expect(engine.turns).toHaveLength(1);
         finished.release();
@@ -3220,10 +3227,10 @@ describe('telling an agent that starts no turn of its own that its background wo
         h.ok('chat.send', { chatId: chat.id, text: 'Meanwhile' });
         await waitFor(() => h.run(runId).background === undefined, 'the list to be empty');
         await Bun.sleep(100);
-        expect(engine.sent).toEqual(['Meanwhile']);
+        expect(engine.sent).toEqual([withAttribution('Meanwhile')]);
         gate.release();
         await waitFor(() => h.run(runId).status === 'succeeded', 'the run to end');
-        expect(engine.sent).toEqual(['Meanwhile']);
+        expect(engine.sent).toEqual([withAttribution('Meanwhile')]);
     });
 
     test('nothing is sent while the agent answers the line about a stopped command: the last item leaving then is not announced either', async () => {
