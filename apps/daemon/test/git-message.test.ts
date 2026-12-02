@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { startDaemon } from '../src/daemon';
 import { resolvePlace } from '../src/domain/places';
 import { exclusive, pathKey, placeOf } from '../src/domain/workspaces';
+import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import {
     buildPrompt,
@@ -369,7 +370,7 @@ withStandIn('POST /v1/projects/:id/git/message', () => {
             spec: {
                 id: 'other',
                 name: 'Other',
-                programs: ['/bin/true'],
+                programs: ['registered-provider-test'],
                 launch: { kind: 'binary' as const, args: [] },
             },
             gitTextPriority: 0,
@@ -380,10 +381,24 @@ withStandIn('POST /v1/projects/:id/git/message', () => {
                 usage: { state: 'unavailable' as const, windows: [] },
             }),
         };
-        const agents = new AgentRegistry({ dataDir: config.dataDir, providers: [provider] });
+        const agents = new AgentRegistry({
+            dataDir: config.dataDir,
+            providers: [provider],
+            discovery: new Discovery({ env: { PATH: '' }, loginPath: async () => undefined, installDirs: [] }),
+        });
         const h = new Harness(await startDaemon(config, { agents }), config);
         harnesses.push(h);
+        h.ok('agent.update', { id: 'other', path: process.execPath });
         h.ok('agents.setCommitMessageProvider', { provider: 'other' });
+        const listed = (await (await h.fetch('/v1/agents')).json()) as {
+            id: string;
+            status: string;
+            gitTextPriority?: number;
+        }[];
+        expect(listed.find(agent => agent.id === 'other')).toMatchObject({
+            status: 'ready',
+            gitTextPriority: 0,
+        });
         const path = makeRepo(tempDir('registered-provider'));
         writeFileSync(join(path, 'README.md'), 'Changed\n');
         const { project } = h.ok('project.add', { folders: [path] });

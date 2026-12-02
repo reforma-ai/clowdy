@@ -250,6 +250,7 @@ describe('AgentRegistry', () => {
         expect(await byId(reg, 'cursor')).toEqual({
             id: 'cursor',
             name: 'Cursor',
+            gitTextPriority: 2,
             custom: false,
             enabled: true,
             status: 'ready',
@@ -456,6 +457,7 @@ describe('AgentRegistry', () => {
         expect(await byId(reg, 'claude')).toEqual({
             id: 'claude',
             name: 'Claude Code',
+            gitTextPriority: 1,
             custom: false,
             enabled: true,
             status: 'ready',
