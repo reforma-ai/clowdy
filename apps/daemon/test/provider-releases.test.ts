@@ -1,0 +1,82 @@
+import { describe, expect, test } from 'bun:test';
+
+import { PROVIDERS } from '../src/providers/builtin';
+import { ReleaseChecks } from '../src/providers/releases';
+
+import type { AgentInfo } from '@clowdy/protocol';
+
+const installed: AgentInfo = {
+    id: 'codex',
+    name: 'Codex',
+    custom: false,
+    enabled: true,
+    status: 'ready',
+    path: '/fake/codex',
+    version: '1.2.3',
+    launch: 'codex',
+};
+
+function checks(fetcher: typeof fetch) {
+    let wake: () => void = () => {};
+    const changed = new Promise<void>(resolve => {
+        wake = resolve;
+    });
+    const service = new ReleaseChecks(
+        new Map(PROVIDERS.map(provider => [provider.spec.id, provider])),
+        () => wake(),
+        fetcher
+    );
+    return { service, changed };
+}
+
+describe('provider release checks', () => {
+    test('reports a newer stable release from the provider source', async () => {
+        const { service, changed } = checks((async () =>
+            Response.json({ version: '1.3.0' })) as unknown as typeof fetch);
+        expect(service.decorate(installed).release).toEqual({ state: 'checking' });
+        await changed;
+        expect(service.decorate(installed).release).toEqual({ state: 'available', latestVersion: '1.3.0' });
+        service.stop();
+    });
+
+    test('does not claim a failed lookup is current', async () => {
+        const { service, changed } = checks((async () => {
+            throw new Error('offline');
+        }) as unknown as typeof fetch);
+        service.decorate(installed);
+        await changed;
+        expect(service.decorate(installed).release).toEqual({ state: 'unknown' });
+        service.stop();
+    });
+
+    test('a refresh discards an earlier lookup even if it completes later', async () => {
+        let first: (response: Response) => void = () => {};
+        let second: (response: Response) => void = () => {};
+        let calls = 0;
+        const fetcher = (() =>
+            new Promise<Response>(resolve => {
+                if (++calls === 1) first = resolve;
+                else second = resolve;
+            })) as unknown as typeof fetch;
+        const { service, changed } = checks(fetcher);
+        service.decorate(installed);
+        service.refresh();
+        service.decorate(installed);
+        second(Response.json({ version: '1.3.0' }));
+        await changed;
+        first(Response.json({ version: '1.2.3' }));
+        await Promise.resolve();
+        expect(service.decorate(installed).release).toEqual({ state: 'available', latestVersion: '1.3.0' });
+        service.stop();
+    });
+
+    test('does not compare an unknown release channel to stable', async () => {
+        const { service, changed } = checks((async () =>
+            Response.json({ version: '1.3.0' })) as unknown as typeof fetch);
+        const prerelease = { ...installed, version: '1.2.3-alpha.1' };
+        service.decorate(prerelease);
+        await changed;
+        expect(service.decorate(prerelease).release).toEqual({ state: 'unknown' });
+        service.stop();
+    });
+});

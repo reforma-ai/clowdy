@@ -79,6 +79,21 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             </Button>
                         </>
                     )}
+                    {(agent.release?.state === 'unknown' || agent.release?.state === 'current') && (
+                        <Button
+                            variant="bordered"
+                            size="sm"
+                            isPending={commands.pending.has('rescan')}
+                            onPress={() => void commands.rescan()}
+                        >
+                            Check for updates
+                        </Button>
+                    )}
+                    {agent.release?.state === 'available' && agent.updateGuide && (
+                        <Button variant="bordered" size="sm" href={agent.updateGuide} target="_blank" rel="noreferrer">
+                            Update instructions
+                        </Button>
+                    )}
                     <SignInAction agent={agent} commands={commands} />
                     <Switch
                         size="sm"
@@ -91,6 +106,21 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     />
                 </div>
 
+                {agent.release?.state === 'available' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        {`A newer release, ${agent.release.latestVersion}, has been published. Update using the method that installed this client`}
+                    </Text>
+                )}
+                {agent.release?.state === 'checking' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn} role="status">
+                        Checking for updates
+                    </Text>
+                )}
+                {agent.release?.state === 'unknown' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        Could not check for updates in the selected environment
+                    </Text>
+                )}
                 {agent.installGuide && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         Install in the selected environment, then check again

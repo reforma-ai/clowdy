@@ -118,11 +118,9 @@ describe('agent commands', () => {
         const { h, list } = await setup();
         h.ok('agent.update', { id: 'codex', path: '/nonexistent/codex' });
 
-        expect((await list()).find(agent => agent.id === 'codex')).toMatchObject({
-            status: 'missing',
-            installGuide: undefined,
-            overrides: { path: '/nonexistent/codex' },
-        });
+        const codex = (await list()).find(agent => agent.id === 'codex');
+        expect(codex).toMatchObject({ status: 'missing', overrides: { path: '/nonexistent/codex' } });
+        expect(codex).not.toHaveProperty('installGuide');
     });
 
     test('a path the user chose replaces the search, and null goes back to searching', async () => {

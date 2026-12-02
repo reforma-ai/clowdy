@@ -66,6 +66,10 @@ export interface Provider {
     spec: AgentSpec;
     /** Official instructions for installing the client in the daemon’s environment. */
     installGuide?: string;
+    /** Official instructions for updating an existing installation. */
+    updateGuide?: string;
+    /** Fetch the latest stable release; reject when its source cannot be read. */
+    latestRelease?(fetcher: typeof fetch, signal: AbortSignal): Promise<string>;
     commitMessage?:
         | { kind: 'process'; recipe: Recipe }
         | {
