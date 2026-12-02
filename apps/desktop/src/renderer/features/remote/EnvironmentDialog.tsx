@@ -239,10 +239,23 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                         trust.
                     </Text>
                     <Text variant="sm" color="secondary">
-                        Build a matching Linux package with <code>./clowdy server build linux-x64</code> or{' '}
-                        <code>./clowdy server build linux-arm64</code> from a checkout, then copy it from{' '}
-                        <code>apps/daemon/dist/server</code> to the server
+                        Find your app bundle in Settings &gt; About, then choose its server-&lt;bundle&gt; release or
+                        app release with the same bundle. Direct connections require a server release with direct
+                        support; older releases may not have it. Choose linux-x64 for x86_64 or linux-arm64 for aarch64
+                        or arm64 (<code>uname -m</code>), then copy the archive to the server.
                     </Text>
+                    <div>
+                        <Button
+                            variant="inline"
+                            color="primary"
+                            size="sm"
+                            href="https://github.com/reforma-ai/clowdy/releases"
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            Download server archive from GitHub Releases
+                        </Button>
+                    </div>
                     <Text variant="sm" color="secondary">
                         On the server, replace &lt;version&gt; and &lt;arch&gt; with the package values and run:
                         <br />
@@ -251,10 +264,13 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                         <code>./clowdy-server-&lt;version&gt;-linux-&lt;arch&gt;/install.sh</code>
                     </Text>
                     <Text variant="sm" color="secondary">
-                        Set the server's trusted-network IP and a free port with{' '}
-                        <code>~/.local/bin/clowdy-server direct-enable &lt;ip&gt; &lt;port&gt;</code>, then run{' '}
-                        <code>~/.local/bin/clowdy-server restart</code>. Run{' '}
-                        <code>~/.local/bin/clowdy-server token-show</code> and copy the token securely
+                        Use the server's trusted-network IP and a free port, then copy the token securely:
+                        <br />
+                        <code>~/.local/bin/clowdy-server direct-enable &lt;ip&gt; &lt;port&gt;</code>
+                        <br />
+                        <code>~/.local/bin/clowdy-server restart</code>
+                        <br />
+                        <code>~/.local/bin/clowdy-server token-show</code>
                     </Text>
                 </>
             ) : (
