@@ -29,6 +29,8 @@ import { cn } from '@clowdy/lib';
 import { use, useEffect, useState } from 'react';
 
 import { useRootStore } from '../stores';
+import { type ClowdyActivity, clowdyActivity } from './clowdyActivity';
+import { TaskKeyChip } from './markdown/TaskKeyChip';
 import { StreamLinksContext } from './StreamLinks';
 import styles from './ToolCard.module.css';
 import {
@@ -374,9 +376,83 @@ export function ToolImages({ call, item }: { call: ToolBody; item: StreamItem })
     );
 }
 
+function ActivityText({
+    activity,
+    task,
+}: {
+    activity: ClowdyActivity;
+    task?: { id: string; key: string; title: string };
+}) {
+    return (
+        <span className={styles.headerText}>
+            <Text className={styles.label}>{activity.before}</Text>
+            {task ? <TaskKeyChip task={task} /> : activity.task && <code className={styles.chip}>{activity.task}</code>}
+            {activity.after && (
+                <Text className={styles.label} title={activity.after}>
+                    {activity.after}
+                </Text>
+            )}
+        </span>
+    );
+}
+
+/** The disclosure control matches the other tool rows: a chevron, not a second heading. */
+function ActivityChevron() {
+    const { state } = useCollapsible();
+
+    return (
+        <CollapsibleTrigger
+            as="button"
+            asChild={false}
+            className={styles.disclosure}
+            aria-label={state.isExpanded ? 'Hide details' : 'Show details'}
+        >
+            <ChevronDown
+                className={cn('chevron', 'next', styles.chevron)}
+                aria-expanded={state.isExpanded}
+                aria-hidden
+            />
+        </CollapsibleTrigger>
+    );
+}
+
 /** One tool call as a line of the turn, with details available on opening. */
 export function ToolCard({ call, item }: ToolCardProps) {
+    const { taskOfKey } = use(StreamLinksContext);
     if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
+    const activity = clowdyActivity(call.name, call.input, call.output, call.state, call.error);
+    const task = activity?.task ? taskOfKey?.(activity.task) : undefined;
+    // Without a task link there is no way to inspect the result after hiding it.
+    if (activity?.details && (activity.before !== 'Read task' || task)) {
+        return (
+            <Collapsible className={styles.root}>
+                <div className={cn(styles.header, styles.staticHeader)}>
+                    <span className={styles.icon} aria-hidden>
+                        <Tool />
+                    </span>
+                    <ActivityText activity={activity} task={task} />
+                    <ActivityChevron />
+                </div>
+                <CollapsibleMotionContent className={styles.collapse}>
+                    <div className={styles.content}>
+                        <pre className={styles.pre}>{activity.details}</pre>
+                    </div>
+                </CollapsibleMotionContent>
+            </Collapsible>
+        );
+    }
+    if (activity && (!activity.task || task || activity.standalone)) {
+        return (
+            <div className={styles.root}>
+                <div className={cn(styles.header, styles.staticHeader)}>
+                    <span className={styles.icon} aria-hidden>
+                        <Tool />
+                    </span>
+                    <ActivityText activity={activity} task={task} />
+                </div>
+            </div>
+        );
+    }
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
     const { log, icon, fileOperation, compactInput } = describeTool(call.name, call.input, call.output, call);

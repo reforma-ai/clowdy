@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { FixtureTransport } from '../daemon/fixtureTransport';
+import { RootStore, RootStoreProvider } from '../stores';
 import { StreamLinksContext } from './StreamLinks';
 import { ToolCard } from './ToolCard';
 
@@ -48,6 +50,332 @@ const draw = (fields?: Partial<Call>) => act(async () => root.render(<ToolCard c
 const header = () => container.querySelector<HTMLElement>('button')!;
 
 describe('ToolCard', () => {
+    it('keeps question choices and answers available through the shell display', async () => {
+        const command = 'clowdy chat read cht_123';
+        const output = JSON.stringify({
+            chatId: 'cht_123',
+            title: 'Design',
+            messages: [{ role: 'question', text: 'Pick one', options: [{ id: 'a', label: 'Yes' }], answer: 'a' }],
+        });
+        await draw({ name: 'Bash', input: { command }, output });
+        expect(header().querySelector('code')?.textContent).toBe(command);
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Yes');
+        expect(container.textContent).toContain('answer');
+    });
+
+    it('shows workflow status counts and identifies a truncated result', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'clowdy workflow status wfr_123' },
+            output: JSON.stringify({
+                runId: 'wfr_123',
+                state: 'succeeded',
+                phase: 'Review',
+                calls: { total: 3, failed: 0 },
+                result: { text: 'Part of the result', chars: 9000, truncated: true },
+            }),
+        });
+        await act(async () => header().click());
+        expect(container.textContent).toContain('total 3');
+        expect(container.textContent).toContain('9000 characters total');
+        expect(container.textContent).toContain('Part of the result');
+    });
+
+    it('shows worktree location when a thread is spawned', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'clowdy thread spawn --title Fix --prompt Review --worktree' },
+            output: JSON.stringify({
+                threadId: 'cht_1',
+                title: 'Fix',
+                state: 'working',
+                worktree: { path: '/tmp/fix', branch: 'clowdy/fix', base: 'next' },
+            }),
+        });
+        await act(async () => header().click());
+        expect(container.textContent).toContain('/tmp/fix');
+        expect(container.textContent).toContain('clowdy/fix');
+    });
+
+    it.each([
+        ['clowdy task list', '{"tasks":[{"key":"CLO-123","title":"Repair"}]}', 'Listed tasks', 'Repair'],
+        [
+            'clowdy chat read cht_123',
+            '{"chatId":"cht_123","title":"Design","messages":[{"text":"Hello"}]}',
+            'Read chat',
+            'Hello',
+        ],
+    ])('shows meaningful results for %s', async (command, output, title, detail) => {
+        await draw({ name: 'Bash', input: { command }, output });
+        expect(container.textContent).toContain(title);
+        await act(async () => header().click());
+        expect(container.textContent).toContain(detail);
+    });
+
+    it.each([
+        ['Bash', { command: 'clowdy thread tell cht_123 --mode queue "Please check"' }],
+        ['exec_command', { cmd: '"$CLOWDY_CLI" thread tell cht_123 --mode queue "Please check"' }],
+        ['shell', { command: 'clowdy thread tell cht_123 --mode queue "Please check"' }],
+    ])('shows a short queued message for %s', async (name, input) => {
+        await draw({
+            name,
+            input,
+            output: '{"delivery":"queued"}',
+        });
+        expect(container.textContent).toContain('Please check');
+        expect(container.textContent).toContain('cht_123');
+        expect(container.querySelector('button')).toBeNull();
+    });
+
+    it.each([
+        [
+            'clowdy workflow status wfr_123',
+            '{"runId":"wfr_123","state":"failed","error":"Worker failed"}',
+            'Worker failed',
+        ],
+        ['clowdy workflow validate --name check', '{"ok":false,"errors":[{"message":"Syntax error"}]}', 'Syntax error'],
+    ])('preserves errors from %s', async (command, output, error) => {
+        await draw({ name: 'Bash', input: { command }, output });
+        expect(header().querySelector('code')?.textContent).toBe(command);
+        await act(async () => header().click());
+        expect(container.textContent).toContain(error);
+    });
+
+    it('shows a completed workflow start with its run identifier', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'clowdy workflow run --name review' },
+            output: '{"runId":"wfr_ABC123","state":"running"}',
+        });
+        expect(container.textContent).toContain('Started workflow');
+        expect(container.textContent).toContain('review');
+        expect(container.textContent).toContain('wfr_ABC123');
+        expect(container.querySelector('button')).toBeNull();
+    });
+
+    it('distinguishes a workflow waiting for a place', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'clowdy workflow run --name review' },
+            output: '{"runId":"wfr_ABC123","state":"queued"}',
+        });
+        expect(container.textContent).toContain('Queued workflow');
+        expect(container.textContent).toContain('wfr_ABC123');
+    });
+
+    it('keeps workflow arguments accessible in the shell details', async () => {
+        const command = `clowdy workflow run --name review --args '{"scope":"desktop"}'`;
+        await draw({ name: 'Bash', input: { command }, output: '{"runId":"wfr_ABC123","state":"running"}' });
+        await act(async () => header().click());
+        expect(container.textContent).toContain('desktop');
+    });
+
+    it('keeps an unrecognized workflow result in the shell details', async () => {
+        const output = '{"runId":"wfr_ABC123","state":"unknown"}';
+        await draw({ name: 'Bash', input: { command: 'clowdy workflow run --name review' }, output });
+        await act(async () => header().click());
+        expect(container.textContent).toContain(output);
+    });
+
+    it('keeps a workflow stop that changed nothing in the shell display', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'clowdy workflow stop wfr_ABC123' },
+            output: '{"runId":"wfr_ABC123","state":"succeeded","changed":false,"message":"Already finished"}',
+        });
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Already finished');
+    });
+
+    it('shows the resulting worktree branch', async () => {
+        await draw({
+            name: 'shell',
+            input: { command: 'clowdy worktree name fix-test' },
+            output: '{"branch":"clowdy/fix-test","previous":"clowdy/old"}',
+        });
+        expect(container.textContent).toContain('clowdy/fix-test');
+        expect(container.textContent).toContain('clowdy/old');
+        expect(container.querySelector('button')).toBeNull();
+    });
+
+    it('preserves an incomplete worktree result', async () => {
+        const output = '{"branch":"clowdy/fix-test"}';
+        await draw({ name: 'shell', input: { command: 'clowdy worktree name fix-test' }, output });
+        await act(async () => header().click());
+        expect(container.textContent).toContain(output);
+    });
+    it('presents a completed task status update on one line', async () => {
+        const store = new RootStore(new FixtureTransport());
+        await store.load();
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext
+                        value={{
+                            taskOfKey: key =>
+                                key === 'CLO-345' ? { id: 't1', key, title: 'Fix the issue' } : undefined,
+                        }}
+                    >
+                        <ToolCard
+                            call={call({
+                                name: 'exec_command',
+                                input: { cmd: '"$CLOWDY_CLI" task update CLO-345 --status Done' },
+                                output: '{"task":{"key":"CLO-345","status":"Done"}}',
+                            })}
+                        />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).toContain('TaskCLO-345status set to Done');
+        expect(container.querySelectorAll('button')).toHaveLength(1);
+        store.dispose();
+    });
+
+    it('keeps a location and a description update readable when the task is linked', async () => {
+        const store = new RootStore(new FixtureTransport());
+        await store.load();
+        const links = {
+            taskOfKey: (key: string) => (key === 'CLO-345' ? { id: 't1', key, title: 'Fix the issue' } : undefined),
+        };
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={links}>
+                        <ToolCard
+                            call={call({
+                                name: 'Bash',
+                                input: { command: 'clowdy task location-add CLO-345 --path /work/clowdy' },
+                                output: JSON.stringify({
+                                    task: { key: 'CLO-345', title: 'Fix the issue' },
+                                    location: { path: '/work/clowdy', chatId: 'cht_1' },
+                                }),
+                            })}
+                        />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).toContain('/work/clowdy');
+        expect(container.textContent).not.toContain('cht_1');
+        const locationDetails = container.querySelector<HTMLButtonElement>('[aria-label="Show details"]');
+        expect(locationDetails?.getAttribute('aria-expanded')).toBe('false');
+        await act(async () => locationDetails?.click());
+        expect(container.textContent).toContain('cht_1');
+        await act(async () => root.render(null));
+
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={links}>
+                        <ToolCard
+                            call={call({
+                                name: 'Bash',
+                                input: { command: 'clowdy task update CLO-345 --description "Keep the redirect"' },
+                                output: JSON.stringify({
+                                    task: {
+                                        key: 'CLO-345',
+                                        title: 'Fix the issue',
+                                        description: 'Keep the redirect',
+                                        status: 'In progress',
+                                    },
+                                }),
+                            })}
+                        />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).not.toContain('Keep the redirect');
+        const disclosure = container.querySelector<HTMLButtonElement>('[aria-label="Show details"]');
+        expect(disclosure?.getAttribute('aria-expanded')).toBe('false');
+        await act(async () => disclosure?.click());
+        expect(container.textContent).toContain('Keep the redirect');
+        expect(container.querySelector('[aria-label="Hide details"]')?.getAttribute('aria-expanded')).toBe('true');
+        store.dispose();
+    });
+
+    it.each([
+        ['a pipeline', 'clowdy task update CLO-345 --status Done | cat', '{"task":{"key":"CLO-345","status":"Done"}}'],
+        ['a redirect', 'clowdy task update CLO-345 --status Done > out', '{"task":{"key":"CLO-345","status":"Done"}}'],
+        ['shell expansion', 'clowdy task update CLO-345 --title !event', '{"task":{"key":"CLO-345","title":"event"}}'],
+        ['an incomplete result', 'clowdy task update CLO-345 --status Done', '{"task":'],
+        [
+            'a JSON failure',
+            'clowdy task update CLO-345 --status Done --json',
+            '{"ok":false,"error":{"message":"Denied"}}',
+        ],
+    ])('keeps %s in the ordinary shell display', async (_case, command, output) => {
+        await draw({ name: 'Bash', input: { command }, output });
+        expect(header().querySelector('code')?.textContent).toBe(command);
+        await act(async () => header().click());
+        expect(container.textContent).toContain(output);
+    });
+
+    it('does not report success while an update is running', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'clowdy task update CLO-345 --status Done' },
+            state: 'running',
+            output: undefined,
+        });
+        expect(header().textContent).not.toContain('status set');
+    });
+
+    it('keeps task results accessible when the task cannot be linked', async () => {
+        const output = '{"task":{"key":"CLO-345","status":"Done"}}';
+        await draw({ name: 'Bash', input: { command: 'clowdy task update CLO-345 --status Done' }, output });
+        await act(async () => header().click());
+        expect(container.textContent).toContain(output);
+    });
+
+    it('keeps a task comment accessible instead of hiding its body', async () => {
+        const body = 'The useful finding needs more detail. '.repeat(4);
+        const command = `clowdy task comment CLO-345 "${body}"`;
+        await draw({ name: 'Bash', input: { command }, output: JSON.stringify({ comment: { body }, total: 1 }) });
+        await act(async () => header().click());
+        expect(container.textContent).toContain(body);
+    });
+
+    it('shows a short task comment even when its task is unavailable', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'clowdy task comment CLO-123 "Found it"' },
+            output: '{"comment":{"body":"Found it"},"total":1}',
+        });
+        expect(container.textContent).toContain('CLO-123');
+        expect(container.textContent).toContain('Found it');
+        expect(container.querySelector('button')).toBeNull();
+    });
+
+    it('does not mistake a title containing an option name for a status update', async () => {
+        const command = "clowdy task update CLO-345 --title '--status'";
+        await act(async () =>
+            root.render(
+                <StreamLinksContext value={{ taskOfKey: key => ({ id: 't1', key, title: '--status' }) }}>
+                    <ToolCard
+                        call={call({
+                            name: 'Bash',
+                            input: { command },
+                            output: '{"task":{"key":"CLO-345","status":"Done"}}',
+                        })}
+                    />
+                </StreamLinksContext>
+            )
+        );
+        expect(header().textContent).toContain(command);
+        await act(async () => header().click());
+        expect(container.textContent).toContain('--status');
+    });
+
+    it('keeps task creation details when the created task is not yet available', async () => {
+        const output = '{"task":{"key":"CLO-345","title":"A useful title"}}';
+        await draw({ name: 'Bash', input: { command: 'clowdy task create "A useful title"' }, output });
+        await act(async () => header().click());
+        expect(container.textContent).toContain('A useful title');
+    });
+
     it('shows a tool search without duplicating its input and keeps its results', async () => {
         await draw({
             name: 'ToolSearch',
