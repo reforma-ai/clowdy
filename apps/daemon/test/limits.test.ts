@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 
+import { AgentRegistry } from '../src/engine/acp/registry';
 import { backoffDelay, EngineLimits, parseLimit } from '../src/runs/limits';
 import { CONTINUE_MESSAGE } from '../src/runs/prompts';
 import {
@@ -379,6 +380,45 @@ describe('subscription limits', () => {
             5000
         );
         expect(engine.turns.filter(options => options.resumeSessionId)).toHaveLength(3);
+    });
+
+    test('custom agent names appear in live and queued usage limit messages', async () => {
+        const resets = Date.now() + 60_000;
+        const engine = new ScriptEngine(async function* ({ signal }) {
+            yield { type: 'session', sessionId: 's1' };
+            yield { type: 'limit', status: 'rejected', resetsAt: resets };
+            await untilAborted(signal);
+        });
+        const agents = new AgentRegistry({ providers: [] });
+        agents.add({ id: 'mine', name: 'My Agent', command: 'my-agent', args: [] });
+        const h = await startHarness(
+            {},
+            {
+                agents,
+                engines: new Map([
+                    ['fake', engine],
+                    ['mine', engine],
+                ]),
+            }
+        );
+        harnesses.push(h);
+        const project = h.openRepo();
+        const start = () => {
+            const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'mine', mode: 'default' });
+            return h.ok('chat.send', { chatId: chat.id, text: 'go' }).runId as string;
+        };
+        const first = start();
+        await waitFor(() => h.run(first).status === 'blocked', 'the custom agent to pause');
+        expect(h.run(first).statusReason).toContain('My Agent is at its usage limit');
+        expect(h.events().find(event => event.data.type === 'notice')?.data).toMatchObject({
+            text: expect.stringContaining('My Agent reached its usage limit'),
+        });
+        const second = start();
+        await waitFor(
+            () => h.run(second).statusReason?.includes('My Agent is at its usage limit') === true,
+            'the next run to queue'
+        );
+        expect(h.run(second).statusReason).toContain('My Agent is at its usage limit');
     });
 
     test('a reset more than a day away pauses the engine, says so with an error notice, and the pause survives a restart', async () => {

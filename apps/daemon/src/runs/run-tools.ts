@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 import { messageWithFiles } from '../attachments/message';
 import { withResultFiles } from '../engine/tool-result';
-import { PROVIDERS } from '../providers/builtin';
 import { defineTool } from './tool-kit';
 
 import type { Run } from '@clowdy/protocol';
@@ -12,11 +11,8 @@ import type { ToolDeps } from './tool-kit';
 export const ASK_USER = 'ask_user';
 
 /** A question tool's canonical name or a title declared by the provider. */
-export function isQuestionTool(name: string, engine: string): boolean {
-    return (
-        name === ASK_USER ||
-        (PROVIDERS.find(provider => provider.spec.id === engine)?.spec.questionToolTitles?.includes(name) ?? false)
-    );
+export function isQuestionTool(name: string, titles: readonly string[] = []): boolean {
+    return name === ASK_USER || titles.includes(name);
 }
 
 /** Orchestrators in the default mode ask the user through a question card and wait for the answer. */

@@ -198,6 +198,10 @@ export class AgentRegistry {
         return this.spec(id)?.fork === true;
     }
 
+    questionToolTitles(id: string): readonly string[] {
+        return this.spec(id)?.questionToolTitles ?? [];
+    }
+
     nameOf(id: string): string {
         return this.spec(id)?.name ?? this.stored.agents.find(agent => agent.id === id)?.name ?? id;
     }
