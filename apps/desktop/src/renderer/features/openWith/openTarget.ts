@@ -95,6 +95,28 @@ export function absolutePath(folder: string, relative: string): string {
 /** Each part of a path or a branch name made safe for an address, the slashes between them kept. */
 const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
 
+/** The repository's HTTPS address without credentials, when the remote can safely be opened in a browser. */
+export function repositoryLink(git: FolderGit | undefined): string | undefined {
+    const repository = remoteLink(git?.remoteUrl)?.href;
+    if (!repository) return undefined;
+    try {
+        const url = new URL(repository);
+        if (
+            url.protocol === 'https:' &&
+            !url.username &&
+            !url.password &&
+            !url.search &&
+            !url.hash &&
+            url.pathname !== '/' &&
+            url.href === repository
+        )
+            return repository;
+    } catch {
+        // Invalid remote addresses do not become browser links.
+    }
+    return undefined;
+}
+
 /**
  * The page on GitHub of what the target is, when the folder's `origin` is a GitHub repository: the repository for the folder itself, `/tree/<branch>/<folder>` for
  * a folder in it, `/blob/<branch>/<file>` for a file. The branch is the one that is checked out (the short hash on a detached HEAD), whether or not it was pushed,
@@ -227,33 +249,10 @@ export function openActions({
     if (link) add('outside', 'github', 'Open in GitHub', () => effects.openUrl(link), undefined, false);
 
     // The shared parser handles credentials and SSH conversion; reject ambiguous SCP-style results before opening them.
-    const repository = !link && relative === '' && kind === 'directory' ? remoteLink(git?.remoteUrl)?.href : undefined;
+    const repository = !link && relative === '' && kind === 'directory' ? repositoryLink(git) : undefined;
 
-    if (repository) {
-        try {
-            const url = new URL(repository);
-
-            if (
-                url.protocol === 'https:' &&
-                !url.username &&
-                !url.password &&
-                !url.search &&
-                !url.hash &&
-                url.pathname !== '/' &&
-                url.href === repository
-            )
-                add(
-                    'outside',
-                    'repository',
-                    'Open repository in browser',
-                    () => effects.openUrl(repository),
-                    undefined,
-                    false
-                );
-        } catch {
-            // The parser may return a malformed URL for an invalid SCP-style remote.
-        }
-    }
+    if (repository)
+        add('outside', 'repository', 'Open repository in browser', () => effects.openUrl(repository), undefined, false);
 
     return actions;
 }

@@ -1982,7 +1982,10 @@ describe('Create PR in the sidebar', () => {
 
         expect(createPRButton()).toBeUndefined();
         expect(buttonOf('Publish first')).toBeUndefined();
-        expect(container.querySelector('[title^="If git.example.com is a GitHub Enterprise host"]')).not.toBeNull();
+        expect(container.textContent).not.toContain('GitHub pull requests');
+        expect(container.textContent).not.toContain('Pull requests unavailable');
+        await press(buttonOf('Open repository in browser')!);
+        expect(opened).toEqual(['https://git.example.com/acme/app']);
     });
 
     it('opens GitLab creation for the published branch without starting GitHub creation', async () => {
@@ -1994,6 +1997,10 @@ describe('Create PR in the sidebar', () => {
             gitWrites: { remote: 'behind' },
         });
         const create = vi.spyOn(transport, 'createGitPullRequest');
+        expect(container.textContent).not.toContain('merge request status is unavailable');
+        await press(buttonOf('Open the repository on GitLab')!);
+        expect(opened).toEqual(['https://gitlab.com/acme/app']);
+        opened = [];
         act(() =>
             runInAction(() => {
                 model.facts.pullRequest.value = {

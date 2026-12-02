@@ -2,13 +2,13 @@ import { CopyButton } from '@clowdy/components/CopyButton';
 import { Panel, PanelHeader } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
-import { Version } from '@clowdy/icons/14';
-import { Github } from '@clowdy/icons/logo';
+import { Globe, Version } from '@clowdy/icons/14';
+import { Github, Gitlab } from '@clowdy/icons/logo';
 import { useEffect, useRef } from 'react';
 
 import { useRootStore } from '../../stores';
 import { openEffects, useFolderGit } from '../openWith';
-import { githubLink } from '../openWith/openTarget';
+import { repositoryLink } from '../openWith/openTarget';
 import { BranchPicker } from './BranchPicker';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequests';
@@ -85,7 +85,9 @@ export function ChangesSidebar({
     const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, pr, facts.pullRequest.stale);
     const hasOpen = rows.some(row => row.state === 'open' || row.state === 'draft');
     const hint = rows.length > 0 ? undefined : accessHint(facts.access, facts.repo);
-    const repositoryLink = githubLink(git, { relative: '', kind: 'directory' });
+    const repository = repositoryLink(git);
+    const host = repository && new URL(repository).hostname;
+    const provider = host === 'github.com' ? 'GitHub' : host === 'gitlab.com' ? 'GitLab' : undefined;
 
     const priorRead = useRef({ history, generation: facts.generation });
     // Git writes and run completion refresh these facts, including a PR created outside Clowdy.
@@ -123,14 +125,20 @@ export function ChangesSidebar({
                     )}
                 </div>
                 <PanelHeader.Actions>
-                    {repositoryLink && (
+                    {repository && (
                         <PanelHeader.Button
-                            aria-label="Open the repository on GitHub"
-                            tooltip="Open on GitHub"
+                            aria-label={provider ? `Open the repository on ${provider}` : 'Open repository in browser'}
+                            tooltip={provider ? `Open on ${provider}` : 'Open repository in browser'}
                             tooltipPlacement="bottom"
-                            onPress={() => openEffects.openUrl(repositoryLink)}
+                            onPress={() => openEffects.openUrl(repository)}
                         >
-                            <Github size={14} />
+                            {provider === 'GitHub' ? (
+                                <Github size={14} />
+                            ) : provider === 'GitLab' ? (
+                                <Gitlab size={14} />
+                            ) : (
+                                <Globe size={14} />
+                            )}
                         </PanelHeader.Button>
                     )}
                     {toggle}
