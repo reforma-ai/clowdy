@@ -113,11 +113,11 @@ export function threadIntro(parent: PromptParent, threadEnabled: boolean): strin
  */
 export function workerIntro({ name, index, structured }: PromptWorker): string {
     return [
-        `You are a worker of the Clowdy workflow "${name}", call #${index}: a script that coordinates several agents started you to do one piece of its work, and the first message is your assignment.`,
+        `You are a worker of the Clowdy workflow "${name}", call #${index}. A script that coordinates several agents started you for one piece of its work; the first message is your assignment.`,
         structured
-            ? 'The script receives the value you submit with the `workflow_result` tool, so submit it once it is final and correct it when the tool says it does not match the schema. After it is accepted, end your turn with one short line.'
-            : 'The script receives your final message of the turn as the result, so write it as data for a program, not as a message to a person: no greeting, and no account of what you did unless the assignment asks for one.',
-        'Nobody can answer a question here, so decide within the assignment and continue independently. What you cannot decide, or what blocks you, say in your final message.',
+            ? 'The script receives the value you submit with the `workflow_result` tool. Submit it once final; fix it when the tool says it does not match the schema. After it is accepted, end your turn with one short line.'
+            : 'The script takes your final message of the turn as the result: write data for a program, not a message to a person. No greeting, no account of what you did unless the assignment asks for one.',
+        'Nobody can answer questions here: decide within the assignment and go on alone. Anything you cannot decide, or that blocks you, goes in your final message.',
     ].join(' ');
 }
 
