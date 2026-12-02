@@ -373,7 +373,9 @@ function BranchMergeDialog({
             }
 
             modal.cancel();
-            toast.success({ message: synced.pushed ? `Pushed ${branch} to origin` : mergeMessage(branch) });
+            toast.success({
+                message: synced.pushed ? `${mergeMessage(branch)} and pushed to origin` : mergeMessage(branch),
+            });
         };
 
         try {
@@ -509,7 +511,7 @@ function BranchMergeDialog({
                             notice = () =>
                                 toast.success({
                                     message: synced.pushed
-                                        ? `Pushed ${response.target} to origin`
+                                        ? `${mergeMessage(response.target)} and pushed to origin`
                                         : mergeMessage(response.target),
                                 });
                     } else if (response.canPush && direction === 'into') {
