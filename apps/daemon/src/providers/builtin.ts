@@ -7,6 +7,7 @@ import { grok } from './grok';
 import { hermes } from './hermes';
 import { omp } from './omp';
 import { opencode } from './opencode';
+import { pi } from './pi';
 
 import type { Provider } from './types';
 
@@ -28,4 +29,5 @@ export const PROVIDERS: readonly Provider[] = [
     grok,
     omp,
     hermes,
+    pi,
 ];

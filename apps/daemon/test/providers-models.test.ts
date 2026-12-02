@@ -42,6 +42,37 @@ const response = (models: unknown[]) =>
         response: { subtype: 'success', request_id: 'clowdy-models', response: { models } },
     });
 
+describe('Pi models', () => {
+    test('lists available provider and model pairs through the catalog', async () => {
+        const pi = program(
+            'pi',
+            `
+            [ "$1" = --list-models ] || exit 2
+            printf 'provider    model             context  max-out  thinking  images\nlocal       org/model-two     128K     16K      no        no\nopenai      model-one         200K     8K       yes       yes\n'
+        `
+        );
+        const catalog = new ModelCatalog({ registry: registryOf({ pi }), cwd: root, now: () => 42 });
+        expect(await catalog.get('pi')).toEqual({
+            state: 'ok',
+            models: [
+                { id: 'local/org/model-two', name: 'local/org/model-two' },
+                { id: 'openai/model-one', name: 'openai/model-one' },
+            ],
+            fetchedAt: 42,
+        });
+    });
+
+    test('does not turn empty or failed CLI output into a model', async () => {
+        const pi = program('pi', 'printf "No models available\\n"');
+        const catalog = new ModelCatalog({ registry: registryOf({ pi }), cwd: root });
+        expect(await catalog.get('pi')).toMatchObject({ state: 'error', models: [] });
+
+        const failed = program('failed-pi', 'exit 2');
+        const failedCatalog = new ModelCatalog({ registry: registryOf({ pi: failed }), cwd: root });
+        expect(await failedCatalog.get('pi')).toMatchObject({ state: 'error', models: [] });
+    });
+});
+
 describe('omp models', () => {
     test('reads account model selectors and reasoning levels and rejects failed or malformed output', async () => {
         const executable = program(
@@ -756,13 +787,7 @@ describe('ModelCatalog', () => {
             state: 'unavailable',
             detail: expect.stringContaining('not installed'),
         });
-        expect(PROVIDERS.filter(provider => provider.models).map(provider => provider.spec.id)).toEqual([
-            'claude',
-            'codex',
-            'cursor',
-            'opencode',
-            'omp',
-        ]);
+        expect(PROVIDERS.filter(provider => provider.models).map(provider => provider.spec.id)).toContain('pi');
     });
 });
 

@@ -100,6 +100,8 @@ export interface AgentSpec {
     clientMeta?: Record<string, unknown>;
     /** Provider-specific ACP v1 child-session wire extension. */
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
+    /** Cancel provider-specific requests that cannot be represented faithfully by Clowdy's approval UI. */
+    cancelPermissionRequest?: (request: import('./permission').PermissionParams) => boolean;
     /** The message that makes the agent compact its conversation (verified: both report it as a "Compact conversation" tool call and a smaller context). Absent when it has none. */
     compact?: string;
     /**

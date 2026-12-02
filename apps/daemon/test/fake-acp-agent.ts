@@ -615,6 +615,27 @@ const app = agent({ name: 'fake-acp-agent' })
                         );
                         break;
                     }
+                    case 'pi-select': {
+                        const count = Number(rest[0]);
+                        const answer = (await client.request(methods.client.session.requestPermission, {
+                            sessionId,
+                            toolCall: {
+                                toolCallId: 'pi-ui-select',
+                                title: 'Select an option',
+                                kind: 'other',
+                                rawInput: { method: 'select' },
+                            },
+                            options: Array.from({ length: count }, (_, index) => ({
+                                optionId: `choice-${index}`,
+                                name: `Choice ${index}`,
+                                kind: 'allow_once' as const,
+                            })),
+                        })) as { outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' } };
+                        await say(
+                            `permission: ${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome}`
+                        );
+                        break;
+                    }
                     case 'permcancel': {
                         // The agent takes its request back after a moment (`$/cancel_request`); the client answers it `cancelled`.
                         const withdraw = new AbortController();
