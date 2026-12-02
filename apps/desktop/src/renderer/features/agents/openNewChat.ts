@@ -1,5 +1,6 @@
 import { mainFolder } from '@clowdy/protocol';
 
+import { newChatDefaults } from '../chats/newChatDefaults';
 import { groupFolderOf, resolveSelection, visibleChats } from './agentTree';
 
 import type { ChatWorkspace, FolderId, ProjectFolder } from '@clowdy/protocol';
@@ -9,7 +10,12 @@ import type { ProjectState, ProjectUi } from '../../stores';
 export function openNewChat(project: ProjectState | undefined, ui: ProjectUi, folderId?: FolderId): void {
     if (!project) {
         if (ui.draft && folderId === undefined) ui.showChat();
-        else ui.openDraft();
+        else
+            ui.openDraft(
+                [],
+                null,
+                folderId === undefined && newChatDefaults.worktree === 'new' ? { mode: 'new' } : null
+            );
         return;
     }
 
@@ -40,7 +46,11 @@ export function openNewChat(project: ProjectState | undefined, ui: ProjectUi, fo
     ui.openDraft(
         [],
         target === main ? null : target,
-        workspace?.folderId === target ? { mode: 'existing', path: workspace.path } : null
+        newChatDefaults.worktree === 'new'
+            ? { mode: 'new' }
+            : newChatDefaults.worktree === 'current' && workspace?.folderId === target
+              ? { mode: 'existing', path: workspace.path }
+              : null
     );
 }
 
