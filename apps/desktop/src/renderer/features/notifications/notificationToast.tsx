@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 
+import { ProjectIcon } from '../../shared/ProjectIcon';
 import { notificationPreferences } from './notificationPreferences';
 
 import type { DesktopNotification } from '../../../shared/bridge';
@@ -13,6 +14,7 @@ function flush(): void {
     document.removeEventListener('visibilitychange', flush);
     for (const { notification, root } of pending.splice(0)) {
         if (notificationPreferences.scope === 'none') continue;
+        const project = root.projects.find(candidate => candidate.id === notification.projectId);
         // Older shells can report a failure without the event kind.
         const kind =
             notification.kind ??
@@ -32,6 +34,7 @@ function flush(): void {
                       : kind === 'failure'
                         ? 'error'
                         : 'info',
+            badge: project && { label: project.name, icon: <ProjectIcon project={project} /> },
             title: notification.title,
             message: notification.body,
             timeout: 12_000,
