@@ -73,15 +73,15 @@ Implement supported Cursor subagent activity and investigate the observed stalle
 
 Move vendor-specific launch effects, limits, names and question matching into provider declarations while preserving configuration precedence and permission rules. Keep protocol-shaped logic shared where it is genuinely generic.
 
-- [ ] Complete
-  - [ ] Common registry no longer contains provider-specific launch policy
-  - [ ] Limits and question matching derive from declarations without altering existing behavior
+- [x] Complete
+  - [x] Common registry no longer contains provider-specific launch policy
+  - [x] Limits and question matching derive from declarations without altering existing behavior
 
 **Files:** `apps/daemon/src/engine/acp/catalog.ts`, `registry.ts`, `apps/daemon/src/providers/claude/index.ts`, `codex/index.ts`, `cursor/index.ts`, `apps/daemon/src/config.ts`, `runs/limits.ts`, `runs/run-tools.ts`, focused tests.
 
 **Done when:** An additional provider can declare these policies without vendor-specific conditionals in the shared runtime.
 **Verify:** Focused registry, ACP session, limits and question tests; compare existing environment precedence.
-**Commits:** None yet.
+**Commits:** e611b24c3 and eca4437d2 — provider runtime policies and config boundary; checked: 317 daemon tests, root typecheck and lint, desktop data-dir test, isolated daemon startup and cap validation; not checked: non-macOS and real Gemini permissions.
 
 ## Stage 5 — Verified capability parity
 
