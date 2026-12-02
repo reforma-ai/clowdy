@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
@@ -20,6 +21,7 @@ import { openEffects, refreshFolderGit } from '../openWith';
 import { branchPullRequestsOf } from './branchPullRequests';
 import { ChangesSidebar } from './ChangesSidebar';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
+import { resetGitHubSetupAttempts } from './githubSetupAttempt';
 import { placeChangesOf } from './PlaceChanges';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
@@ -181,6 +183,7 @@ const historyPr = (number: number, state: GitPullRequestSummary['state'], title:
 });
 
 beforeEach(() => {
+    resetGitHubSetupAttempts();
     const create = Modal.create.bind(Modal);
 
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
@@ -201,6 +204,7 @@ afterEach(async () => {
     stop?.();
     store.dispose();
     sourceControlPreferences.setAutoSync(true);
+    resetGitHubSetupAttempts();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -2179,6 +2183,48 @@ describe('Create PR in the sidebar', () => {
         expect(push).toHaveBeenCalledTimes(1);
         expect(create).toHaveBeenCalledTimes(1);
         expect(opened).toEqual([]);
+    });
+
+    it.each(['no_gh', 'not_signed_in'] as const)('offers setup on GitHub when access is %s', async access => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: access };
+            },
+        });
+        expect(buttonOf('Ask an agent to set up GitHub CLI')).toBeDefined();
+        expect(buttonOf('Recheck GitHub')).toBeDefined();
+    });
+
+    it('keeps an existing new-chat draft when starting setup', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+            },
+        });
+        const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
+        const doc = plainTextToDoc('An unfinished message');
+        act(() => {
+            ui.openDraft();
+            ui.newChatDrafts.updateDoc(ui.draftId!, doc);
+        });
+        const draftId = ui.draftId!;
+        const chat = store.selectedProject!.chats.get('c-9')!;
+        vi.spyOn(store, 'command')
+            .mockResolvedValueOnce({ ok: true, requestId: 'created', data: { chat } })
+            .mockResolvedValueOnce({ ok: true, requestId: 'sent', data: {} });
+        await press(buttonOf('Ask an agent to set up GitHub CLI')!);
+        expect(store.command).toHaveBeenCalledTimes(2);
+        expect(ui.newChatDrafts.get(draftId)?.doc).toEqual(doc);
+    });
+
+    it.each(['gitlab.com', 'git.example.com'] as const)('does not offer GitHub setup for %s', async host => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: `git@${host}:acme/app.git` };
+            },
+        });
+        expect(buttonOf('Ask an agent to set up GitHub CLI')).toBeUndefined();
     });
 
     it('opens GitLab creation for the published branch without starting GitHub creation', async () => {
