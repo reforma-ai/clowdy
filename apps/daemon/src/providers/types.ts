@@ -38,7 +38,7 @@ export interface PermissionPlan {
     mode?: string;
     /** Refuse to start if the agent does not offer the required permission mode. */
     strictMode?: boolean;
-    /** What the agent is started with for the preset: environment, tools it is given or refused, Codex config, the same shape a setting's effect has. */
+    /** What the agent is started with for the preset: environment or provider-owned data, the same shape a setting's effect has. */
     effect?: SettingEffect;
     /** What Clowdy does with the agent's permission requests: `ask` puts them to the person, `allow` answers every one with its allow option. */
     answer: 'ask' | 'allow';

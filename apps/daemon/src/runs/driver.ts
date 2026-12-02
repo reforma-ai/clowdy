@@ -51,6 +51,7 @@ import type {
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { RunWork } from '../db/runs';
+import type { AgentRegistry } from '../engine/acp/registry';
 import type { EngineRegistry, EngineSession, LatePromptSuggestion, ToolDefinition } from '../engine/types';
 import type { Store } from '../store';
 import type { LimitSignal } from './limits';
@@ -65,6 +66,7 @@ export interface DriverDeps {
     config: Config;
     runs: RunService;
     engines: EngineRegistry;
+    agents: AgentRegistry;
     /** Where the files an answer to a question carries are: the turn a durable answer starts reads them. */
     attachments: AttachmentsService;
     /** The tools a run gets: a chat orchestrator's. */
@@ -1251,7 +1253,7 @@ export class RunDriver {
                     (event.type === 'tool' &&
                         event.state === 'running' &&
                         event.agentId === undefined &&
-                        !isQuestionTool(event.name));
+                        !isQuestionTool(event.name, this.deps.agents.questionToolTitles(run.engine)));
                 if (advances && !live.questionPause && runs.statusOf(run.id) === 'waiting_user') {
                     const questionId = runs.prepareLiveQuestion(run.id);
                     if (questionId) {
@@ -1302,7 +1304,7 @@ export class RunDriver {
                         break;
                     case 'tool':
                         // `ask_user` shows as a question card instead. Cursor reports that call as `MCP: tool` and the turn stops before its name arrives.
-                        if (isQuestionTool(event.name)) {
+                        if (isQuestionTool(event.name, this.deps.agents.questionToolTitles(run.engine))) {
                             break;
                         }
 
@@ -1628,7 +1630,7 @@ export class RunDriver {
                 store.emit(run.projectId, {
                     type: 'notice',
                     level: far ? 'error' : 'warn',
-                    text: `${engineName(run.engine)} reached its usage limit${far ? ` and is paused until ${formatMoment(until, now)}, more than a day from now` : `; its runs continue at ${formatMoment(until, now)}`}`,
+                    text: `${engineName(run.engine, this.deps.agents)} reached its usage limit${far ? ` and is paused until ${formatMoment(until, now)}, more than a day from now` : `; its runs continue at ${formatMoment(until, now)}`}`,
                 })
             );
         }
@@ -1643,7 +1645,7 @@ export class RunDriver {
                 live.turn?.abort();
             } else if (current.status === 'blocked' && current.usageLimitUntil !== undefined) {
                 runs.setStatus(runId, 'blocked', {
-                    reason: `${engineName(run.engine)} is at its usage limit until ${formatMoment(until, now)}; this run continues then`,
+                    reason: `${engineName(run.engine, this.deps.agents)} is at its usage limit until ${formatMoment(until, now)}; this run continues then`,
                     usageLimitUntil: until,
                 });
             }
@@ -1670,8 +1672,8 @@ export class RunDriver {
                 usageLimitUntil: until,
                 reason:
                     retry.kind === 'limit'
-                        ? `${engineName(run.engine)} is at its usage limit until ${formatMoment(until!, now)}; this run continues then`
-                        : `${engineName(run.engine)} is busy (${firstLine(retry.message)}); trying again in ${Math.ceil(retry.delayMs / 1000)} s`,
+                        ? `${engineName(run.engine, this.deps.agents)} is at its usage limit until ${formatMoment(until!, now)}; this run continues then`
+                        : `${engineName(run.engine, this.deps.agents)} is busy (${firstLine(retry.message)}); trying again in ${Math.ceil(retry.delayMs / 1000)} s`,
             });
         });
 

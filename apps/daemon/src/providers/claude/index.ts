@@ -12,7 +12,7 @@ import type { Provider } from '../types';
  * Clowdy's own command, which the agent runs in its shell for tasks and threads: a preset that asks lets it through, so the person is not asked
  * about the runtime's own calls (the adapter hands `_meta.claudeCode.options.allowedTools` to the SDK as permission rules).
  */
-const CLOWDY_COMMAND: SettingEffect = { allowedTools: ['Bash(clowdy:*)'] };
+const CLOWDY_COMMAND: SettingEffect = { providerData: { allowedTools: ['Bash(clowdy:*)'] } };
 
 export const claude: Provider = {
     gitTextPriority: 1,
@@ -21,6 +21,8 @@ export const claude: Provider = {
     spec: {
         id: 'claude',
         name: 'Claude Code',
+        runCap: 6,
+        foldEffects: foldToolRules,
         programs: ['claude'],
         elicitation: true,
         launch: {
@@ -69,7 +71,7 @@ export const claude: Provider = {
                 description:
                     'Let Claude Code start sub-agents inside a run. Off hides them, so agents delegate through Clowdy only.',
                 default: true,
-                effect: on => (on ? {} : { disallowedTools: ['Agent', 'Task', 'ListAgents'] }),
+                effect: on => (on ? {} : { providerData: { disallowedTools: ['Agent', 'Task', 'ListAgents'] } }),
             },
             {
                 id: 'longContext',
@@ -127,3 +129,31 @@ export const claude: Provider = {
         'auto'
     ),
 };
+
+function foldToolRules(effects: readonly SettingEffect[], meta: Record<string, unknown> | undefined) {
+    const rules = effects.map(
+        effect => effect.providerData as { allowedTools?: string[]; disallowedTools?: string[] } | undefined
+    );
+    const allowedTools = rules.flatMap(rule => rule?.allowedTools ?? []);
+    const disallowedTools = rules.flatMap(rule => rule?.disallowedTools ?? []);
+    if (!allowedTools.length && !disallowedTools.length) return { sessionMeta: meta };
+    const record = (value: unknown): value is Record<string, unknown> =>
+        typeof value === 'object' && value !== null && !Array.isArray(value);
+    const claudeCode = record(meta?.claudeCode) ? meta.claudeCode : {};
+    const options = record(claudeCode.options) ? claudeCode.options : {};
+    const union = (key: 'allowedTools' | 'disallowedTools', extra: string[]) =>
+        extra.length ? { [key]: [...new Set([...(Array.isArray(options[key]) ? options[key] : []), ...extra])] } : {};
+    return {
+        sessionMeta: {
+            ...meta,
+            claudeCode: {
+                ...claudeCode,
+                options: {
+                    ...options,
+                    ...union('disallowedTools', disallowedTools),
+                    ...union('allowedTools', allowedTools),
+                },
+            },
+        },
+    };
+}

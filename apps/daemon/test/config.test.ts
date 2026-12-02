@@ -6,6 +6,15 @@ import { daemonDataDir } from '@clowdy/protocol';
 import { ConfigError, loadConfig } from '../src/config';
 
 describe('config', () => {
+    test('provider caps keep the legacy environment overrides and the generic fallback', () => {
+        const config = loadConfig(
+            { CLOWDY_MAX_RUNS_CLAUDE: '9', CLOWDY_MAX_RUNS_CODEX: '2', CLOWDY_MAX_RUNS_AGENT: '7' },
+            'linux'
+        );
+        expect(config.engineCaps).toMatchObject({ claude: 9, codex: 2, fake: 1000 });
+        expect(config.defaultEngineCap).toBe(7);
+    });
+
     test('defaults: fake engine, random port and token, 8 runs, normal speed', () => {
         const config = loadConfig({}, 'linux');
 

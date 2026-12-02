@@ -65,6 +65,7 @@ import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { AttachmentRecord } from '../db/attachments';
 import type { RunProcess } from '../db/runs';
+import type { AgentRegistry } from '../engine/acp/registry';
 import type { ApprovalRequest, EngineRegistry } from '../engine/types';
 import type { Store } from '../store';
 import type { WorkerResults } from './worker-tools';
@@ -159,7 +160,8 @@ export class RunService {
         private store: Store,
         private config: Config,
         private engines: EngineRegistry,
-        private attachments: AttachmentsService
+        private attachments: AttachmentsService,
+        agents: AgentRegistry
     ) {
         this.limits = new EngineLimits(config.engineCaps, {
             defaultCap: config.defaultEngineCap,
@@ -173,6 +175,7 @@ export class RunService {
             store,
             config,
             this.limits,
+            agents,
             runId => this.setStatus(runId, 'running'),
             (runId, reason, usageLimitUntil) => this.setStatus(runId, 'queued', { reason, usageLimitUntil })
         );

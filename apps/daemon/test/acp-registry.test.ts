@@ -312,6 +312,59 @@ describe('AgentRegistry', () => {
         expect(() => reg.add({ id: 'plain', name: 'Again', command: 'x', args: [] })).toThrow(AgentRegistryError);
     });
 
+    test('a provider folds its own settings and permission data before user environment overrides', async () => {
+        program('policy-agent', 'policy 1.0.0');
+        const reg = new AgentRegistry({
+            discovery: discovery(),
+            providers: [
+                {
+                    spec: {
+                        id: 'policy',
+                        name: 'Policy',
+                        programs: ['policy-agent'],
+                        launch: { kind: 'binary', args: [] },
+                        env: { POLICY: 'base', REMOVE: 'base' },
+                        sessionMeta: { initial: true },
+                        settings: [
+                            {
+                                id: 'feature',
+                                label: 'Feature',
+                                description: 'Feature',
+                                default: true,
+                                effect: () => ({ env: { REMOVE: null }, providerData: 'setting' }),
+                            },
+                        ],
+                        foldEffects: (effects, meta) => ({
+                            env: {
+                                POLICY: effects
+                                    .map(effect => effect.providerData)
+                                    .filter(Boolean)
+                                    .join(','),
+                            },
+                            sessionMeta: { ...meta, folded: true },
+                        }),
+                    },
+                    permissions: {
+                        presets: [{ id: 'full', description: 'Full' }],
+                        default: 'full',
+                        apply: () => ({ answer: 'allow', effect: { providerData: 'permission' } }),
+                    },
+                },
+            ],
+        });
+        const resolve = async () => {
+            const result = await reg.resolve('policy');
+            if (!result.ok) throw new Error(result.message);
+            return result.agent;
+        };
+        const agent = await resolve();
+        expect(agent.env.POLICY).toBe('setting,permission');
+        expect(agent.env).not.toHaveProperty('REMOVE');
+        expect(agent.sessionMeta).toEqual({ initial: true, folded: true });
+        reg.update('policy', { env: { POLICY: 'user', REMOVE: 'restored' } });
+        expect((await resolve()).env).toMatchObject({ POLICY: 'user', REMOVE: 'restored' });
+    });
+
     test('the task tools reach an agent through the shell unless its spec says it uses MCP; a custom agent says it in agents.json', () => {
         const reg = registry();
 

@@ -126,7 +126,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
 
         // Before the run service and the driver: an answer to a question carries files as a message does, and both read where they are.
         const attachments = new AttachmentsService(store, config.dataDir);
-        const runs = new RunService(store, config, engines, attachments);
+        const runs = new RunService(store, config, engines, attachments, agents);
         const power = new PowerService(
             config.dataDir,
             () => runs.activeCount() > 0,
@@ -138,6 +138,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             config,
             runs,
             engines,
+            agents,
             attachments,
             tools: (run, mode) =>
                 toolsFor(

@@ -3,6 +3,8 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { daemonDataDir, type EngineId } from '@clowdy/protocol';
 
+import { PROVIDERS } from './providers/builtin';
+
 export interface Config {
     dataDir: string;
     /** Parent folder of the new folder `project.add` makes for a project without folders: `~/Clowdy/projects`. */
@@ -163,8 +165,18 @@ export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = p
         engine,
         maxRuns: numberFrom(env, 'CLOWDY_MAX_RUNS', 8, v => Number.isInteger(v) && v >= 1, 'a positive integer'),
         engineCaps: {
-            claude: numberFrom(env, 'CLOWDY_MAX_RUNS_CLAUDE', 6, isCap, 'a positive integer'),
-            codex: numberFrom(env, 'CLOWDY_MAX_RUNS_CODEX', 4, isCap, 'a positive integer'),
+            ...Object.fromEntries(
+                PROVIDERS.filter(({ spec }) => spec.runCap !== undefined).map(({ spec }) => [
+                    spec.id,
+                    numberFrom(
+                        env,
+                        `CLOWDY_MAX_RUNS_${spec.id.toUpperCase().replaceAll('-', '_')}`,
+                        spec.runCap!,
+                        isCap,
+                        'a positive integer'
+                    ),
+                ])
+            ),
             fake: numberFrom(env, 'CLOWDY_MAX_RUNS_FAKE', 1000, isCap, 'a positive integer'),
         },
         defaultEngineCap: numberFrom(env, 'CLOWDY_MAX_RUNS_AGENT', 4, isCap, 'a positive integer'),
