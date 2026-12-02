@@ -98,3 +98,19 @@ Probe installed providers and their current primary documentation; enable only s
 **Done when:** Each investigated provider's added capability is backed by a probe or primary documentation and gaps are explicit.
 **Verify:** Focused provider tests and isolated real provider flows where available.
 **Commits:** None yet.
+
+## Stage 6 — Provider-owned discovery and usage facts (CLO-466)
+
+**Depends on:** Stage 4; independent of Stage 5 when file ownership is disjoint.
+
+Move provider-specific installation locations and usage-window classification out of shared discovery and desktop display. Keep common mechanisms generic, preserve older daemon/client compatibility and existing provider output.
+
+- [x] Complete
+  - [x] Provider-owned discovery hints include any vendor-specific installation directories
+  - [x] Usage presentation receives classification from provider-produced metadata rather than vendor-specific IDs, with a compatible fallback
+
+**Files:** `apps/daemon/src/engine/acp/discovery.ts`, `registry.ts`, `catalog.ts`, `apps/daemon/src/providers/claude/index.ts`, provider account readers, `packages/protocol/src/agents.ts`, `apps/desktop/src/renderer/features/settings/providers/providerView.ts` and focused tests.
+
+**Done when:** Existing providers retain discovery and usage behavior and a new provider can define its own facts without editing shared vendor conditionals.
+**Verify:** Focused daemon discovery/provider tests, protocol compatibility tests, desktop provider and usage tests, and an isolated UI check.
+**Commits:** b4699bb67 — provider discovery and usage classification; checked: daemon 145, desktop 108, protocol 104, root typecheck and isolated Electron fixtures; not checked: signed-in accounts, actual old daemon, Windows and packaged UI.
