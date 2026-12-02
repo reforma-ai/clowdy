@@ -97,7 +97,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
 
     return (
         <SettingsLayout.Page>
-            <SettingsLayout.Section title="Commits">
+            <SettingsLayout.Section title="Commit messages and pull requests">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Git text provider"
