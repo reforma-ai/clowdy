@@ -81,8 +81,7 @@
 
     /* The plate is the Chip's own, tinted from the toast's inverted colors the way the action button is. */
     .badge {
-        align-self: flex-start;
-        margin-block-end: var(--spacing-xxs);
+        vertical-align: middle;
     }
 
     .toast:not([data-contrast='false']) .badge {

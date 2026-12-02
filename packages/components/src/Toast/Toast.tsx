@@ -24,7 +24,7 @@ export type ToastOptions = {
     message?: string;
     type?: 'default' | 'info' | 'accent' | 'warning' | 'success' | 'error';
     timeout?: number;
-    /** A small plate above the title that says where the toast comes from, such as a space with its icon. */
+    /** A small plate after the message that says where the toast comes from, such as a space with its icon. */
     badge?: { label: string; icon?: ReactNode };
     progress?: ToastProgress;
     /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
@@ -176,18 +176,20 @@ export function ToastRegion({ wheelInversion }: { wheelInversion?: (event: Wheel
                         <div className={styles.line} aria-hidden />
                         <div className={styles.content}>
                             <AriaToastContent>
-                                {t.content.badge && (
-                                    <Chip size="sm" icon={t.content.badge.icon} className={styles.badge}>
-                                        {t.content.badge.label}
-                                    </Chip>
-                                )}
-
                                 <Show when={t.content.title != null}>
                                     <Text slot="title">{t.content.title}</Text>
                                 </Show>
 
-                                <Show when={t.content.message != null}>
-                                    <Text slot="description">{t.content.message}</Text>
+                                <Show when={t.content.message != null || t.content.badge != null}>
+                                    <Text slot="description">
+                                        {t.content.message}
+                                        {t.content.message != null && t.content.badge != null && ' in '}
+                                        {t.content.badge && (
+                                            <Chip icon={t.content.badge.icon} className={styles.badge}>
+                                                {t.content.badge.label}
+                                            </Chip>
+                                        )}
+                                    </Text>
                                 </Show>
                                 {t.content.progress && (
                                     <ToastProgressContent progress={t.content.progress} title={t.content.title} />
