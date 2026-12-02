@@ -118,7 +118,7 @@ JSON-RPC over stdio, one message per line. `initialize` with `protocolVersion: 1
 - `_meta.steering.supported: true`
 - Capabilities: `loadSession`, mcp http true and sse false, prompt `image` and `embeddedContext`, session `additionalDirectories`, `close`, `delete`, `fork`, `list`, `resume`. Capability `_meta`: `{ "opencode/child-session-updates": true }`
 - Config: model `local/fake-local` only, mode `build` / `plan`. No `thought_level`. No `sessionCapabilities.title`.
-- Plain prompt `end_turn`, usage all zeros, text `pong`, message id `msg_…`
+- Plain prompt `end_turn`, usage all zeros, text `pong`, message id `msg_…`. Those zeros are withdrawn below: the stream chunks carried no `usage`.
 - `session_info_update.title` arrived during the turn. The string was the stand-in side call (`pong`, or `no-tools-advertised` when that call had an empty tools array).
 - Tools the model was offered: `edit`, `glob`, `grep`, `question`, `read`, `shell`, `skill`, `subagent`, `webfetch`, `websearch`, `write`, `execute`
 - Permission config `{action: "bash", effect: "ask"}` produced no request. The same shape with action `shell` produced:
@@ -138,7 +138,7 @@ The tool then completed and the model said `tool-result-seen`.
 - `session/cancel` as a request (with an id) → -32601, and the prompt kept running
 - `session/resume` was not repeated on v2; v1 of the same capability succeeded. v2 advertises `resume`.
 - `session/fork` with only `sessionId` and `cwd` returned a new id (`ses_dc70b35dcffe1DU0RAy3XAH9KQ` from `ses_dc70b3687ffetk5tKzDdijwr54`). The same call with `_meta.jetbrains.air.fork = {version: 1, messageId: "missing"}` also returned a new id.
-- Prompt `/compact` → `end_turn`, usage null, two `session_info_update`s, no tool call, no `usage_update`. The fake server did receive more completions during that prompt.
+- Prompt `/compact` → `end_turn`, usage null, two `session_info_update`s, no tool call. `_meta` was not saved on that run. The repeat below shows those updates are the compaction marker.
 - A `question` tool call became another permission request, `kind: "other"`, `rawInput.questions` holding "Pick a color" / Red / Blue, and the same Allow once / Always allow / Reject options. Rejecting it failed the tool and the prompt stopped `cancelled`. Allowing it made the stand-in call `question` again. The prompt then failed:
 
 ```text
@@ -190,6 +190,23 @@ No install, and no download. A one-second `curl` to each default:
 ```
 
 `000` means nothing accepted the connection. A real trial needs the owner to install one server and one model. An 8B Q4 GGUF is on the order of 5 GB; a 14B Q4 is on the order of 9 GB. Those sizes were not measured here.
+
+## Usage and compact, repeated
+
+The first fake server never put `usage` on a streamed chunk. OpenCode's request included `stream_options: {include_usage: true}`. The server was then changed to put `{prompt_tokens: 12, completion_tokens: 5, total_tokens: 17}` on the last chunk, and one new OpenCode 2 session said `pong` and then `/compact`.
+
+```text
+prompt usage: inputTokens 12, outputTokens 5, totalTokens 17
+usage_update: used 17, size 8192, cost {amount: 0, currency: USD}
+session_info_update.title: pong
+/compact stopReason: end_turn, prompt usage null
+_meta["opencode/compaction"]:
+  {status: started, reason: manual, messageId: msg_…}
+  {status: failed, reason: manual, error: {type: compaction.failed,
+     message: Compaction summary did not match the required template}}
+```
+
+`size` 8192 is the `limit.context` in the config, not a number the server sent. This matches the OpenCode ACP doc recorded in `.briefback/provider-capabilities/research/opencode.md`: usage updates, and a compaction marker in `_meta` when the client does not advertise session compaction. The template failure is the part that doc left open.
 
 ## Left unmeasured
 

@@ -70,7 +70,7 @@ The action name is `shell` on v2 and `bash` on v1. A v1 config with `permission.
 
 This config was enough at launch. A reference app also PATCHes `/api/session/:id` after `session/new` because v2 keeps a permission list on the session. We did not need that for the first prompt. A preset change in the middle of a chat might. If a live switch does not take effect from a new `OPENCODE_CONFIG_CONTENT` (the process is already up), the session PATCH is the second door, and it is not ACP.
 
-Context size in `limit.context` was a constant in the probe (8192). Ollama's `/api/show` can supply it later. Until OpenCode reports `used` / `size`, the number does not move the ring either way.
+`limit.context` is the ring's `size`. The probe set 8192 and `usage_update.size` came back 8192. `used` is whatever the server puts in the stream usage, which OpenCode asks for with `include_usage`. Ollama's `/api/show` can supply the real window later. A server that ignores `include_usage` leaves `used` unset. Do not fill it in.
 
 Isolation of data, not just the config file: the probe also set `HOME` and the four `XDG_*` homes, and OpenCode wrote only there. The v2 binary contains `OPENCODE_CONFIG_DIR` and `OPENCODE_DB`. Those were not the variables we ran. Prefer a Clowdy-owned directory over the person's home for whatever variable actually moves the database, and do not point `XDG_*` at it unless a check shows child tools still see the person's own `XDG`. Overriding `XDG_CONFIG_HOME` for the whole process would also move git and ssh config lookups inside tools.
 
