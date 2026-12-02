@@ -44,6 +44,10 @@ export async function ompModels(context: ProbeContext): Promise<AgentModels> {
 }
 
 export const omp: Provider = {
+    // The installer of the install page (`curl -fsSL https://omp.sh/install | sh`; read, not run, on 2026-12-02): a standalone binary in `~/.local/bin`. It asks nothing when it installs.
+    installer: { url: 'https://omp.sh/install', shell: 'sh' },
+    // `omp update`: "Check for and install updates" (omp.sh install page and the CLI reference; not run on a machine with omp yet).
+    updater: { args: ['update'] },
     installGuide: 'https://omp.sh/docs/install',
     updateGuide: 'https://omp.sh/docs/install',
     spec: {

@@ -57,8 +57,14 @@ export const claude: Provider = {
             throw new Error('Invalid Claude release');
         return data.version;
     },
+    // The native installer of the setup page ("Native Install (Recommended)"; read, not run, on 2026-12-02): it downloads a checksummed binary into `~/.local/bin` and runs
+    // `claude install`, asks nothing, and the copy updates itself and answers `claude update`. The npm copy needs `install.cjs`, cannot update through Clowdy ("update policy is
+    // unknown") and has its own updates switched off, so it comes second.
+    installer: { url: 'https://claude.ai/install.sh', shell: 'bash', preferred: true },
     installGuide: 'https://code.claude.com/docs/en/setup',
     updateGuide: 'https://code.claude.com/docs/en/setup',
+    // `claude update` (its `--help`: "Check for updates and install if available; package-manager installs update through the package manager"), for the copy the person installed.
+    updater: { args: ['update'] },
     gitTextPriority: 1,
     pullRequest: { kind: 'comparison', run: claudePullRequest },
     commitMessage: { kind: 'process', recipe: claudeCommitRecipe },

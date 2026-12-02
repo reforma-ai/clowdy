@@ -27,6 +27,8 @@ export const pi: Provider = {
             throw new Error('Invalid Pi release');
         return data.version;
     },
+    // `pi update --self` updates Pi alone, not its packages (the README of the coding agent; not run on a machine with Pi yet).
+    updater: { args: ['update', '--self'] },
     installGuide: 'https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md',
     updateGuide: 'https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md',
     spec: {

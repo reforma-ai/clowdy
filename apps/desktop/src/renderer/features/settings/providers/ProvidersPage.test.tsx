@@ -171,6 +171,41 @@ describe('the cards', () => {
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.status).toBe('ready'));
     });
 
+    it('installs with the vendor`s installer by one press, with the command on the button and no question first', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.installCommand = 'curl -fsSL https://example.org/install.sh | bash';
+                delete agent.path;
+                delete agent.signIn;
+                delete agent.usage;
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Cursor'), 'Install'));
+        expect(command).toHaveBeenCalledTimes(1);
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'install' });
+        expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'cursor')?.status).toBe('ready'));
+        await draw();
+        expect(card('Cursor').textContent).toContain('Installed');
+    });
+
+    it('shows what the installer prints while it runs', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.maintenance = { state: 'running', action: 'install', message: 'Unpacking the binary' };
+                delete agent.path;
+            })
+        );
+        expect(card('Cursor').textContent).toContain('Installing in the selected environment');
+        expect(card('Cursor').textContent).toContain('Unpacking the binary');
+        expect(button(card('Cursor'), 'Install')).toBeUndefined();
+    });
+
     it('shows a provider-declared managed installation consequence', async () => {
         await start(
             withAgent('codex', agent => {
@@ -192,6 +227,92 @@ describe('the cards', () => {
         const command = vi.spyOn(store, 'command');
         await press(button(card('Codex'), 'Update available'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+    });
+
+    it('updates a copy the person installed with its own updater and says what changed', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.updateCommand = 'codex update';
+                agent.release = { state: 'available', latestVersion: '0.172.0' };
+            })
+        );
+        expect(card('Codex').textContent).toContain('v0.166.0');
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Update available'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'codex')?.maintenance?.state).toBe('done')
+        );
+        await draw();
+        expect(card('Codex').textContent).toContain('Updated from 0.166.0 to 0.172.0');
+        expect(card('Codex').textContent).toContain('v0.172.0');
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+    });
+
+    it('shows what the CLI said when its update failed', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.updateCommand = 'codex update';
+                agent.release = { state: 'available', latestVersion: '0.172.0' };
+                agent.maintenance = {
+                    state: 'failed',
+                    action: 'update',
+                    message: 'Error: EACCES: permission denied, rename /x/codex',
+                };
+            })
+        );
+        expect(card('Codex').textContent).toContain('Error: EACCES: permission denied, rename /x/codex');
+        expect(button(card('Codex'), 'Update available')).toBeDefined();
+    });
+
+    it('asks a CLI that updates itself to update even when nothing says a newer version exists', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.canUpdate = true;
+                agent.updateCommand = 'cursor-agent update';
+                delete agent.release;
+            })
+        );
+        expect(button(card('Cursor'), 'Update available')).toBeUndefined();
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Cursor'), 'Update'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'update' });
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'cursor')?.maintenance?.state).toBe('done')
+        );
+    });
+
+    it('updates every provider with a newer version from one button, and offers it only when there is one', async () => {
+        await start();
+        expect(button(container, 'Update all')).toBeUndefined();
+        act(() => reactRoot.unmount());
+        reactRoot = createRoot(container);
+        store.dispose();
+
+        const data = createFixtureData();
+        for (const id of ['codex', 'cursor']) {
+            const agent = data.agents.find(candidate => candidate.id === id)!;
+            agent.canUpdate = true;
+            agent.updateCommand = `${id} update`;
+            agent.release = { state: 'available', latestVersion: '9.9.9' };
+        }
+        await start(new FixtureTransport({ data }));
+        expect(container.textContent).toContain('2 updates are available');
+        const command = vi.spyOn(store, 'command');
+        await press(button(container, 'Update all'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'update' });
+        expect(command).not.toHaveBeenCalledWith({ type: 'agent.maintain', id: 'claude', action: 'update' });
+        await vi.waitFor(() =>
+            expect(store.agents.filter(agent => agent.maintenance?.state === 'done').map(agent => agent.id)).toEqual([
+                'codex',
+                'cursor',
+            ])
+        );
+        await draw();
+        expect(button(container, 'Update all')).toBeUndefined();
     });
 
     it('shows update progress instead of an action while an update runs', async () => {
