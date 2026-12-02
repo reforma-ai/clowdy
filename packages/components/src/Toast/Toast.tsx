@@ -11,7 +11,6 @@ import {
 } from 'react-aria-components';
 
 import { Button } from '../Button';
-import { Chip } from '../Chip';
 import { ProgressBar } from '../ProgressBar';
 import { Show } from '../Show';
 import styles from './Toast.module.css';
@@ -24,8 +23,8 @@ export type ToastOptions = {
     message?: string;
     type?: 'default' | 'info' | 'accent' | 'warning' | 'success' | 'error';
     timeout?: number;
-    /** A small plate after the message that says where the toast comes from, such as a space with its icon. */
-    badge?: { label: string; icon?: ReactNode };
+    /** Where the toast comes from, such as a space with its icon, written after the message as plain text. */
+    source?: { label: string; icon?: ReactNode };
     progress?: ToastProgress;
     cancel?: { label: string; onPress: () => void };
     /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
@@ -183,14 +182,19 @@ export function ToastRegion({ wheelInversion }: { wheelInversion?: (event: Wheel
                                     <Text slot="title">{t.content.title}</Text>
                                 </Show>
 
-                                <Show when={t.content.message != null || t.content.badge != null}>
+                                <Show when={t.content.message != null || t.content.source != null}>
                                     <Text slot="description">
                                         {t.content.message}
-                                        {t.content.message != null && t.content.badge != null && ' in '}
-                                        {t.content.badge && (
-                                            <Chip icon={t.content.badge.icon} className={styles.badge}>
-                                                {t.content.badge.label}
-                                            </Chip>
+                                        {t.content.message != null && t.content.source != null && ' in '}
+                                        {t.content.source && (
+                                            <span className={styles.source}>
+                                                {t.content.source.icon != null && (
+                                                    <span className={styles.sourceIcon} aria-hidden="true">
+                                                        {t.content.source.icon}
+                                                    </span>
+                                                )}
+                                                <span className={styles.sourceLabel}>{t.content.source.label}</span>
+                                            </span>
                                         )}
                                     </Text>
                                 </Show>

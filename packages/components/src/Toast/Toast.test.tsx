@@ -168,7 +168,7 @@ it('still opens on a new click after an incomplete touch swipe', async () => {
     element.remove();
 });
 
-it('shows a badge after the message', async () => {
+it('shows its source after the message as plain text', async () => {
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
@@ -177,7 +177,7 @@ it('shows a badge after the message', async () => {
         toast.info({
             title: 'Example',
             message: 'Chat finished',
-            badge: { label: 'Clowdy', icon: <svg data-testid="icon" /> },
+            source: { label: 'Clowdy', icon: <svg data-testid="icon" /> },
             timeout: 0,
         });
     });
