@@ -169,32 +169,59 @@ const modelOptions = (model: string, effort = 'high', mode = 'default') => [
           ]
         : []),
     // `FAKE_ACP_MODES=1`: the permission modes Claude's adapter offers, as one option of category `mode`.
-    ...(process.env.FAKE_ACP_HERMES_MODES === '1'
+    // `FAKE_ACP_COPILOT=1`: what Copilot 1.0.119 reports: its working mode under category `mode`, and its permission policy `allow_all` under category `permissions`.
+    ...(process.env.FAKE_ACP_COPILOT === '1'
         ? [
               {
-                  id: 'edit_approval_policy',
-                  name: 'Edits',
+                  id: 'mode',
+                  name: 'Mode',
                   category: 'mode',
                   type: 'select' as const,
-                  currentValue: mode === 'default' ? 'session' : mode,
-                  options: ['ask', 'workspace_session', 'session'].map(value => ({ value, name: value })),
+                  currentValue: 'https://agentclientprotocol.com/protocol/session-modes#agent',
+                  options: ['agent', 'plan', 'autopilot'].map(value => ({
+                      value: `https://agentclientprotocol.com/protocol/session-modes#${value}`,
+                      name: value[0]!.toUpperCase() + value.slice(1),
+                  })),
+              },
+              {
+                  id: 'allow_all',
+                  name: 'Permissions',
+                  category: 'permissions',
+                  type: 'select' as const,
+                  currentValue: mode === 'default' ? 'off' : mode,
+                  options: [
+                      { value: 'off', name: 'Manual' },
+                      { value: 'auto', name: 'Assisted' },
+                      { value: 'on', name: 'Allow All' },
+                  ],
               },
           ]
-        : process.env.FAKE_ACP_MODES === '1'
+        : process.env.FAKE_ACP_HERMES_MODES === '1'
           ? [
                 {
-                    id: 'mode',
-                    name: 'Mode',
+                    id: 'edit_approval_policy',
+                    name: 'Edits',
                     category: 'mode',
                     type: 'select' as const,
-                    currentValue: mode,
-                    options: ['default', 'acceptEdits', 'auto', 'bypassPermissions'].map(value => ({
-                        value,
-                        name: value,
-                    })),
+                    currentValue: mode === 'default' ? 'session' : mode,
+                    options: ['ask', 'workspace_session', 'session'].map(value => ({ value, name: value })),
                 },
             ]
-          : []),
+          : process.env.FAKE_ACP_MODES === '1'
+            ? [
+                  {
+                      id: 'mode',
+                      name: 'Mode',
+                      category: 'mode',
+                      type: 'select' as const,
+                      currentValue: mode,
+                      options: ['default', 'acceptEdits', 'auto', 'bypassPermissions'].map(value => ({
+                          value,
+                          name: value,
+                      })),
+                  },
+              ]
+            : []),
 ];
 
 const sessionOptions = () =>
@@ -342,7 +369,11 @@ const app = agent({ name: 'fake-acp-agent' })
                 session.effort = (LEVELS[session.model] ?? LEVELS.fast).includes(session.effort)
                     ? session.effort
                     : 'high';
-            } else if (params.configId === 'mode' || params.configId === 'edit_approval_policy') {
+            } else if (
+                params.configId === 'mode' ||
+                params.configId === 'edit_approval_policy' ||
+                params.configId === 'allow_all'
+            ) {
                 session.mode = params.value;
             }
         }
