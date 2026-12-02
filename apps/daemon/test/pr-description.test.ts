@@ -43,6 +43,63 @@ const events = (text: string) =>
     ].join('\n');
 
 describe.skipIf(process.platform === 'win32')('pull request descriptions', () => {
+    test('accepts a registered provider and rejects malformed output through the common parser', async () => {
+        const { input } = setup('');
+        const provider = {
+            spec: { id: 'other', name: 'Other', programs: ['other'], launch: { kind: 'binary' as const, args: [] } },
+            pullRequest: { kind: 'repository' as const, run: async () => '{"title":"Add export","body":"Details"}' },
+        };
+        const service = new PullRequestDescriptions({
+            target: async () => ({ program: '/bin/true', env: {} }),
+            providers: [provider],
+        });
+        expect(await service.generate({ ...input, agentId: 'other' })).toEqual({
+            title: 'Add export',
+            body: 'Details',
+        });
+        const malformed = new PullRequestDescriptions({
+            target: async () => ({ program: '/bin/true', env: {} }),
+            providers: [{ ...provider, pullRequest: { kind: 'repository', run: async () => '{"title":"broken"}' } }],
+        });
+        await expect(malformed.generate({ ...input, agentId: 'other' })).rejects.toMatchObject({ reason: 'failed' });
+        await expect(service.generate({ ...input, agentId: 'unknown' })).rejects.toMatchObject({
+            reason: 'unsupported',
+        });
+    });
+
+    test('does not return an answer after cancellation even when the provider finishes late', async () => {
+        const { input } = setup('');
+        let finish!: (answer: string) => void;
+        const pending = new Promise<string>(resolve => {
+            finish = resolve;
+        });
+        let started!: () => void;
+        const running = new Promise<void>(resolve => {
+            started = resolve;
+        });
+        const provider = {
+            spec: { id: 'other', name: 'Other', programs: ['other'], launch: { kind: 'binary' as const, args: [] } },
+            pullRequest: {
+                kind: 'repository' as const,
+                run: () => {
+                    started();
+                    return pending;
+                },
+            },
+        };
+        const service = new PullRequestDescriptions({
+            target: async () => ({ program: '/bin/true', env: {} }),
+            providers: [provider],
+        });
+        const controller = new AbortController();
+        const result = service.generate({ ...input, agentId: 'other', signal: controller.signal });
+        await running;
+        const cancelled = new Error('cancelled');
+        controller.abort(cancelled);
+        finish('{"title":"Title","body":"Body"}');
+        await expect(result).rejects.toBe(cancelled);
+    });
+
     test('runs outside the repository with pinned endpoints and a read-only sandbox', async () => {
         const { dir, service, input } = setup(events(JSON.stringify({ title: 'Add export', body: 'Adds CSV export' })));
         expect(await service.generate(input)).toEqual({ title: 'Add export', body: 'Adds CSV export' });

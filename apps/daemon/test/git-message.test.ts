@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { startDaemon } from '../src/daemon';
 import { resolvePlace } from '../src/domain/places';
 import { exclusive, pathKey, placeOf } from '../src/domain/workspaces';
+import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import {
     buildPrompt,
@@ -164,12 +165,32 @@ describe('buildPrompt', () => {
 });
 
 withStandIn('TextGeneration', () => {
+    test('runs a recipe declared by another provider', async () => {
+        const dataDir = tempDir('git-message');
+        const writer = new TextGeneration({
+            dataDir,
+            target: async () => ({ program: '/bin/cat', env: {} }),
+            providers: [
+                {
+                    spec: { id: 'other', name: 'Other', programs: [], launch: { kind: 'binary', args: [] } },
+                    commitMessage: {
+                        kind: 'process',
+                        recipe: { instructions: '', args: () => [], answer: run => run.stdout },
+                    },
+                },
+            ],
+        });
+
+        expect(await writer.run('other', 'fix: support another provider')).toBe('fix: support another provider');
+    });
+
     test('is no run at all for an agent it has no recipe for, or one that is not installed', async () => {
         const dataDir = tempDir('git-message');
         const missing = new TextGeneration({ target: async () => undefined, dataDir });
 
         await expect(missing.run('codex', 'prompt')).rejects.toBeInstanceOf(GenerateFailure);
         await expect(missing.run('claude', 'prompt')).rejects.toMatchObject({ reason: 'failed' });
+        await expect(missing.run('unknown', 'prompt')).rejects.toMatchObject({ reason: 'failed' });
         await expect(
             new TextGeneration({ target: async () => ({ program: '/bin/true', env: {} }), dataDir }).run(
                 'cursor',
@@ -343,6 +364,52 @@ async function start(options: AgentState & { timeoutMs?: number; config?: Partia
 }
 
 withStandIn('POST /v1/projects/:id/git/message', () => {
+    test('generates with a provider registered in the daemon agent registry', async () => {
+        const config = testConfig();
+        const provider = {
+            spec: {
+                id: 'other',
+                name: 'Other',
+                programs: ['registered-provider-test'],
+                launch: { kind: 'binary' as const, args: [] },
+            },
+            gitTextPriority: 0,
+            commitMessage: { kind: 'custom' as const, run: async () => 'fix: use the registered provider' },
+            pullRequest: { kind: 'repository' as const, run: async () => '{"title":"Title","body":"Body"}' },
+            read: async () => ({
+                signIn: { status: 'signed-in' as const },
+                usage: { state: 'unavailable' as const, windows: [] },
+            }),
+        };
+        const agents = new AgentRegistry({
+            dataDir: config.dataDir,
+            providers: [provider],
+            discovery: new Discovery({ env: { PATH: '' }, loginPath: async () => undefined, installDirs: [] }),
+        });
+        const h = new Harness(await startDaemon(config, { agents }), config);
+        harnesses.push(h);
+        h.ok('agent.update', { id: 'other', path: process.execPath });
+        h.ok('agents.setCommitMessageProvider', { provider: 'other' });
+        const listed = (await (await h.fetch('/v1/agents')).json()) as {
+            id: string;
+            status: string;
+            gitTextPriority?: number;
+        }[];
+        expect(listed.find(agent => agent.id === 'other')).toMatchObject({
+            status: 'ready',
+            gitTextPriority: 0,
+        });
+        const path = makeRepo(tempDir('registered-provider'));
+        writeFileSync(join(path, 'README.md'), 'Changed\n');
+        const { project } = h.ok('project.add', { folders: [path] });
+        const response = await h.fetch(`/v1/projects/${project.id}/git/message`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId: project.folders[0].id, paths: ['README.md'] }),
+        });
+        expect(response.status).toBe(200);
+        expect(await json<{ message: string }>(response)).toEqual({ message: 'fix: use the registered provider' });
+    });
+
     test('runs Codex as the spike settled it, with the files, an excerpt of their diff and the recent subjects on its standard input, and answers one line', async () => {
         const { h, config, standIn, path, generate } = await start();
 

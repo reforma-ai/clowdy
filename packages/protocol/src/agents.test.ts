@@ -7,6 +7,7 @@ import type { AgentInfo } from './index';
 const codex = (patch: Partial<AgentInfo> = {}, value = true): AgentInfo => ({
     id: 'codex',
     name: 'Codex',
+    gitTextPriority: 0,
     custom: false,
     enabled: true,
     status: 'ready',
@@ -18,12 +19,14 @@ const codex = (patch: Partial<AgentInfo> = {}, value = true): AgentInfo => ({
 
 describe('commitMessageAgent', () => {
     test('chooses the provider configured in settings and prefers Codex for older profiles with both on', () => {
-        const claude = codex({ id: 'claude' });
+        const claude = codex({ id: 'claude', gitTextPriority: 1 });
         const configuredCodex = codex({ signIn: { status: 'signed-out', checkedAt: 1 } });
 
         expect(commitMessageAgent([claude, configuredCodex])).toBe(configuredCodex);
         expect(commitMessageAgent([claude, codex({}, false)])).toBe(claude);
-        expect(commitMessageAgent([codex({ id: 'cursor' }), codex({}, false)])?.id).toBe('cursor');
+        expect(commitMessageAgent([codex({ id: 'cursor', gitTextPriority: 2 }), codex({}, false)])?.id).toBe('cursor');
+        expect(commitMessageAgent([codex({ id: 'other', gitTextPriority: 3 }), codex({}, false)])?.id).toBe('other');
+        expect(commitMessageAgent([codex({ id: 'unsupported', gitTextPriority: undefined })])).toBeUndefined();
         expect(commitMessageAgent([codex({}, false)])).toBeUndefined();
         expect(commitMessageAgent([codex({ settings: undefined })])).toBeUndefined();
     });

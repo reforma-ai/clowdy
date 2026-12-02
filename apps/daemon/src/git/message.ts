@@ -1,6 +1,6 @@
 import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { COMMIT_MESSAGE_PROVIDERS, COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
+import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 
 import { gitRead } from '../domain/git';
 import { exclusive, pathKey, placeOf, until } from '../domain/workspaces';
@@ -288,7 +288,7 @@ export interface CommitMessagesOptions {
     /** Where the one-at-a-time line of each place is kept (`exclusive`). */
     store: Store;
     /** The stored choice of commit message provider. */
-    agents: Pick<AgentRegistry, 'setting'>;
+    agents: Pick<AgentRegistry, 'setting' | 'gitTextProviders'>;
     /** Who is signed in. */
     providers: Pick<ProvidersService, 'signedIn'>;
     generation: TextGeneration;
@@ -321,9 +321,9 @@ export class CommitMessages {
     }
 
     #selectedProvider(): CommitMessageProvider {
-        const provider = COMMIT_MESSAGE_PROVIDERS.find(id =>
-            this.#options.agents.setting(id, COMMIT_MESSAGE_SETTING_ID)
-        );
+        const provider = this.#options.agents
+            .gitTextProviders()
+            .find(id => this.#options.agents.setting(id, COMMIT_MESSAGE_SETTING_ID));
         if (!provider) throw failed('off', 'invalid');
 
         return provider;
