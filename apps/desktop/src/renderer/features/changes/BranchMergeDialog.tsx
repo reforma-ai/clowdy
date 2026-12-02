@@ -667,14 +667,24 @@ function BranchMergeDialog({
                         key={`${preview.sourceCommit}/${preview.targetCommit}/${preview.mode}`}
                         commits={preview.commitList}
                         total={preview.commitList.length}
+                        headingInset={false}
+                        empty={
+                            <Text variant="sm" color="secondary">
+                                No branch commits
+                            </Text>
+                        }
                         wrapContent={content => (
-                            <Card variant="filled" padding="xs">
+                            <Card
+                                variant="filled"
+                                padding="xs"
+                                className={preview.commitList?.length === 0 ? styles.previewStatus : undefined}
+                            >
                                 {content}
                             </Card>
                         )}
                     />
                 ) : (
-                    <SummaryGroup title="Commits">
+                    <SummaryGroup title="Commits" headingInset={false}>
                         <Card variant="filled" padding="xs" className={styles.previewStatus}>
                             {!preview ? (
                                 <Spinner size="xs" aria-label="Comparing branches" />

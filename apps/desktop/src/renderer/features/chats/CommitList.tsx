@@ -22,11 +22,15 @@ export function CommitList({
     total,
     onCommit,
     wrapContent,
+    headingInset,
+    empty,
 }: {
     commits: GitCommit[];
     total: number;
     onCommit?: (sha: string) => void;
     wrapContent?: (content: ReactNode) => ReactNode;
+    headingInset?: boolean;
+    empty?: ReactNode;
 }) {
     const now = useNow();
     const [all, setAll] = useState(false);
@@ -82,14 +86,14 @@ export function CommitList({
                     </ComposerBannerList>
                 </Collapsible>
             ) : (
-                <SummaryNote>No branch commits</SummaryNote>
+                (empty ?? <SummaryNote>No branch commits</SummaryNote>)
             )}
             {commits.length < total && <SummaryNote>Showing the most recent commits</SummaryNote>}
         </>
     );
 
     return (
-        <SummaryGroup title="Commits" summary={`${total}`}>
+        <SummaryGroup title="Commits" summary={`${total}`} headingInset={headingInset}>
             {wrapContent ? wrapContent(content) : content}
         </SummaryGroup>
     );
