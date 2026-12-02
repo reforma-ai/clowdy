@@ -114,6 +114,35 @@ describe('the provider, model and reasoning level of a chat', () => {
         });
     });
 
+    test('a new chat can use a selected agent when the project default was removed', async () => {
+        const { h, project } = await setup();
+        h.ok('project.update', { projectId: project.id, settings: { engine: 'gemini', model: 'old-model' } });
+
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'fake' });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'hello' });
+
+        expect(h.run(runId)).toMatchObject({ engine: 'fake' });
+        expect(h.run(runId).model).toBeUndefined();
+    });
+
+    test('a started chat on a removed agent refuses another message without changing its session', async () => {
+        const retired = new ScriptEngine(finishing);
+        const engines = new Map([...scriptEngines(new ScriptEngine(finishing)), ['gemini', retired]]);
+        const h = await startHarness({}, { engines });
+        harnesses.push(h);
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'gemini' });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'first' });
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn to end');
+        engines.delete('gemini');
+
+        const cursor = h.store.headCursor();
+        expect(failure(h.send('chat.send', { chatId: chat.id, text: 'second' })).code).toBe('unavailable');
+        expect(h.store.headCursor()).toBe(cursor);
+        expect(h.run(runId).engine).toBe('gemini');
+        expect(retired.turns).toHaveLength(1);
+    });
+
     test('changing the model is not activity: the chat keeps its place in the order', async () => {
         const { h, project } = await setup();
         const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'fake', model: 'fast' });

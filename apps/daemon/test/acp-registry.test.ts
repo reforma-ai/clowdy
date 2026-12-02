@@ -112,9 +112,20 @@ describe('shared agent settings', () => {
 describe('Antigravity', () => {
     test('discovers the separate agent and preserves Gemini settings', async () => {
         const dataDir = join(root, 'antigravity-data');
+        mkdirSync(dataDir);
+        const oldSettings = {
+            enabled: false,
+            path: '/old/gemini',
+            env: { EXAMPLE: 'kept' },
+            permission: 'accept-edits',
+        };
+        writeFileSync(join(dataDir, 'agents.json'), JSON.stringify({ agents: [], overrides: { gemini: oldSettings } }));
         const reg = new AgentRegistry({ discovery: discovery(), dataDir });
         program('gemini', '1.0.0');
-        reg.update('gemini', { enabled: false });
+        expect((await reg.list()).some(agent => agent.id === 'gemini')).toBe(false);
+        expect((await reg.resolve('gemini')).ok).toBe(false);
+        reg.update('claude', { enabled: false });
+        expect(JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8')).overrides.gemini).toEqual(oldSettings);
         expect((await reg.resolve('antigravity')).ok).toBe(false);
         const agy = program('agy', '1.5.22');
         reg.refresh();
@@ -127,7 +138,7 @@ describe('Antigravity', () => {
             },
         });
         const restarted = new AgentRegistry({ discovery: discovery(), dataDir });
-        expect((await restarted.list()).find(agent => agent.id === 'gemini')).toMatchObject({ status: 'disabled' });
+        expect((await restarted.list()).some(agent => agent.id === 'gemini')).toBe(false);
         expect(await restarted.resolve('antigravity')).toMatchObject({ ok: true });
     });
 });

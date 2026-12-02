@@ -55,7 +55,7 @@ describe('GET /v1/agents', () => {
             'codex',
             'cursor',
             'opencode',
-            'gemini',
+            'antigravity',
             'copilot',
             'grok',
             'omp',

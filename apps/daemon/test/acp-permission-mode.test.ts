@@ -5,7 +5,6 @@ import { applyChoices } from '../src/engine/acp/conversation';
 import { AcpEngine } from '../src/engine/acp/engine';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { claude } from '../src/providers/claude';
-import { gemini } from '../src/providers/gemini';
 import { hermes } from '../src/providers/hermes';
 import { collect, FAKE_AGENT, FAKE_AGENT_V2, PROTOCOLS, quietDiscovery, rig, textOf } from './acp-helpers';
 import { testSpec } from './helpers';
@@ -112,7 +111,12 @@ describe('legacy ACP permission modes', () => {
                     const permission =
                         scenario === 'generic'
                             ? { preset: 'ask' as const, answer: 'ask' as const }
-                            : { preset: 'accept-edits' as const, ...gemini.permissions!.apply('accept-edits') };
+                            : {
+                                  preset: 'accept-edits' as const,
+                                  mode: 'autoEdit',
+                                  strictMode: true,
+                                  answer: 'ask' as const,
+                              };
                     return { ok: true, agent: { ...found.agent, permission } };
                 };
                 const { session } = candidate.start(
