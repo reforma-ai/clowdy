@@ -6,8 +6,11 @@ import { join } from 'node:path';
 import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { PROVIDERS } from '../src/providers/builtin';
+import { readCursorAbout } from '../src/providers/cursor/update';
 import { Maintenance } from '../src/providers/maintenance';
-import { outputTail, updateCommand } from '../src/providers/updater';
+import { ReleaseChecks } from '../src/providers/releases';
+import { ProvidersService } from '../src/providers/service';
+import { outputTail, readCheckJson, runCheck, updateCommand } from '../src/providers/updater';
 
 import type { Provider } from '../src/providers/types';
 
@@ -265,5 +268,197 @@ describe('what the updater printed', () => {
     test('names the command a person would type', () => {
         expect(updateCommand(PROVIDERS.find(provider => provider.spec.id === 'claude')!)).toBe('claude update');
         expect(updateCommand({ spec: { id: 'x', programs: ['x'] } } as unknown as Provider)).toBeUndefined();
+    });
+});
+
+describe('the CLI`s own check', () => {
+    // What `grok update --check --json` and `cursor-agent about --format json` printed on 2026-12-02, with the account left out.
+    const grok =
+        '{"currentVersion":"1.0.98","latestVersion":"1.0.99","updateAvailable":true,"installer":"npm","channel":"stable","autoUpdate":null,"error":null}';
+    const cursor =
+        '{"cliVersion":"2026.12.02-5c6ebdc","latestStatus":"update_available","latestVersion":"2026.12.02-8b70b6c","model":"x"}';
+
+    test('reads the answer of a CLI that prints JSON, and nothing it does not understand', () => {
+        expect(readCheckJson(grok)).toEqual({ latestVersion: '1.0.99', updateAvailable: true });
+        expect(readCheckJson(grok.replace('true,"installer"', 'false,"installer"'))).toEqual({
+            latestVersion: '1.0.99',
+            updateAvailable: false,
+        });
+        expect(readCheckJson(grok.replace('"error":null', '"error":"offline"'))).toBeUndefined();
+        expect(readCheckJson('{"latestVersion":"1.0.99"}')).toBeUndefined();
+        expect(readCheckJson('not json')).toBeUndefined();
+        expect(readCheckJson('[]')).toBeUndefined();
+        expect(readCursorAbout(cursor)).toEqual({ latestVersion: '2026.12.02-8b70b6c', updateAvailable: true });
+        expect(readCursorAbout(cursor.replace('update_available', 'up_to_date').replace('8b70b6c', '5c6ebdc'))).toEqual(
+            { latestVersion: '2026.12.02-5c6ebdc', updateAvailable: false }
+        );
+        // A status it has not seen with a version that differs is not an answer.
+        expect(readCursorAbout(cursor.replace('update_available', 'brand_new'))).toBeUndefined();
+        expect(readCursorAbout('{"cliVersion":"1"}')).toBeUndefined();
+    });
+
+    /** A fake `cursor-agent`: `about` says what the files say, `update` moves the installed version to the newest. */
+    function fakeCursor(bin: string) {
+        writeFileSync(join(bin, 'cursor-agent.version'), '2026.12.02-5c6ebdc');
+        writeFileSync(join(bin, 'cursor-agent.latest'), '2026.12.02-8b70b6c');
+        writeFileSync(
+            join(bin, 'cursor-agent'),
+            `#!/bin/sh
+dir="${bin}"
+installed="$(cat "$dir/cursor-agent.version")"
+latest="$(cat "$dir/cursor-agent.latest")"
+case "$1" in
+  --version) echo "$installed" ;;
+  about)
+    [ "$2" = "--format" ] && [ "$3" = "json" ] || exit 2
+    if [ "$installed" = "$latest" ]; then status=up_to_date; else status=update_available; fi
+    echo "{\\"cliVersion\\":\\"$installed\\",\\"latestStatus\\":\\"$status\\",\\"latestVersion\\":\\"$latest\\"}"
+    ;;
+  update) echo "$latest" > "$dir/cursor-agent.version"; echo "Updated" ;;
+  *) exit 2 ;;
+esac
+`,
+            { mode: 0o755 }
+        );
+    }
+
+    test('Cursor is offered its update by its own check, runs it, and is current afterwards', async () => {
+        const s = setup('cursor', {
+            // No account or usage reads: they would ask the network.
+            provider: original => ({ ...original, read: undefined, login: undefined }),
+        });
+        fakeCursor(s.bin);
+        const service = new ProvidersService({
+            registry: s.registry,
+            providers: [s.provider],
+            announce: () => undefined,
+            dataDir: join(s.dir, 'data'),
+            fetch: (async () => {
+                throw new Error('offline');
+            }) as unknown as typeof fetch,
+        });
+        const view = async () => service.decorate(await s.registry.list())[0]!;
+        const until = async (done: (info: Awaited<ReturnType<typeof view>>) => boolean) => {
+            for (let attempt = 0; attempt < 300; attempt++) {
+                const info = await view();
+                if (done(info)) return info;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            throw new Error('The card did not reach the state');
+        };
+
+        const offered = await until(info => info.release?.state === 'available');
+        expect(offered).toMatchObject({
+            canUpdate: true,
+            updateCommand: 'cursor-agent update',
+            version: '2026.12.02-5c6ebdc',
+            release: { state: 'available', latestVersion: '2026.12.02-8b70b6c' },
+        });
+        service.maintain('cursor', 'update');
+        const done = await until(info => info.maintenance?.state === 'done');
+        expect(done).toMatchObject({
+            version: '2026.12.02-8b70b6c',
+            maintenance: { message: 'Updated from 2026.12.02-5c6ebdc to 2026.12.02-8b70b6c' },
+        });
+        expect((await until(info => info.release?.state === 'current')).release).toEqual({
+            state: 'current',
+            latestVersion: '2026.12.02-8b70b6c',
+        });
+        service.stop();
+    });
+
+    test('a check that fails or is not understood leaves the release unknown, and an override path is not asked', async () => {
+        const s = setup('cursor');
+        fakeCursor(s.bin);
+        const probe = (id: string) => s.registry.probeTarget(id);
+        const info = { ...(await s.registry.list())[0]!, canUpdate: true, updateCommand: 'cursor-agent update' };
+        const checks = (provider: Provider, fetcher?: typeof fetch) => {
+            let wake: () => void = () => {};
+            const changed = new Promise<void>(resolve => {
+                wake = resolve;
+            });
+            return {
+                changed,
+                service: new ReleaseChecks(new Map([['cursor', provider]]), () => wake(), fetcher, Date.now, probe),
+            };
+        };
+
+        const broken = checks({
+            ...s.provider,
+            updater: { args: ['update'], check: { args: ['nothing'], read: readCursorAbout } },
+        });
+        broken.service.decorate(info);
+        await broken.changed;
+        expect(broken.service.decorate(info).release).toEqual({ state: 'unknown' });
+        broken.service.stop();
+
+        const asked = checks(s.provider);
+        asked.service.decorate({ ...info, canUpdate: undefined, updateCommand: undefined });
+        // Not Clowdy's to update, so the CLI is not asked, and Cursor has no vendor release list: there is no release to say.
+        expect(
+            asked.service.decorate({ ...info, canUpdate: undefined, updateCommand: undefined }).release
+        ).toBeUndefined();
+        asked.service.stop();
+    });
+
+    test('a provider without its own check keeps the vendor release list for a copy the person installed', async () => {
+        const s = setup('codex');
+        fakeCli(s.bin, 'codex', '0.171.0', 'echo 0.172.0 > "$dir/version"');
+        const service = new ProvidersService({
+            registry: s.registry,
+            providers: [{ ...s.provider, read: undefined, login: undefined, latestRelease: async () => '0.172.0' }],
+            announce: () => undefined,
+            dataDir: join(s.dir, 'data'),
+        });
+        const view = async () => service.decorate(await s.registry.list())[0]!;
+        let info = await view();
+        for (let attempt = 0; attempt < 300 && info.release?.state !== 'available'; attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+            info = await view();
+        }
+        expect(info).toMatchObject({ canUpdate: true, release: { state: 'available', latestVersion: '0.172.0' } });
+        service.stop();
+    });
+
+    test('runCheck gives up on a program that says nothing', async () => {
+        const s = setup('cursor');
+        fakeCursor(s.bin);
+        const target = (await s.registry.probeTarget('cursor'))!;
+        const provider = {
+            ...s.provider,
+            updater: { args: ['update'], check: { args: ['--version'], read: readCursorAbout } },
+        };
+        await expect(runCheck(provider, target, new AbortController().signal)).rejects.toThrow();
+        await expect(runCheck(s.provider, target, new AbortController().signal)).resolves.toEqual({
+            latestVersion: '2026.12.02-8b70b6c',
+            updateAvailable: true,
+        });
+    });
+});
+
+describe('which providers update themselves', () => {
+    // Each is listed only after its CLI's `--help` or its vendor's documentation showed the command (comments in the provider files).
+    const commands: Record<string, string> = {
+        claude: 'claude update',
+        codex: 'codex update',
+        cursor: 'cursor-agent update',
+        copilot: 'copilot update',
+        pi: 'pi update --self',
+        omp: 'omp update',
+        hermes: 'hermes update',
+    };
+
+    test.each(Object.entries(commands))('%s runs `%s`', (id, command) => {
+        expect(updateCommand(PROVIDERS.find(provider => provider.spec.id === id)!)).toBe(command);
+    });
+
+    test('OpenCode and Antigravity have no updater: their vendors document none', () => {
+        for (const id of ['opencode', 'antigravity'])
+            expect(PROVIDERS.find(provider => provider.spec.id === id)?.updater).toBeUndefined();
+    });
+
+    test('the program found under another name is the one named on the card', () => {
+        const cursor = PROVIDERS.find(provider => provider.spec.id === 'cursor')!;
+        expect(updateCommand(cursor, '/home/me/.local/bin/agent')).toBe('agent update');
     });
 });

@@ -44,6 +44,8 @@ export async function ompModels(context: ProbeContext): Promise<AgentModels> {
 }
 
 export const omp: Provider = {
+    // `omp update`: "Check for and install updates" (omp.sh install page and the CLI reference; not run on a machine with omp yet).
+    updater: { args: ['update'] },
     installGuide: 'https://omp.sh/docs/install',
     updateGuide: 'https://omp.sh/docs/install',
     spec: {

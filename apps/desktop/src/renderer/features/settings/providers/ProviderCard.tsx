@@ -38,6 +38,12 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
     const updating =
         (agent.maintenance?.state === 'running' && agent.maintenance.action === 'update') ||
         commands.pending.has('maintain:update');
+    // A CLI that updates itself is asked even when nothing says a newer version exists (no release list for it, or it could not be read): it knows.
+    const updateUnchecked =
+        agent.canUpdate &&
+        !!agent.updateCommand &&
+        agent.maintenance?.state !== 'running' &&
+        (!agent.release || agent.release.state === 'unknown');
     const settings =
         agent.settings?.filter(
             setting => ![COMMIT_MESSAGE_SETTING_ID, 'subagents', 'promptSuggestions'].includes(setting.id)
@@ -109,6 +115,18 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             isRefreshing={commands.pending.has('refresh')}
                             onRefresh={() => void commands.refresh()}
                         />
+                    )}
+                    {updateUnchecked && (
+                        <Tooltip content={`Runs ${agent.updateCommand}`}>
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                isPending={commands.pending.has('maintain:update')}
+                                onPress={() => void commands.maintain('update')}
+                            >
+                                Update
+                            </Button>
+                        </Tooltip>
                     )}
                     {agent.canInstall && agent.maintenance?.state !== 'running' && (
                         <Button

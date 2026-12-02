@@ -16,6 +16,8 @@ export const copilot: Provider = {
             throw new Error('Invalid Copilot release');
         return data.version;
     },
+    // `copilot update`: "Download and install the latest version" (the command reference of GitHub Docs; not run on a machine with Copilot yet).
+    updater: { args: ['update'] },
     installGuide: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
     updateGuide: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
     spec: {

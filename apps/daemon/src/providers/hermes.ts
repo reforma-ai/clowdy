@@ -1,6 +1,8 @@
 import type { Provider } from './types';
 
 export const hermes: Provider = {
+    // `hermes update` (the "Updating" page of the Hermes docs: it refuses Docker, Nix and apt installs and says why; not run on a machine with Hermes yet).
+    updater: { args: ['update'] },
     installGuide: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation',
     updateGuide: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation',
     spec: {

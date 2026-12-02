@@ -1,5 +1,7 @@
+import { runCheck } from './updater';
+
 import type { AgentInfo, AgentRelease } from '@clowdy/protocol';
-import type { Provider } from './types';
+import type { Provider, UpdateCheck } from './types';
 
 const FRESH_MS = 60 * 60_000;
 const RETRY_MS = 60_000;
@@ -19,6 +21,9 @@ interface Entry {
     controller: AbortController;
 }
 
+/** What the program and the environment of a probe of an agent are, as `AgentRegistry.probeTarget` answers; `undefined` when it cannot be run. */
+export type ProbeTarget = (id: string) => Promise<{ program: string; env: Record<string, string> } | undefined>;
+
 /** Release lookups belong to provider declarations and never mutate an installation. */
 export class ReleaseChecks {
     private entries = new Map<string, Entry>();
@@ -29,13 +34,17 @@ export class ReleaseChecks {
         private providers: ReadonlyMap<string, Provider>,
         private announce: () => void,
         private fetcher: typeof fetch = fetch,
-        private now: () => number = Date.now
+        private now: () => number = Date.now,
+        private probe?: ProbeTarget
     ) {}
 
     decorate(info: AgentInfo): AgentInfo {
         const provider = this.providers.get(info.id);
+        // A copy the person installed is asked its own CLI when that has a check: it knows its channel, which the vendor's release list does not.
+        const own =
+            provider?.updater?.check && info.canUpdate && info.updateCommand && this.probe ? provider : undefined;
         const check = provider?.latestRelease;
-        if (!check || !info.path || (provider?.managedNpm?.releaseOwnedOnly && !info.canUpdate)) {
+        if ((!check && !own) || !info.path || (provider?.managedNpm?.releaseOwnedOnly && !info.canUpdate)) {
             this.entries.get(info.id)?.controller.abort();
             this.entries.delete(info.id);
             return info;
@@ -46,7 +55,11 @@ export class ReleaseChecks {
             entry?.controller.abort();
             entry = { key, state: { state: 'checking' }, expires: 0, pending: true, controller: new AbortController() };
             this.entries.set(info.id, entry);
-            void this.read(info, entry, check);
+            void this.read(
+                info,
+                entry,
+                own ? signal => this.askCli(own, info.id, signal) : signal => this.askRelease(check!, info, signal)
+            );
         }
         const updateGuide = this.providers.get(info.id)?.updateGuide;
         return { ...info, release: entry.state, ...(updateGuide && { updateGuide }) };
@@ -63,21 +76,40 @@ export class ReleaseChecks {
         this.abort.abort();
     }
 
-    private async read(info: AgentInfo, entry: Entry, check: NonNullable<Provider['latestRelease']>): Promise<void> {
+    /** The vendor's release list against the installed version, which has to be a stable one for the two to be compared. */
+    private async askRelease(
+        check: NonNullable<Provider['latestRelease']>,
+        info: AgentInfo,
+        signal: AbortSignal
+    ): Promise<UpdateCheck> {
+        const installed = info.version && stableVersion(info.version);
+        if (!installed) throw new Error('Installed version or release channel is unknown');
+        const version = await check(this.fetcher, signal, info.version);
+        const latest = stableVersion(version);
+        if (!latest) throw new Error('The available version is not a stable release');
+        let order = 0;
+        for (let i = 0; i < 3 && order === 0; i++) order = installed[i]! - latest[i]!;
+        return { latestVersion: version, updateAvailable: order < 0 };
+    }
+
+    /** The CLI's own check, run in the environment of a probe. */
+    private async askCli(provider: Provider, id: string, signal: AbortSignal): Promise<UpdateCheck> {
+        const target = await this.probe?.(id);
+        if (!target) throw new Error('The client cannot be run');
+        return runCheck(provider, target, signal);
+    }
+
+    private async read(
+        info: AgentInfo,
+        entry: Entry,
+        lookup: (signal: AbortSignal) => Promise<UpdateCheck>
+    ): Promise<void> {
         let state: AgentRelease;
         try {
-            const installed = info.version && stableVersion(info.version);
-            if (!installed) throw new Error('Installed version or release channel is unknown');
-            const version = await check(
-                this.fetcher,
-                AbortSignal.any([this.abort.signal, entry.controller.signal, AbortSignal.timeout(10_000)]),
-                info.version
+            const found = await lookup(
+                AbortSignal.any([this.abort.signal, entry.controller.signal, AbortSignal.timeout(10_000)])
             );
-            const latest = stableVersion(version);
-            if (!latest) throw new Error('The available version is not a stable release');
-            let order = 0;
-            for (let i = 0; i < 3 && order === 0; i++) order = installed[i]! - latest[i]!;
-            state = { state: order < 0 ? 'available' : 'current', latestVersion: version };
+            state = { state: found.updateAvailable ? 'available' : 'current', latestVersion: found.latestVersion };
         } catch {
             state = { state: 'unknown' };
         }

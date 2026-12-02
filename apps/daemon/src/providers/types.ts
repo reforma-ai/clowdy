@@ -63,6 +63,22 @@ export interface PermissionSupport {
 export interface ProviderUpdater {
     /** The arguments after the program: `['update']`. Only listed once the CLI's `--help` or its vendor's documentation shows the command. */
     args: readonly string[];
+    /**
+     * The CLI's own check for a newer version, when it has one that downloads and changes nothing (`grok update --check --json`). It decides whether the card offers
+     * the update for a copy the person installed, in place of `latestRelease`, because the CLI knows its own channel. Without it, `latestRelease` says (or nothing does:
+     * the card then offers the update without knowing).
+     */
+    check?: {
+        args: readonly string[];
+        /** What the program printed, as a check; `undefined` when it is not an answer. */
+        read(output: string): UpdateCheck | undefined;
+    };
+}
+
+/** What a CLI's own check found: the newest version it can install, and whether that one is newer than the installed copy. */
+export interface UpdateCheck {
+    latestVersion: string;
+    updateAvailable: boolean;
 }
 
 /**

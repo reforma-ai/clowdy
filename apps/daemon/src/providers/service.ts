@@ -63,7 +63,13 @@ export class ProvidersService {
         this.providers = new Map((options.providers ?? PROVIDERS).map(provider => [provider.spec.id, provider]));
         this.now = options.now ?? Date.now;
         this.maintenance = new Maintenance(options.registry, this.providers, options.dataDir, () => this.announce());
-        this.releases = new ReleaseChecks(this.providers, () => this.announce(), options.fetch, this.now);
+        this.releases = new ReleaseChecks(
+            this.providers,
+            () => this.announce(),
+            options.fetch,
+            this.now,
+            id => options.registry.probeTarget(id)
+        );
         this.freshMs = options.freshMs ?? FRESH_MS;
         this.logins = new LoginSessions({
             registry: options.registry,

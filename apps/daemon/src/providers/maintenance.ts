@@ -180,7 +180,7 @@ export class Maintenance {
                 (!spec.initialVersion || info.version?.split('.')[0] === spec.initialVersion.split('.')[0]) && {
                     canUpdate: true,
                 }),
-            ...(ownUpdate && { canUpdate: true, updateCommand: updateCommand(provider) }),
+            ...(ownUpdate && { canUpdate: true, updateCommand: updateCommand(provider, info.path) }),
             ...(job && { maintenance: job }),
         };
     }

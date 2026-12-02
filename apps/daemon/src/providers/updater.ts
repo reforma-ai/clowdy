@@ -1,11 +1,13 @@
 import { tmpdir } from 'node:os';
+import { basename } from 'node:path';
 
 import { runProgram } from '../process/run';
 
-import type { Provider } from './types';
+import type { Provider, UpdateCheck } from './types';
 
 /** A download and an install of a whole client can take a while on a slow line. */
 const UPDATE_TIMEOUT_MS = 10 * 60_000;
+const CHECK_TIMEOUT_MS = 15_000;
 const OUTPUT_LIMIT = 64 * 1024;
 /** The CLI's own words reach a card: the last few lines, cut short. */
 const TAIL_LINES = 3;
@@ -30,9 +32,9 @@ export function outputTail(output: string): string {
     return tail.length > TAIL_CHARS ? `…${tail.slice(-TAIL_CHARS)}` : tail;
 }
 
-/** The command a person would type for `updater` of `provider`, as the card shows it. */
-export function updateCommand(provider: Provider): string | undefined {
-    const program = provider.spec.programs[0];
+/** The command a person would type for `updater` of `provider`, as the card shows it: under the name the program was found by, or its first name. */
+export function updateCommand(provider: Provider, found?: string): string | undefined {
+    const program = (found && basename(found)) || provider.spec.programs[0];
 
     return provider.updater && program ? [program, ...provider.updater.args].join(' ') : undefined;
 }
@@ -87,4 +89,56 @@ export async function runUpdater(
     }
 
     return { ok: true, message: said };
+}
+
+/**
+ * Reads the answer of a CLI whose check prints one JSON object with `latestVersion` and `updateAvailable` and an `error` that is empty (`grok update --check --json`:
+ * `{"currentVersion":"1.0.98","latestVersion":"1.0.98","updateAvailable":false,"installer":"npm","channel":"stable","autoUpdate":null,"error":null}`).
+ */
+export function readCheckJson(output: string): UpdateCheck | undefined {
+    let data: unknown;
+
+    try {
+        data = JSON.parse(output);
+    } catch {
+        return undefined;
+    }
+
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return undefined;
+    }
+
+    const { latestVersion, updateAvailable, error } = data as Record<string, unknown>;
+
+    return typeof latestVersion === 'string' && latestVersion && typeof updateAvailable === 'boolean' && !error
+        ? { latestVersion, updateAvailable }
+        : undefined;
+}
+
+/** Asks the CLI's own check (`ProviderUpdater.check`); rejects when it could not run or did not answer. */
+export async function runCheck(
+    provider: Provider,
+    target: { program: string; env: Record<string, string> },
+    signal: AbortSignal
+): Promise<UpdateCheck> {
+    const check = provider.updater?.check;
+
+    if (!check) {
+        throw new Error('The provider has no check of its own');
+    }
+
+    const run = await runProgram(target.program, [...check.args], {
+        env: target.env,
+        cwd: tmpdir(),
+        timeoutMs: CHECK_TIMEOUT_MS,
+        maxChars: OUTPUT_LIMIT,
+        signal,
+    });
+    const answer = run.error || run.timedOut || run.code !== 0 ? undefined : check.read(run.stdout);
+
+    if (!answer) {
+        throw new Error('The check did not answer');
+    }
+
+    return answer;
 }
