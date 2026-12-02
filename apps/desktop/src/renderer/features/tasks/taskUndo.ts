@@ -228,9 +228,9 @@ function joinTarget(stack: UndoStack, project: ProjectState, changes: readonly C
         : undefined;
 }
 
-function offerUndo(stack: UndoStack, entry: UndoEntry): string {
+function offerUndo(stack: UndoStack, entry: UndoEntry, details?: { title: string; message: string }): string {
     return showToast('show', {
-        message: entry.label,
+        ...(details ? { ...details, truncateMessage: true } : { message: entry.label }),
         timeout: UNDO_TOAST_MS,
         action: { label: 'Undo', onPress: () => void stack.undoEntry(entry) },
     });
@@ -276,7 +276,8 @@ function pushEntry(
     stack: UndoStack,
     scope: string,
     label: string,
-    undo: () => Promise<boolean>
+    undo: () => Promise<boolean>,
+    details?: { title: string; message: string }
 ): { entry: UndoEntry; offer: Joinable['offer'] } {
     const offer: Joinable['offer'] = {};
     const entry: UndoEntry = {
@@ -291,7 +292,7 @@ function pushEntry(
     };
 
     stack.push(entry);
-    offer.key = offerUndo(stack, entry);
+    offer.key = offerUndo(stack, entry, details);
 
     return { entry, offer };
 }
@@ -300,8 +301,14 @@ function pushEntry(
  * Records a change that is not an edit of a task's fields (an archive, a restore) with its offer to undo. `undo` reverses it and resolves to whether it did; it says
  * itself why it could not, and `showUndone` when it did. The change is already made: a refused one records nothing.
  */
-export function recordUndo(stack: UndoStack, scope: string, label: string, undo: () => Promise<boolean>): void {
-    pushEntry(stack, scope, label, undo);
+export function recordUndo(
+    stack: UndoStack,
+    scope: string,
+    label: string,
+    undo: () => Promise<boolean>,
+    details?: { title: string; message: string }
+): void {
+    pushEntry(stack, scope, label, undo, details);
 }
 
 /**

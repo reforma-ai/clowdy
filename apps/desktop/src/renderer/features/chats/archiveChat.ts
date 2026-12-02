@@ -26,35 +26,43 @@ export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, is
         if (archivedAt !== undefined) {
             const name = chat.title.trim() || 'New chat';
             const label = `Chat “${name}” was archived`;
-            recordUndo(undoStack, chat.projectId, label, async () => {
-                // Wait for the archive events before checking whether a later change superseded them.
-                try {
-                    await when(() => project.chats.get(chat.id)?.archivedAt === archivedAt, {
-                        timeout: 3000,
-                    });
-                } catch {
-                    toast.error({ message: 'Could not check the archived chats' });
-                    return false;
-                }
-                let restored = 0;
-                const blocked = new Set<ChatId>();
-                for (const item of affected) {
-                    const current = project.chats.get(item.id);
-                    const parentBlocked = ancestorChats(project.chats, item.id).some(parent => blocked.has(parent.id));
-                    if (parentBlocked || current?.archivedAt !== archivedAt) {
-                        if (parentBlocked || !current || current.archivedAt !== undefined) blocked.add(item.id);
-                        continue;
+            recordUndo(
+                undoStack,
+                chat.projectId,
+                label,
+                async () => {
+                    // Wait for the archive events before checking whether a later change superseded them.
+                    try {
+                        await when(() => project.chats.get(chat.id)?.archivedAt === archivedAt, {
+                            timeout: 3000,
+                        });
+                    } catch {
+                        toast.error({ message: 'Could not check the archived chats' });
+                        return false;
                     }
-                    if (!(await unarchiveChat(root, item))) return false;
-                    restored++;
-                }
-                if (restored !== affected.length) {
-                    toast.error({ message: 'Some chats changed since they were archived' });
-                    return false;
-                }
-                toast.success({ message: `Chat “${name}” was restored` });
-                return true;
-            });
+                    let restored = 0;
+                    const blocked = new Set<ChatId>();
+                    for (const item of affected) {
+                        const current = project.chats.get(item.id);
+                        const parentBlocked = ancestorChats(project.chats, item.id).some(parent =>
+                            blocked.has(parent.id)
+                        );
+                        if (parentBlocked || current?.archivedAt !== archivedAt) {
+                            if (parentBlocked || !current || current.archivedAt !== undefined) blocked.add(item.id);
+                            continue;
+                        }
+                        if (!(await unarchiveChat(root, item))) return false;
+                        restored++;
+                    }
+                    if (restored !== affected.length) {
+                        toast.error({ message: 'Some chats changed since they were archived' });
+                        return false;
+                    }
+                    toast.success({ message: `Chat “${name}” was restored` });
+                    return true;
+                },
+                { title: 'Archived chat', message: name }
+            );
         }
     }
 

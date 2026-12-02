@@ -85,7 +85,9 @@ describe('archiveChat', () => {
         expect(project().chats.get(ui().chatId!)?.archivedAt).toBeUndefined();
         expect(toast.show).toHaveBeenCalledWith(
             expect.objectContaining({
-                message: `Chat “${chat.title}” was archived`,
+                title: 'Archived chat',
+                message: chat.title,
+                truncateMessage: true,
                 action: expect.objectContaining({ label: 'Undo' }),
             })
         );
