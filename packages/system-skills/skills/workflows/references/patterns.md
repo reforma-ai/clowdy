@@ -1,6 +1,6 @@
 # Workflow patterns
 
-Complete short scripts for the shapes that pay. Each one validates with `clowdy workflow validate`; take the nearest, change the prompts and the `args`, and validate again. The format and every option are in [authoring](authoring.md); how to start and read a run is in [runs](runs.md). All of them follow the same habits: every call has a `label`, a call whose result the script reads has a `schema`, a call you can lose sits in `pipeline` or `parallel`, no number is a guess (the bound is in the script and in `log`), and a worker's "ok" is a claim that the script carries along with its evidence.
+Complete short scripts for the shapes that pay. Each validates with `clowdy workflow validate`: take the nearest, change the prompts and `args`, and validate again. Format and options: [authoring](authoring.md). Starting and reading a run: [runs](runs.md). All follow the same habits: every call has a `label`, a call whose result the script reads has a `schema`, a call you can lose sits in `pipeline` or `parallel`, no number is a guess (the bound is in the script and in `log`), and a worker's "ok" is a claim the script carries along with its evidence.
 
 | Job | Pattern |
 | --- | --- |
@@ -14,7 +14,7 @@ Complete short scripts for the shapes that pay. Each one validates with `clowdy 
 
 ## 1. Pipeline, then a check per finding
 
-Each dimension is reviewed on its own. The findings are put together and deduplicated once (the only barrier), and each is then checked by a call told to refute it, so what comes out is fewer and truer.
+Each dimension is reviewed on its own. The findings are merged and deduplicated once (the only barrier), then each is checked by a call told to refute it, so fewer and truer findings come out.
 
 ```js
 export const meta = {
@@ -130,7 +130,7 @@ return { synthesis, missing };
 
 ## 3. Attempts, then a judge panel
 
-The same task from different angles, then judges that each look at one criterion and pick. The script counts the votes and returns the drafts and the tally; the choice stays yours.
+The same task from different angles; judges then each take one criterion and pick. The script counts the votes and returns the drafts and the tally. The choice stays yours.
 
 ```js
 export const meta = {
@@ -174,7 +174,7 @@ Three angles and three criteria are 6 calls. Judges that disagree are a result t
 
 ## 4. A gate: steps in order, stop at the first failure
 
-Fixed steps with a machine-checkable outcome each. The calls are one after another, because a later step is pointless after a failed one; a restart replays the steps that passed and goes on from the one that was running. The steps only read and run, so repeating one is harmless. A step the worker reports as failed (`ok: false`) is still a call that succeeded: its answer is recorded and a resume replays it. So the prompt mentions an attempt number from `args` once it is above 1, which is how you run one step again after you fixed the project, without touching the steps before it.
+Fixed steps, each with a machine-checkable outcome. The calls run one after another, because a later step is pointless after a failed one; a restart replays the steps that passed and goes on from the one that was running. The steps only read and run, so repeating one is harmless. A step the worker reports as failed (`ok: false`) is still a call that succeeded: its answer is recorded and a resume replays it. So the prompt mentions an attempt number from `args` once it is above 1: that reruns one step after you fixed the project, without touching the steps before it.
 
 ```js
 export const meta = {
@@ -209,11 +209,11 @@ return {
 };
 ```
 
-`--args '{"steps":[{"name":"build","command":"bun run build"},{"name":"test","command":"bun run test"},{"name":"lint","command":"bun run lint"}]}'`. The `evidence` is what you read afterwards: a `passed: true` is only as good as the output it carries. After a failure, fix the project and resume with the same steps plus `"attempts":{"test":2}`: `build` is replayed, `test` and `lint` run live.
+`--args '{"steps":[{"name":"build","command":"bun run build"},{"name":"test","command":"bun run test"},{"name":"lint","command":"bun run lint"}]}'`. The `evidence` is what you read afterwards: `passed: true` is only as good as the output it carries. After a failure, fix the project and resume with the same steps plus `"attempts":{"test":2}`: `build` is replayed, `test` and `lint` run live.
 
 ## 5. Loop until dry
 
-For work of unknown size: ask again, telling the worker what is known, until a round finds nothing new. A hard cap bounds the calls, and the result says whether the loop ended dry or at the cap.
+For work of unknown size: ask again, telling the worker what is known, until a round finds nothing new. A hard cap bounds the calls; the result says whether the loop ended dry or at the cap.
 
 ```js
 export const meta = {
@@ -252,11 +252,11 @@ if (!dry) log(`stopped at the cap of ${MAX_ROUNDS} rounds with cases still arriv
 return { cases: found, complete: dry };
 ```
 
-A round's prompt is built from the earlier rounds' answers, which a replay returns unchanged, so the loop asks the same questions after a restart.
+A round's prompt is built from earlier rounds' answers, which a replay returns unchanged: after a restart the loop asks the same questions.
 
 ## 6. Writers in worktrees, then the merge by the origin
 
-Many similar units, a known list, one writer per unit, each in a worktree and a branch of its own so that no two overwrite each other. The script returns the branches; it cannot merge them. The merge is yours, after the run.
+Many similar units, a known list, one writer per unit, each in its own worktree and branch so no two overwrite each other. The script returns the branches; it cannot merge them. The merge is yours, after the run.
 
 ```js
 export const meta = {
@@ -291,11 +291,11 @@ return {
 };
 ```
 
-After the message that ends the run: merge the branches of `ready` one at a time into your branch with git (`git merge <branch>`), run the project's checks on the combined result after each one or after the last, resolve conflicts keeping both sides' intent, and say what you did not merge and why. The workers' worktrees belong to their chats: leave them to the user. Decide before you start whether the files are disjoint enough to merge without conflicts; if they are not, do not fan out. A restart reruns a writer that was cut off in a new worktree, which does not hold what the first attempt did, so the prompt must make sense from the repository's state alone.
+After the message that ends the run, merge the branches of `ready` into your branch one at a time with git (`git merge <branch>`). Run the project's checks on the combined result after each one or after the last. Resolve conflicts keeping both sides' intent, and say what you did not merge and why. The workers' worktrees belong to their chats: leave them to the user. Before you start, decide whether the files are disjoint enough to merge without conflicts; if not, do not fan out. A restart reruns a cut-off writer in a new worktree that lacks what the first attempt did, so the prompt must make sense from the repository's state alone.
 
 ## 7. Resume after a failure
 
-A run fails, for example because the call that writes the report was told something no worker could satisfy. The calls before it finished and are recorded. Fix the script, change nothing before the failed call, and resume: the finished calls are replayed, the failed one and everything after it run live.
+A run fails, for example because the call that writes the report was told something no worker could satisfy. The calls before it finished and are recorded. Fix the script, change nothing before the failed call, and resume: finished calls are replayed, the failed one and everything after it run live.
 
 ```js
 export const meta = {
@@ -321,4 +321,4 @@ clowdy workflow run --resume wfr_... --script-file - <<'EOF'
 EOF
 ```
 
-What a resume replays: a call whose prompt, selection and schema are unchanged and whose every earlier call was replayed too. An edit to the first prompt reruns all that follows; an edit to the last reruns one call. `--resume` without a script takes the old script and `args`, which retries a call that failed as it was (useful after a transient failure that outlasted the retries). A call whose worker answered, even with "it failed", succeeded and is replayed: change what it asks to run it again (pattern 4 shows an attempt number). It is refused when you now work in another folder than the old run did.
+A resume replays a call whose prompt, selection and schema are unchanged and whose every earlier call was replayed too. An edit to the first prompt reruns all that follows; an edit to the last reruns one call. `--resume` without a script takes the old script and `args`, which retries a failed call as it was (useful after a transient failure that outlasted the retries). A call whose worker answered, even with "it failed", succeeded and is replayed: change what it asks to run it again (pattern 4 shows an attempt number). A resume is refused when you now work in another folder than the old run did.
