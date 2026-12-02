@@ -96,7 +96,12 @@ describe('provider release checks', () => {
 });
 
 describe('OpenCode release channels', () => {
-    test('checks the v1 release without crossing into v2', async () => {
+    test('a fresh managed install and update follow the 2.x package', () => {
+        const opencode = PROVIDERS.find(provider => provider.spec.id === 'opencode')!;
+        expect(opencode.managedNpm).toMatchObject({ package: '@opencode/cli', initialVersion: '2.0.0' });
+    });
+
+    test('checks the v1 release of a copy on the PATH without crossing into v2', async () => {
         let url = '';
         const fetcher = (async (input: RequestInfo | URL) => {
             url = String(input);
