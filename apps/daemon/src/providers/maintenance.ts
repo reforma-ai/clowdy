@@ -10,6 +10,7 @@ import {
     rmSync,
     writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { parseVersion } from '../engine/acp/discovery';
@@ -211,6 +212,20 @@ export class Maintenance {
         if (this.stopped) throw new Error('Installation interrupted');
         const npm = Bun.which('npm', { PATH: path });
         if (!npm) throw new Error('Install Node.js and npm in the selected environment, then try again');
+        if (spec.minNode) {
+            const node = Bun.which('node', { PATH: path });
+            if (!node) throw new Error(`Install Node.js ${spec.minNode} or newer in the selected environment`);
+            const result = await this.runProcess(node, ['--version'], tmpdir(), { PATH: path, HOME: tmpdir() }, 10_000);
+            const installed = stableParts(parseVersion(result.output));
+            const minimum = stableParts(spec.minNode);
+            if (
+                result.code !== 0 ||
+                !installed ||
+                !minimum ||
+                (installed[0]! - minimum[0]! || installed[1]! - minimum[1]! || installed[2]! - minimum[2]!) < 0
+            )
+                throw new Error(`Install Node.js ${spec.minNode} or newer in the selected environment`);
+        }
         const root = join(this.dataDir!, 'provider-clients', id);
         const name = randomUUID();
         const dir = join(root, name);

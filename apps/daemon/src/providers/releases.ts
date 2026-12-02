@@ -33,8 +33,9 @@ export class ReleaseChecks {
     ) {}
 
     decorate(info: AgentInfo): AgentInfo {
-        const check = this.providers.get(info.id)?.latestRelease;
-        if (!check || !info.path) {
+        const provider = this.providers.get(info.id);
+        const check = provider?.latestRelease;
+        if (!check || !info.path || (provider?.managedNpm?.releaseOwnedOnly && !info.canUpdate)) {
             this.entries.get(info.id)?.controller.abort();
             this.entries.delete(info.id);
             return info;

@@ -244,6 +244,68 @@ printf '{"name":"dep","version":"1.0.0","scripts":{"postinstall":"node setup.js"
         maintenance.stop();
     });
 
+    test('updates a managed Pi on the verified major line while retaining the old version', async () => {
+        const s = setup();
+        writeFileSync(join(s.bin, 'node'), '#!/bin/sh\necho v22.22.1\n', { mode: 0o755 });
+        writeFileSync(
+            join(s.bin, 'npm'),
+            `#!/bin/sh
+prefix="$3"
+for arg in "$@"; do version="\${arg##*@}"; done
+/bin/mkdir -p "$prefix/node_modules/.bin"
+printf '#!/bin/sh\\necho %s\\n' "$version" > "$prefix/node_modules/.bin/pi"
+/bin/chmod +x "$prefix/node_modules/.bin/pi"
+`,
+            { mode: 0o755 }
+        );
+        const original = PROVIDERS.find(provider => provider.spec.id === 'pi')!;
+        let latest = '1.7.0';
+        const provider = { ...original, latestRelease: async () => latest };
+        const discovery = new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] });
+        const registry = new AgentRegistry({ dataDir: join(s.dir, 'pi-data'), discovery, providers: [provider] });
+        const maintenance = new Maintenance(registry, new Map([['pi', provider]]), join(s.dir, 'pi-data'), () => {});
+        const settle = async () => {
+            for (let attempt = 0; attempt < 200; attempt++) {
+                const info = maintenance.decorate((await registry.list())[0]!);
+                if (info.maintenance?.state !== 'running') return info;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            throw new Error('Maintenance did not finish');
+        };
+        maintenance.start('pi', 'install');
+        const first = await settle();
+        expect(first.version).toBe('1.7.0');
+        latest = '1.8.0';
+        maintenance.start('pi', 'update');
+        const second = await settle();
+        expect(second).toMatchObject({ maintenance: { state: 'done', action: 'update' }, version: '1.8.0' });
+        expect(second.path).not.toBe(first.path);
+        expect(Bun.file(first.path!).size).toBeGreaterThan(0);
+        maintenance.stop();
+    });
+
+    test('refuses Pi installation when the selected Node is below its minimum', async () => {
+        const s = setup();
+        writeFileSync(join(s.bin, 'node'), '#!/bin/sh\necho v22.16.0\n', { mode: 0o755 });
+        const original = PROVIDERS.find(provider => provider.spec.id === 'pi')!;
+        const provider = { ...original, latestRelease: async () => '1.7.0' };
+        const discovery = new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] });
+        const registry = new AgentRegistry({ dataDir: join(s.dir, 'pi-data'), discovery, providers: [provider] });
+        const maintenance = new Maintenance(registry, new Map([['pi', provider]]), join(s.dir, 'pi-data'), () => {});
+        maintenance.start('pi', 'install');
+        for (let attempt = 0; attempt < 200; attempt++) {
+            const result = maintenance.decorate((await registry.list())[0]!);
+            if (result.maintenance?.state === 'failed') {
+                expect(result.maintenance.message).toContain('22.19.0');
+                expect(result.path).toBeUndefined();
+                maintenance.stop();
+                return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        throw new Error('Maintenance did not finish');
+    });
+
     test('rejects concurrent maintenance for the same client', () => {
         const s = setup();
         s.maintenance.start('codex', 'install');

@@ -3,6 +3,30 @@ import { piModels } from './pi-models';
 import type { Provider } from './types';
 
 export const pi: Provider = {
+    managedNpm: {
+        package: '@earendil-works/pi-coding-agent',
+        binary: 'pi',
+        initialVersion: '1.0.0',
+        minNode: '22.19.0',
+        releaseOwnedOnly: true,
+    },
+    async latestRelease(fetcher, signal, installedVersion) {
+        if (installedVersion?.split('.')[0] !== '1') throw new Error('Unknown Pi release line');
+        const response = await fetcher('https://registry.npmjs.org/@earendil-works%2fpi-coding-agent/latest', {
+            signal,
+        });
+        if (!response.ok) throw new Error('Cannot read the Pi release');
+        const data: unknown = await response.json();
+        if (
+            !data ||
+            typeof data !== 'object' ||
+            !('version' in data) ||
+            typeof data.version !== 'string' ||
+            !data.version.startsWith('1.')
+        )
+            throw new Error('Invalid Pi release');
+        return data.version;
+    },
     installGuide: 'https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md',
     updateGuide: 'https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md',
     spec: {
