@@ -243,21 +243,21 @@
                 },
                 "15969:9304": {
                     "file": "play.svg",
-                    "fingerprint": "8c1973a0b2b48b34ee15acf348ac6bff34d4bccaf3c1be7cefc742b31d5f938e",
+                    "fingerprint": "9013902ae2e89491076e7d5bcadb4e2c356b0edf27f94e3b1eb123bccc3ed9e8",
                     "name": "play",
-                    "sourceHash": "c5285bc651f8517cbdf941f71e2ab57be0241daa6a642a286869f337ed4fc309"
+                    "sourceHash": "dfb35f3e236b162221af8c0ad11114d0b5d7274b6ec85907b4661febd4c1927b"
                 },
                 "15969:105926": {
                     "file": "pause.svg",
-                    "fingerprint": "b573948b7e013c3182561eab9d0be0517084fbce3f903cff0c27192380001bc9",
+                    "fingerprint": "7eeb135791b5012c82a890974292702a93fa0a38be4a27403b0d80610226d795",
                     "name": "pause",
-                    "sourceHash": "3065eb2c656d5aefb721dba3b4f3d57159f3d0957462c0ff59d936cd555b8587"
+                    "sourceHash": "c598852341a5937116f185b04fbb6ce8e32f96bc3c4b886780165f66fb66cec1"
                 },
                 "16854:132260": {
                     "file": "stop.svg",
-                    "fingerprint": "2c17d7c2e973da16a1b853cfcbedb2e37a69e9f0f0f792ec833f44b310cdb277",
+                    "fingerprint": "c4ca7e3b4442b6b6989e68ecae1e8503b9243726d4c2386a3d34c37a156993b9",
                     "name": "stop",
-                    "sourceHash": "b629b074f2d664e3b1b01fd85d243637ef574a427e346448d4221f8385a0fcd2"
+                    "sourceHash": "ffe44d9ed75a64474e21ca3b4027cf097a618a8ecfe3b2e87d675d5f91d615aa"
                 },
                 "6878:69739": {
                     "file": "arrow-top-bottom.svg",
