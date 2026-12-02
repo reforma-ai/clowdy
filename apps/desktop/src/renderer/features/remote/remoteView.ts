@@ -23,55 +23,11 @@ export function addressOf({ host, user, port }: Pick<RemoteEnvironment, 'host' |
     return `${user ? `${user}@` : ''}${name}:${port ?? 22}`;
 }
 
-/** The `user@host` an `ssh` or `./clowdy server install` command takes, with the port left out. */
-export function loginOf({ host, user }: Pick<RemoteEnvironment, 'host' | 'user'>): string {
-    return `${user ? `${user}@` : ''}${host}`;
-}
-
-/** What a shell takes as one word as it is: anything else is put in single quotes. */
-const SHELL_SAFE = /^[A-Za-z0-9_@%+=:,./~-]+$/;
-
-function shellWord(text: string): string {
-    return SHELL_SAFE.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
-}
-
-/** The `./clowdy server install` command for an environment: its login, and its port and identity file when it has them, so it reaches the host the way the app does. */
-export function installCommandOf({
-    host,
-    user,
-    port,
-    identityFile,
-}: Pick<RemoteEnvironment, 'host' | 'user' | 'port' | 'identityFile'>): string {
-    const options = [
-        port !== undefined && port !== 22 ? `--port ${port}` : '',
-        identityFile ? `--identity ${shellWord(identityFile)}` : '',
-    ].filter(Boolean);
-
-    return ['./clowdy server install', loginOf({ host, user }), ...options].join(' ');
-}
-
 /**
  * What the person runs on the server to see that it runs. The full path, since the install puts the script in `~/.local/bin`, which a shell that was open before may not have on its
  * `PATH` yet (a new login has it).
  */
 export const STATUS_COMMAND = '~/.local/bin/clowdy-server status';
-
-/**
- * The environment the setup steps are written for: the one whose server is missing or of another version, else the first that is not connected, so the install command has its login,
- * port and key. Nothing when every environment is connected, or there is none.
- */
-export function setupTargetOf(
-    environments: readonly RemoteEnvironment[],
-    statusOf: (id: string) => RemoteStatus
-): RemoteEnvironment | undefined {
-    const needsServer = (status: RemoteStatus) =>
-        status.state === 'failed' && (status.failure === 'no-daemon' || status.failure === 'protocol-mismatch');
-
-    return (
-        environments.find(environment => needsServer(statusOf(environment.id))) ??
-        environments.find(environment => statusOf(environment.id).state !== 'connected')
-    );
-}
 
 export interface StatusView {
     /** The badge: what state the connection is in, in a word or two. */
