@@ -2080,6 +2080,47 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
         expect((await h.fetch('/v1/shutdown?ifGitIdle=1', { method: 'POST' })).status).toBe(200);
     });
 
+    test('disconnecting creation aborts the service request', async () => {
+        const { path, head } = repoOn();
+        const { project } = h.ok('project.add', { folders: [path] });
+        let entered!: () => void;
+        let stopped!: () => void;
+        const started = new Promise<void>(resolve => (entered = resolve));
+        const aborted = new Promise<void>(resolve => (stopped = resolve));
+        Object.assign(h.daemon.services.createPullRequests, {
+            create: async (_place: Place, _target: unknown, signal: AbortSignal) => {
+                entered();
+                await new Promise<void>(resolve =>
+                    signal.addEventListener(
+                        'abort',
+                        () => {
+                            stopped();
+                            resolve();
+                        },
+                        { once: true }
+                    )
+                );
+                signal.throwIfAborted();
+            },
+        });
+        const controller = new AbortController();
+        const request = h.fetch(`/v1/projects/${project.id}/git/pull-request/create`, {
+            method: 'POST',
+            body: JSON.stringify({
+                folderId: project.folders[0].id,
+                branch: 'feature',
+                commit: head,
+                base: { name: 'main', commit: head },
+            }),
+            signal: controller.signal,
+        });
+        const outcome = request.catch(error => error);
+        await started;
+        controller.abort();
+        await aborted;
+        expect(await outcome).toMatchObject({ name: 'AbortError' });
+    });
+
     test('creation refreshes the cached PR when GitHub confirms it', async () => {
         const { path, head } = repoOn();
         const { project } = h.ok('project.add', { folders: [path] });

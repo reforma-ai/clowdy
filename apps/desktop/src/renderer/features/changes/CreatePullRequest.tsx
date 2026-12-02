@@ -1,11 +1,12 @@
 import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem } from '@clowdy/components/List';
+import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { Github } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
-import { runInAction } from 'mobx';
-import { useId, useState } from 'react';
+import { observable, runInAction } from 'mobx';
+import { useId } from 'react';
 
 import { TransportError } from '../../daemon/transport';
 import { useRootStore } from '../../stores';
@@ -44,10 +45,27 @@ function openPullRequest(state: string | undefined): boolean {
     return state === 'open' || state === 'draft';
 }
 
+type Creation = { phase: 'push' | 'create' | undefined; request: AbortController | undefined; stopping: boolean };
+const creations = new WeakMap<PlaceFacts, Creation>();
+
+function creationOf(facts: PlaceFacts): Creation {
+    let creation = creations.get(facts);
+    if (!creation) {
+        creation = observable.object<Creation>(
+            { phase: undefined, request: undefined, stopping: false },
+            {},
+            { deep: false }
+        );
+        creations.set(facts, creation);
+    }
+    return creation;
+}
+
 /** Pushes committed work when origin lacks it, then creates a described pull request or opens the host form. */
 export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const comparisonId = useId();
-    const [phase, setPhase] = useState<'push' | 'create'>();
+    const creation = creationOf(facts);
+    const { phase } = creation;
     const { transport } = useRootStore();
     const remote = useRemoteActions(facts);
     const status = facts.status.value;
@@ -80,13 +98,20 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             initial.base.state === 'ready' ? { name: initial.base.name, commit: initial.base.commit } : undefined;
         const repo = facts.repo;
         const place = placeRef(facts.key);
+        // Keep the place alive if its sidebar is unmounted while the request is running.
+        const gitFacts = gitFactsOf(transport);
+        const release = gitFacts.observe(facts.key);
+        const request = kind === 'generated' ? new AbortController() : undefined;
         runInAction(() => {
             facts.creatingPullRequest = true;
+            creation.request = request;
+            creation.stopping = false;
+            creation.phase = needsPush ? 'push' : 'create';
         });
         try {
-            setPhase(needsPush ? 'push' : 'create');
             if (needsPush) {
                 const destination = await transport.getGitPullRequest(facts.key.projectId, place);
+                if (request?.signal.aborted) return;
                 if (!destination.isRepository || !sameRepository(destination.repo, repo)) {
                     throw new Error('Cannot verify the push destination. Refresh and try again');
                 }
@@ -95,11 +120,15 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 }
                 await transport.pushGit(facts.key.projectId, place, { branch, commit });
             }
-            setPhase('create');
+            if (request?.signal.aborted) return;
+            runInAction(() => {
+                creation.phase = 'create';
+            });
             const [current, destination] = await Promise.all([
                 transport.getGitStatus(facts.key.projectId, place),
                 transport.getGitPullRequest(facts.key.projectId, place),
             ]);
+            if (request?.signal.aborted) return;
             const changed = new Error('Branch or destination changed. Refresh and try again');
             if (
                 !current.isRepository ||
@@ -135,32 +164,43 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             }
             if (kind === 'generated') {
                 if (!base) throw changed;
-                await transport.createGitPullRequest(facts.key.projectId, place, {
-                    branch,
-                    commit,
-                    base,
-                    attribution: await currentPullRequestAttribution(transport),
-                });
+                const attribution = await currentPullRequestAttribution(transport);
+                if (request?.signal.aborted) return;
+                await transport.createGitPullRequest(
+                    facts.key.projectId,
+                    place,
+                    {
+                        branch,
+                        commit,
+                        base,
+                        attribution,
+                    },
+                    request?.signal
+                );
             } else if (link) {
                 openEffects.openUrl(link);
             }
         } catch (error) {
-            runInAction(() => {
-                showGitFailure('Could not create pull request', {
-                    message: errorMessage(error),
-                    ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
+            if (!request?.signal.aborted)
+                runInAction(() => {
+                    showGitFailure('Could not create pull request', {
+                        message: errorMessage(error),
+                        ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
+                    });
                 });
-            });
         } finally {
-            setPhase(undefined);
             runInAction(() => {
+                creation.phase = undefined;
+                creation.request = undefined;
+                creation.stopping = false;
                 facts.creatingPullRequest = false;
             });
-            gitFactsOf(transport).refresh(facts.key);
+            gitFacts.refresh(facts.key);
+            release();
         }
     };
 
-    if (gitLabLink && facts.github?.gitLabCreate === true && facts.access === 'unsupported') {
+    if (!creation.request && gitLabLink && facts.github?.gitLabCreate === true && facts.access === 'unsupported') {
         const disabled =
             remote.busy ||
             facts.status.stale ||
@@ -226,17 +266,18 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     );
 
     if (
-        status?.isRepository !== true ||
-        status.head.kind !== 'branch' ||
-        status.base.state !== 'ready' ||
-        !facts.pullRequest.settled ||
-        facts.access !== 'ready' ||
-        !canCreatePullRequest(status)
+        !creation.request &&
+        (status?.isRepository !== true ||
+            status.head.kind !== 'branch' ||
+            status.base.state !== 'ready' ||
+            !facts.pullRequest.settled ||
+            facts.access !== 'ready' ||
+            !canCreatePullRequest(status))
     ) {
         return browserButton ? <>{browserButton}</> : null;
     }
 
-    const { ahead } = status.base;
+    const ahead = status?.isRepository && status.base.state === 'ready' ? status.base.ahead : 0;
     const comparison = ahead ? `${commitsWords(ahead)} to include in the pull request` : undefined;
     const held =
         remote.busy ||
@@ -245,10 +286,23 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         facts.pullRequest.stale ||
         facts.pullRequest.loading;
     const pushUnverified = pullRequestPushState(status) === 'push' && facts.github?.gitHubCreate !== true;
-    const label = facts.creatingPullRequest ? (phase === 'push' ? 'Pushing origin' : 'Creating PR') : 'Generate PR';
+    const generating = !!creation.request;
+    const label = facts.creatingPullRequest
+        ? creation.stopping
+            ? 'Stopping'
+            : phase === 'push'
+              ? 'Pushing origin'
+              : generating
+                ? 'Creating PR'
+                : 'Opening GitHub'
+        : 'Generate PR';
     const content = (
         <>
-            {!facts.creatingPullRequest && <Github size={14} aria-hidden="true" />}
+            {generating ? (
+                <Spinner size="xxs" className={styles.generateProgress} aria-hidden="true" />
+            ) : !facts.creatingPullRequest ? (
+                <Github size={14} aria-hidden="true" />
+            ) : null}
             <Text truncate>{label}</Text>
             {!facts.creatingPullRequest && ahead > 0 && <CommitCountBadge direction="up" count={ahead} />}
         </>
@@ -257,14 +311,23 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         variant: 'bordered' as const,
         color: 'secondary' as const,
         size: 'sm' as const,
-        isPending: facts.creatingPullRequest,
-        isDisabled: (held || pushUnverified) && !facts.creatingPullRequest,
+        isPending: facts.creatingPullRequest && !generating,
+        isDisabled: generating ? creation.stopping : facts.creatingPullRequest || held || pushUnverified,
         disabledReason: pushUnverified && !facts.creatingPullRequest && !held ? PUSH_FIRST : undefined,
-        'aria-label': 'Generate PR',
+        'aria-label': generating ? 'Stop generating pull request' : 'Generate PR',
         'aria-describedby': comparison ? comparisonId : undefined,
-        tooltip: 'AI writes the title and description, then creates the pull request',
+        tooltip: generating
+            ? 'Stop generating pull request'
+            : 'AI writes the title and description, then creates the pull request',
         tooltipPlacement: 'bottom' as const,
-        onPress: () => void execute('generated'),
+        onPress: () => {
+            if (creation.request) {
+                runInAction(() => {
+                    creation.stopping = true;
+                });
+                creation.request.abort();
+            } else void execute('generated');
+        },
     };
 
     return (
