@@ -1,0 +1,372 @@
+import { describe, expect, it } from 'vitest';
+
+import { clowdyActivity } from './clowdyActivity';
+
+describe('Clowdy command activity', () => {
+    it('shows task dependency keys in task results', () => {
+        const result = clowdyActivity(
+            'Bash',
+            { command: 'clowdy task get CLO-12' },
+            JSON.stringify({
+                task: {
+                    key: 'CLO-12',
+                    title: 'Fix',
+                    parent: { key: 'CLO-10', title: 'Project' },
+                    dependsOn: [{ key: 'CLO-11', title: 'Prepare', status: 'In progress' }],
+                    blocks: [{ key: 'CLO-13', title: 'Ship', status: 'To do' }],
+                },
+            }),
+            'done'
+        );
+        expect(result?.details).toContain('Depends on: CLO-11');
+        expect(result?.details).toContain('Prepare — In progress');
+        expect(result?.details).toContain('Parent: CLO-10 — Project');
+        expect(result?.details).toContain('Blocks: CLO-13 — Ship — To do');
+        expect(result?.details).not.toContain('[object Object]');
+    });
+    it('preserves task list progress and thread workflow affiliation', () => {
+        const task = clowdyActivity(
+            'Bash',
+            { command: 'clowdy task list' },
+            JSON.stringify({
+                tasks: [
+                    {
+                        key: 'CLO-12',
+                        title: 'Fix',
+                        running: true,
+                        archivedAt: '2026-01-01',
+                        children: { todo: 2 },
+                        checklist: { done: 1, total: 3 },
+                    },
+                ],
+            }),
+            'done'
+        );
+        expect(task?.details).toContain('In progress');
+        expect(task?.details).toContain('Archived');
+        expect(task?.details).toContain('Children: todo 2');
+        expect(task?.details).toContain('Checklist: 1/3');
+        const thread = clowdyActivity(
+            'Bash',
+            { command: 'clowdy thread list --workers' },
+            JSON.stringify({
+                threads: [
+                    { threadId: 'cht_1', title: 'Check', state: 'working', workflow: { runId: 'wfr_1', call: 3 } },
+                ],
+            }),
+            'done'
+        );
+        expect(thread?.details).toContain('Workflow: wfr_1, call 3');
+    });
+    it.each([
+        ['task get CLO-12', { task: { key: 'CLO-12', title: 'Fix login' } }, 'Read task'],
+        ['task list', { tasks: [{ key: 'CLO-12', title: 'Fix login' }] }, 'Listed tasks'],
+        ['task comments CLO-12', { comments: [{ body: 'Checked' }] }, 'Read task comments'],
+        ['task comment CLO-12 Checked', { comment: { body: 'Checked' }, total: 1 }, 'Commented on task'],
+        [
+            'task location-add CLO-12 --chat-id cht_1 --path /tmp/a',
+            { task: { key: 'CLO-12' }, location: { path: '/tmp/a' } },
+            'Added task location',
+        ],
+        [
+            'task location-update CLO-12 loc_1 --path /tmp/b',
+            { task: { key: 'CLO-12' }, location: { path: '/tmp/b' } },
+            'Updated task location',
+        ],
+        ['task location-remove CLO-12 loc_1', { task: { key: 'CLO-12' } }, 'Removed task location'],
+        ['task archive CLO-12', { archived: ['CLO-12'] }, 'Archived tasks'],
+        ['task unarchive CLO-12', { restored: ['CLO-12'] }, 'Restored tasks'],
+        [
+            'thread spawn --title Check --prompt Test',
+            { threadId: 'cht_1', title: 'Check', state: 'working' },
+            'Started thread',
+        ],
+        ['thread tell cht_1 Hello', { delivery: 'queued' }, 'Queued thread message'],
+        ['thread stop cht_1', { stopped: true, state: 'stopped' }, 'Stopped thread'],
+        [
+            'thread wait cht_1',
+            { threadId: 'cht_1', title: 'Check', state: 'idle', text: 'Finished', open: [], timedOut: false },
+            'Waited for thread',
+        ],
+        [
+            'thread output cht_1',
+            { threadId: 'cht_1', title: 'Check', state: 'idle', text: 'Finished', open: [] },
+            'Read thread output',
+        ],
+        [
+            'thread log cht_1',
+            { threadId: 'cht_1', title: 'Check', state: 'working', lines: ['Started'] },
+            'Read thread log',
+        ],
+        ['thread list', { threads: [{ title: 'Check', state: 'working' }] }, 'Listed threads'],
+        [
+            'chat read cht_1',
+            { chatId: 'cht_1', title: 'Design', messages: [{ role: 'user', text: 'Hello' }] },
+            'Read chat',
+        ],
+        ['chat find cht_1 Hello', { chatId: 'cht_1', matches: [{ excerpt: 'Hello there' }] }, 'Searched chat'],
+        ['chat field cht_1 --item i --field /text', { field: '/text', text: 'Hello' }, 'Read chat field'],
+        ['chat search --query Design', { chats: [{ title: 'Design', state: 'idle' }] }, 'Searched chats'],
+        ['chat tell cht_1 Hello', { delivery: 'queued' }, 'Queued chat message'],
+        ['workflow status wfr_1', { runId: 'wfr_1', name: 'Review', state: 'running' }, 'Read workflow status'],
+        [
+            'workflow history wfr_1',
+            { runId: 'wfr_1', calls: [{ label: 'Review', state: 'running' }] },
+            'Read workflow history',
+        ],
+        ['workflow list', { runs: [{ name: 'Review', state: 'running' }] }, 'Listed workflows'],
+    ])('recognizes %s', (command, output, label) => {
+        expect(
+            clowdyActivity('exec_command', { cmd: `clowdy ${command}` }, JSON.stringify(output), 'done')?.before
+        ).toBe(label);
+    });
+    it('keeps a task read from losing its places, references, workers and comments', () => {
+        const result = clowdyActivity(
+            'Bash',
+            { command: 'clowdy task get CLO-12' },
+            JSON.stringify({
+                task: {
+                    id: 'tsk_1',
+                    key: 'CLO-12',
+                    title: 'Fix login',
+                    description: 'Keep the redirect',
+                    status: 'In progress',
+                    category: 'active',
+                    references: ['.briefback/clowdy-cli-presentation/plan.md'],
+                    locations: [
+                        { id: 'loc_1', path: '/work/clowdy', chatId: 'cht_1', prUrl: 'https://example.com/pr/1' },
+                    ],
+                    activeRuns: [{ runId: 'run_1', name: 'Orchestrator', role: 'orchestrator', status: 'running' }],
+                    children: [{ key: 'CLO-13', title: 'Tests', status: 'To do' }],
+                    childrenTotal: 2,
+                    descendants: { todo: 2 },
+                    commentCount: 4,
+                    latestComments: [
+                        {
+                            id: 'cmt_1',
+                            author: 'agent',
+                            createdAt: '2026-12-01T00:00:00Z',
+                            body: 'Checked the redirect',
+                        },
+                    ],
+                    createdBy: 'agent',
+                    createdAt: '2026-12-01T00:00:00Z',
+                    updatedAt: '2026-12-01T01:00:00Z',
+                },
+            }),
+            'done'
+        );
+        expect(result?.details).toContain('Keep the redirect');
+        expect(result?.details).toContain('/work/clowdy');
+        expect(result?.details).toContain('https://example.com/pr/1');
+        expect(result?.details).toContain('.briefback/clowdy-cli-presentation/plan.md');
+        expect(result?.details).toContain('Orchestrator — orchestrator — running');
+        expect(result?.details).toContain('Children total: 2');
+        expect(result?.details).toContain('Below: todo 2');
+        expect(result?.details).toContain('Checked the redirect');
+        expect(result?.details).toContain('Comments: 4');
+    });
+
+    it('shows a location path and a removed location id', () => {
+        const added = clowdyActivity(
+            'Bash',
+            { command: 'clowdy task location-add CLO-12 --chat-id cht_1 --path /work/clowdy' },
+            JSON.stringify({
+                task: { key: 'CLO-12', title: 'Fix' },
+                location: { path: '/work/clowdy', chatId: 'cht_1' },
+            }),
+            'done'
+        );
+        expect(added).toMatchObject({ before: 'Added task location', task: 'CLO-12', after: '/work/clowdy' });
+        expect(added?.details).toContain('Chat: cht_1');
+        const removed = clowdyActivity(
+            'Bash',
+            { command: 'clowdy task location-remove CLO-12 loc_1' },
+            JSON.stringify({ task: { key: 'CLO-12', title: 'Fix' } }),
+            'done'
+        );
+        expect(removed).toMatchObject({ before: 'Removed task location', after: 'loc_1' });
+    });
+
+    it('shows the new task when an update changes more than its status', () => {
+        const result = clowdyActivity(
+            'Bash',
+            { command: 'clowdy task update CLO-12 --description "Keep the redirect"' },
+            JSON.stringify({
+                task: { key: 'CLO-12', title: 'Fix login', description: 'Keep the redirect', status: 'In progress' },
+            }),
+            'done'
+        );
+        expect(result?.before).toBe('Updated task');
+        expect(result?.details).toContain('Keep the redirect');
+        expect(result?.after).toBeUndefined();
+    });
+
+    it('does not report a status the result does not have', () => {
+        const result = clowdyActivity(
+            'Bash',
+            { command: 'clowdy task update CLO-12 --status Done' },
+            JSON.stringify({ task: { key: 'CLO-12', title: 'Fix login', status: 'In progress' } }),
+            'done'
+        );
+        expect(result?.before).toBe('Updated task');
+        expect(result?.after ?? '').not.toContain('Done');
+        expect(result?.details).toContain('In progress');
+    });
+
+    it('recognizes an argument vector and keeps shell text inside one argument', () => {
+        const vector = clowdyActivity(
+            'exec_command',
+            { command: ['/usr/local/bin/clowdy', 'task', 'get', 'CLO-12'] },
+            JSON.stringify({ task: { key: 'CLO-12', title: 'Fix login' } }),
+            'done'
+        );
+        expect(vector?.before).toBe('Read task');
+        const quoted = clowdyActivity(
+            'Bash',
+            { command: 'clowdy task comment CLO-12 "a && b"' },
+            JSON.stringify({ comment: { body: 'a && b' }, total: 1 }),
+            'done'
+        );
+        expect(quoted?.after).toBe('a && b');
+    });
+
+    it('leaves compounds, heredocs, file arguments and partial results as shell activity', () => {
+        const cases = [
+            'clowdy task get CLO-12 && clowdy task list',
+            "clowdy task comment CLO-12 --body-file - <<'EOF'\nhello\nEOF",
+            'clowdy task comment CLO-12 --body-file ./note.md',
+            'clowdy task update CLO-12 --status Done',
+        ];
+        expect(
+            clowdyActivity('Bash', { command: cases[0] }, '{"task":{"key":"CLO-12","title":"Fix"}}', 'done')
+        ).toBeUndefined();
+        expect(clowdyActivity('Bash', { command: cases[1] }, '{"comment":{"body":"hello"}}', 'done')).toBeUndefined();
+        expect(clowdyActivity('Bash', { command: cases[2] }, '{"comment":{"body":"hello"}}', 'done')).toBeUndefined();
+        expect(clowdyActivity('Bash', { command: cases[3] }, '{"task":', 'done')).toBeUndefined();
+        expect(
+            clowdyActivity('Bash', { command: cases[3] }, '{"task":{"key":"CLO-12","status":"Done"}}', 'running')
+        ).toBeUndefined();
+    });
+
+    it('reads a JSON envelope and keeps a workflow note, script path and empty phase list', () => {
+        const wrapped = clowdyActivity(
+            'Bash',
+            { command: 'clowdy task get CLO-12 --json' },
+            JSON.stringify({ ok: true, result: { task: { key: 'CLO-12', title: 'Fix login' } } }),
+            'done'
+        );
+        expect(wrapped?.before).toBe('Read task');
+        const started = clowdyActivity(
+            'shell',
+            { command: 'clowdy workflow run --name review' },
+            JSON.stringify({ runId: 'wfr_ABC123', state: 'running', note: 'Do not poll' }),
+            'done'
+        );
+        expect(started?.before).toBe('Started workflow');
+        expect(started?.details).toContain('Do not poll');
+        const status = clowdyActivity(
+            'Bash',
+            { command: 'clowdy workflow status wfr_ABC123' },
+            JSON.stringify({
+                runId: 'wfr_ABC123',
+                name: 'Review',
+                description: 'Check the desktop',
+                state: 'running',
+                phase: 'Review',
+                phases: [],
+                notice: 'pending',
+                calls: {
+                    total: 3,
+                    queued: 1,
+                    running: 1,
+                    succeeded: 1,
+                    failed: 0,
+                    cancelled: 0,
+                    interrupted: 0,
+                    live: 2,
+                    replayed: 0,
+                },
+                logLines: 4,
+            }),
+            'done'
+        );
+        expect(status?.details).toContain('Check the desktop');
+        expect(status?.details).toContain('Notice: pending');
+        expect(status?.details).toContain('total 3');
+        expect(status?.details).not.toContain('No results');
+        const path = clowdyActivity(
+            'Bash',
+            { command: 'clowdy workflow run --name review --scriptPath scripts/review.js' },
+            JSON.stringify({ runId: 'wfr_ABC123', state: 'queued', note: 'Do not poll' }),
+            'done'
+        );
+        expect(path?.details).toContain('scripts/review.js');
+        expect(path?.before).toBe('Queued workflow');
+    });
+
+    it('shows archived cancellations, replayed calls and an unfinished chat message', () => {
+        const archived = clowdyActivity(
+            'Bash',
+            { command: 'clowdy task archive CLO-12 --cancel' },
+            JSON.stringify({ archived: ['CLO-12', 'CLO-13'], canceled: ['CLO-13'] }),
+            'done'
+        );
+        expect(archived?.details).toContain('CLO-12');
+        expect(archived?.details).toContain('Canceled: CLO-13');
+        const history = clowdyActivity(
+            'Bash',
+            { command: 'clowdy workflow history wfr_ABC123' },
+            JSON.stringify({
+                runId: 'wfr_ABC123',
+                calls: [
+                    {
+                        index: 2,
+                        label: 'Review',
+                        state: 'succeeded',
+                        replayed: true,
+                        attempts: 2,
+                        chats: ['cht_9'],
+                        preview: 'Looks good',
+                    },
+                ],
+                total: 1,
+            }),
+            'done'
+        );
+        expect(history?.details).toContain('Replayed');
+        expect(history?.details).toContain('cht_9');
+        expect(history?.details).toContain('Looks good');
+        const chat = clowdyActivity(
+            'Bash',
+            { command: 'clowdy chat read cht_1' },
+            JSON.stringify({
+                title: 'Design',
+                messages: [
+                    {
+                        role: 'assistant',
+                        text: 'Still writing',
+                        done: false,
+                        seq: 4,
+                        at: Date.parse('2026-12-01T12:00:00Z'),
+                    },
+                ],
+            }),
+            'done'
+        );
+        expect(chat?.details).toContain('Incomplete');
+        expect(chat?.details).toContain('Still writing');
+        expect(chat?.details).toContain('#4');
+    });
+
+    it('preserves a failed JSON invocation as shell activity', () => {
+        expect(
+            clowdyActivity(
+                'Bash',
+                { command: 'clowdy task get CLO-12 --json' },
+                '{"ok":false,"error":{"message":"Denied"}}',
+                'done'
+            )
+        ).toBeUndefined();
+    });
+});
