@@ -27,7 +27,7 @@ Use a separate worktree when developing changes that should not affect the check
 2. Select the Clowdy space. If it is missing, use the space selector to add this repository as a folder in a space.
 3. In a new chat, select **New worktree** or pick an existing worktree from the composer.
 4. Describe the change. Turn **Autopilot** off if you want the agent to ask about significant decisions. Follow Tasks, Agents and Docs (`.clowdy/docs/`).
-5. Merge the worktree's branch into the checkout the app runs from, following [GITFLOW.md](./GITFLOW.md). The renderer rebuilds and the window reloads a few seconds later. A change under `apps/desktop/src/main` restarts the window but not the daemon. A daemon or protocol change replaces the daemon when no run is in progress; the window reconnects.
+5. Merge the worktree's branch into the checkout the app runs from, following [GITFLOW.md](./GITFLOW.md). You do this, or the agent when you ask it to: an agent in a worktree never merges into `next` on its own. The renderer rebuilds and the window reloads a few seconds later. A change under `apps/desktop/src/main` restarts the window but not the daemon. A daemon or protocol change replaces the daemon when no run is in progress; the window reconnects.
 
 Run `CLOWDY_ENGINE=fake ./clowdy dev` for a scripted demo without consuming model quota. A daemon that is already running keeps the engine it started with. To change the engine, stop the dev daemon first; stopping it interrupts active runs. Send a message in an interrupted chat to resume it.
 
