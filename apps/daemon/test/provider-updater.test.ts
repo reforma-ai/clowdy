@@ -570,7 +570,6 @@ describe('which providers update themselves', () => {
         cursor: 'cursor-agent update',
         copilot: 'copilot update',
         pi: 'pi update --self',
-        omp: 'omp update',
         hermes: 'hermes update',
     };
 

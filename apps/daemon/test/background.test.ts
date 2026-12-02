@@ -1241,29 +1241,6 @@ describe('background work that a session lost', () => {
         expect(engine.turns[1].prompt).toBe('/compress');
     });
 
-    test('omp compaction sends its compact command as its own turn', async () => {
-        const engine = new ScriptEngine(async function* () {
-            yield { type: 'session', sessionId: 's-1' };
-            yield { type: 'done', result: 'ok' };
-        });
-        const h = await startHarness(
-            {},
-            {
-                engines: new Map([
-                    ['fake', engine],
-                    ['omp', engine],
-                ]),
-            }
-        );
-        harnesses.push(h);
-        const { chat } = h.ok('chat.create', { projectId: h.openRepo().id, engine: 'omp' }) as { chat: Chat };
-        const runId = h.ok('chat.send', { chatId: chat.id, text: 'Start' }).runId as string;
-        await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn');
-        h.ok('chat.compact', { chatId: chat.id });
-        await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'succeeded', 'compaction');
-        expect(engine.turns[1].prompt).toBe('/compact');
-    });
-
     test('is told in the first message after it, and a compact command, which is a turn of its own, leaves the telling to the message after that', async () => {
         const engine = new ScriptEngine(async function* (turn) {
             yield { type: 'session', sessionId: 's-1' };

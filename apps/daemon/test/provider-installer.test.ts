@@ -366,9 +366,6 @@ describe('which way a client is installed', () => {
         expect(installCommand(hermes)).toBe(
             'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --non-interactive'
         );
-        expect(installCommand(PROVIDERS.find(provider => provider.spec.id === 'omp')!)).toBe(
-            'curl -fsSL https://omp.sh/install | sh'
-        );
         expect(installCommand(PROVIDERS.find(provider => provider.spec.id === 'codex')!)).toBeUndefined();
     });
 });

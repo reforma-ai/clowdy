@@ -58,7 +58,6 @@ describe('GET /v1/agents', () => {
             'antigravity',
             'copilot',
             'grok',
-            'omp',
             'hermes',
             'pi',
         ]);
