@@ -52,3 +52,16 @@
 **Commit:** `315b194c`
 
 **Checks:** Focused notification and IPC tests passed (51 tests in independent review); desktop typecheck passed. The affected build, lint, typecheck and test gate exited 0 (10 tasks); the macOS shell package exited 0. The shell build overlapped the final server tests. In-app and real system notification display remain to be exercised in an actual window.
+
+## Stage 3 — Test notifications and swipe dismissal
+
+- [ ] Complete
+  - [x] Default to in-app toasts without overwriting a saved choice
+  - [x] Offer a system notification test and show a helpful in-app error on failure
+  - [x] Dismiss shared toasts with a rightward touch or trackpad gesture without triggering their actions
+
+**Verify:** Component gesture and desktop notification tests, typechecks, review and candidate checks. Check actual trackpad and macOS permission behavior where possible.
+
+**Commit:** `b221c562`
+
+**Checks:** Six component tests and 60 desktop tests passed, along with both typechecks, scoped lint, a synthetic macOS native scroll test and the macOS shell build. The settings screenshot was inspected. Actual trackpad and touch gestures and the macOS permission flow remain to be checked on a device. The native event and DOM wheel may not match when events are combined or input devices are mixed; older shells use the standard direction.

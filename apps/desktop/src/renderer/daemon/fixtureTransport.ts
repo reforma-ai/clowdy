@@ -2235,10 +2235,16 @@ export class FixtureTransport implements Transport {
                     return fail('conflict', 'The agents of this space are still working. Stop them first.');
 
                 const settings: Project['settings'] = { ...project.settings };
+                const choice = command.settings;
+                const engineChanged = choice?.engine !== undefined && (choice.engine ?? undefined) !== settings.engine;
+                const modelChanged = choice?.model !== undefined && (choice.model ?? undefined) !== settings.model;
+
+                if (engineChanged) delete settings.model;
+                if (engineChanged || modelChanged) delete settings.effort;
 
                 for (const [key, value] of Object.entries(command.settings ?? {})) {
                     if (value === null) delete settings[key as keyof Project['settings']];
-                    else Object.assign(settings, { [key]: value });
+                    else if (value !== undefined) Object.assign(settings, { [key]: value });
                 }
 
                 Object.assign(project, { name: command.name ?? project.name, folders: nextFolders, settings });

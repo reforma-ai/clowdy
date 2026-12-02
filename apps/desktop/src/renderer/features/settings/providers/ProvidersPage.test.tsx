@@ -335,7 +335,7 @@ describe('signing in', () => {
         expect(button(card('Claude Code'), 'Sign in')).toBeUndefined();
     });
 
-    it("follows the daemon's sign-in on a plate with Reopen browser and Cancel, then shows the account", async () => {
+    it("follows the daemon's sign-in on a plate with Open sign-in page and Cancel, then shows the account", async () => {
         await start(signedOut());
         await press(button(card('Codex'), 'Sign in'));
         await act(async () => {
@@ -347,7 +347,7 @@ describe('signing in', () => {
         await draw();
 
         const codex = card('Codex');
-        const open = button(codex, 'Reopen browser') as HTMLAnchorElement;
+        const open = button(codex, 'Open sign-in page') as HTMLAnchorElement;
 
         expect(codex.textContent).toContain('Continue in your browser');
         expect(button(codex, 'Copy link')).toBeUndefined();
@@ -430,7 +430,7 @@ describe('signing in', () => {
         );
 
         expect(button(card('Codex'), 'Copy link')).toBeDefined();
-        expect(button(card('Codex'), 'Reopen browser')).toBeUndefined();
+        expect(button(card('Codex'), 'Open sign-in page')).toBeUndefined();
     });
 
     it("shows the vendor's command when the daemon cannot run the sign-in", async () => {

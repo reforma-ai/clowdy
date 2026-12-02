@@ -147,7 +147,9 @@ describe('chat notifications', () => {
     });
     it('announces a newly opened question with the attention sound', () => {
         notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, awaitingUser: true } }), root());
-        expect(show).toHaveBeenCalledOnce();
+        expect(show).toHaveBeenCalledWith(
+            expect.objectContaining({ kind: 'attention', body: 'Chat needs your attention' })
+        );
         expect(playSound).toHaveBeenCalledWith('notification-6');
     });
     it('uses the attention sound when a chat fails', () => {

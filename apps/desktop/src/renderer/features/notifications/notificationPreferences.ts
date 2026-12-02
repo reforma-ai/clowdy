@@ -57,7 +57,7 @@ export class NotificationPreferences {
         this.#storage = storage;
         this.indicator = storedChoice(storage, KEYS.indicator, ['header', 'hidden'], 'header');
         this.scope = storedChoice(storage, KEYS.scope, ['chats', 'chats-and-threads', 'attention', 'none'], 'chats');
-        this.delivery = storedChoice(storage, KEYS.delivery, ['system', 'toast'], 'system');
+        this.delivery = storedChoice(storage, KEYS.delivery, ['system', 'toast'], 'toast');
         const sounds = SOUND_OPTIONS.map(option => option.id);
         this.completionSound = storedChoice<SoundId>(storage, KEYS.completionSound, sounds, 'notification-3');
         this.attentionSound = storedChoice<SoundId>(storage, KEYS.attentionSound, sounds, 'notification-6');

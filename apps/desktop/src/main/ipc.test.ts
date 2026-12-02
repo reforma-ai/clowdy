@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { BrowserWindow, dialog, Notification } from 'electron';
 import { describe, expect, test, vi } from 'vitest';
 
-import { IPC_CHANNELS } from '../shared/bridge';
+import { IPC_CHANNELS, TEST_NOTIFICATION_ID } from '../shared/bridge';
 import { registerIpc } from './ipc';
 
 vi.mock('electron', async () => {
@@ -183,11 +183,31 @@ describe('system notifications', () => {
         showNotification.mockRestore();
     });
 
+    test('a test notification focuses the window without navigating', () => {
+        const spy = vi.spyOn(Notification.prototype, 'show');
+        const show = register().handlers.get(IPC_CHANNELS.showNotification)!;
+        const window = { isDestroyed: () => false, isMinimized: () => false, show: vi.fn(), focus: vi.fn() };
+        Object.assign(BrowserWindow, { fromWebContents: () => window });
+        const frame = { url: `${TRUSTED}/` };
+        const sender = { mainFrame: frame, isDestroyed: () => false, getURL: () => `${TRUSTED}/`, send: vi.fn() };
+        show(
+            { sender, senderFrame: frame },
+            { title: 'Clowdy', body: 'Test', projectId: TEST_NOTIFICATION_ID, chatId: TEST_NOTIFICATION_ID }
+        );
+        (spy.mock.instances.at(-1)! as { emit: (event: string) => boolean }).emit('click');
+        expect(window.focus).toHaveBeenCalledOnce();
+        expect(sender.send).not.toHaveBeenCalled();
+        spy.mockRestore();
+    });
+
     test('rejects untrusted pages, invalid payloads and unsupported systems', () => {
         const show = register().handlers.get(IPC_CHANNELS.showNotification)!;
         const valid = { title: 'Chat', body: 'Finished', projectId: 'p1', chatId: 'c1' };
         expect(() => show(callFrom({ url: 'https://example.com/' }), valid)).toThrow('Untrusted sender');
         expect(() => show(callFrom({ url: `${TRUSTED}/` }), { ...valid, chatId: '' })).toThrow('Invalid notification');
+        expect(() => show(callFrom({ url: `${TRUSTED}/` }), { ...valid, kind: 'unknown' })).toThrow(
+            'Invalid notification'
+        );
         expect(() => show(callFrom({ url: `${TRUSTED}/` }), { ...valid, title: 'x'.repeat(513) })).toThrow(
             'Invalid notification'
         );
@@ -201,15 +221,37 @@ describe('system notifications', () => {
         const show = register().handlers.get(IPC_CHANNELS.showNotification)!;
         const frame = { url: `${TRUSTED}/` };
         const sender = { mainFrame: frame, isDestroyed: () => false, getURL: () => `${TRUSTED}/`, send: vi.fn() };
-        show({ sender, senderFrame: frame }, { title: 'Chat', body: 'Finished', projectId: 'p1', chatId: 'c1' });
+        show(
+            { sender, senderFrame: frame },
+            { title: 'Chat', body: 'Finished', projectId: 'p1', chatId: 'c1', kind: 'completion' }
+        );
         (showNotification.mock.instances.at(-1)! as { emit: (event: string) => boolean }).emit('failed');
         expect(sender.send).toHaveBeenCalledWith(IPC_CHANNELS.notificationFailed, {
             title: 'Chat',
             body: 'Finished',
+            kind: 'completion',
             projectId: 'p1',
             chatId: 'c1',
         });
         showNotification.mockRestore();
+    });
+
+    test('identifies an asynchronously failed test notification', () => {
+        const spy = vi.spyOn(Notification.prototype, 'show');
+        const show = register().handlers.get(IPC_CHANNELS.showNotification)!;
+        const frame = { url: `${TRUSTED}/` };
+        const sender = { mainFrame: frame, isDestroyed: () => false, getURL: () => `${TRUSTED}/`, send: vi.fn() };
+        show(
+            { sender, senderFrame: frame },
+            { title: 'Clowdy', body: 'Test', projectId: TEST_NOTIFICATION_ID, chatId: TEST_NOTIFICATION_ID }
+        );
+        (spy.mock.instances.at(-1)! as { emit: (event: string) => boolean }).emit('failed');
+        expect(sender.send).toHaveBeenCalledOnce();
+        expect(sender.send).toHaveBeenCalledWith(
+            IPC_CHANNELS.notificationFailed,
+            expect.objectContaining({ projectId: TEST_NOTIFICATION_ID, chatId: TEST_NOTIFICATION_ID })
+        );
+        spy.mockRestore();
     });
 
     test('reports a synchronous notification failure only once when show also throws', () => {

@@ -146,6 +146,8 @@ export interface NativeScrollEvent {
     y: number;
     /** Milliseconds since system startup, not DOM event.timeStamp. */
     timestamp: number;
+    /** AppKit inversion of device movement, absent on older shells. */
+    directionInverted?: boolean;
     /** False for coarse wheels, whose deltas are not pixel units. This is not a device identifier. */
     precise: boolean;
 }
@@ -161,8 +163,12 @@ export interface NativeScrollSnapshot {
     last: NativeScrollRecord | null;
 }
 
+/** A test notification has no chat to open. */
+export const TEST_NOTIFICATION_ID = '__clowdy_notification_test__';
+
 /** A notification and the chat to open when it is selected. */
 export interface DesktopNotification {
+    kind?: 'completion' | 'attention' | 'failure';
     title: string;
     body: string;
     projectId: string;

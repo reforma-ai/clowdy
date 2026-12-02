@@ -174,11 +174,12 @@
     cursor: default;
 }
 
+/* The line stands halfway through the space between two rows (the group's margin and the list's gap), so a folded group has the same room above and below. */
 .group[data-folder-boundary]::after {
     content: '';
     position: absolute;
     inset-inline: var(--spacing-8);
-    top: calc(-1 * var(--spacing-4));
+    top: calc(-0.5 * (var(--spacing-md) + var(--clowdy-listbox-gap)));
     border-top: 1px solid var(--color-surface-border);
     pointer-events: none;
 }

@@ -41,7 +41,17 @@ describe('native scroll bridge', () => {
         };
         const first = createWindow(11);
         const second = createWindow(12);
-        const event = { phase: 1, momentumPhase: 0, deltaX: 7, deltaY: 0, x: 42, y: 31, timestamp: 500, precise: true };
+        const event = {
+            phase: 1,
+            momentumPhase: 0,
+            deltaX: 7,
+            deltaY: 0,
+            x: 42,
+            y: 31,
+            timestamp: 500,
+            precise: true,
+            directionInverted: true,
+        };
 
         callbacks.get(11)?.(event);
         expect(nativeScrollSnapshot(11)).toEqual({

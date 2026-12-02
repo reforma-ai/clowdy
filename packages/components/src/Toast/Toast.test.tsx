@@ -30,3 +30,140 @@ it('opens a pressable toast and keeps its close button independent', async () =>
     await act(async () => root.unmount());
     element.remove();
 });
+
+it('dismisses a toast on a rightward trackpad gesture without opening it', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const open = vi.fn();
+    await act(async () => root.render(<ToastRegion wheelInversion={() => true} />));
+    await act(async () => {
+        toast.info({ title: 'Swipe', press: { label: 'Open swipe', onPress: open }, timeout: 0 });
+    });
+    const target = document.querySelector<HTMLButtonElement>('button[aria-label="Open swipe"]')!;
+    await act(async () => {
+        target.dispatchEvent(new WheelEvent('wheel', { deltaX: -40, bubbles: true, cancelable: true }));
+        target.dispatchEvent(new WheelEvent('wheel', { deltaX: -40, bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('button[aria-label="Open swipe"]')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    element.remove();
+});
+
+it('leaves a toast open during vertical and leftward scrolling', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<ToastRegion />));
+    let key = '';
+    await act(async () => {
+        key = toast.info({ title: 'Scroll', press: { label: 'Open scroll', onPress: () => {} }, timeout: 0 });
+    });
+    const target = document.querySelector<HTMLButtonElement>('button[aria-label="Open scroll"]')!;
+    await act(async () => {
+        target.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+        target.dispatchEvent(new WheelEvent('wheel', { deltaX: 100, bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('button[aria-label="Open scroll"]')).not.toBeNull();
+    await act(async () => {
+        toast.queue.close(key);
+        root.unmount();
+    });
+    element.remove();
+});
+
+it('dismisses a toast on a rightward touch swipe without opening it', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const open = vi.fn();
+    await act(async () => root.render(<ToastRegion />));
+    await act(async () => {
+        toast.info({ title: 'Touch', press: { label: 'Open touch', onPress: open }, timeout: 0 });
+    });
+    const target = document.querySelector<HTMLButtonElement>('button[aria-label="Open touch"]')!;
+    const card = target.closest('[role="alertdialog"]') as HTMLElement;
+    card.setPointerCapture = vi.fn();
+    await act(async () => {
+        target.dispatchEvent(
+            new PointerEvent('pointerdown', {
+                pointerType: 'touch',
+                pointerId: 1,
+                clientX: 10,
+                clientY: 20,
+                bubbles: true,
+            })
+        );
+        target.dispatchEvent(
+            new PointerEvent('pointermove', {
+                pointerType: 'touch',
+                pointerId: 1,
+                clientX: 90,
+                clientY: 22,
+                bubbles: true,
+            })
+        );
+        target.dispatchEvent(
+            new PointerEvent('pointerup', {
+                pointerType: 'touch',
+                pointerId: 1,
+                clientX: 90,
+                clientY: 22,
+                bubbles: true,
+            })
+        );
+    });
+    expect(document.querySelector('button[aria-label="Open touch"]')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    element.remove();
+});
+
+it('dismisses a rightward trackpad gesture when macOS natural scrolling is disabled', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<ToastRegion wheelInversion={() => false} />));
+    await act(async () => {
+        toast.info({ title: 'Natural off', press: { label: 'Open natural off', onPress: () => {} }, timeout: 0 });
+    });
+    const target = document.querySelector<HTMLButtonElement>('button[aria-label="Open natural off"]')!;
+    await act(async () => {
+        target.dispatchEvent(new WheelEvent('wheel', { deltaX: 40, bubbles: true, cancelable: true }));
+        target.dispatchEvent(new WheelEvent('wheel', { deltaX: 40, bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('button[aria-label="Open natural off"]')).toBeNull();
+    await act(async () => root.unmount());
+    element.remove();
+});
+
+it('still opens on a new click after an incomplete touch swipe', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const open = vi.fn();
+    await act(async () => root.render(<ToastRegion />));
+    await act(async () => {
+        toast.info({ title: 'Partial', press: { label: 'Open partial', onPress: open }, timeout: 0 });
+    });
+    const target = document.querySelector<HTMLButtonElement>('button[aria-label="Open partial"]')!;
+    const card = target.closest('[role="alertdialog"]') as HTMLElement;
+    card.setPointerCapture = vi.fn();
+    await act(async () => {
+        target.dispatchEvent(
+            new PointerEvent('pointerdown', { pointerType: 'touch', pointerId: 1, clientX: 10, bubbles: true })
+        );
+        target.dispatchEvent(
+            new PointerEvent('pointermove', { pointerType: 'touch', pointerId: 1, clientX: 30, bubbles: true })
+        );
+        target.dispatchEvent(
+            new PointerEvent('pointerup', { pointerType: 'touch', pointerId: 1, clientX: 30, bubbles: true })
+        );
+        target.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', pointerId: 2, bubbles: true }));
+        target.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    expect(open).toHaveBeenCalledOnce();
+    await act(async () => root.unmount());
+    element.remove();
+});
