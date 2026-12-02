@@ -4,7 +4,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openEnvironmentDialog } from './EnvironmentDialog';
-import { BUILD, buttonNamed, mockBridge, press, settle, stateOf, type } from './testing';
+import { BUILD, mockBridge, press, settle, stateOf, type } from './testing';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -29,7 +29,7 @@ afterEach(async () => {
 });
 
 describe('Add environment', () => {
-    it('asks for the fields of an environment, with the server data folder behind Advanced', async () => {
+    it('asks for the fields of an environment', async () => {
         await open({ bridge: mockBridge(stateOf(null)) });
 
         expect(document.body.textContent).toContain('Add remote server');
@@ -41,10 +41,6 @@ describe('Add environment', () => {
             true,
         ]);
         expect(field('Server data folder')).toBeNull();
-
-        await press(buttonNamed(document.body, 'Advanced'));
-
-        expect(field('Server data folder')).not.toBeNull();
     });
 
     it('shows the error of every field that is wrong once a save is tried, and sends nothing', async () => {
@@ -113,6 +109,41 @@ describe('Add environment', () => {
         });
     });
 
+    it('splits a pasted target on blur and saves its parts', async () => {
+        const bridge = mockBridge(stateOf(null));
+        await open({ bridge });
+        await type(field('Host'), 'deploy@[2001:db8::1]:2222');
+        await act(async () => field('Host').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+        expect([field('Host').value, field('User').value, field('Port').value]).toEqual([
+            '2001:db8::1',
+            'deploy',
+            '2222',
+        ]);
+        await submit();
+        await settle();
+        expect(bridge.save).toHaveBeenCalledExactlyOnceWith({
+            name: '2001:db8::1',
+            host: '2001:db8::1',
+            user: 'deploy',
+            port: 2222,
+        });
+    });
+
+    it('keeps conflicting fields and refuses to save', async () => {
+        const bridge = mockBridge(stateOf(null));
+        await open({ bridge });
+        await type(field('User'), 'other');
+        await type(field('Host'), 'deploy@host:2222');
+        await act(async () => field('Host').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+        await submit();
+        expect([field('Host').value, field('User').value, field('Port').value]).toEqual([
+            'deploy@host:2222',
+            'other',
+            '',
+        ]);
+        expect(bridge.save).not.toHaveBeenCalled();
+    });
+
     it('keeps the form open with the words of the main process when it refuses what the form let through', async () => {
         const bridge = mockBridge(stateOf(null));
 
@@ -154,12 +185,10 @@ describe('Edit environment', () => {
         expect(bridge.connect).not.toHaveBeenCalled();
     });
 
-    it('closes without saving when nothing changed, and opens Advanced for an environment that has a data folder', async () => {
+    it('closes without saving when nothing changed', async () => {
         const bridge = mockBridge(stateOf(null));
 
         await open({ bridge, environment: { ...BUILD, dataDir: '/srv/clowdy' } });
-
-        expect(field('Server data folder').value).toBe('/srv/clowdy');
 
         await submit();
         await settle();

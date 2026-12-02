@@ -8,7 +8,14 @@ import { toast } from '@clowdy/components/Toast';
 import { useState } from 'react';
 
 import styles from './EnvironmentDialog.module.css';
-import { type EnvironmentFields, fieldsOf, inputOf, isChanged, validateFields } from './environmentFields';
+import {
+    type EnvironmentFields,
+    fieldsOf,
+    inputOf,
+    isChanged,
+    normalizeTarget,
+    validateFields,
+} from './environmentFields';
 import { reasonOf } from './remoteActions';
 
 import type { RemoteBridge, RemoteEnvironment } from '../../../shared/remote';
@@ -74,7 +81,6 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
     // A field shows its error once the person has left it, and every field does after a first try to save.
     const [touched, setTouched] = useState<ReadonlySet<keyof EnvironmentFields>>(new Set());
     const [submitted, setSubmitted] = useState(false);
-    const [advanced, setAdvanced] = useState(fields.dataDir !== '');
     const [failure, setFailure] = useState('');
     const [isPending, setIsPending] = useState(false);
     const errors = validateFields(fields);
@@ -128,6 +134,7 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
 
     return (
         <DialogLayout
+            className={styles.layout}
             title={environment ? 'Edit remote server' : 'Add remote server'}
             description="Connect to a Linux server over SSH with a key that needs no prompt"
             onSubmit={() => void submit()}
@@ -146,24 +153,17 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
             />
             <Field
                 label="Host"
-                description="A host name, user@host or an alias from your ~/.ssh/config"
+                description="A host name, SSH target or alias from your ~/.ssh/config"
                 placeholder="deploy@build.example.com"
                 {...field('host')}
+                onBlur={() => {
+                    setFields(normalizeTarget);
+                    leave('host')();
+                }}
             />
             <div className={styles.pair}>
-                <Field
-                    label="User"
-                    description="Optional if included in the host"
-                    placeholder="deploy"
-                    {...field('user')}
-                />
-                <Field
-                    label="Port"
-                    description="Empty uses 22"
-                    placeholder="22"
-                    inputMode="numeric"
-                    {...field('port')}
-                />
+                <Field label="User" placeholder="root" {...field('user')} />
+                <Field label="Port" placeholder="22" inputMode="numeric" {...field('port')} />
             </div>
             <Field
                 label="Identity file"
@@ -171,19 +171,6 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
                 placeholder="~/.ssh/id_ed25519"
                 {...field('identityFile')}
             />
-            <div>
-                <Button variant="inline" size="sm" aria-expanded={advanced} onPress={() => setAdvanced(open => !open)}>
-                    Advanced
-                </Button>
-            </div>
-            {advanced && (
-                <Field
-                    label="Server data folder"
-                    description="Only if the server uses a different data folder"
-                    placeholder="~/.local/share/clowdy/daemon"
-                    {...field('dataDir')}
-                />
-            )}
             {failure && (
                 <Text variant="sm" color="danger" role="alert">
                     {failure}
