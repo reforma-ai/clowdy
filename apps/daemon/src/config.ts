@@ -3,8 +3,6 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { daemonDataDir, type EngineId } from '@clowdy/protocol';
 
-import { PROVIDERS } from './providers/builtin';
-
 export interface Config {
     dataDir: string;
     /** Parent folder of the new folder `project.add` makes for a project without folders: `~/Clowdy/projects`. */
@@ -141,7 +139,12 @@ function ripgrepFrom(env: Env): Config['ripgrep'] {
     return raw;
 }
 
-export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = process.platform): Config {
+/** Provider declarations are supplied by the daemon entrypoint, keeping configuration usable without loading runtime providers. */
+export function loadConfig(
+    env: Env = process.env,
+    platform: NodeJS.Platform = process.platform,
+    providers: readonly { spec: { id: string; runCap?: number } }[] = []
+): Config {
     // Any agent id: whether the daemon can run it is decided at start, against the agents it finds.
     const engine = (env.CLOWDY_ENGINE || 'fake').trim();
 
@@ -166,16 +169,18 @@ export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = p
         maxRuns: numberFrom(env, 'CLOWDY_MAX_RUNS', 8, v => Number.isInteger(v) && v >= 1, 'a positive integer'),
         engineCaps: {
             ...Object.fromEntries(
-                PROVIDERS.filter(({ spec }) => spec.runCap !== undefined).map(({ spec }) => [
-                    spec.id,
-                    numberFrom(
-                        env,
-                        `CLOWDY_MAX_RUNS_${spec.id.toUpperCase().replaceAll('-', '_')}`,
-                        spec.runCap!,
-                        isCap,
-                        'a positive integer'
-                    ),
-                ])
+                providers
+                    .filter(({ spec }) => spec.runCap !== undefined)
+                    .map(({ spec }) => [
+                        spec.id,
+                        numberFrom(
+                            env,
+                            `CLOWDY_MAX_RUNS_${spec.id.toUpperCase().replaceAll('-', '_')}`,
+                            spec.runCap!,
+                            isCap,
+                            'a positive integer'
+                        ),
+                    ])
             ),
             fake: numberFrom(env, 'CLOWDY_MAX_RUNS_FAKE', 1000, isCap, 'a positive integer'),
         },
