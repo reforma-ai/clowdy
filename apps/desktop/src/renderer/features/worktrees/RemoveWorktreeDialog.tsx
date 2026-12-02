@@ -6,6 +6,7 @@ import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { useEffect, useId, useState } from 'react';
@@ -199,10 +200,9 @@ function previewChatsOf(target: WorktreeTarget) {
 }
 
 /**
- * Opens on the list's preview and reads Git and the chats again; Remove stays off until that read is in. A refused removal leaves it off: the state it was confirmed
- * against is gone, so the dialog must be opened again.
+ * Opens on the list's preview and reads Git and the chats again; Remove stays off until that read is in. A refused removal requires a fresh confirmation.
  */
-function ReadRemoval({ target }: { target: WorktreeTarget }) {
+function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey: string }) {
     const [previewChats] = useState(() => previewChatsOf(target));
     const [choice, setChoice] = useState<RemoveChoice>(() => ({
         deleteBranch: !!target.preview && deleteBranchByDefault(target.preview),
@@ -210,7 +210,6 @@ function ReadRemoval({ target }: { target: WorktreeTarget }) {
     }));
     const [read, setRead] = useState<RemovalRead>();
     const [readFailure, setReadFailure] = useState<string>();
-    const [phase, setPhase] = useState<'choosing' | 'removing' | 'refused'>('choosing');
 
     useEffect(() => {
         let active = true;
@@ -247,7 +246,7 @@ function ReadRemoval({ target }: { target: WorktreeTarget }) {
                     count={chats?.ids.size ?? 0}
                     affected={chats?.affected ?? []}
                     outsideUnarchived={chats?.outsideUnarchived ?? 0}
-                    locked={phase !== 'choosing'}
+                    locked={false}
                     checking={!read && !readFailure}
                     readFailure={readFailure}
                     changed={!!read && (read.drift.branch || read.drift.chats)}
@@ -258,26 +257,45 @@ function ReadRemoval({ target }: { target: WorktreeTarget }) {
             // Cancel takes the focus, and Enter in the dialog's body does not remove: only a press on the red button does.
             initialFocus="cancel"
             errorIn="dialog"
-            isConfirmDisabled={!read || phase === 'refused'}
-            onConfirm={async () => {
+            isConfirmDisabled={!read}
+            onConfirm={() => {
                 if (!read) return;
-                setPhase('removing');
-                try {
-                    await removeWorktree(target, read, choice);
-                } catch (error) {
-                    setPhase('refused');
-                    throw new Error(`${errorMessage(error, 'Something went wrong')} — ${REOPEN}`);
-                }
+                runningTargets.add(targetKey);
+                const label = worktreeLabel(worktree);
+                const progress = toast.progress({
+                    title: `Removing worktree ${label}`,
+                    total: 1,
+                    initialValue: null,
+                    format: () => worktree.path,
+                });
+                void removeWorktree(target, read, choice)
+                    .then(() => toast.success({ message: `Removed worktree ${label}` }))
+                    .catch(error =>
+                        toast.error({
+                            title: "Couldn't remove the worktree",
+                            message: `${errorMessage(error, 'Something went wrong')} — open removal again to try again`,
+                            timeout: 0,
+                        })
+                    )
+                    .finally(() => {
+                        progress.close();
+                        runningTargets.delete(targetKey);
+                    });
             }}
         />
     );
 }
 
 const openTargets = new Set<string>();
+const runningTargets = new Set<string>();
 
 /** Open immediately while reading current Git and chat state. */
 export async function openRemoveWorktree(target: WorktreeTarget): Promise<void> {
     const key = `${target.projectId}\0${worktreeKey(target.folderId, target.path)}`;
+    if (runningTargets.has(key)) {
+        toast.info({ message: 'This worktree is already being removed' });
+        return;
+    }
     if (openTargets.has(key)) return;
     openTargets.add(key);
     openFormDialog({
@@ -286,6 +304,6 @@ export async function openRemoveWorktree(target: WorktreeTarget): Promise<void> 
         closeButton: false,
         width: 440,
         onClose: () => openTargets.delete(key),
-        component: <ReadRemoval target={target} />,
+        component: <ReadRemoval target={target} targetKey={key} />,
     });
 }
