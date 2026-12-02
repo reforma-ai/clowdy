@@ -1,0 +1,4 @@
+.limitInput {
+    width: calc(4ch + 2 * var(--spacing-8) + 2px);
+    flex: none;
+}

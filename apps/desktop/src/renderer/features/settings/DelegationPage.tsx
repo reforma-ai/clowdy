@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAgents, useRootStore } from '../../stores';
 import { ModelPicker } from '../chats/ModelPicker';
 import { useModelChoice } from '../chats/useModelChoice';
+import styles from './DelegationPage.module.css';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 
 import type { DelegationSettings, RootSnapshot } from '@clowdy/protocol';
@@ -157,7 +158,7 @@ export const DelegationPage = observer(function DelegationPage() {
                             <Input
                                 type="number"
                                 size="sm"
-                                hug
+                                className={styles.limitInput}
                                 minValue={1}
                                 maxValue={Number.MAX_SAFE_INTEGER}
                                 aria-label={title}
@@ -179,7 +180,7 @@ export const DelegationPage = observer(function DelegationPage() {
                         <Input
                             type="number"
                             size="sm"
-                            hug
+                            className={styles.limitInput}
                             minValue={1}
                             maxValue={64}
                             aria-label="Concurrent workers"
