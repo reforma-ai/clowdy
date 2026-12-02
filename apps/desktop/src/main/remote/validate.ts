@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import path from 'node:path';
 
 import {
@@ -73,12 +74,17 @@ export function parseEnvironmentInput(
     }
 
     const raw = value as Record<string, unknown>;
+    if (raw.transport !== undefined && raw.transport !== 'direct')
+        throw new RemoteInputError('Invalid connection type');
+    const direct = raw.transport === 'direct';
     const host = optionalString(raw.host, 'The host');
 
     if (host === undefined || !isValidRemoteHost(host)) {
         throw new RemoteInputError('The host must be a name or an address, without spaces or a leading dash');
     }
 
+    const pinnedAddress = optionalString(raw.pinnedAddress, 'The server address');
+    if (pinnedAddress && (!direct || !isIP(pinnedAddress))) throw new RemoteInputError('Invalid server address');
     const user = optionalString(raw.user, 'The user');
 
     if (user !== undefined && !isValidRemoteUser(user)) throw new RemoteInputError('That is not a valid user name');
@@ -92,6 +98,10 @@ export function parseEnvironmentInput(
 
         port = raw.port;
     }
+
+    if (direct && port === undefined) throw new RemoteInputError('Enter a port from 1 to 65535');
+    if (direct && (raw.user || raw.identityFile || raw.dataDir))
+        throw new RemoteInputError('Direct connections cannot use SSH settings');
 
     let identityFile = optionalString(raw.identityFile, 'The identity file');
 
@@ -141,6 +151,8 @@ export function parseEnvironmentInput(
         ...(id !== undefined && { id }),
         name,
         host,
+        ...(direct && { transport: 'direct' as const }),
+        ...(pinnedAddress && { pinnedAddress }),
         ...(user !== undefined && { user }),
         ...(port !== undefined && { port }),
         ...(identityFile !== undefined && { identityFile }),
@@ -149,6 +161,6 @@ export function parseEnvironmentInput(
 }
 
 /** The part of an environment that decides how it connects: a change to it ends a connection that is up. */
-export function connectionKey({ host, user, port, identityFile, dataDir }: RemoteEnvironment): string {
-    return JSON.stringify([host, user ?? null, port ?? null, identityFile ?? null, dataDir ?? null]);
+export function connectionKey({ host, user, port, identityFile, dataDir, transport }: RemoteEnvironment): string {
+    return JSON.stringify([transport ?? null, host, user ?? null, port ?? null, identityFile ?? null, dataDir ?? null]);
 }

@@ -95,6 +95,10 @@ export class EnvironmentStore {
         return this.#activeId;
     }
 
+    validate(value: unknown): RemoteEnvironmentInput {
+        return parseEnvironmentInput(value, this.#options);
+    }
+
     /** Adds an environment, or replaces the one with the same id. Throws `RemoteInputError`. */
     async save(value: unknown): Promise<RemoteEnvironment> {
         const input: RemoteEnvironmentInput = parseEnvironmentInput(value, this.#options);

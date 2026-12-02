@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { sha256 } from '../bundleManifest';
 import { signServerManifest } from '../serverManifest';
 import { type ConnectionDeps, type DaemonAddress, type RemoteConnection } from './connection';
+import { DirectSecrets } from './directSecrets';
 import { RemoteService } from './service';
 import { parseHostKey, type SshRunner, sshPaths } from './ssh';
 import { EnvironmentStore } from './store';
@@ -118,8 +119,13 @@ async function setup(
 
     folders.push(dir);
 
-    const store = new EnvironmentStore(dir, { platform: 'linux' });
+    const store = new EnvironmentStore(dir, { platform: 'linux', home: '/home/test' });
     const known = new KnownHosts(path.join(dir, 'known_hosts'));
+    const secrets = new DirectSecrets(path.join(dir, 'secrets'), {
+        isEncryptionAvailable: () => true,
+        encryptString: value => Buffer.from(value.split('').reverse().join('')),
+        decryptString: value => value.toString().split('').reverse().join(''),
+    });
     const reloadWindows = vi.fn();
     const daemonChanged = vi.fn();
     const connections: FakeConnection[] = [];
@@ -129,6 +135,7 @@ async function setup(
 
     const service = new RemoteService({
         store,
+        secrets,
         known,
         runner: sshRunner,
         paths: sshPaths(path.join(dir, 'known_hosts'), 'linux'),
@@ -167,7 +174,7 @@ async function setup(
 
     service.onChange(state => states.push(state));
 
-    return { service, store, known, reloadWindows, daemonChanged, connections, states, dir, scripts };
+    return { service, store, secrets, known, reloadWindows, daemonChanged, connections, states, dir, scripts };
 }
 
 afterEach(() => {
@@ -866,4 +873,52 @@ describe('launching with an environment that was active', () => {
 
         expect(connections[0].disposed).toBe(true);
     });
+});
+
+test('direct token changes are validated, disconnect an active connection and are removed with the environment', async () => {
+    const { service, store, secrets, dir } = await setup({}, runner, 0);
+    const first = `${'a'.repeat(63)}b`;
+    const second = `${'b'.repeat(63)}a`;
+    const env = await service.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        port: 4321,
+        token: first,
+    });
+    expect(env.pinnedAddress).toBe('127.0.0.1');
+    expect(readFileSync(path.join(dir, 'environments.json'), 'utf8')).not.toContain(first);
+    await expect(service.save({ ...env, port: 99999, token: second })).rejects.toThrow();
+    expect(await secrets.get(env.id)).toBe(first);
+    await service.connect(env.id);
+    expect(service.state().status.state).toBe('connected');
+    await expect(service.checkUpdate(env.id)).rejects.toThrow();
+    await service.save({ ...env, token: second });
+    expect(store.activeId).toBeNull();
+    expect(await secrets.get(env.id)).toBe(second);
+    await service.remove(env.id);
+    expect(await secrets.get(env.id)).toBeUndefined();
+    service.dispose();
+});
+
+test('accepts SSH identity paths relative to the user home', async () => {
+    const { service } = await setup();
+    const saved = await service.save({ name: 'Server', host: 'server', identityFile: '~/.ssh/id_ed25519' });
+    expect(saved.identityFile).toBe('/home/test/.ssh/id_ed25519');
+});
+
+test('replaces an unreadable token and refuses a change to the destination', async () => {
+    const { service, secrets, dir } = await setup();
+    const env = await service.save({
+        transport: 'direct',
+        name: 'Direct',
+        host: '127.0.0.1',
+        port: 4321,
+        token: 'a'.repeat(64),
+    });
+    writeFileSync(path.join(dir, 'secrets', `${env.id}.secret`), 'corrupt');
+    await service.save({ ...env, token: 'b'.repeat(64) });
+    expect(await secrets.get(env.id)).toBe('b'.repeat(64));
+    await expect(service.save({ ...env, host: '127.0.0.2', token: 'c'.repeat(64) })).rejects.toThrow();
+    expect(await secrets.get(env.id)).toBe('b'.repeat(64));
 });

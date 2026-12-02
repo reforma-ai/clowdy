@@ -97,7 +97,7 @@ export function EnvironmentsPage() {
         <SettingsLayout.Page description={DESCRIPTION}>
             <SettingsLayout.Section
                 title="Environments"
-                description="Use one environment at a time. Clowdy connects to remote servers through SSH."
+                description="Use one environment at a time. Connect to remote servers over SSH or directly."
             >
                 <div className={styles.list}>
                     <LocalCard isActive={state.activeId === null} />

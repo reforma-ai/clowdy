@@ -29,6 +29,29 @@ afterEach(async () => {
 });
 
 describe('Add environment', () => {
+    it('offers direct connection with a masked token and saves its target', async () => {
+        const bridge = mockBridge(stateOf(null));
+        await open({ bridge });
+        await act(async () => {
+            Modal.opened[0].selectTab('direct');
+        });
+        await settle();
+        expect(field('Server token').type).toBe('password');
+        expect(field('Identity file')).toBeNull();
+        await type(field('Host'), '10.1.2.3');
+        await type(field('Port'), '8080');
+        await type(field('Server token'), 'a'.repeat(64));
+        await submit();
+        expect(bridge.save).toHaveBeenCalledWith({
+            id: undefined,
+            name: '10.1.2.3',
+            host: '10.1.2.3',
+            port: 8080,
+            transport: 'direct',
+            token: 'a'.repeat(64),
+        });
+    });
+
     it('asks for the fields of an environment', async () => {
         await open({ bridge: mockBridge(stateOf(null)) });
 

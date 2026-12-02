@@ -121,7 +121,8 @@ export function EnvironmentCard({
     const bridgeRef = useRef(bridge);
     bridgeRef.current = bridge;
     const waiting = status.state === 'needs-trust';
-    const needsInstallCheck = isActive && status.state === 'failed' && status.failure === 'no-daemon';
+    const needsInstallCheck =
+        environment.transport !== 'direct' && isActive && status.state === 'failed' && status.failure === 'no-daemon';
     useEffect(() => {
         if (!needsInstallCheck || isInstalling) return;
         let current = true;
@@ -160,7 +161,11 @@ export function EnvironmentCard({
                                 ? { label: 'Installing', tone: 'accent' }
                                 : isUpdating
                                   ? { label: 'Updating', tone: 'accent' }
-                                  : statusView(status)
+                                  : environment.transport === 'direct' &&
+                                      status.state === 'failed' &&
+                                      status.failure === 'auth'
+                                    ? { label: 'Token refused', tone: 'danger' }
+                                    : statusView(status)
                         }
                     />
                 }
@@ -198,7 +203,7 @@ export function EnvironmentCard({
                             Try again
                         </Button>
                     )}
-                    {isActive && status.state === 'connected' && !isUpdating && (
+                    {environment.transport !== 'direct' && isActive && status.state === 'connected' && !isUpdating && (
                         <Button
                             variant="filling"
                             color="secondary"

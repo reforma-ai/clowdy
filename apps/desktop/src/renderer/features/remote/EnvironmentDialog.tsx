@@ -7,6 +7,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { useState } from 'react';
 
+import { isValidRemoteHost } from '../../../shared/remote';
 import styles from './EnvironmentDialog.module.css';
 import {
     type EnvironmentFields,
@@ -28,7 +29,21 @@ export interface EnvironmentDialogProps {
 
 /** Opens the form that adds a remote environment, or edits `environment`. */
 export function openEnvironmentDialog(props: EnvironmentDialogProps): void {
-    openFormDialog({ width: 480, component: <EnvironmentForm {...props} /> });
+    if (props.environment) {
+        openFormDialog({
+            width: 480,
+            component: <EnvironmentForm {...props} direct={props.environment.transport === 'direct'} />,
+        });
+    } else {
+        openFormDialog({
+            width: 480,
+            ariaLabel: 'Add remote server',
+            tabs: [
+                { id: 'ssh', title: 'SSH', component: <EnvironmentForm {...props} direct={false} /> },
+                { id: 'direct', title: 'Direct', component: <EnvironmentForm {...props} direct /> },
+            ],
+        });
+    }
 }
 
 /** One text field of the form, with its label, a line of help, and the error it is shown with. */
@@ -40,6 +55,7 @@ function Field({
     placeholder,
     autoFocus,
     inputMode,
+    type = 'text',
     onChange,
     onBlur,
 }: {
@@ -50,6 +66,7 @@ function Field({
     placeholder?: string;
     autoFocus?: boolean;
     inputMode?: 'numeric';
+    type?: 'text' | 'password';
     onChange: (value: string) => void;
     onBlur: () => void;
 }) {
@@ -58,7 +75,7 @@ function Field({
             <FormField.Label>{label}</FormField.Label>
             {description && <FormField.Description>{description}</FormField.Description>}
             <Input
-                type="text"
+                type={type}
                 aria-label={label}
                 value={value}
                 placeholder={placeholder}
@@ -75,13 +92,14 @@ function Field({
     );
 }
 
-function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
+function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps & { direct: boolean }) {
     const { modal } = useModalContext();
     const [fields, setFields] = useState<EnvironmentFields>(() => fieldsOf(environment));
     // A field shows its error once the person has left it, and every field does after a first try to save.
     const [touched, setTouched] = useState<ReadonlySet<keyof EnvironmentFields>>(new Set());
     const [submitted, setSubmitted] = useState(false);
     const [failure, setFailure] = useState('');
+    const [token, setToken] = useState('');
     const [isPending, setIsPending] = useState(false);
     const errors = validateFields(fields);
     const shown = (key: keyof EnvironmentFields) => (submitted || touched.has(key) ? errors[key] : undefined);
@@ -103,9 +121,17 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
         setSubmitted(true);
 
         if (Object.keys(errors).length > 0) return;
+        if (direct && !isValidRemoteHost(fields.host.trim())) {
+            setFailure('Enter a host name or address');
+            return;
+        }
+        if (direct && (!fields.port || (!environment && !token))) {
+            setFailure('Enter the port and server token');
+            return;
+        }
 
         // Nothing changed: there is nothing to save, so the form just closes.
-        if (environment && !isChanged(fields, environment)) {
+        if (environment && !token && !isChanged(fields, environment)) {
             modal.cancel();
             return;
         }
@@ -115,7 +141,19 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
 
         let saved: RemoteEnvironment;
         try {
-            saved = await bridge.save(inputOf(fields, environment?.id));
+            const input = inputOf(fields, environment?.id);
+            saved = await bridge.save(
+                direct
+                    ? {
+                          id: environment?.id,
+                          name: input.name,
+                          host: input.host,
+                          port: input.port,
+                          transport: 'direct',
+                          ...(token && { token }),
+                      }
+                    : input
+            );
         } catch (error) {
             // The main process checks the fields again and may refuse what this form let through: its words are the answer.
             setFailure(reasonOf(error));
@@ -136,7 +174,11 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
         <DialogLayout
             className={styles.layout}
             title={environment ? 'Edit remote server' : 'Add remote server'}
-            description="Connect to a Linux server over SSH with a key that needs no prompt"
+            description={
+                direct
+                    ? 'Connect to a server on a network you trust'
+                    : 'Connect to a Linux server over SSH with a key that needs no prompt'
+            }
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="primary" fullWidth isPending={isPending}>
@@ -151,26 +193,74 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
                 autoFocus
                 {...field('name')}
             />
-            <Field
-                label="Host"
-                description="A host name, SSH target or alias from your ~/.ssh/config"
-                placeholder="deploy@build.example.com"
-                {...field('host')}
-                onBlur={() => {
-                    setFields(normalizeTarget);
-                    leave('host')();
-                }}
-            />
-            <div className={styles.pair}>
-                <Field label="User" placeholder="root" {...field('user')} />
-                <Field label="Port" placeholder="22" inputMode="numeric" {...field('port')} />
+            <div className={direct ? styles.pair : undefined}>
+                <Field
+                    label="Host"
+                    description={
+                        direct
+                            ? 'The server address on your trusted network'
+                            : 'A host name, SSH target or alias from your ~/.ssh/config'
+                    }
+                    placeholder={direct ? '10.0.0.1' : 'deploy@build.example.com'}
+                    {...field('host')}
+                    onBlur={() => {
+                        if (!direct) setFields(normalizeTarget);
+                        leave('host')();
+                    }}
+                />
+                {direct && <Field label="Port" inputMode="numeric" {...field('port')} />}
             </div>
-            <Field
-                label="Identity file"
-                description="The private key SSH uses, or empty for your agent and default keys"
-                placeholder="~/.ssh/id_ed25519"
-                {...field('identityFile')}
-            />
+            {direct ? (
+                <>
+                    <Field
+                        label="Server token"
+                        type="password"
+                        value={token}
+                        onChange={setToken}
+                        onBlur={() => undefined}
+                        description={
+                            environment
+                                ? 'Leave empty to keep the current token; remove and add the server to change its address'
+                                : 'Enter the token from your server'
+                        }
+                    />
+                    <Text variant="sm" color="secondary">
+                        Clowdy does not encrypt this connection or verify your VPN or server identity. Use a network you
+                        trust.
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        Build a matching Linux package with <code>./clowdy server build linux-x64</code> or{' '}
+                        <code>./clowdy server build linux-arm64</code> from a checkout, then copy it from{' '}
+                        <code>apps/daemon/dist/server</code> to the server
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        On the server, replace &lt;version&gt; and &lt;arch&gt; with the package values and run:
+                        <br />
+                        <code>tar -xzf clowdy-server-&lt;version&gt;-linux-&lt;arch&gt;.tar.gz</code>
+                        <br />
+                        <code>./clowdy-server-&lt;version&gt;-linux-&lt;arch&gt;/install.sh</code>
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        Set the server's trusted-network IP and a free port with{' '}
+                        <code>clowdy-server direct-enable &lt;ip&gt; &lt;port&gt;</code>, then run{' '}
+                        <code>clowdy-server restart</code>. Run <code>clowdy-server token-show</code> and copy the token
+                        securely
+                    </Text>
+                </>
+            ) : (
+                <>
+                    <div className={styles.pair}>
+                        <Field label="User" placeholder="root" {...field('user')} />
+                        <Field label="Port" placeholder="22" inputMode="numeric" {...field('port')} />
+                    </div>
+                    <Field
+                        label="Identity file"
+                        description="The private key SSH uses, or empty for your agent and default keys"
+                        placeholder="~/.ssh/id_ed25519"
+                        {...field('identityFile')}
+                    />
+                </>
+            )}
             {failure && (
                 <Text variant="sm" color="danger" role="alert">
                     {failure}
