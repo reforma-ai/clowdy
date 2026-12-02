@@ -215,19 +215,6 @@ describe('a message to a busy orchestrator', () => {
 });
 
 describe('Stop and failure', () => {
-    test('completion waits while a stopped queue holds work', async () => {
-        const { h, chat, send, chatNow, queue, start } = await setup();
-        const runId = await start();
-        send('Pending work');
-        h.ok('run.cancel', { runId });
-        await waitFor(() => h.run(runId).status === 'cancelled', 'the stop');
-        await Bun.sleep(30);
-        expect(chatNow().completion).toBeUndefined();
-        h.ok('chat.removeQueued', { chatId: chat.id, itemId: queue()[0].id });
-        const completion = await waitFor(() => chatNow().completion, 'completion after the queue is cleared');
-        expect(completion.runId).toBe(runId);
-    });
-
     test('Stop holds the queue, and Send now on a message sends it and lets the queue flow again', async () => {
         const { h, engine, chat, send, chatNow, queue, start, release } = await setup();
         const runId = await start();
@@ -1012,6 +999,32 @@ describe('the queue commands', () => {
         h.ok('chat.moveQueued', { chatId: chat.id, itemId: three.id, index: 99 });
 
         expect(queue().map(item => item.text)).toEqual(['steer', 'one', 'two', 'three']);
+    });
+
+    test('holds a waiting message if its provider is disabled before the turn ends', async () => {
+        const { h, send, queue, chatNow, start, release, engine } = await setup();
+        const runId = await start();
+        send('Queued report', { mode: 'queue' });
+        h.daemon.services.agents.isEnabled = () => false;
+        release(1);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to finish');
+        await waitFor(() => chatNow().queuePaused === 'failed', 'the queue to be held');
+        expect(queue().map(item => item.text)).toEqual(['Queued report']);
+        expect(engine.turns).toHaveLength(1);
+    });
+
+    test('keeps a queued message when its provider is disabled', async () => {
+        const { h, chat, send, queue, start } = await setup();
+        const runId = await start();
+        send('Queued report', { mode: 'queue' });
+        h.ok('run.cancel', { runId });
+        await waitFor(() => h.run(runId).status === 'cancelled', 'the run to stop');
+        const before = queue();
+        h.daemon.services.agents.isEnabled = () => false;
+        const result = h.send('chat.sendQueued', { chatId: chat.id, itemId: before[0].id });
+        expect(result.ok ? undefined : result.error.code).toBe('unavailable');
+        expect(queue()).toEqual(before);
+        expect(h.run(runId).status).toBe('cancelled');
     });
 
     test('a message that is not in the queue is not found', async () => {

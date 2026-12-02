@@ -260,7 +260,7 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
         return project && workingFolder(project, chat, run && getRunWork(store.db, run.id).cwd);
     }
 
-    notify(originChatId: string, notice: RunNotice): 'delivered' | 'abandoned' | 'retry' {
+    notify(originChatId: string, notice: RunNotice, hold = false): 'delivered' | 'abandoned' | 'retry' {
         const { store, queue } = this.deps;
 
         try {
@@ -301,12 +301,23 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
 
                 // Only an orchestrator that is at rest and sound starts a turn on it, as a thread's notice does (`ThreadNotices`): a busy one takes it as its next turn, and
                 // one that a Stop or a failure ended holds it for the person.
-                if (atRest && chat.queuePaused === undefined && queueOf(chat).length === 0) {
+                if (
+                    !hold &&
+                    this.deps.agents.isEnabled(run.engine) &&
+                    atRest &&
+                    chat.queuePaused === undefined &&
+                    queueOf(chat).length === 0
+                ) {
                     sendMessage(this.deps, chat.id, { text, mode: 'queue', from });
                 } else {
                     queue.enqueue(chat, run, { mode: 'queue', text, files: [], content: text, from });
 
-                    if (run.status === 'failed' || run.status === 'interrupted') {
+                    if (
+                        hold ||
+                        !this.deps.agents.isEnabled(run.engine) ||
+                        run.status === 'failed' ||
+                        run.status === 'interrupted'
+                    ) {
                         queue.pause(chat.id, 'failed');
                     } else if (run.status === 'cancelled' && run.statusReason !== STOPPED_TO_SEND_REASON) {
                         queue.pause(chat.id, 'stopped');

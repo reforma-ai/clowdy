@@ -12,6 +12,7 @@ import type { ChatQueue } from './queue';
 export class ChatCompletions {
     private scheduled = false;
     private stopped = false;
+    private bootstrapping = true;
 
     constructor(
         private store: Store,
@@ -26,6 +27,9 @@ export class ChatCompletions {
     }
 
     recover(): void {
+        // Bootstrap historical completions before the server can publish its startup snapshot.
+        this.settle();
+        this.bootstrapping = false;
         this.schedule();
     }
 
@@ -48,7 +52,7 @@ export class ChatCompletions {
             while (chat) {
                 const changed = this.store.db
                     .query(
-                        'UPDATE chats SET completion = NULL, completion_pending = 1 WHERE id = ? AND (completion IS NOT NULL OR completion_pending = 0) RETURNING id'
+                        'UPDATE chats SET completion = NULL, completion_pending = 1, completion_legacy_pending = 0 WHERE id = ? AND (completion IS NOT NULL OR completion_pending = 0 OR completion_legacy_pending = 1) RETURNING id'
                     )
                     .get(chat.id);
                 if (changed && chat.completion) {
@@ -61,7 +65,7 @@ export class ChatCompletions {
     }
 
     private schedule(): void {
-        if (this.stopped || this.scheduled) return;
+        if (this.stopped || this.bootstrapping || this.scheduled) return;
         this.scheduled = true;
         queueMicrotask(() => {
             this.scheduled = false;
@@ -72,9 +76,10 @@ export class ChatCompletions {
     private ready(chat: Chat): boolean {
         const chats = [chat, ...listChatDescendants(this.store.db, chat.id).map(entry => entry.chat)];
         return chats.every(each => {
+            if (each.id !== chat.id && each.archivedAt !== undefined) return true;
             const run = each.orchestratorRunId ? getRun(this.store.db, each.orchestratorRunId) : undefined;
             if (
-                (!run && each.id === chat.id) ||
+                (each.id === chat.id && run?.status !== 'succeeded') ||
                 (run !== undefined && !isTerminalRunStatus(run.status)) ||
                 each.queue?.length ||
                 each.queuePaused ||
@@ -93,14 +98,24 @@ export class ChatCompletions {
     private settle(): void {
         this.store.tx(() => {
             const rows = this.store.db
-                .query('SELECT id FROM chats WHERE completion_pending = 1 AND archived_at IS NULL')
-                .all() as { id: string }[];
+                .query(
+                    'SELECT id, completion_legacy_pending AS legacy FROM chats WHERE completion_pending = 1 AND archived_at IS NULL'
+                )
+                .all() as { id: string; legacy: number }[];
             for (const row of rows) {
                 const chat = getChat(this.store.db, row.id);
                 if (!chat?.orchestratorRunId || !this.ready(chat)) continue;
-                const completion = { id: crypto.randomUUID(), at: Date.now(), runId: chat.orchestratorRunId };
+                const run = getRun(this.store.db, chat.orchestratorRunId)!;
+                const completion = {
+                    id: crypto.randomUUID(),
+                    at: Date.now(),
+                    runId: chat.orchestratorRunId,
+                    ...(row.legacy && run.finishedAt !== undefined && { legacyFinishedAt: run.finishedAt }),
+                };
                 this.store.db
-                    .query('UPDATE chats SET completion = ?, completion_pending = 0 WHERE id = ?')
+                    .query(
+                        'UPDATE chats SET completion = ?, completion_pending = 0, completion_legacy_pending = 0 WHERE id = ?'
+                    )
                     .run(JSON.stringify(completion), chat.id);
                 this.store.emit(chat.projectId, { type: 'chat.upserted', chat: getChat(this.store.db, chat.id)! });
             }

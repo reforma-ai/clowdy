@@ -71,6 +71,6 @@ export interface WorkflowHost {
     /** The folder the origin chat works in (its worktree when it has one); `undefined` when the chat is gone or archived. */
     originFolder(originChatId: string): string | undefined;
 
-    /** Tells the origin chat that a run ended. `retry` leaves the notice pending for a later attempt; `abandoned` is for an origin that is gone. */
-    notify(originChatId: string, notice: RunNotice): 'delivered' | 'abandoned' | 'retry';
+    /** Tells the origin chat that a run ended. `hold` requests a paused queue if direct delivery repeatedly fails. */
+    notify(originChatId: string, notice: RunNotice, hold?: boolean): 'delivered' | 'abandoned' | 'retry';
 }

@@ -261,7 +261,9 @@ export class ThreadNotices {
 
                 const atRest = run.status === 'succeeded' || run.status === 'waiting_background';
 
-                if (atRest && chat.queuePaused === undefined && queueOf(chat).length === 0) {
+                if (!this.deps.agents.isEnabled(run.engine)) {
+                    queue.enqueueNotice({ ...chat, queuePaused: chat.queuePaused ?? 'failed' }, run, threads);
+                } else if (atRest && chat.queuePaused === undefined && queueOf(chat).length === 0) {
                     // A notice has no words of its own: the stream draws it from `from`, and the agent reads `content`.
                     sendMessage(this.deps, chat.id, {
                         text: '',
@@ -278,7 +280,21 @@ export class ThreadNotices {
             console.error(
                 `[clowdy] telling chat ${parentChatId} that its threads stopped failed: ${errorMessage(error)}`
             );
-            this.schedule(parentChatId, Math.max(1000, this.deps.config.timings.noticeWindowMs));
+            try {
+                store.tx(() => {
+                    const chat = getChat(store.db, parentChatId);
+                    const run = chat?.orchestratorRunId ? getRun(store.db, chat.orchestratorRunId) : undefined;
+                    const threads = this.read(parentChatId);
+                    if (!chat || !run || chat.archivedAt !== undefined || threads.length === 0) return;
+                    queue.enqueueNotice({ ...chat, queuePaused: chat.queuePaused ?? 'failed' }, run, threads);
+                    store.db.query('DELETE FROM thread_notices WHERE parent_chat_id = ?').run(parentChatId);
+                });
+            } catch (holdError) {
+                console.error(
+                    `[clowdy] preserving chat ${parentChatId}'s thread notice failed: ${errorMessage(holdError)}`
+                );
+                this.schedule(parentChatId, Math.max(1000, this.deps.config.timings.noticeWindowMs));
+            }
         }
     }
 }

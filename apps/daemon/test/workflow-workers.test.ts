@@ -1328,6 +1328,31 @@ describe('notify', () => {
         expect(engine.turns).toHaveLength(turns);
     });
 
+    test('holds a report after direct delivery repeatedly fails', async () => {
+        const { workers, notice, origin, chatOf, engine } = await setup();
+        const turns = engine.turns.length;
+        expect(workers.notify(origin.id, notice(), true)).toBe('delivered');
+        expect(chatOf(origin.id).queuePaused).toBe('failed');
+        expect(chatOf(origin.id).queue?.[0].from).toMatchObject({ kind: 'workflow' });
+        expect(engine.turns).toHaveLength(turns);
+        expect(workers.notify(origin.id, notice(), true)).toBe('delivered');
+        expect(chatOf(origin.id).queue).toHaveLength(1);
+    });
+
+    test('holds a workflow report when the provider is disabled', async () => {
+        const { h, workers, notice, origin, chatOf, engine } = await setup();
+        const turns = engine.turns.length;
+        h.daemon.services.agents.isEnabled = () => false;
+        expect(workers.notify(origin.id, notice())).toBe('delivered');
+        const chat = chatOf(origin.id);
+        expect(chat.queuePaused).toBe('failed');
+        expect(chat.queue?.[0].from).toMatchObject({ kind: 'workflow' });
+        expect(chat.completion).toBeUndefined();
+        expect(engine.turns).toHaveLength(turns);
+        expect(workers.notify(origin.id, notice())).toBe('delivered');
+        expect(chatOf(origin.id).queue).toHaveLength(1);
+    });
+
     test('says retry when the origin cannot take the message now, and delivers it once it can', async () => {
         const { h, workers, notice, origin, store, engine, workflowMessages } = await setup();
         const turns = engine.turns.length;

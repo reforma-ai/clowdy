@@ -262,6 +262,8 @@ export interface ChatCompletion {
     id: string;
     at: number;
     runId: RunId;
+    /** Original turn finish time for a historical completion bootstrapped during upgrade. */
+    legacyFinishedAt?: number;
 }
 
 /**

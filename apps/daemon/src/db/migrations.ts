@@ -803,4 +803,45 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 46,
+        up(db) {
+            db.run(`
+                ALTER TABLE chats ADD COLUMN autopilot_streak_count INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE chats ADD COLUMN autopilot_streak_tasks TEXT;
+            `);
+        },
+    },
+    {
+        version: 47,
+        up(db) {
+            db.run(`
+                ALTER TABLE chats ADD COLUMN completion_legacy_pending INTEGER NOT NULL DEFAULT 0;
+                UPDATE chats SET completion_pending = 1, completion_legacy_pending = 1
+                WHERE completion IS NULL AND completion_pending = 0 AND orchestrator_run_id IN (
+                    SELECT id FROM runs WHERE status = 'succeeded' AND finished_at IS NOT NULL
+                );
+                WITH RECURSIVE tree(root, id) AS (
+                    SELECT id, id FROM chats
+                    UNION ALL
+                    SELECT tree.root, child.id FROM tree JOIN chats child ON child.parent_chat_id = tree.id
+                )
+                UPDATE chats SET completion_legacy_pending = 0
+                WHERE completion_legacy_pending = 1 AND EXISTS (
+                    SELECT 1 FROM tree
+                    JOIN chats member ON member.id = tree.id
+                    LEFT JOIN runs run ON run.id = member.orchestrator_run_id
+                    WHERE tree.root = chats.id AND (member.archived_at IS NULL OR member.id = tree.root)
+                      AND (
+                        (run.id IS NOT NULL AND run.status NOT IN ('succeeded', 'failed', 'cancelled', 'interrupted'))
+                        OR (member.queue IS NOT NULL AND json_array_length(member.queue) > 0)
+                        OR member.queue_paused IS NOT NULL OR member.autopilot_pending = 1
+                        OR EXISTS (SELECT 1 FROM thread_notices n WHERE n.parent_chat_id = member.id)
+                        OR EXISTS (SELECT 1 FROM workflow_runs w WHERE w.origin_chat_id = member.id
+                                   AND (w.state IN ('queued', 'running') OR w.notice = 'pending'))
+                      )
+                );
+            `);
+        },
+    },
 ];
