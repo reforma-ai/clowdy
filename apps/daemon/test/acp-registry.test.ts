@@ -71,6 +71,25 @@ describe('shared agent settings', () => {
         const stored = JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8'));
         expect(stored.overrides.codex.settings.subagents).toBe(true);
     });
+    test('persists a Cursor choice and Off without retaining earlier choices', () => {
+        const dataDir = join(root, 'provider-data');
+        const reg = new AgentRegistry({ discovery: discovery(), dataDir });
+        reg.setCommitMessageProvider('claude');
+        reg.setCommitMessageProvider('cursor');
+        const reloaded = new AgentRegistry({ discovery: discovery(), dataDir });
+        expect(['codex', 'claude', 'cursor'].map(id => reloaded.setting(id, 'commitMessage'))).toEqual([
+            false,
+            false,
+            true,
+        ]);
+        reloaded.setCommitMessageProvider(null);
+        const off = new AgentRegistry({ discovery: discovery(), dataDir });
+        expect(['codex', 'claude', 'cursor'].map(id => off.setting(id, 'commitMessage'))).toEqual([
+            false,
+            false,
+            false,
+        ]);
+    });
 });
 
 describe('the catalog', () => {
@@ -221,7 +240,10 @@ describe('AgentRegistry', () => {
             version: '2026.09.01',
             launch: 'cursor-agent acp',
             login: 'cursor-agent login',
-            settings: [expect.objectContaining({ id: 'promptSuggestions', value: true })],
+            settings: [
+                expect.objectContaining({ id: 'commitMessage', value: false }),
+                expect.objectContaining({ id: 'promptSuggestions', value: true }),
+            ],
             permissions: GENERIC_PERMISSIONS,
         });
         expect(await byId(reg, 'opencode')).toMatchObject({
@@ -701,7 +723,7 @@ describe('AgentRegistry', () => {
             expect(await start(reg)).toEqual(before);
         });
 
-        test('the commit messages of Codex and of Claude Code are off, are read by the daemon alone, and no other agent has them', async () => {
+        test('Git generation for the built-in providers is off and read by the daemon alone', async () => {
             program('claude', '2.1.325 (Claude Code)');
             program('codex', 'codex-cli 0.166.0');
 
@@ -709,7 +731,7 @@ describe('AgentRegistry', () => {
 
             expect(reg.setting('codex', 'commitMessage')).toBe(false);
             expect(reg.setting('claude', 'commitMessage')).toBe(false);
-            expect(reg.setting('cursor', 'commitMessage')).toBeUndefined();
+            expect(reg.setting('cursor', 'commitMessage')).toBe(false);
             expect(reg.setting('nobody', 'commitMessage')).toBeUndefined();
             expect((await byId(reg, 'claude'))?.settings?.find(setting => setting.id === 'commitMessage')).toEqual({
                 id: 'commitMessage',
@@ -754,6 +776,7 @@ describe('AgentRegistry', () => {
                 env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'true' },
             });
             expect((await byId(reg, 'cursor'))?.settings).toEqual([
+                expect.objectContaining({ id: 'commitMessage', value: false }),
                 expect.objectContaining({ id: 'promptSuggestions', value: true }),
             ]);
         });

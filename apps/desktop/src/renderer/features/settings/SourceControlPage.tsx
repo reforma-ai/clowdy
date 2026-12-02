@@ -18,7 +18,11 @@ import { BranchPrefixRow } from './BranchPrefixRow';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
 
-const PROVIDER_NAMES: Record<CommitMessageProvider, string> = { codex: 'Codex', claude: 'Claude Code' };
+const PROVIDER_NAMES: Record<CommitMessageProvider, string> = {
+    codex: 'Codex',
+    claude: 'Claude Code',
+    cursor: 'Cursor',
+};
 const PROVIDER_OPTIONS = [
     { id: 'off', label: 'Off', provider: null },
     ...COMMIT_MESSAGE_PROVIDERS.map(id => ({ id, label: PROVIDER_NAMES[id], provider: id })),

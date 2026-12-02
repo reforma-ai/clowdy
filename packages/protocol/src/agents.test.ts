@@ -23,6 +23,7 @@ describe('commitMessageAgent', () => {
 
         expect(commitMessageAgent([claude, configuredCodex])).toBe(configuredCodex);
         expect(commitMessageAgent([claude, codex({}, false)])).toBe(claude);
+        expect(commitMessageAgent([codex({ id: 'cursor' }), codex({}, false)])?.id).toBe('cursor');
         expect(commitMessageAgent([codex({}, false)])).toBeUndefined();
         expect(commitMessageAgent([codex({ settings: undefined })])).toBeUndefined();
     });
