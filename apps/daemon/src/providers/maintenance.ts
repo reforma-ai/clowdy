@@ -326,6 +326,7 @@ export class Maintenance {
             });
             let output = '';
             let aborted = false;
+            let pipesOpen = false;
             const signal = AbortSignal.any([this.stopper.signal, AbortSignal.timeout(timeout)]);
             const cancel = () => {
                 aborted = true;
@@ -342,9 +343,24 @@ export class Maintenance {
                 signal.removeEventListener('abort', cancel);
                 reject(error);
             });
+            // The parent can exit while a descendant still holds its pipes or writes to the install.
+            // Stop its group before accepting the result, including after a successful exit.
+            child.once('exit', () => {
+                if (child.pid && process.platform !== 'win32') killTree(child.pid, 'SIGKILL');
+                // A process outside the group can still hold a pipe. Preserve normal buffered output,
+                // but do not let an inherited descriptor keep the job running indefinitely.
+                const drain = setTimeout(() => {
+                    pipesOpen = true;
+                    child.stdout?.destroy();
+                    child.stderr?.destroy();
+                }, 1000);
+                drain.unref();
+                child.once('close', () => clearTimeout(drain));
+            });
             child.once('close', code => {
                 signal.removeEventListener('abort', cancel);
                 if (aborted) reject(new Error(this.stopped ? 'Installation interrupted' : 'Installation timed out'));
+                else if (pipesOpen) reject(new Error('Installation interrupted'));
                 else resolve({ code, output });
             });
         });
