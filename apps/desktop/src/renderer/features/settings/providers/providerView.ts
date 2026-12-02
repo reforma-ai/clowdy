@@ -166,8 +166,8 @@ export function accountLine(agent: AgentInfo): AccountLine {
     if (signIn?.status === 'signed-in') {
         const { account } = signIn;
         const text =
-            account?.email ??
-            account?.name ??
+            (account?.email ? `Signed in as ${account.email}` : undefined) ??
+            (account?.name ? `Signed in as ${account.name}` : undefined) ??
             (account?.method === 'api-key' ? 'Signed in with an API key' : 'Signed in');
 
         return { text, plan: account?.plan, tone: 'default', detail: signIn.detail };

@@ -190,8 +190,61 @@ describe('the cards', () => {
             })
         );
         const command = vi.spyOn(store, 'command');
-        await press(button(card('Codex'), 'Update'));
+        await press(button(card('Codex'), 'Update available'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+    });
+
+    it('shows update progress instead of an action while an update runs', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.release = { state: 'available', latestVersion: '1.2.3' };
+                agent.maintenance = { state: 'running', action: 'update' };
+            })
+        );
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+        expect(card('Codex').querySelector('[role="status"]')?.textContent).toContain('Updating');
+    });
+
+    it('offers manual instructions when the release is unknown', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = false;
+                agent.release = { state: 'unknown' };
+                agent.updateGuide = 'https://example.org/update';
+            })
+        );
+        expect(button(card('Codex'), 'Update instructions')?.getAttribute('href')).toBe('https://example.org/update');
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+    });
+
+    it('keeps the cause of an unknown account without repeating the status', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.signIn = {
+                    status: 'unknown',
+                    checkedAt: 1,
+                    detail: 'Codex did not say who is signed in: the program ended before it answered',
+                };
+            })
+        );
+        expect(card('Codex').querySelector('[role=note]')?.textContent).toContain(
+            'The program ended before it answered'
+        );
+        expect(card('Codex').textContent).not.toContain('Codex did not say who is signed in');
+    });
+
+    it('explains an account check timeout without repeating the account status', async () => {
+        await start(
+            withAgent('claude', agent => {
+                agent.signIn = {
+                    status: 'unknown',
+                    checkedAt: 1,
+                    detail: 'Claude Code did not say who is signed in in time',
+                };
+            })
+        );
+        expect(card('Claude Code').querySelector('[role=note]')?.textContent).toBe('The sign-in check timed out');
     });
 
     it('shows a note, and no usage or sign-in, for a program that is not installed', async () => {
@@ -207,7 +260,7 @@ describe('the cards', () => {
         const cursor = card('Cursor');
 
         expect(cursor.textContent).toContain('Not installed');
-        expect(cursor.textContent).toContain('no cursor-agent command was found');
+        expect(cursor.textContent).toContain('No cursor-agent command was found');
         expect(cursor.querySelector('code')?.textContent).toBe('cursor-agent');
         expect(cursor.querySelector('[role="progressbar"]')).toBeNull();
         expect(button(cursor, 'Sign in')).toBeUndefined();
