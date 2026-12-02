@@ -122,6 +122,7 @@ function ActivityPopover() {
                                                             >
                                                                 <StatusDot
                                                                     tone={entry.unread ? 'warning' : 'success'}
+                                                                    className={styles.rowDot}
                                                                 />
                                                             </span>
                                                         )}

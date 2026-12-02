@@ -37,6 +37,11 @@
     gap: var(--spacing-sm);
 }
 
+.end .rowDot {
+    width: var(--spacing-sm);
+    height: var(--spacing-sm);
+}
+
 .row {
     padding-inline-end: var(--spacing-lg);
 }
