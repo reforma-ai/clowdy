@@ -117,7 +117,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
 
         if (!engines.has(config.engine)) {
             throw new Error(
-                `CLOWDY_ENGINE=${config.engine} is not an agent this daemon knows: pick fake, claude, codex, cursor, opencode, antigravity, copilot, grok, omp, hermes, or the id of a custom agent`
+                `CLOWDY_ENGINE=${config.engine} is not an agent this daemon knows: pick fake or a registered agent ID`
             );
         }
 
