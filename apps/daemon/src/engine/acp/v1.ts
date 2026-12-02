@@ -28,6 +28,7 @@ import type {
     NewSessionRequest,
     PromptResponse,
     SessionConfigOption,
+    SessionModeState,
     SessionUpdate,
 } from '@agentclientprotocol/sdk/unstable';
 import type { AgentFile } from '../../attachments/message';
@@ -290,6 +291,7 @@ export class V1Layer implements ProtocolLayer {
             };
 
             let configOptions: SessionConfigOption[] | null | undefined;
+            let modes: SessionModeState | null | undefined;
             let resumed = false;
 
             if (options.resumeSessionId) {
@@ -297,11 +299,11 @@ export class V1Layer implements ProtocolLayer {
 
                 try {
                     if (capabilities.sessionCapabilities?.resume) {
-                        configOptions = (
-                            await request(
-                                connection.agent.request(methods.agent.session.resume, { sessionId: id, ...shared })
-                            )
-                        ).configOptions;
+                        const response = await request(
+                            connection.agent.request(methods.agent.session.resume, { sessionId: id, ...shared })
+                        );
+                        configOptions = response.configOptions;
+                        modes = response.modes;
                         resumed = true;
                     } else if (capabilities.loadSession) {
                         // The agent replays the whole conversation as updates before it answers; none of it is news.
@@ -309,11 +311,11 @@ export class V1Layer implements ProtocolLayer {
                         current = id;
 
                         try {
-                            configOptions = (
-                                await request(
-                                    connection.agent.request(methods.agent.session.load, { sessionId: id, ...shared })
-                                )
-                            ).configOptions;
+                            const response = await request(
+                                connection.agent.request(methods.agent.session.load, { sessionId: id, ...shared })
+                            );
+                            configOptions = response.configOptions;
+                            modes = response.modes;
                         } finally {
                             replaying = false;
                         }
@@ -340,6 +342,7 @@ export class V1Layer implements ProtocolLayer {
 
                 current = created.sessionId;
                 configOptions = created.configOptions;
+                modes = created.modes;
                 deps.costs.set(created.sessionId, 0);
             }
 
@@ -356,6 +359,7 @@ export class V1Layer implements ProtocolLayer {
                 strictModel: options.strictModel,
                 effort: options.effort,
                 mode: agent.permission.mode,
+                strictMode: agent.permission.strictMode,
                 set: async ({ configId, value }) => {
                     const answer = await request(
                         connection.agent.request(methods.agent.session.setConfigOption, {
@@ -366,6 +370,16 @@ export class V1Layer implements ProtocolLayer {
                     );
 
                     return answer.configOptions ? selectsOf(answer.configOptions) : undefined;
+                },
+                setLegacyMode: async wanted => {
+                    const match = modes?.availableModes.find(mode => mode.id === wanted);
+                    if (!match) return false;
+                    if (modes?.currentModeId !== match.id) {
+                        await request(
+                            connection.agent.request(methods.agent.session.setMode, { sessionId: id, modeId: match.id })
+                        );
+                    }
+                    return true;
                 },
             });
 

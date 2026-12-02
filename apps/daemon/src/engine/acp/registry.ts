@@ -59,7 +59,7 @@ export interface ResolvedAgent {
     clientMeta?: Record<string, unknown>;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** The permission preset the agent runs on and what it means for this start: the person's choice, else the provider's default. */
-    permission: { preset: PermissionPresetId; mode?: string; answer: 'ask' | 'allow' };
+    permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
 
 export type Resolution = { ok: true; agent: ResolvedAgent } | { ok: false; message: string };
@@ -408,9 +408,12 @@ export class AgentRegistry {
     ): { permission: ResolvedAgent['permission']; effect: SettingEffect } {
         const support = this.permissionsOf(id);
         const preset = chosenPreset(support, override) ?? support.default;
-        const { mode, effect, answer } = support.apply(preset);
+        const { mode, strictMode, effect, answer } = support.apply(preset);
 
-        return { permission: { preset, ...(mode !== undefined && { mode }), answer }, effect: effect ?? {} };
+        return {
+            permission: { preset, ...(mode !== undefined && { mode }), ...(strictMode && { strictMode }), answer },
+            effect: effect ?? {},
+        };
     }
 
     private entries(): Entry[] {
