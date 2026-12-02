@@ -186,6 +186,16 @@ const modelOptions = (model: string, effort = 'high', mode = 'default') => [
         : []),
 ];
 
+const sessionOptions = () =>
+    process.env.FAKE_ACP_LEGACY_MODES === '1'
+        ? {
+              modes: {
+                  currentModeId: 'default',
+                  availableModes: ['default', 'autoEdit', 'plan'].map(id => ({ id, name: id })),
+              },
+          }
+        : { configOptions: modelOptions('fast') };
+
 const app = agent({ name: 'fake-acp-agent' })
     .onRequest(methods.agent.initialize, ({ params }) => {
         if (process.env.FAKE_ACP_REFUSE_V2 === '1' && params.protocolVersion > PROTOCOL_VERSION) {
@@ -240,7 +250,7 @@ const app = agent({ name: 'fake-acp-agent' })
 
         open(id, params);
 
-        return { sessionId: id, configOptions: modelOptions('fast') };
+        return { sessionId: id, ...sessionOptions() };
     })
     .onRequest(methods.agent.session.resume, ({ params, client }) => {
         lose();
@@ -263,7 +273,7 @@ const app = agent({ name: 'fake-acp-agent' })
             );
         }
 
-        return { configOptions: modelOptions('fast') };
+        return sessionOptions();
     })
     .onRequest(methods.agent.session.load, async ({ params, client }) => {
         lose();
@@ -276,7 +286,15 @@ const app = agent({ name: 'fake-acp-agent' })
             });
         }
 
-        return { configOptions: modelOptions('fast') };
+        return sessionOptions();
+    })
+    .onRequest(methods.agent.session.setMode, ({ params }) => {
+        const session = sessions.get(params.sessionId);
+        if (!session || params.modeId !== 'autoEdit') throw new RequestError(-32602, 'Mode refused');
+        if (process.env.FAKE_ACP_REFUSE_MODE === '1') throw new RequestError(-32603, 'Untrusted folder');
+        session.mode = params.modeId;
+        session.sets++;
+        return {};
     })
     .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
         const session = sessions.get(params.sessionId);

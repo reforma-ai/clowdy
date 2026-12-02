@@ -868,6 +868,7 @@ export class V2Layer implements ProtocolLayer {
                 strictModel: options.strictModel,
                 effort: options.effort,
                 mode: agent.permission.mode,
+                strictMode: agent.permission.strictMode,
                 set: async ({ configId, value }) => {
                     const answer = await request(
                         connection.agent.request(methods.agent.session.setConfigOption, {

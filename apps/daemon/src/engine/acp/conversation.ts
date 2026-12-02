@@ -80,8 +80,11 @@ export interface Choices {
     effort?: string;
     /** The agent's own id of the permission mode the person's preset asks for (`ResolvedAgent.permission.mode`); absent when the preset sets none. */
     mode?: string;
+    strictMode?: boolean;
     /** Sends one change; gives back the options as they are now, or nothing when the answer lists none. */
     set(change: ConfigChange): Promise<SelectOption[] | undefined>;
+    /** Fallback for a session that advertised legacy modes instead of a config option. */
+    setLegacyMode?(mode: string): Promise<boolean>;
 }
 
 /**
@@ -89,7 +92,17 @@ export interface Choices {
  * decides which levels (and, for Claude, which modes) the agent offers, and the answer to a change lists the options as they are now. A choice the
  * agent does not offer is logged and left to it unless strict model selection was requested.
  */
-export async function applyChoices({ agent, options, model, strictModel, effort, mode, set }: Choices): Promise<void> {
+export async function applyChoices({
+    agent,
+    options,
+    model,
+    strictModel,
+    effort,
+    mode,
+    strictMode,
+    set,
+    setLegacyMode,
+}: Choices): Promise<void> {
     let current = options;
 
     if (model) {
@@ -123,10 +136,15 @@ export async function applyChoices({ agent, options, model, strictModel, effort,
     if (mode) {
         const choice = modeChoice(current, mode);
 
-        if (!choice) {
+        if (!choice && (selectsOf(current, 'mode').length > 0 || !(await setLegacyMode?.(mode)))) {
+            if (strictMode) throw new Error(`${agent} does not offer the required permission mode "${mode}"`);
             console.warn(`[clowdy] ${agent} offers no permission mode called "${mode}"; it keeps its own choice`);
-        } else if (!choice.unchanged) {
-            await set(choice);
+        } else if (choice && !choice.unchanged) {
+            const updated = await set(choice);
+            const returnedMode = updated?.find(option => option.id === choice.configId);
+            if (strictMode && returnedMode && returnedMode.currentValue !== choice.value) {
+                throw new Error(`${agent} did not select the required permission mode "${mode}"`);
+            }
         }
     }
 }
