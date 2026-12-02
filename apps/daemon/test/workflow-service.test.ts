@@ -1086,7 +1086,22 @@ describe('restart (check 6)', () => {
         expect(w.host.executed).toHaveLength(0);
     });
 
-    test('a notice that cannot be delivered is tried again every 30 s, five times, and then given up', async () => {
+    test('retries recording a delivered notice after the write fails', async () => {
+        const w = world();
+        w.host.holdDelays = true;
+        w.db.run(`CREATE TRIGGER fail_delivered_notice BEFORE UPDATE OF notice ON workflow_runs
+            WHEN NEW.notice = 'delivered' BEGIN SELECT RAISE(ABORT, 'temporary failure'); END`);
+        const runId = await begin(w, script('return 1'));
+        await waitFor(() => w.host.delays.length === 1, 'the retry to be scheduled');
+        expect(w.service.status(runId).notice).toBe('pending');
+        expect(w.host.delays[0].ms).toBe(30_000);
+        w.db.run('DROP TRIGGER fail_delivered_notice');
+        w.host.delays[0].release();
+        await waitFor(() => w.service.status(runId).notice === 'delivered', 'the delivery to be recorded');
+        expect(w.host.notices).toHaveLength(2);
+    });
+
+    test('a notice that cannot be delivered is retried until delivered or explicitly abandoned', async () => {
         const w = world();
 
         w.host.verdicts = ['retry', 'retry', 'delivered'];
@@ -1099,12 +1114,12 @@ describe('restart (check 6)', () => {
 
         const hopeless = world();
 
-        hopeless.host.verdicts = Array(10).fill('retry');
+        hopeless.host.verdicts = [...Array(6).fill('retry'), 'delivered'];
 
         const other = await begin(hopeless, script(`return 1`));
 
-        await waitFor(() => hopeless.service.status(other).notice === 'abandoned', 'the notice to be given up');
-        expect(hopeless.host.notices).toHaveLength(5);
+        await waitFor(() => hopeless.service.status(other).notice === 'delivered', 'the notice to be delivered');
+        expect(hopeless.host.notices).toHaveLength(7);
 
         const gone = world();
 

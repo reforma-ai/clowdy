@@ -94,6 +94,12 @@ function holdFor(run: Run): QueuePause | undefined {
 export class ChatQueue {
     /** Queued messages whose steer is with the agent: nothing else may hand them over, or drop them, until it answers. */
     private steering = new Set<string>();
+    private steeringChats = new Set<string>();
+
+    /** Whether a steer is still being handed over to the agent. */
+    hasSteerInFlight(chatId: string): boolean {
+        return this.steeringChats.has(chatId);
+    }
     /** The steering of each chat, one pass after another, so steers reach the agent in their order and none goes twice. */
     private passes = new Map<string, Promise<void>>();
 
@@ -539,6 +545,7 @@ export class ChatQueue {
 
             tried.add(item.id);
             this.steering.add(item.id);
+            this.steeringChats.add(chatId);
 
             let taken = false;
             const target = runId;
@@ -552,6 +559,8 @@ export class ChatQueue {
                 );
             } finally {
                 this.steering.delete(item.id);
+                this.steeringChats.delete(chatId);
+                store.activitySettled();
             }
 
             if (!taken) {

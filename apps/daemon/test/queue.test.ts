@@ -215,6 +215,19 @@ describe('a message to a busy orchestrator', () => {
 });
 
 describe('Stop and failure', () => {
+    test('completion waits while a stopped queue holds work', async () => {
+        const { h, chat, send, chatNow, queue, start } = await setup();
+        const runId = await start();
+        send('Pending work');
+        h.ok('run.cancel', { runId });
+        await waitFor(() => h.run(runId).status === 'cancelled', 'the stop');
+        await Bun.sleep(30);
+        expect(chatNow().completion).toBeUndefined();
+        h.ok('chat.removeQueued', { chatId: chat.id, itemId: queue()[0].id });
+        const completion = await waitFor(() => chatNow().completion, 'completion after the queue is cleared');
+        expect(completion.runId).toBe(runId);
+    });
+
     test('Stop holds the queue, and Send now on a message sends it and lets the queue flow again', async () => {
         const { h, engine, chat, send, chatNow, queue, start, release } = await setup();
         const runId = await start();
@@ -393,6 +406,37 @@ describe('steering', () => {
 
         expect(engine.turns[1].prompt).toBe(withAttribution('steered later'));
         expect(queue().map(brief)).toEqual([['queue', 'queued first']]);
+    });
+
+    test('does not publish completion while an accepted steer is still being handed over', async () => {
+        const { h, engine, chat, send, chatNow, start, release } = await setup();
+        let answer!: (taken: boolean) => void;
+        engine.steerAnswer = () =>
+            new Promise<boolean>(resolve => {
+                answer = resolve;
+            });
+        const runId = await start();
+        send('steer me', { mode: 'steer' });
+        await waitFor(() => engine.steered.length === 1, 'the steer to reach the agent');
+        release(1);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+        expect(chatNow().completion).toBeUndefined();
+        const inFlightAtCompletion: boolean[] = [];
+        const unsubscribe = h.store.subscribe(events => {
+            for (const event of events) {
+                if (
+                    event.data.type === 'chat.upserted' &&
+                    event.data.chat.id === chat.id &&
+                    event.data.chat.completion
+                ) {
+                    inFlightAtCompletion.push(h.daemon.services.queue.hasSteerInFlight(chat.id));
+                }
+            }
+        });
+        answer(true);
+        await waitFor(() => chatNow().completion, 'completion after steering settles');
+        unsubscribe();
+        expect(inFlightAtCompletion).toEqual([false]);
     });
 
     describe('a steer still with the agent when the turn ends', () => {

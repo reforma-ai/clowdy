@@ -249,8 +249,8 @@ export class RunDriver {
     /** Called once a turn's engine session has started, with the run's id: messages steered while the run had no session can go to it now. */
     onTurnStarted: (runId: string) => void = () => undefined;
     /**
-     * Called after the commit in which a turn of a chat's orchestrator ended at a `done` and left the run `succeeded` or `waiting_background` (also a turn
-     * the agent started by itself while its session waits), with the run as that commit left it and the turn's final text (see `turnEnded`). A Stop, a
+     * Called inside the transaction in which a turn of a chat's orchestrator ended at a `done` and left the run `succeeded` or `waiting_background` (also a turn
+     * the agent started by itself while its session waits), with the run as that transaction left it and the turn's final text (see `turnEnded`). A Stop, a
      * failure, a turn ended to send a message and a compact turn are not turn ends here, and neither is one with nothing to tell: no text, nothing open,
      * and no earlier word that work was still open.
      */
@@ -283,6 +283,7 @@ export class RunDriver {
      */
     launch(runId: string): void {
         this.deps.store.afterCommit(() => {
+            if (this.stopping.signal.aborted) return;
             // A newly accepted turn wins over the previous turn's optional prediction,
             // even if its flight still waits for a slot or workspace preparation.
             this.deps.store.forgetPromptSuggestion(runId);
@@ -573,6 +574,7 @@ export class RunDriver {
     /* ---------------------------------- Driving --------------------------------- */
 
     private async drive(runId: string, live: LiveRun): Promise<void> {
+        if (this.stopping.signal.aborted) return;
         const { runs } = this.deps;
         const signal = runs.register(runId);
         let failures = 0;
@@ -1533,7 +1535,7 @@ export class RunDriver {
             const current = this.deps.runs.require(run.id);
 
             if (current.status === 'waiting_background') {
-                this.turnEnded(current, live, result);
+                this.deps.store.tx(() => this.turnEnded(current, live, result));
             }
 
             return true;
@@ -1730,8 +1732,8 @@ export class RunDriver {
     }
 
     /**
-     * A turn of `run` ended at a `done` (`settle`, or `onDone` for a turn the agent started by itself): `onTurnEnd` hears of it once the transaction
-     * commits, with the turn's final text: the engine's result, else the turn's last message (`lastTurnText`, after the turn told before it in this
+     * A turn of `run` ended at a `done` (`settle`, or `onDone` for a turn the agent started by itself): `onTurnEnd` records it inside the transaction,
+     * with the turn's final text: the engine's result, else the turn's last message (`lastTurnText`, after the turn told before it in this
      * session: a turn the agent started answers no message), read now, before the chat's queue can give the run its next message. A turn that says nothing
      * and leaves nothing open has nothing to tell, unless the turn told before it left work open: the thread is done then, with no report. The agent's
      * compact command only compacted the context: it is not told.
@@ -1747,11 +1749,12 @@ export class RunDriver {
         const text = result?.trim() || lastTurnText(store.db, run.id, live.told?.seq);
         const tells = text !== undefined || open || live.told?.open === true;
 
-        live.told = { open, seq: nextSeq(store.db, run.id) - 1 };
+        const told = { open, seq: nextSeq(store.db, run.id) - 1 };
 
         if (tells) {
-            store.afterCommit(() => this.onTurnEnd(run, text));
+            this.onTurnEnd(run, text);
         }
+        live.told = told;
     }
 
     private fail(runId: string, error: unknown): void {

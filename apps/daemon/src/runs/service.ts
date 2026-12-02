@@ -117,6 +117,8 @@ const attached = (files: readonly AttachmentRecord[]) =>
 /** Everything about a run's life that is not the engine conversation: creation, the status machine, slots, waiting, cancelling. */
 export class RunService {
     readonly limits: EngineLimits;
+    /** Records dependent state inside the status transaction. */
+    onOrchestratorStatusInTransaction: (run: Run) => void = () => undefined;
     /** Called after the commit in which a chat's orchestrator changed status, with the run as it is now. */
     onOrchestratorStatus: (run: Run) => void = () => undefined;
     /** Takes what a workflow worker submits with `workflow_result` (`worker-tools.ts`); set by `WorkflowWorkers`, which owns the calls the workers answer. Absent where no workflow host is built. */
@@ -381,6 +383,7 @@ export class RunService {
 
             // Only a chat's orchestrator has a chat of its own, and with it the queue of what the person wrote while it worked.
             if (run.chatId) {
+                this.onOrchestratorStatusInTransaction(next);
                 this.store.afterCommit(() => this.onOrchestratorStatus(next));
             }
 

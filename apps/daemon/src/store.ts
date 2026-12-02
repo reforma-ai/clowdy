@@ -31,6 +31,10 @@ export class Store {
     private pending: ClowdyEvent[] = [];
     private callbacks: (() => void)[] = [];
     private listeners = new Set<EventListener>();
+    /** Called inside a write transaction after its changes and before commit. */
+    beforeCommit: (events: readonly ClowdyEvent[]) => void = () => undefined;
+    /** Request a readiness check after a transaction changes internal delivery state. */
+    activitySettled: () => void = () => undefined;
     /** Predictions are not persisted or replayed with the transcript or the event log. */
     readonly promptSuggestions = new Map<string, { finishedAt: number; prediction: string | LatePromptSuggestion }>();
 
@@ -69,7 +73,13 @@ export class Store {
         let result: T;
 
         try {
-            result = this.db.transaction(fn).immediate();
+            result = this.db
+                .transaction(() => {
+                    const value = fn();
+                    this.beforeCommit(this.pending.slice());
+                    return value;
+                })
+                .immediate();
         } catch (error) {
             this.pending = [];
             this.callbacks = [];

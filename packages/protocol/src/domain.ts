@@ -251,8 +251,17 @@ export interface Chat {
      * changes nothing, one it could not measure and a chat that never ran in a repository leave absent. Set by the daemon when the turn ends and never by a command.
      */
     lastRun?: ChatLastRun;
+    /** The durable generation produced when this chat and its descendant work become ready. */
+    completion?: ChatCompletion;
     createdAt: number;
     updatedAt: number;
+}
+
+/** A readiness generation; snapshots carry it without implying a new live completion. */
+export interface ChatCompletion {
+    id: string;
+    at: number;
+    runId: RunId;
 }
 
 /**

@@ -762,4 +762,45 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 42,
+        up(db) {
+            db.run(`
+                CREATE TABLE thread_notices (
+                    parent_chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                    thread_id TEXT NOT NULL,
+                    notice TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    PRIMARY KEY (parent_chat_id, thread_id)
+                );
+            `);
+        },
+    },
+    {
+        version: 43,
+        up(db) {
+            db.run(`
+                ALTER TABLE chats ADD COLUMN completion TEXT;
+                ALTER TABLE chats ADD COLUMN completion_pending INTEGER NOT NULL DEFAULT 0;
+            `);
+        },
+    },
+    {
+        version: 44,
+        up(db) {
+            db.run('ALTER TABLE chats ADD COLUMN autopilot_pending INTEGER NOT NULL DEFAULT 0');
+        },
+    },
+    {
+        version: 45,
+        up(db) {
+            db.run(`
+                CREATE TABLE workflow_notice_receipts (
+                    origin_chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                    workflow_run_id TEXT NOT NULL,
+                    PRIMARY KEY (origin_chat_id, workflow_run_id)
+                );
+            `);
+        },
+    },
 ];

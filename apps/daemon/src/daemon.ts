@@ -32,6 +32,7 @@ import { ModelCatalog } from './providers/models';
 import { PullRequestDescriptions } from './providers/prDescription';
 import { ProvidersService } from './providers/service';
 import { Autopilot } from './runs/autopilot';
+import { ChatCompletions } from './runs/completion';
 import { RunDriver } from './runs/driver';
 import { ThreadNotices } from './runs/notices';
 import { ChatQueue } from './runs/queue';
@@ -163,6 +164,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const notices = new ThreadNotices({ store, config, runs, driver, queue, attachments, agents });
         // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
         const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents });
+        const completions = new ChatCompletions(store, queue);
         const threads = new ThreadService({ store, config, runs, driver, queue, attachments, agents, notices });
         // After the threads, whose selection and depth rules the workers follow. The workers take over `RunService.workerResults`, the door of the `workflow_result` tool.
         const workers = new WorkflowWorkers(
@@ -232,8 +234,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
                 // workers' runs are still there to be stopped, and the store is still open.
                 await workflows.shutdown();
-                // Notices still in their window are lost: their timers must not write to a store that is closing.
+                // Stop delivery timers before the store closes; pending notices remain durable.
                 notices.stop();
+                autopilot.stop();
+                completions.stop();
                 unsubscribePower?.();
                 power.stop();
                 await server?.stop(true);
@@ -273,6 +277,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         recoverWorkflows({ store, runs, queue, workflows });
         driver.resumeWaiting();
         queue.resumePending();
+        notices.recover();
+        autopilot.recover();
+        completions.recover();
         server = startServer({
             services,
             version: VERSION,
