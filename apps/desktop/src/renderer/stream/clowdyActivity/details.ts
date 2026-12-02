@@ -10,7 +10,7 @@ function line(entry: unknown): string {
     if (['options', 'answer', 'attachments', 'handoffs', 'source'].some(key => entry[key] !== undefined))
         throw new Error('Result needs the shell display');
     const heading = [
-        entry.key ?? entry.role ?? entry.threadId ?? entry.chatId ?? entry.runId ?? entry.index,
+        entry.key ?? entry.role ?? entry.index,
         entry.title ?? entry.name ?? entry.label,
         entry.state ?? entry.status ?? entry.category,
         entry.author,
@@ -21,27 +21,26 @@ function line(entry: unknown): string {
     const body = [entry.text, entry.body, entry.description, entry.excerpt, entry.preview, entry.detail]
         .filter((part): part is string => typeof part === 'string' && part.length > 0)
         .join('\n');
+    const rawTime =
+        typeof entry.createdAt === 'string' ? entry.createdAt : typeof entry.at === 'number' ? entry.at : undefined;
+    const when =
+        body && rawTime !== undefined && Number.isFinite(new Date(rawTime).getTime())
+            ? new Date(rawTime).toLocaleString()
+            : undefined;
+    const edited =
+        body && typeof entry.editedAt === 'string' && Number.isFinite(Date.parse(entry.editedAt))
+            ? new Date(entry.editedAt).toLocaleString()
+            : undefined;
     const extras = [
+        when && `Time: ${when}`,
         typeof entry.phase === 'string' && `Phase: ${entry.phase}`,
         typeof entry.field === 'string' && `Field: ${entry.field}`,
-        typeof entry.item === 'string' && `Message: ${entry.item}`,
-        typeof entry.offset === 'number' && `Offset: ${entry.offset}`,
-        typeof entry.hash === 'string' && `Hash: ${entry.hash}`,
+        edited && `Edited: ${edited}`,
         (typeof entry.parent === 'string' || isRecord(entry.parent)) && `Parent: ${references([entry.parent])}`,
-        typeof entry.model === 'string' && `Model: ${entry.model}`,
-        typeof entry.engine === 'string' && `Agent: ${entry.engine}`,
         entry.running === true && 'In progress',
         entry.done === false && 'Incomplete',
         entry.replayed === true && 'Replayed',
         typeof entry.attempts === 'number' && entry.attempts !== 1 && `Attempts: ${entry.attempts}`,
-        typeof entry.depth === 'number' && `Depth: ${entry.depth}`,
-        typeof entry.seq === 'number' && `#${entry.seq}`,
-        typeof entry.at === 'number' &&
-            Number.isFinite(entry.at) &&
-            `At: ${new Date(entry.at).toISOString().replace(/\.\d{3}Z$/, 'Z')}`,
-        typeof entry.createdAt === 'string' && `Created: ${entry.createdAt}`,
-        typeof entry.updatedAt === 'string' && `Updated: ${entry.updatedAt}`,
-        typeof entry.editedAt === 'string' && `Edited: ${entry.editedAt}`,
         typeof entry.createdBy === 'string' && `By: ${entry.createdBy}`,
         typeof entry.createdBy !== 'string' &&
             entry.createdBy !== undefined &&
@@ -115,13 +114,10 @@ export function content(value: Record<string, unknown>): string {
     if (typeof value.recoveries === 'number' && value.recoveries > 0) sections.push(`Recoveries: ${value.recoveries}`);
     if (typeof value.logLines === 'number') sections.push(`Log lines: ${value.logLines}`);
     if (typeof value.state === 'string') sections.unshift(`State: ${value.state}`);
-    if (typeof value.threadId === 'string') sections.unshift(`Thread: ${value.threadId}`);
-    if (typeof value.runId === 'string') sections.unshift(`Run: ${value.runId}`);
     if (typeof value.delivery === 'string') sections.push(`Delivery: ${value.delivery}`);
     if (typeof value.name === 'string') sections.unshift(value.name);
     if (typeof value.title === 'string') sections.unshift(value.title);
     if (typeof value.field === 'string') sections.unshift(`Field: ${value.field}`);
-    if (typeof value.item === 'string') sections.unshift(`Message: ${value.item}`);
     if (typeof value.phase === 'string') sections.push(`Phase: ${value.phase}`);
     if (value.timedOut === true) sections.push('Wait timed out');
     if (value.options !== undefined) throw new Error('Result needs the shell display');
@@ -149,7 +145,7 @@ export function content(value: Record<string, unknown>): string {
     if (typeof value.archived === 'number') sections.push(`Archived: ${value.archived}`);
     for (const field of ['nextCursor', 'nextBefore', 'nextAfter', 'nextOffset']) {
         const next = value[field];
-        if (typeof next === 'string' || typeof next === 'number') sections.push(`Next: ${next}`);
+        if (typeof next === 'string' || typeof next === 'number') sections.push('More results available');
     }
     if (!sections.length) throw new Error('Result needs the shell display');
     return sections.join('\n\n');

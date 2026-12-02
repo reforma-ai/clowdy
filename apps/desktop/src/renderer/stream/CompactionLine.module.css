@@ -1,6 +1,6 @@
-/* A quiet line of the stream, as a note is: the agent compacted its context. */
-.line {
-    padding-inline: var(--spacing-sm);
+.words {
+    flex: 0 1 auto;
+    min-width: 0;
 }
 
 .failed {

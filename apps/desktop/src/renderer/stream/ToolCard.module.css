@@ -120,17 +120,18 @@
 }
 
 .disclosure {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    margin: 0;
-    padding: var(--spacing-2);
-    border: none;
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--spacing-20);
+    border: 0;
     background: transparent;
     color: inherit;
-    font: inherit;
-    line-height: 0;
     cursor: pointer;
+}
+
+.headerText a,
+.headerText button {
+    position: relative;
 }
 
 /* Pulls the root's gap into this box, so closing it does not snap the leftover space. */

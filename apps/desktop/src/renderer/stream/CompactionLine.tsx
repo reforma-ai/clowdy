@@ -1,6 +1,5 @@
-import { Marker, MarkerContent, MarkerIcon } from '@clowdy/components/Marker';
+import { Marker, MarkerContent } from '@clowdy/components/Marker';
 import { Tooltip } from '@clowdy/components/Tooltip';
-import { Collapse } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 
@@ -39,19 +38,22 @@ export function CompactionLine({ call, active }: CompactionLineProps) {
     const failed = call.state === 'error' && !stopped;
 
     return (
-        <Marker className={cn(styles.line, failed && styles.failed)} role="status">
-            <MarkerIcon>
-                <Collapse />
-            </MarkerIcon>
-            {live && <MarkerContent shimmer>Compacting context</MarkerContent>}
-            {call.state === 'done' && <MarkerContent>{doneText(call.output)}</MarkerContent>}
-            {stopped && <MarkerContent>Compaction stopped</MarkerContent>}
+        <Marker variant="separator" className={cn(failed && styles.failed)} role="status">
+            {live && (
+                <MarkerContent className={styles.words} shimmer>
+                    Compacting context
+                </MarkerContent>
+            )}
+            {call.state === 'done' && <MarkerContent className={styles.words}>{doneText(call.output)}</MarkerContent>}
+            {stopped && <MarkerContent className={styles.words}>Compaction stopped</MarkerContent>}
             {failed && (
                 <Tooltip content={call.error?.trim() || 'The agent could not compact its context'} wrapTrigger>
-                    <MarkerContent>Compaction failed</MarkerContent>
+                    <MarkerContent className={styles.words}>Compaction failed</MarkerContent>
                 </Tooltip>
             )}
-            {call.state === 'running' && !active && <MarkerContent>Compaction did not finish</MarkerContent>}
+            {call.state === 'running' && !active && (
+                <MarkerContent className={styles.words}>Compaction did not finish</MarkerContent>
+            )}
         </Marker>
     );
 }

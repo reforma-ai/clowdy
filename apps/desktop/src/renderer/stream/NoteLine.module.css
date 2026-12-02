@@ -1,3 +1,22 @@
-.note {
-    padding-inline: var(--spacing-sm);
+.root {
+    min-width: 0;
+}
+
+.words {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.separator[data-variant='separator']::before,
+.separator[data-variant='separator']::after {
+    min-width: var(--spacing-md);
+}
+
+.command {
+    composes: header from './ToolCard.module.css';
+}
+
+.root .command {
+    width: auto;
+    flex: 0 1 auto;
 }

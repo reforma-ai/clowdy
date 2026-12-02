@@ -1,3 +1,4 @@
+import { formatList } from './lists';
 import { detailedResult, formatMessage } from './shared';
 
 import type { FormatContext } from './shared';
@@ -11,7 +12,7 @@ export function formatChat(context: FormatContext): ClowdyActivity | undefined {
     if (operation === 'find' && Array.isArray(value.matches)) return result('Searched chat', args[0]);
     if (operation === 'field' && typeof value.text === 'string' && typeof value.field === 'string')
         return result('Read chat field', args[0]);
-    if (operation === 'search' && Array.isArray(value.chats)) return result('Searched chats');
+    if (operation === 'search' && Array.isArray(value.chats)) return formatList(context, 'chats');
     if (operation === 'tell') return formatMessage('chat', context);
     return undefined;
 }
