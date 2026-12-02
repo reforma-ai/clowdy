@@ -223,6 +223,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const pruning = pruneDiscardCopies(config.dataDir).catch(() => undefined);
         // Made once startup has got that far; a startup that fails before has none to close.
         let server: ReturnType<typeof startServer> | undefined;
+        let directServer: ReturnType<typeof startServer> | undefined;
         let removeInfo: (() => void) | undefined;
         let unsubscribePower: (() => void) | undefined;
         let stopping: Promise<void> | undefined;
@@ -236,6 +237,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 notices.stop();
                 unsubscribePower?.();
                 power.stop();
+                await directServer?.stop(true);
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
                 await services.gitClone.stop();
@@ -281,6 +283,16 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             // Answer first: stopping closes the connection this request came in on.
             shutdown: () => void setTimeout(() => void stop().then(options.onShutdown), 50),
         });
+        if (config.direct) {
+            directServer = startServer({
+                services,
+                version: VERSION,
+                startedAt,
+                heartbeatMs: options.heartbeatMs,
+                shutdown: () => void setTimeout(() => void stop().then(options.onShutdown), 50),
+                direct: config.direct,
+            });
+        }
         const info: DaemonInfo = {
             pid: process.pid,
             port: server.port as number,
