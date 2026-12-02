@@ -43,7 +43,7 @@ export function NoteLine({ text, at, autopilot = false }: NoteLineProps) {
     if (command) {
         return (
             <Collapsible className={styles.root}>
-                <Marker variant="separator">
+                <Marker variant="separator" className={styles.separator}>
                     <CommandHeader label={command[1]} command={command[2]} at={at} />
                 </Marker>
                 <CollapsibleMotionContent className={toolStyles.collapse}>
@@ -56,7 +56,7 @@ export function NoteLine({ text, at, autopilot = false }: NoteLineProps) {
     }
 
     return (
-        <Marker variant="separator" title={`Recorded at ${formatMessageTime(at)}`}>
+        <Marker variant="separator" className={styles.separator} title={`Recorded at ${formatMessageTime(at)}`}>
             <MarkerContent className={styles.words}>{autopilot ? `Autopilot: ${text}` : text}</MarkerContent>
         </Marker>
     );
