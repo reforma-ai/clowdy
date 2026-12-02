@@ -599,3 +599,47 @@ describe('the machine', () => {
         expect(['x64', 'arm64']).toContain(sh('host_arch').out.trim());
     });
 });
+
+describe('direct access settings', () => {
+    test('enable, rotate and disable preserve unrelated settings and keep the token private', () => {
+        const settings = join(home, '.config/clowdy/server.env');
+        mkdirSync(join(home, '.config/clowdy'), { recursive: true });
+        writeFileSync(settings, 'CLOWDY_ENGINE=fake\n');
+        const enable = sh('flock() { :; }; write_direct_settings enable 127.0.0.1 4321');
+        expect(enable.code).toBe(0);
+        const first = readFileSync(settings, 'utf8');
+        const token = /CLOWDY_TOKEN=([a-f0-9]{64})/.exec(first)?.[1];
+        expect(token).toMatch(/^[a-f0-9]{64}$/);
+        expect(enable.out).not.toContain(token!);
+        expect(statSync(settings).mode & 0o777).toBe(0o600);
+        expect(first).toContain('CLOWDY_DIRECT_HOST=127.0.0.1\nCLOWDY_DIRECT_PORT=4321\n');
+        expect(sh('flock() { :; }; write_direct_settings rotate').code).toBe(0);
+        const second = readFileSync(settings, 'utf8');
+        expect(second).not.toContain(token!);
+        expect(second).toContain('CLOWDY_DIRECT_HOST=127.0.0.1\nCLOWDY_DIRECT_PORT=4321\n');
+        expect(sh('flock() { :; }; write_direct_settings disable').code).toBe(0);
+        const disabled = readFileSync(settings, 'utf8');
+        expect(disabled).not.toContain('CLOWDY_DIRECT_');
+        expect(disabled).toContain('CLOWDY_ENGINE=fake\n');
+        expect(disabled).toMatch(/CLOWDY_TOKEN=[a-f0-9]{64}\n/);
+    });
+
+    test('refuses a malformed existing token without changing the file', () => {
+        const settings = join(home, '.config/clowdy/server.env');
+        mkdirSync(join(home, '.config/clowdy'), { recursive: true });
+        writeFileSync(settings, 'CLOWDY_TOKEN=bad\n');
+        const result = sh('flock() { :; }; write_direct_settings enable 127.0.0.1 4321');
+        expect(result.code).toBe(1);
+        expect(readFileSync(settings, 'utf8')).toBe('CLOWDY_TOKEN=bad\n');
+    });
+
+    test('refuses ambiguous systemd assignments when disabling', () => {
+        const settings = join(home, '.config/clowdy/server.env');
+        mkdirSync(join(home, '.config/clowdy'), { recursive: true });
+        const original = ' CLOWDY_DIRECT_HOST=127.0.0.1\nCLOWDY_DIRECT_PORT=4321\n';
+        writeFileSync(settings, original);
+        const result = sh('flock() { :; }; write_direct_settings disable');
+        expect(result.code).toBe(1);
+        expect(readFileSync(settings, 'utf8')).toBe(original);
+    });
+});

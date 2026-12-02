@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { daemonDataDir, type EngineId } from '@clowdy/protocol';
@@ -14,6 +15,7 @@ export interface Config {
     /** 0 picks a random free port. */
     port: number;
     token: string;
+    direct?: { host: string; port: number };
     /** Origins besides `app://clowdy` that may call the API from a browser page, for development tools: a Vite dev server, say. */
     corsOrigins: string[];
     engine: EngineId;
@@ -143,7 +145,36 @@ export function loadConfig(env: Env = process.env, platform: NodeJS.Platform = p
     // Any agent id: whether the daemon can run it is decided at start, against the agents it finds.
     const engine = (env.CLOWDY_ENGINE || 'fake').trim();
 
+    const host = env.CLOWDY_DIRECT_HOST;
+    const port = env.CLOWDY_DIRECT_PORT;
+    let direct: Config['direct'];
+    if (host !== undefined || port !== undefined) {
+        if (
+            !host ||
+            !port ||
+            isIP(host) === 0 ||
+            host.includes('%') ||
+            host === '0.0.0.0' ||
+            (isIP(host) === 6 && new URL(`http://[${host}]`).hostname === '[::]')
+        ) {
+            throw new ConfigError(
+                'CLOWDY_DIRECT_HOST must be a specific IP address and CLOWDY_DIRECT_PORT must be set'
+            );
+        }
+        if (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+            throw new ConfigError('CLOWDY_DIRECT_PORT must be a fixed port from 1 to 65535');
+        }
+        if (!/^[a-f0-9]{64}$/.test(env.CLOWDY_TOKEN ?? '')) {
+            throw new ConfigError('Direct access requires a persistent 32-byte random hex CLOWDY_TOKEN');
+        }
+        direct = {
+            host: isIP(host) === 6 ? new URL(`http://[${host}]`).hostname.slice(1, -1) : host,
+            port: Number(port),
+        };
+    }
+
     return {
+        direct,
         dataDir: daemonDataDir({ platform, home: homedir(), env }),
         projectsDir: env.CLOWDY_PROJECTS_DIR || join(homedir(), 'Clowdy', 'projects'),
         personalDir: env.CLOWDY_PERSONAL_DIR || join(homedir(), 'Clowdy', 'Personal'),

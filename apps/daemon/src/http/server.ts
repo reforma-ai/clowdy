@@ -19,6 +19,7 @@ export interface ServerOptions {
     heartbeatMs?: number;
     /** Stops the daemon after the response to `POST /v1/shutdown` went out. */
     shutdown(): void;
+    direct?: { host: string; port: number };
 }
 
 function decode(segment: string): string {
@@ -36,6 +37,7 @@ export function startServer({
     startedAt,
     heartbeatMs,
     shutdown,
+    direct,
 }: ServerOptions): Server<TerminalSocketData> {
     const { config } = services;
     const context = {
@@ -73,7 +75,7 @@ export function startServer({
             });
         }
 
-        if (!match.open && !tokenMatches(request.headers.get('authorization'), config.token)) {
+        if ((!match.open || direct) && !tokenMatches(request.headers.get('authorization'), config.token)) {
             return unauthorized();
         }
 
@@ -104,7 +106,9 @@ export function startServer({
     async function handle(request: Request, socketServer: Server<TerminalSocketData>): Promise<Response | undefined> {
         const origin = request.headers.get('origin');
 
-        if (!isLoopbackHost(request.headers.get('host'))) {
+        const host = request.headers.get('host');
+        const directHost = direct && (direct.host.includes(':') ? `[${direct.host}]` : direct.host);
+        if (direct ? host !== `${directHost}:${direct.port}` && host !== directHost : !isLoopbackHost(host)) {
             return forbidden('The request was not addressed to a loopback host');
         }
 
@@ -155,8 +159,8 @@ export function startServer({
     }
 
     const server: Server<TerminalSocketData> = Bun.serve<TerminalSocketData>({
-        hostname: '127.0.0.1',
-        port: config.port,
+        hostname: direct?.host ?? '127.0.0.1',
+        port: direct?.port ?? config.port,
         // Bun applies one limit to every route; the biggest body any of them takes (an upload) is what it may let in.
         maxRequestBodySize: Math.max(JSON_BODY_LIMIT, ...routes.map(candidate => candidate.maxBody ?? 0)),
         fetch: (request, socketServer) => handle(request, socketServer),

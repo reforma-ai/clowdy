@@ -1,6 +1,6 @@
 # Clowdy server for Linux
 
-The Clowdy daemon as a per-user service on a Linux host you control. It keeps your chats, tasks, agents and terminals running when your laptop is closed. The desktop app reaches it through an SSH tunnel; the daemon itself listens only on `127.0.0.1` of the host.
+The Clowdy daemon as a per-user service on a Linux host you control. It keeps your chats, tasks, agents and terminals running when your laptop is closed. The desktop app reaches it through an SSH tunnel; the daemon listens on `127.0.0.1` by default. An optional direct listener can also bind a trusted network address.
 
 Everything here installs for one account, without root. The package is a tarball with the daemon, the Bun it runs on, ripgrep, the system skills, an installer and the `clowdy-server` command.
 
@@ -21,7 +21,7 @@ From a checkout of this repository, with key or agent login to the host (no pass
 
 It asks the host for its architecture, builds the matching package, copies it over `scp`, and runs the installer there. The host key must already be in your `known_hosts`, because the login is in batch mode and ssh cannot ask. Trust a new host first: run `ssh me@build-host` once and check the fingerprint it shows against the host's own, or pass `--ssh-option StrictHostKeyChecking=accept-new`, which records the key at the first connection without asking. Both are trust on first use: whoever answers at that moment is the host you trust from then on, so accept-new suits a throwaway host or a network you trust. A key that later changes is refused with a warning, and accept-new does not override that. Run it again with another `--version`, or `--tarball <file> --version <v>` for a package you built earlier, and it upgrades.
 
-By hand, with a package from `./clowdy server build [linux-x64|linux-arm64]` (written to `apps/daemon/dist/server`):
+By hand, copy a matching server package to the host, then unpack and install it. A package can be built on another machine with `./clowdy server build [linux-x64|linux-arm64]` (written to `apps/daemon/dist/server`); the host does not need a checkout:
 
 ```sh
 tar -xzf clowdy-server-<version>-linux-<arch>.tar.gz
@@ -75,6 +75,24 @@ If the last health check refuses, the existing release and service stay in place
 
 The unit is rewritten at every install and upgrade, so keep your own settings in `~/.config/clowdy/server.env` (mode 0600, created by the installer), one `KEY=value` per line, read at every start. Examples: `CLOWDY_ENGINE=claude`, `CLOWDY_DATA_DIR=/srv/clowdy/data`, `PATH=...`, an API key an agent needs. The variables are the daemon's (see `apps/daemon/AGENTS.md`, Environment). Restart the service after a change.
 
+## Direct connections on a trusted network
+
+Direct access is optional. Set up and administer Tailscale, OpenVPN or another trusted network yourself. The daemon does not detect a VPN or encrypt this connection: HTTP and WebSocket traffic, including the bearer token, is plaintext. Anyone with the token has full daemon access, including terminals and files. Restrict the network and firewall to trusted clients; do not bind a public interface.
+
+After installing the package on the host, find the host's IP address on that network and use a fixed unused port. For example, replace the address and port below with your own:
+
+```sh
+clowdy-server direct-enable 100.100.100.100 49152
+clowdy-server restart
+clowdy-server token-show
+```
+
+The command creates a random token in `~/.config/clowdy/server.env` (mode 0600), or keeps an existing valid token. It refuses a malformed existing token; use `clowdy-server token-rotate` to replace it. `token-show` intentionally prints the secret: copy it securely to the desktop and keep it out of logs and shared terminals. The direct address is `http://<IP>:<port>` (put IPv6 addresses in brackets, as in `http://[fd00::1]:49152`); authenticated HTTP requests use `Authorization: Bearer <token>`. Terminal WebSockets use the existing Clowdy token subprotocol. A client must address the configured IP in its Host header. The normal loopback endpoint and SSH tunnel remain available with the same token.
+
+To revoke a token, run `clowdy-server token-rotate`, then `clowdy-server restart` and securely copy the new token with `clowdy-server token-show`. Existing connections close at restart. To disable direct access, run `clowdy-server direct-disable` and restart. The old token remains for loopback until rotated. These settings commands do not restart the daemon themselves; a restart interrupts active work.
+
+If restart fails, check `clowdy-server logs`: the IP must be assigned to this host and the port must be free. Disable direct access and restart to restore loopback-only operation. With `clowdy-server run`, stop and restart the foreground process instead. The daemon refuses incomplete settings, wildcard addresses, invalid ports and missing or malformed tokens. Direct health requires the token too.
+
 ## Where things are
 
 | Path | What |
@@ -89,7 +107,7 @@ The unit is rewritten at every install and upgrade, so keep your own settings in
 
 ## What it exposes
 
-The daemon binds `127.0.0.1` on a random port at every start; nothing else listens. The access token is generated at every start and lives in `daemon.json`, readable by the account only. The unit also runs `clowdy-server prepare-data` before every start, which closes the data folder to everyone else (mode 0700), wherever `CLOWDY_DATA_DIR` in the settings file puts it (never the home folder or `/`). The desktop reads the port and token over the same SSH login that carries the tunnel. The control script talks to `/v1/health`, which needs no token, and does not read the token at all.
+The daemon binds `127.0.0.1` on a random port at every start. By default no other listener is enabled. The access token is generated at every start unless configured, and lives in `daemon.json`, readable by the account only. The unit also runs `clowdy-server prepare-data` before every start, which closes the data folder to everyone else (mode 0700), wherever `CLOWDY_DATA_DIR` in the settings file puts it (never the home folder or `/`). The desktop reads the port and token over the same SSH login that carries the tunnel. The control script talks to `/v1/health`, which needs no token, and does not read the token at all.
 
 The service runs in the account's cgroup: stopping or restarting it ends its agents and terminals too. That matches what a daemon restart means anyway, since runs are interrupted and terminals closed.
 
