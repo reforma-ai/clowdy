@@ -608,6 +608,7 @@ function fixtureAgents(now: number): AgentInfo[] {
                 windows: [{ id: 'plan', label: 'Plan usage', usedPercent: 5, resetsAt: inMinutes(26 * 24 * 60) }],
             },
             settings: [
+                { id: COMMIT_MESSAGE_SETTING_ID, label: 'Commit messages', value: false, default: false },
                 {
                     id: 'promptSuggestions',
                     label: 'Suggest next messages',

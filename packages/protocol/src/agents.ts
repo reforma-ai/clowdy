@@ -167,7 +167,7 @@ export interface AgentSetting {
 export const COMMIT_MESSAGE_SETTING_ID = 'commitMessage';
 
 /** Codex was tried first when both providers were enabled. Keep that selection for older profiles. */
-export const COMMIT_MESSAGE_PROVIDERS = ['codex', 'claude'] as const;
+export const COMMIT_MESSAGE_PROVIDERS = ['codex', 'claude', 'cursor'] as const;
 export type CommitMessageProvider = (typeof COMMIT_MESSAGE_PROVIDERS)[number];
 
 /** The selected provider, regardless of whether it is ready to generate a message. */

@@ -189,6 +189,8 @@ export class CreatePullRequests {
                         );
                     if (error.reason === 'unavailable')
                         throw unavailable('Install and enable the selected agent, then try again');
+                    if (error.reason === 'too_large')
+                        throw invalid('The branch comparison is too large for Cursor to describe');
                     if (error.reason === 'timed_out')
                         throw unavailable('The agent took too long to describe the pull request; try again');
                 }
