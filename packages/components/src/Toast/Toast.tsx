@@ -22,7 +22,7 @@ export type ToastOptions = {
     type?: 'default' | 'info' | 'warning' | 'success' | 'error';
     timeout?: number;
     progress?: ToastProgress;
-    /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
+    /** A button below the message. Pressing it runs `onPress` and closes the toast. */
     action?: { label: string; onPress: () => void };
     /** Dark on a light page, light on a dark page. On unless set to false. */
     contrast?: boolean;
@@ -86,7 +86,8 @@ export function ToastRegion() {
 
                     <Show when={t.content.action != null}>
                         <Button
-                            color="primary"
+                            variant="filled"
+                            color="secondary"
                             size="xs"
                             className={styles.action}
                             onPress={() => {
