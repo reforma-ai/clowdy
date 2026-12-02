@@ -22,7 +22,11 @@ export function ProvidersPage() {
     const root = useRootStore();
     const providers = providerAgents(agents);
     const updatable = providers.filter(
-        agent => agent.canUpdate && agent.release?.state === 'available' && agent.maintenance?.state !== 'running'
+        agent =>
+            agent.enabled &&
+            agent.canUpdate &&
+            agent.release?.state === 'available' &&
+            agent.maintenance?.state !== 'running'
     );
     const [updatingAll, setUpdatingAll] = useState(false);
 

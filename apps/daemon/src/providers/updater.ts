@@ -14,7 +14,8 @@ const UPDATE_TIMEOUT_MS = 10 * 60_000;
 /** An installer fetches and unpacks a whole client, and some install their own tools first. */
 const INSTALL_TIMEOUT_MS = 20 * 60_000;
 const SCRIPT_LIMIT = 2 * 1024 * 1024;
-const CHECK_TIMEOUT_MS = 15_000;
+/** Long enough for a CLI that asks its vendor over the network; `ReleaseChecks` gives its own check the same. */
+export const CHECK_TIMEOUT_MS = 20_000;
 const OUTPUT_LIMIT = 64 * 1024;
 /** The CLI's own words reach a card: the last few lines, cut short. */
 const TAIL_LINES = 3;
@@ -38,6 +39,12 @@ export function outputTail(output: string): string {
 
     return tail.length > TAIL_CHARS ? `…${tail.slice(-TAIL_CHARS)}` : tail;
 }
+
+/**
+ * Names of variables a downloaded installer never gets, whoever's they are: it runs a script from the internet, and what it needs of the person's environment is the
+ * home folder, the search path and the proxy, not a key.
+ */
+export const SECRET_NAMES = /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i;
 
 /** The command a person would type for `updater` of `provider`, as the card shows it: under the name the program was found by, or its first name. */
 export function updateCommand(provider: Provider, found?: string): string | undefined {
@@ -117,9 +124,57 @@ export function installCommand(provider: Provider): string | undefined {
     return `curl -fsSL ${installer.url} | ${installer.shell}${args}`;
 }
 
-/** The script of an installer, from its own address over https, and nothing else: a page that is not a script is no installer. */
-async function fetchScript(url: string, fetcher: typeof fetch, signal: AbortSignal): Promise<string> {
-    const response = await fetcher(url, { signal, redirect: 'follow' });
+/** A script that has not arrived in this long is not coming: the job must end, since it holds the card's button. */
+const DOWNLOAD_TIMEOUT_MS = 60_000;
+
+/** Reads a body as text, giving up as soon as it is longer than `limit` bytes, whatever its headers said or whether it was compressed. */
+async function readLimited(response: Response, limit: number): Promise<string | undefined> {
+    const reader = response.body?.getReader();
+
+    if (!reader) {
+        const text = await response.text();
+
+        return text.length > limit ? undefined : text;
+    }
+
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+
+    for (;;) {
+        const { done, value } = await reader.read();
+
+        if (done) {
+            break;
+        }
+
+        size += value.length;
+
+        if (size > limit) {
+            await reader.cancel().catch(() => undefined);
+
+            return undefined;
+        }
+
+        chunks.push(value);
+    }
+
+    return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * The script of an installer, from its own address over https (it may be sent on, over https), and nothing else: a page that is not a script is no installer. It has a
+ * deadline of its own and is cut off at `SCRIPT_LIMIT` bytes as it is read.
+ */
+async function fetchScript(
+    url: string,
+    fetcher: typeof fetch,
+    signal: AbortSignal,
+    timeoutMs: number
+): Promise<string> {
+    const response = await fetcher(url, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+        redirect: 'follow',
+    });
 
     if (!response.ok) {
         throw new Error(`The installer could not be downloaded (HTTP ${response.status})`);
@@ -130,9 +185,9 @@ async function fetchScript(url: string, fetcher: typeof fetch, signal: AbortSign
     }
 
     const length = Number(response.headers.get('content-length') ?? 0);
-    const script = length > SCRIPT_LIMIT ? '' : await response.text();
+    const script = length > SCRIPT_LIMIT ? undefined : await readLimited(response, SCRIPT_LIMIT);
 
-    if (length > SCRIPT_LIMIT || script.length > SCRIPT_LIMIT) {
+    if (script === undefined) {
         throw new Error('The installer is larger than an installer should be');
     }
 
@@ -150,7 +205,14 @@ async function fetchScript(url: string, fetcher: typeof fetch, signal: AbortSign
  */
 export async function runInstaller(
     provider: Provider,
-    options: { shell: string; env: Env; fetcher: typeof fetch; signal: AbortSignal; onOutput?: (text: string) => void }
+    options: {
+        shell: string;
+        env: Env;
+        fetcher: typeof fetch;
+        signal: AbortSignal;
+        onOutput?: (text: string) => void;
+        downloadTimeoutMs?: number;
+    }
 ): Promise<UpdaterRun> {
     const installer = provider.installer;
 
@@ -161,15 +223,22 @@ export async function runInstaller(
     let script: string;
 
     try {
-        script = await fetchScript(installer.url, options.fetcher, options.signal);
+        script = await fetchScript(
+            installer.url,
+            options.fetcher,
+            options.signal,
+            options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS
+        );
     } catch (error) {
         return {
             ok: false,
             message: options.signal.aborted
                 ? 'The installation was interrupted'
-                : error instanceof Error
-                  ? error.message
-                  : String(error),
+                : error instanceof Error && error.name === 'TimeoutError'
+                  ? 'The installer could not be downloaded in time'
+                  : error instanceof Error
+                    ? error.message
+                    : String(error),
         };
     }
 

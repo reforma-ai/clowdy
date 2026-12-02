@@ -1,10 +1,11 @@
-import { runCheck } from './updater';
+import { CHECK_TIMEOUT_MS, runCheck } from './updater';
 
 import type { AgentInfo, AgentRelease } from '@clowdy/protocol';
 import type { Provider, UpdateCheck } from './types';
 
 const FRESH_MS = 60 * 60_000;
 const RETRY_MS = 60_000;
+const RELEASE_TIMEOUT_MS = 10_000;
 
 /** Only stable three-part versions can be compared without knowing a provider's channel policy. */
 function stableVersion(value: string): number[] | undefined {
@@ -21,7 +22,7 @@ interface Entry {
     controller: AbortController;
 }
 
-/** What the program and the environment of a probe of an agent are, as `AgentRegistry.probeTarget` answers; `undefined` when it cannot be run. */
+/** The program and the environment a CLI's own check runs in (`Maintenance.updaterTarget`); `undefined` where the copy is not one Clowdy asks. */
 export type ProbeTarget = (id: string) => Promise<{ program: string; env: Record<string, string> } | undefined>;
 
 /** Release lookups belong to provider declarations and never mutate an installation. */
@@ -44,7 +45,9 @@ export class ReleaseChecks {
         const own =
             provider?.updater?.check && info.canUpdate && info.updateCommand && this.probe ? provider : undefined;
         const check = provider?.latestRelease;
-        if ((!check && !own) || !info.path || (provider?.managedNpm?.releaseOwnedOnly && !info.canUpdate)) {
+        // A release list that only describes Clowdy's own copies (Pi's) says nothing of the person's: for them `canUpdate` comes with `updateCommand`.
+        const foreign = !info.canUpdate || !!info.updateCommand;
+        if ((!check && !own) || !info.path || (provider?.managedNpm?.releaseOwnedOnly && foreign && !own)) {
             this.entries.get(info.id)?.controller.abort();
             this.entries.delete(info.id);
             return info;
@@ -58,7 +61,8 @@ export class ReleaseChecks {
             void this.read(
                 info,
                 entry,
-                own ? signal => this.askCli(own, info.id, signal) : signal => this.askRelease(check!, info, signal)
+                own ? signal => this.askCli(own, info.id, signal) : signal => this.askRelease(check!, info, signal),
+                own ? CHECK_TIMEOUT_MS : RELEASE_TIMEOUT_MS
             );
         }
         const updateGuide = this.providers.get(info.id)?.updateGuide;
@@ -102,12 +106,13 @@ export class ReleaseChecks {
     private async read(
         info: AgentInfo,
         entry: Entry,
-        lookup: (signal: AbortSignal) => Promise<UpdateCheck>
+        lookup: (signal: AbortSignal) => Promise<UpdateCheck>,
+        timeoutMs: number
     ): Promise<void> {
         let state: AgentRelease;
         try {
             const found = await lookup(
-                AbortSignal.any([this.abort.signal, entry.controller.signal, AbortSignal.timeout(10_000)])
+                AbortSignal.any([this.abort.signal, entry.controller.signal, AbortSignal.timeout(timeoutMs)])
             );
             state = { state: found.updateAvailable ? 'available' : 'current', latestVersion: found.latestVersion };
         } catch {

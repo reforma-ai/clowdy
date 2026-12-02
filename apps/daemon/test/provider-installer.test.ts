@@ -25,7 +25,14 @@ const URL = 'https://vendor.example/install.sh';
 function setup(
     id: string,
     script: (bin: string) => string,
-    options: { response?: (url: string) => Response; shell?: 'bash' | 'sh'; args?: string[] } = {}
+    options: {
+        response?: (url: string) => Response;
+        shell?: 'bash' | 'sh';
+        args?: string[];
+        /** The vendor's server accepts the request and says nothing; the request ends only when it is aborted, as a real one does. */
+        hang?: boolean;
+        downloadTimeoutMs?: number;
+    } = {}
 ) {
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-installer-'));
     dirs.push(dir);
@@ -37,8 +44,12 @@ function setup(
         installer: { url: URL, shell: options.shell ?? 'sh', ...(options.args && { args: options.args }) },
     };
     const requested: string[] = [];
-    const fetcher = (async (input: RequestInfo | URL) => {
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
         requested.push(String(input));
+        if (options.hang)
+            return new Promise<Response>((_, reject) =>
+                init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+            );
         return options.response?.(String(input)) ?? new Response(script(bin));
     }) as unknown as typeof fetch;
     const registry = new AgentRegistry({
@@ -54,7 +65,8 @@ function setup(
         join(dir, 'data'),
         () => announced.push(1),
         undefined,
-        fetcher
+        fetcher,
+        options.downloadTimeoutMs
     );
     const info = async () => maintenance.decorate((await registry.list())[0]!);
     const settle = async () => {
@@ -181,32 +193,43 @@ chmod +x "${bin}/hermes"
         s.maintenance.stop();
     });
 
-    test('does not hand the daemon`s provider keys to the installer', async () => {
+    test('hands the installer the home folder and the search path, and no key or token of the person`s', async () => {
         const seen = join(tmpdir(), `clowdy-installer-keys-${process.pid}`);
         dirs.push(seen);
         const s = setup(
             'claude',
             bin => `#!/bin/sh
-echo "key=\${ANTHROPIC_API_KEY:-none}" > "${seen}"
+echo "key=\${ANTHROPIC_API_KEY:-none} gh=\${GITHUB_TOKEN:-none} aws=\${AWS_SECRET_ACCESS_KEY:-none} openai=\${OPENAI_API_KEY:-none} home=\${HOME:-none} proxy=\${HTTPS_PROXY:-none}" > "${seen}"
 printf '#!/bin/sh\\necho 2.1.0\\n' > "${bin}/claude"
 chmod +x "${bin}/claude"
 `,
             { shell: 'bash' }
         );
-        const original = process.env.ANTHROPIC_API_KEY;
-        process.env.ANTHROPIC_API_KEY = 'sk-test-secret';
+        const names = ['ANTHROPIC_API_KEY', 'GITHUB_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'OPENAI_API_KEY', 'HTTPS_PROXY'];
+        const original = Object.fromEntries(names.map(name => [name, process.env[name]]));
+        for (const name of names)
+            process.env[name] = name === 'HTTPS_PROXY' ? 'http://proxy.example:3128' : 'sk-test-secret';
         try {
             s.maintenance.start('claude', 'install');
             expect((await s.settle()).maintenance?.state).toBe('done');
         } finally {
-            if (original === undefined) delete process.env.ANTHROPIC_API_KEY;
-            else process.env.ANTHROPIC_API_KEY = original;
+            for (const name of names) {
+                if (original[name] === undefined) delete process.env[name];
+                else process.env[name] = original[name];
+            }
         }
-        expect(readFileSync(seen, 'utf8').trim()).toBe('key=none');
+        expect(readFileSync(seen, 'utf8').trim()).toBe(
+            `key=none gh=none aws=none openai=none home=${process.env.HOME} proxy=http://proxy.example:3128`
+        );
         s.maintenance.stop();
     });
 
     test.each([
+        [
+            'an installer that says it is far too large',
+            () => new Response('#!/bin/sh\necho hi\n', { headers: { 'content-length': String(3 * 1024 * 1024) } }),
+            'larger than an installer should be',
+        ],
         ['a missing address', () => new Response('Not found', { status: 404 }), 'HTTP 404'],
         ['a web page instead of a script', () => new Response('<html>hi</html>'), 'did not return a script'],
         [
@@ -223,6 +246,23 @@ chmod +x "${bin}/claude"
         expect(failed.maintenance?.state === 'failed' && failed.maintenance.message).toContain(message);
         expect(existsSync(marker)).toBe(false);
         expect(failed.path).toBeUndefined();
+        s.maintenance.stop();
+    });
+
+    test('gives up on an installer that never arrives, and lets the person press the button again', async () => {
+        const marker = join(tmpdir(), `clowdy-installer-late-${process.pid}`);
+        dirs.push(marker);
+        const s = setup('antigravity', () => '', {
+            hang: true,
+            downloadTimeoutMs: 100,
+        });
+        s.maintenance.start('antigravity', 'install');
+        const failed = await s.settle();
+        expect(failed.maintenance?.state === 'failed' && failed.maintenance.message).toBe(
+            'The installer could not be downloaded in time'
+        );
+        expect(failed.canInstall).toBe(true);
+        expect(existsSync(marker)).toBe(false);
         s.maintenance.stop();
     });
 

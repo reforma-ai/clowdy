@@ -138,28 +138,38 @@ describe('update through the CLI`s own updater', () => {
         s.maintenance.stop();
     });
 
-    test('gives the updater the probe environment, without the keys an agent run never gets', async () => {
+    test('gives the updater the person`s environment and what they saved, without the keys an agent never gets and without a run`s tuning', async () => {
         const s = setup();
         const seen = join(s.dir, 'seen');
         fakeCli(
             s.bin,
             'claude',
             '2.1.0',
-            `echo "path=$PATH key=\${ANTHROPIC_API_KEY:-none} cwd=$(pwd)" > "${seen}"; echo up to date`
+            `echo "path=$PATH key=\${ANTHROPIC_API_KEY:-none} omit=\${npm_config_omit:-none} tuning=\${CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH:-none} saved=\${SAVED_BY_PERSON:-none} cwd=$(pwd)" > "${seen}"; echo up to date`
         );
-        const original = process.env.ANTHROPIC_API_KEY;
+        // The daemon this test runs in may itself have been started by an agent: what a run adds is what must not be here, so start from a clean environment.
+        const names = ['ANTHROPIC_API_KEY', 'npm_config_omit', 'CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH'];
+        const original = Object.fromEntries(names.map(name => [name, process.env[name]]));
+        for (const name of names) delete process.env[name];
         process.env.ANTHROPIC_API_KEY = 'sk-test-secret';
+        s.registry.update('claude', { env: { SAVED_BY_PERSON: 'yes' } });
         try {
             s.maintenance.start('claude', 'update');
             await s.settle();
         } finally {
-            if (original === undefined) delete process.env.ANTHROPIC_API_KEY;
-            else process.env.ANTHROPIC_API_KEY = original;
+            for (const name of names) {
+                if (original[name] === undefined) delete process.env[name];
+                else process.env[name] = original[name];
+            }
         }
         const text = readFileSync(seen, 'utf8');
         expect(text).toContain(`path=${s.bin}`);
         expect(text).toContain('key=none');
         expect(text).not.toContain('sk-test-secret');
+        // What a run of the agent starts with is not what its updater needs: an npm-installed client would be left without its binary.
+        expect(text).toContain('omit=none');
+        expect(text).toContain('tuning=none');
+        expect(text).toContain('saved=yes');
         s.maintenance.stop();
     });
 
@@ -220,11 +230,16 @@ describe('update through the CLI`s own updater', () => {
         s.maintenance.start('claude', 'update');
         for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise(resolve => setTimeout(resolve, 10));
         const pid = Number(readFileSync(pidFile, 'utf8'));
+        const told = s.announced.length;
         s.maintenance.stop();
         for (let i = 0; i < 200; i++) {
             try {
                 process.kill(pid, 0);
             } catch {
+                // It stopped, and the daemon neither calls that a failure nor tells the clients about it.
+                await new Promise(resolve => setTimeout(resolve, 50));
+                expect((await s.info()).maintenance?.state).toBe('running');
+                expect(s.announced.length).toBe(told);
                 return;
             }
             await new Promise(resolve => setTimeout(resolve, 10));
@@ -421,7 +436,10 @@ esac
             version: '1.0.99',
             maintenance: { message: 'Updated from 1.0.98 to 1.0.99' },
         });
-        expect((await until(info => info.release?.state === 'current')).release?.latestVersion).toBe('1.0.99');
+        expect((await until(info => info.release?.state === 'current')).release).toEqual({
+            state: 'current',
+            latestVersion: '1.0.99',
+        });
         service.stop();
     });
 
@@ -494,6 +512,56 @@ esac
     });
 });
 
+describe('what an update leaves on the card', () => {
+    /** A claude whose own channel is behind the vendor's list: the list says 2.2.0, the CLI says it is up to date. */
+    async function behindTheList() {
+        const s = setup('claude');
+        fakeCli(s.bin, 'claude', '2.1.0', 'echo "Claude Code is up to date (2.1.0)"');
+        const service = new ProvidersService({
+            registry: s.registry,
+            providers: [{ ...s.provider, read: undefined, login: undefined, latestRelease: async () => '2.2.0' }],
+            announce: () => undefined,
+            dataDir: join(s.dir, 'data'),
+        });
+        const view = async () => service.decorate(await s.registry.list())[0]!;
+        const until = async (done: (info: Awaited<ReturnType<typeof view>>) => boolean) => {
+            for (let attempt = 0; attempt < 300; attempt++) {
+                const info = await view();
+                if (done(info)) return info;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            throw new Error('The card did not reach the state');
+        };
+        return { s, service, view, until };
+    }
+
+    test('stops offering a version the CLI declined, until the copy changes', async () => {
+        const { s, service, view, until } = await behindTheList();
+        expect((await until(info => info.release?.state === 'available')).release).toMatchObject({
+            latestVersion: '2.2.0',
+        });
+        service.maintain('claude', 'update');
+        const after = await until(info => info.maintenance?.state === 'done');
+        expect(after).toMatchObject({
+            version: '2.1.0',
+            maintenance: { message: 'Claude Code is up to date (2.1.0)' },
+            release: { state: 'current' },
+        });
+        // Not even when the release list is asked again.
+        service.decorate(await s.registry.list());
+        expect((await view()).release?.state).toBe('current');
+        // A new version of the program is a new question.
+        writeFileSync(join(s.bin, 'claude.version'), '2.1.5');
+        s.registry.refresh();
+        expect(
+            (await until(info => info.version === '2.1.5' && info.release?.state === 'available')).release
+        ).toMatchObject({
+            latestVersion: '2.2.0',
+        });
+        service.stop();
+    });
+});
+
 describe('which providers update themselves', () => {
     // Each is listed only after its CLI's `--help` or its vendor's documentation showed the command (comments in the provider files).
     const commands: Record<string, string> = {
@@ -508,6 +576,34 @@ describe('which providers update themselves', () => {
 
     test.each(Object.entries(commands))('%s runs `%s`', (id, command) => {
         expect(updateCommand(PROVIDERS.find(provider => provider.spec.id === id)!)).toBe(command);
+    });
+
+    test('a release list that describes only Clowdy`s own copies is not asked about the person`s own copy', async () => {
+        const s = setup('pi');
+        fakeCli(s.bin, 'pi', '1.7.0', 'echo up to date');
+        let asked = 0;
+        const service = new ProvidersService({
+            registry: s.registry,
+            providers: [
+                {
+                    ...s.provider,
+                    read: undefined,
+                    login: undefined,
+                    latestRelease: async () => {
+                        asked++;
+                        return '1.8.0';
+                    },
+                },
+            ],
+            announce: () => undefined,
+            dataDir: join(s.dir, 'data'),
+        });
+        const info = service.decorate(await s.registry.list())[0]!;
+        await new Promise(resolve => setTimeout(resolve, 100));
+        expect(info).toMatchObject({ canUpdate: true, updateCommand: 'pi update --self' });
+        expect(info.release).toBeUndefined();
+        expect(asked).toBe(0);
+        service.stop();
     });
 
     test('OpenCode and Antigravity have no updater: their vendors document none', () => {

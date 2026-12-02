@@ -131,7 +131,9 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     {agent.canInstall && agent.maintenance?.state !== 'running' && (
                         <Tooltip
                             content={
-                                agent.installCommand ? `Runs ${agent.installCommand}` : 'Installs a copy for Clowdy'
+                                agent.installCommand
+                                    ? `Downloads and runs the vendor's installer, ${agent.installCommand}`
+                                    : 'Installs a copy for Clowdy'
                             }
                         >
                             <Button

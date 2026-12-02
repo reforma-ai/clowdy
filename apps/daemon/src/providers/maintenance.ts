@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { parseVersion } from '../engine/acp/discovery';
 import { buildAgentEnv } from '../engine/acp/env';
 import { killTree } from '../process/kill';
-import { installCommand, outputTail, runInstaller, runUpdater, updateCommand } from './updater';
+import { installCommand, outputTail, runInstaller, runUpdater, SECRET_NAMES, updateCommand } from './updater';
 
 import type { AgentInfo, AgentMaintenance } from '@clowdy/protocol';
 import type { AgentRegistry } from '../engine/acp/registry';
@@ -95,11 +95,15 @@ export class Maintenance {
         private dataDir: string | undefined,
         private announce: () => void,
         private now: () => number = Date.now,
-        private fetcher: typeof fetch = fetch
+        private fetcher: typeof fetch = fetch,
+        private downloadTimeoutMs?: number
     ) {}
 
     /** What a running job last printed, for the card; and when the card was last told, so a chatty installer does not flood the clients. */
     private output = new Map<string, { text: string; announcedAt: number }>();
+
+    /** The copy (`path` and version) an update left as it was, because its CLI said there was nothing newer for it. */
+    private upToDate = new Map<string, string>();
 
     /**
      * How a missing client is installed: Clowdy's own copy from npm where the package allows it, else the vendor's own installer. `undefined` where neither can run
@@ -121,8 +125,45 @@ export class Maintenance {
         return provider.installer ? 'vendor' : undefined;
     }
 
+    /**
+     * What a CLI's own updater or check runs: the person's copy the registry found, and the environment of the person (minus the daemon's own and the keys of the provider
+     * itself) with the variables they saved for the agent, but not the ones a run of the agent starts with: an adapter's package runner leaves optional packages out
+     * (`npm_config_omit`), which would give an npm-installed client no binary. `undefined` where Clowdy does not update the copy (see `updatesItself`).
+     */
+    async updaterTarget(id: string): Promise<{ program: string; env: Record<string, string> } | undefined> {
+        const provider = this.providers.get(id);
+        const info = (await this.registry.list()).find(candidate => candidate.id === id);
+        if (!info?.path || !this.updatesItself(info, provider)) return undefined;
+        return {
+            program: info.path,
+            env: buildAgentEnv({
+                daemonEnv: process.env,
+                path: await this.registry.path(),
+                scrub: provider.spec.scrub,
+                set: info.overrides?.env,
+            }),
+        };
+    }
+
+    /**
+     * Where the CLI said it has nothing newer for the copy as it is (its own channel can be behind the vendor's release list), the card does not go on offering an update
+     * to the version it just declined: that holds until the program or its version changes.
+     */
+    settle(info: AgentInfo): AgentInfo {
+        const kept = this.upToDate.get(info.id);
+        if (kept === undefined) return info;
+        if (kept !== `${info.path}\0${info.version ?? ''}`) {
+            this.upToDate.delete(info.id);
+            return info;
+        }
+        return info.release?.state === 'available'
+            ? { ...info, release: { state: 'current', latestVersion: info.version ?? '' } }
+            : info;
+    }
+
     /** Keeps the last of what a job's program printed, and tells the clients at most once a second. */
     private progress(id: string, action: 'install' | 'update', text: string): void {
+        if (this.stopped) return;
         const kept = this.output.get(id) ?? { text: '', announcedAt: 0 };
         kept.text = `${kept.text}${text}`.slice(-4096);
         this.output.set(id, kept);
@@ -249,6 +290,7 @@ export class Maintenance {
         this.completed.delete(id);
         this.ownDone.delete(id);
         this.output.delete(id);
+        this.upToDate.delete(id);
         this.jobs.set(id, { state: 'running', action });
         this.announce();
         void this.run(id, action, provider).catch(error => {
@@ -403,7 +445,7 @@ export class Maintenance {
     private async runOwnUpdate(id: string, provider: Provider): Promise<void> {
         this.registry.refresh();
         const before = (await this.registry.list()).find(info => info.id === id);
-        const target = before && this.updatesItself(before, provider) ? await this.registry.probeTarget(id) : undefined;
+        const target = before && (await this.updaterTarget(id));
         if (!before || !target || target.program !== before.path)
             throw new Error('The selected client cannot be updated by Clowdy');
         const run = await runUpdater(provider, target, this.stopper.signal, text => this.progress(id, 'update', text));
@@ -412,12 +454,13 @@ export class Maintenance {
         const after = (await this.registry.list()).find(info => info.id === id);
         if (!run.ok) throw new Error(run.message);
         if (!after?.path || !after.version) throw new Error('The client could not be read after the update');
-        const message =
-            after.version === before.version
-                ? run.message || 'Already up to date'
-                : before.version
-                  ? `Updated from ${before.version} to ${after.version}`
-                  : `Updated to ${after.version}`;
+        const unchanged = after.version === before.version;
+        if (unchanged) this.upToDate.set(id, `${after.path}\0${after.version ?? ''}`);
+        const message = unchanged
+            ? run.message || 'Already up to date'
+            : before.version
+              ? `Updated from ${before.version} to ${after.version}`
+              : `Updated to ${after.version}`;
         this.jobs.set(id, { state: 'done', action: 'update', message });
         this.ownDone.set(id, this.now());
         this.announce();
@@ -430,17 +473,24 @@ export class Maintenance {
      */
     private async runVendorInstall(id: string, provider: Provider): Promise<void> {
         const installer = provider.installer!;
+        this.registry.refresh();
         const before = (await this.registry.list()).find(info => info.id === id);
         if (!before || before.path || before.overrides?.path) throw new Error('The client is already installed');
         const path = await this.registry.path();
         const shell = Bun.which(installer.shell, { PATH: path });
         if (!shell) throw new Error(`Install ${installer.shell} in the selected environment, then try again`);
-        const env = buildAgentEnv({ daemonEnv: process.env, path, scrub: provider.spec.scrub });
+        // A script from the internet gets the home folder, the search path and the proxy, and no key or token of the person's, whichever provider's.
+        const env = buildAgentEnv({
+            daemonEnv: process.env,
+            path,
+            scrub: [...(provider.spec.scrub ?? []), SECRET_NAMES],
+        });
         const run = await runInstaller(provider, {
             shell,
             env,
             fetcher: this.fetcher,
             signal: this.stopper.signal,
+            ...(this.downloadTimeoutMs !== undefined && { downloadTimeoutMs: this.downloadTimeoutMs }),
             onOutput: text => this.progress(id, 'install', text),
         });
         if (this.stopped) throw new Error('The installation was interrupted');
