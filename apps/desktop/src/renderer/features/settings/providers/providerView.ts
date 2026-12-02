@@ -12,8 +12,9 @@ export function isUsableProvider(agent: AgentInfo): boolean {
 
 /**
  * Whether the window header has anything to say of a provider: a reading of its plan, a read that failed and can be tried again, or a
- * sign-in the person has to make before there is a reading. Nothing for a provider the daemon cannot read (Grok Build has no account or
- * plan to ask), one that has no plan limits (an API key), and one that has not been read yet: a badge of just its mark says nothing.
+ * sign-in the person has to make before there is a reading. Nothing for a provider the daemon has no account to read for (Pi, OpenCode, Copilot),
+ * one that has no plan limits (an API key, or Grok Build signed in, whose CLI shows its usage only in its own screen), and one that has not been
+ * read yet: a badge of just its mark says nothing.
  */
 export function hasUsageToShow(agent: AgentInfo): boolean {
     return (
