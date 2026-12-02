@@ -945,13 +945,13 @@ describe('merging branches from the sync menu', () => {
 
         expect(button('Comparing branches…').disabled).toBe(true);
         expect(modeTrigger().disabled).toBe(true);
-        expect(dialog().querySelectorAll('[role="status"]')).toHaveLength(1);
+        expect(dialog().querySelector('[role="status"][aria-label="Comparing branches"]')).not.toBeNull();
 
         await act(async () => finish());
         await settle();
 
         expect(button('Already up to date').disabled).toBe(true);
-        expect(dialog().querySelectorAll('[role="status"]')).toHaveLength(1);
+        expect(dialog().querySelector('[role="status"][aria-label="Comparing branches"]')).toBeNull();
         expect(modeTrigger().disabled).toBe(true);
         expect(modeTrigger().getAttribute('data-color')).toBe(button('Already up to date').getAttribute('data-color'));
         expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview']);

@@ -5,6 +5,7 @@ import { FormField } from '@clowdy/components/FormField';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
@@ -627,7 +628,7 @@ function BranchMergeDialog({
             }
         >
             {!result && !checkoutBranch && (loading || listing) && (
-                <FormField layout="vertical">
+                <FormField layout="horizontal" labelAlign="start">
                     <FormField.Label>{direction === 'from' ? 'Source branch' : 'Destination branch'}</FormField.Label>
                     <Button
                         ref={pickerAnchor}
@@ -656,19 +657,27 @@ function BranchMergeDialog({
                 </FormField>
             )}
             {!result && fetchFailed && <FailureText failure={fetchFailed} />}
-            {!result &&
-                preview &&
-                (preview.commitList ? (
-                    <CommitList
-                        key={`${preview.sourceCommit}/${preview.targetCommit}/${preview.mode}`}
-                        commits={preview.commitList}
-                        total={preview.commitList.length}
-                    />
-                ) : (
-                    <Text variant="sm" color="secondary">
-                        Commit preview unavailable
-                    </Text>
-                ))}
+            {!result && (preview || (!failure && (loading || selection))) && (
+                <Card variant="filled" size="sm" className={styles.preview}>
+                    {preview?.commitList ? (
+                        <CommitList
+                            key={`${preview.sourceCommit}/${preview.targetCommit}/${preview.mode}`}
+                            commits={preview.commitList}
+                            total={preview.commitList.length}
+                        />
+                    ) : (
+                        <div className={styles.previewStatus}>
+                            {!preview ? (
+                                <Spinner size="xs" aria-label="Comparing branches" />
+                            ) : (
+                                <Text variant="sm" color="secondary" role="status">
+                                    Commit preview unavailable
+                                </Text>
+                            )}
+                        </div>
+                    )}
+                </Card>
+            )}
             {!result && blocked && <FailureText failure={blocked} />}
             {(result?.state === 'conflicts' || result?.state === 'sync-conflicts') && (
                 <Card variant="filled" className={styles.detail} role="status">
