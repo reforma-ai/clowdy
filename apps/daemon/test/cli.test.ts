@@ -350,6 +350,32 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect((await shell('clowdy board post ""')).code).toBe(1);
     });
 
+    test('truncates long notes without splitting Unicode characters', async () => {
+        const { json } = await setup();
+        const posted = await json(`clowdy board post "${'😀'.repeat(281)}" --json`);
+        expect(posted.result).toMatchObject({ text: '😀'.repeat(280), truncated: true });
+        expect((await json('clowdy board list --json')).result.notes).toEqual([
+            { text: '😀'.repeat(280), cwd: posted.result.cwd, createdAt: posted.result.createdAt },
+        ]);
+    });
+
+    test('keeps a note of exactly 280 Unicode code points without marking it truncated', async () => {
+        const { json } = await setup();
+        const posted = await json(`clowdy board post "${'😀'.repeat(280)}" --json`);
+        expect(posted.result).toEqual({
+            text: '😀'.repeat(280),
+            cwd: posted.result.cwd,
+            createdAt: posted.result.createdAt,
+        });
+        expect((await json('clowdy board list --json')).result.notes).toEqual([posted.result]);
+    });
+
+    test('refuses an oversized note without publishing it', async () => {
+        const { json, shell } = await setup();
+        expect((await shell(`clowdy board post "${'x'.repeat(32769)}"`)).code).toBe(1);
+        expect((await json('clowdy board list --json')).result.notes).toEqual([]);
+    });
+
     test('keeps notes private to their space', async () => {
         const { shell, bridge, env, h, parent, project } = await setup();
         const otherAccess = bridge.register(

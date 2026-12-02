@@ -13,6 +13,7 @@ type Lock = { token: string; runId: string; cwd: string; createdAt: string };
 const registries = new WeakMap<Store, { notes: Map<string, Note[]>; locks: Map<string, Lock> }>();
 const cwd = z.string().min(1).max(8192);
 const name = z.string().min(1).max(100);
+const MAX_NOTE_LENGTH = 280;
 
 function registry(store: Store) {
     let value = registries.get(store);
@@ -36,10 +37,12 @@ export function coordinationTools(store: Store, run: Run) {
     return [
         defineTool(
             'board_post',
-            'Post a short note to the space board for 30 minutes',
-            z.object({ text: z.string().trim().min(1).max(2000), cwd: cwd.optional() }),
+            'Post a note of up to 280 Unicode code points to the space board for 30 minutes; longer notes are truncated, up to an input limit of 32768 UTF-16 units',
+            z.object({ text: z.string().trim().min(1).max(32768), cwd: cwd.optional() }),
             input => {
                 if (!input.cwd) throw new Error('Calling cwd is required');
+                const characters = Array.from(input.text);
+                const text = characters.slice(0, MAX_NOTE_LENGTH).join('');
                 const time = Date.now();
                 const actual = realpathSync(input.cwd);
                 const notes = state.notes.get(run.projectId) ?? [];
@@ -52,7 +55,7 @@ export function coordinationTools(store: Store, run: Run) {
                 }, 1_800_000);
                 timer.unref();
                 const note = {
-                    text: input.text,
+                    text,
                     cwd: actual,
                     createdAt: new Date(time).toISOString(),
                     time,
@@ -61,7 +64,12 @@ export function coordinationTools(store: Store, run: Run) {
                 notes.push(note);
                 while (notes.length > 100) clearTimeout(notes.shift()!.timer);
                 state.notes.set(run.projectId, notes);
-                return { text: note.text, cwd: note.cwd, createdAt: note.createdAt };
+                return {
+                    text: note.text,
+                    cwd: note.cwd,
+                    createdAt: note.createdAt,
+                    ...(characters.length > MAX_NOTE_LENGTH && { truncated: true }),
+                };
             },
             { cli: { positional: ['text'] } }
         ),
