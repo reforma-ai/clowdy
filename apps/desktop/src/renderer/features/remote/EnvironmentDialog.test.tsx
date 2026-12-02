@@ -29,6 +29,29 @@ afterEach(async () => {
 });
 
 describe('Add environment', () => {
+    it('offers direct connection with a masked token and saves its target', async () => {
+        const bridge = mockBridge(stateOf(null));
+        await open({ bridge });
+        await act(async () => {
+            Modal.opened[0].selectTab('direct');
+        });
+        await settle();
+        expect(field('Server token').type).toBe('password');
+        expect(field('Identity file')).toBeNull();
+        await type(field('Host'), '10.1.2.3');
+        await type(field('Port'), '8080');
+        await type(field('Server token'), 'a'.repeat(64));
+        await submit();
+        expect(bridge.save).toHaveBeenCalledWith({
+            id: undefined,
+            name: '10.1.2.3',
+            host: '10.1.2.3',
+            port: 8080,
+            transport: 'direct',
+            token: 'a'.repeat(64),
+        });
+    });
+
     it('asks for the fields of an environment', async () => {
         await open({ bridge: mockBridge(stateOf(null)) });
 
@@ -162,6 +185,32 @@ describe('Add environment', () => {
 });
 
 describe('Edit environment', () => {
+    it('requires the token again after a direct destination changes', async () => {
+        const bridge = mockBridge(stateOf(null));
+        const environment = {
+            id: 'env_build',
+            name: 'Direct',
+            host: '127.0.0.1',
+            port: 4321,
+            transport: 'direct' as const,
+        };
+        await open({ bridge, environment });
+        await type(field('Host'), '127.0.0.2');
+        await submit();
+        expect(bridge.save).not.toHaveBeenCalled();
+        expect(errors().length).toBeGreaterThan(0);
+        await type(field('Server token'), 'b'.repeat(64));
+        await submit();
+        expect(bridge.save).toHaveBeenCalledWith({
+            id: environment.id,
+            name: 'Direct',
+            host: '127.0.0.2',
+            port: 4321,
+            transport: 'direct',
+            token: 'b'.repeat(64),
+        });
+    });
+
     it('is filled in from the environment, and saves it under the same id', async () => {
         const bridge = mockBridge(stateOf(null));
 

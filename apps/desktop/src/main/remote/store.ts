@@ -95,6 +95,10 @@ export class EnvironmentStore {
         return this.#activeId;
     }
 
+    validate(value: unknown): RemoteEnvironmentInput {
+        return parseEnvironmentInput(value, this.#options);
+    }
+
     /** Adds an environment, or replaces the one with the same id. Throws `RemoteInputError`. */
     async save(value: unknown): Promise<RemoteEnvironment> {
         const input: RemoteEnvironmentInput = parseEnvironmentInput(value, this.#options);
@@ -147,8 +151,16 @@ export class EnvironmentStore {
     /** Applies a change and writes the file, one change at a time. */
     #change(apply: () => void): Promise<void> {
         const result = this.#queue.then(async () => {
-            apply();
-            await this.#write();
+            const previous = [...this.#environments];
+            const activeId = this.#activeId;
+            try {
+                apply();
+                await this.#write();
+            } catch (error) {
+                this.#environments = previous;
+                this.#activeId = activeId;
+                throw error;
+            }
         });
 
         this.#queue = result.catch(() => undefined);

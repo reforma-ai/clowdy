@@ -1,3 +1,4 @@
+import { lookup } from 'node:dns/promises';
 import { ROUTES } from '@clowdy/protocol';
 
 import { parseHealth } from '../daemonProbe';
@@ -8,6 +9,7 @@ import {
     RemoteConnection,
     resolveHost,
 } from './connection';
+import { DirectConnection } from './directConnection';
 import { installServer } from './install';
 import { probeInstallTarget } from './installProbe';
 import { type DaemonSource, daemonSource, type WindowDaemon, windowsMustReload } from './source';
@@ -18,6 +20,7 @@ import { probeUpdateTarget } from './updateProbe';
 import { connectionKey, isRemoteId, parseFingerprint, parseRemoteId, RemoteInputError } from './validate';
 
 import type { RemoteEnvironment, RemoteState, RemoteStatus } from '../../shared/remote';
+import type { DirectSecrets } from './directSecrets';
 import type { PackageSource } from './packages';
 
 /** What the IPC handlers call. Every payload is `unknown`: it comes from a page, and is checked here. */
@@ -36,6 +39,7 @@ export interface RemoteActions {
 
 export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
     store: EnvironmentStore;
+    secrets?: DirectSecrets;
     timings?: Partial<ConnectionTimings>;
     /** Every window loads again, so each asks `getDaemon` for the address it is to use now. */
     reloadWindows: () => void;
@@ -49,6 +53,10 @@ export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
     ) => RemoteConnection;
 }
 
+function directBinding(environment: Pick<RemoteEnvironment, 'host' | 'port' | 'pinnedAddress'>): string {
+    return JSON.stringify([environment.host, environment.port, environment.pinnedAddress]);
+}
+
 const IDLE: RemoteStatus = { state: 'idle' };
 
 /**
@@ -59,7 +67,7 @@ const IDLE: RemoteStatus = { state: 'idle' };
 export class RemoteService implements RemoteActions {
     readonly #deps: RemoteServiceDeps;
     readonly #listeners = new Set<(state: RemoteState) => void>();
-    #connection?: RemoteConnection;
+    #connection?: RemoteConnection | DirectConnection;
     #status: RemoteStatus = IDLE;
     #queue: Promise<unknown> = Promise.resolve();
     #disposed = false;
@@ -146,17 +154,75 @@ export class RemoteService implements RemoteActions {
 
     save = (input: unknown): Promise<RemoteEnvironment> => {
         this.#pendingCheck = undefined;
+        const generation = this.#disconnectGeneration;
         return this.#serial(async () => {
             const { store, known } = this.#deps;
             const id = typeof input === 'object' && input !== null ? (input as { id?: unknown }).id : undefined;
             const before = isRemoteId(id) ? store.get(id) : undefined;
-            const saved = await store.save(input);
+            const raw = input as { transport?: unknown; token?: unknown };
+            if (before && (before.transport ?? 'ssh') !== (raw.transport ?? 'ssh'))
+                throw new RemoteInputError('Cannot change the connection type');
+            const parsed = store.validate(input);
+            const destinationChanged =
+                before?.transport === 'direct' && (before.host !== parsed.host || before.port !== parsed.port);
+            if (destinationChanged && (typeof raw.token !== 'string' || raw.token === ''))
+                throw new RemoteInputError('Enter the token for the new server address');
+            const token = raw.transport === 'direct' ? raw.token : undefined;
+            let storedInput = input;
+            if (parsed.transport === 'direct') {
+                const pinnedAddress =
+                    before?.transport === 'direct' && !destinationChanged && before.pinnedAddress
+                        ? before.pinnedAddress
+                        : (await lookup(parsed.host)).address;
+                storedInput = {
+                    ...parsed,
+                    pinnedAddress,
+                    ...(before?.secretBound || token !== undefined ? { secretBound: true } : {}),
+                };
+            }
+            if (raw.transport === 'direct' && (!this.#deps.secrets || (!before && typeof token !== 'string')))
+                throw new RemoteInputError('Enter the server token');
+            let previousSecret: Buffer | undefined;
+            if (before && token !== undefined) {
+                if (typeof token !== 'string') throw new RemoteInputError('Enter the server token');
+                previousSecret = await this.#deps.secrets!.snapshot(before.id);
+                await this.#deps.secrets!.save(
+                    before.id,
+                    token,
+                    directBinding(storedInput as RemoteEnvironment),
+                    destinationChanged ? directBinding(before) : undefined,
+                    before.secretBound === true
+                );
+            }
+            let saved: RemoteEnvironment;
+            try {
+                saved = await store.save(storedInput);
+            } catch (error) {
+                if (before && token !== undefined) {
+                    await this.#deps.secrets!.restore(before.id, previousSecret);
+                }
+                throw error;
+            }
+            if (!before && saved.transport === 'direct') {
+                try {
+                    await this.#deps.secrets!.save(saved.id, token as string, directBinding(saved));
+                } catch (error) {
+                    await store.remove(saved.id);
+                    throw error;
+                }
+            }
 
-            if (before && connectionKey(before) !== connectionKey(saved)) {
+            if (before && (token !== undefined || connectionKey(before) !== connectionKey(saved))) {
                 // What was trusted for the old address is not trusted for the new one.
-                if (before.host !== saved.host || before.port !== saved.port) await known.removeEnvironment(saved.id);
+                if (before.transport !== 'direct' && (before.host !== saved.host || before.port !== saved.port))
+                    await known.removeEnvironment(saved.id);
 
-                if (store.activeId === saved.id) await this.#leave();
+                if (store.activeId === saved.id) {
+                    if (saved.transport === 'direct') {
+                        if (!this.#disposed && generation === this.#disconnectGeneration)
+                            await this.#activate(saved.id, { reload: true });
+                    } else await this.#leave();
+                }
             }
 
             this.#emit();
@@ -174,6 +240,7 @@ export class RemoteService implements RemoteActions {
 
             if (store.activeId === environmentId) await this.#leave();
 
+            await this.#deps.secrets?.remove(environmentId);
             await store.remove(environmentId);
             await known.removeEnvironment(environmentId);
             this.#emit();
@@ -197,6 +264,7 @@ export class RemoteService implements RemoteActions {
             const environment = this.#deps.store.get(environmentId);
             if (!environment || this.#deps.store.activeId !== environmentId || this.#status.state !== 'connected')
                 throw new RemoteInputError('Connect to the server before checking for updates');
+            if (environment.transport === 'direct') throw new RemoteInputError('Update this server manually');
             if (!this.#packageSource) throw new Error('Server packages are unavailable in this build');
             const { version, available } = await probeUpdateTarget(
                 environment,
@@ -247,6 +315,8 @@ export class RemoteService implements RemoteActions {
                 ) {
                     throw new RemoteInputError('Connect to the server and verify its host key before installing');
                 }
+                if (environment.transport === 'direct')
+                    throw new RemoteInputError('Install or update this server manually');
                 if (!this.#packageSource) throw new Error('Server packages are unavailable in this build');
                 if (this.#disposed) throw new Error('The app is closing');
                 if (mode === 'update') {
@@ -347,6 +417,7 @@ export class RemoteService implements RemoteActions {
             ) {
                 throw new RemoteInputError('Connect to the server and verify its host key first');
             }
+            if (environment.transport === 'direct') throw new RemoteInputError('Install this server manually');
             const abort = new AbortController();
             this.#checkAbort = abort;
             try {
@@ -445,10 +516,10 @@ export class RemoteService implements RemoteActions {
         for (const listener of this.#listeners) listener(state);
     }
 
-    #create(environment: RemoteEnvironment): RemoteConnection {
+    async #create(environment: RemoteEnvironment): Promise<RemoteConnection | DirectConnection> {
         const { runner, paths, known, get, freePort, hold, now, log, timings, daemonChanged, createConnection } =
             this.#deps;
-        let connection: RemoteConnection | undefined;
+        let connection: RemoteConnection | DirectConnection | undefined;
         const listener = {
             status: (status: RemoteStatus) => {
                 if (this.#connection !== connection) return;
@@ -462,6 +533,22 @@ export class RemoteService implements RemoteActions {
         };
         const deps: ConnectionDeps = { runner, paths, known, get, freePort, hold, now, log, timings };
 
+        if (environment.transport === 'direct') {
+            let token: string | undefined;
+            try {
+                token = await this.#deps.secrets?.get(
+                    environment.id,
+                    directBinding(environment),
+                    environment.secretBound === true
+                );
+            } catch {
+                throw new RemoteInputError(
+                    'Could not unlock the server token. Unlock your system keychain and try again'
+                );
+            }
+            connection = new DirectConnection(environment, token, deps, listener);
+            return connection;
+        }
         connection = createConnection
             ? createConnection(environment, deps, listener)
             : new RemoteConnection(environment, deps, listener);
@@ -505,6 +592,7 @@ export class RemoteService implements RemoteActions {
         if (!environment) throw new RemoteInputError('That environment does not exist');
 
         const before = this.#windows();
+        const generation = this.#disconnectGeneration;
 
         await this.#end();
         await store.setActive(id);
@@ -512,7 +600,23 @@ export class RemoteService implements RemoteActions {
         // A `connect` or a `trust` that was waiting its turn when the app quit: its `ssh` would outlive the app.
         if (this.#disposed) return this.#status;
 
-        const connection = this.#create(environment);
+        let connection: RemoteConnection | DirectConnection;
+        try {
+            connection = await this.#create(environment);
+        } catch (error) {
+            this.#status = {
+                state: 'failed',
+                failure: 'auth',
+                message: error instanceof RemoteInputError ? error.message : 'The environment could not be started',
+            };
+            this.#emit();
+            if (reload && windowsMustReload(before, this.#windows())) this.#deps.reloadWindows();
+            return this.#status;
+        }
+        if (this.#disposed || generation !== this.#disconnectGeneration) {
+            connection.dispose();
+            return this.#status;
+        }
 
         this.#connection = connection;
         this.#status = { state: 'connecting' };

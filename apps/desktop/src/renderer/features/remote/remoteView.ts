@@ -73,6 +73,18 @@ export interface Advice {
 
 /** What a failed connection means for the person and what to do next. The main process's own message is shown beside it. */
 export function failureAdvice(failure: RemoteFailure, environment: RemoteEnvironment): Advice {
+    if (environment.transport === 'direct') {
+        if (failure === 'auth')
+            return {
+                title: 'The server refused the token',
+                body: 'Check the token in the server settings and connect again',
+            };
+        if (failure === 'no-daemon' || failure === 'unreachable')
+            return {
+                title: `Cannot reach ${environment.host}`,
+                body: 'Check the address, port, server and trusted network',
+            };
+    }
     switch (failure) {
         case 'ssh-missing':
             return {

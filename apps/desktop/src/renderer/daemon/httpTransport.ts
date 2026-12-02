@@ -160,7 +160,9 @@ export class HttpTransport implements Transport {
         this.#base = url.replace(/\/+$/, '');
         this.#token = token;
         this.#headers = headersFor(token);
-        this.#fetch = fetchImpl;
+        // A daemon can redirect to another loopback listener. Never forward its bearer there,
+        // including for uploads, event streams and the file system transport.
+        this.#fetch = (input, init) => fetchImpl(input, { ...init, redirect: 'error' });
         this.#sleep = sleep;
     }
 
