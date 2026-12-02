@@ -964,6 +964,24 @@ describe('in a chat', () => {
         ]);
     });
 
+    it('clears the model when choosing the provider default in an existing chat', async () => {
+        const chat = chatOn();
+
+        await mount(
+            { chat, run: runOf() },
+            {
+                change: data => {
+                    data.agentModels.claude = { state: 'unavailable', models: [] };
+                },
+            }
+        );
+        await openPicker();
+        await press(selectModel());
+        await press(options().find(option => option.getAttribute('data-engine') === 'claude'));
+
+        expect(sent).toEqual([{ type: 'chat.setModel', chatId: chat.id, model: null, effort: null }]);
+    });
+
     it('allows changing the model while the orchestrator works', async () => {
         await mount({ chat: chatOn(), run: runOf({ status: 'running' }) });
 

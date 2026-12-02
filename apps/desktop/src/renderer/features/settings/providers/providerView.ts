@@ -1,11 +1,8 @@
 import type { AgentInfo, AgentSignInSession, AgentUsageWindow } from '@clowdy/protocol';
 
-/** The agents the page has a card for, in this order. Others the daemon knows are not shown yet. */
-export const PROVIDER_IDS = ['claude', 'codex', 'cursor'] as const;
-
-/** The agents that have a card, in the card order. */
+/** The daemon's registered agents, in the order it returns them. */
 export function providerAgents(agents: readonly AgentInfo[]): AgentInfo[] {
-    return PROVIDER_IDS.flatMap(id => agents.find(agent => agent.id === id) ?? []);
+    return [...agents];
 }
 
 /** A provider the person can use now: switched on in Clowdy and installed. The window header shows only these. */
@@ -177,7 +174,7 @@ export function accountLine(agent: AgentInfo): AccountLine {
     }
 
     if (!signIn) {
-        return { text: 'Checking who is signed in…', tone: 'muted' };
+        return { text: 'Sign-in status unavailable', tone: 'muted' };
     }
 
     if (signIn.status === 'signed-out') {

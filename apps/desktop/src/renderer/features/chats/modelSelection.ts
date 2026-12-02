@@ -91,10 +91,13 @@ export function writeRemembered(
 export function remember(remembered: RememberedChoice, choice: ModelChoice): RememberedChoice {
     const { model, effort } = choice;
     const recent = remembered.recent ?? [];
+    const models = model ? { ...remembered.models, [choice.engine]: model } : { ...remembered.models };
+
+    if (!model) delete models[choice.engine];
 
     return {
         engine: choice.engine,
-        models: model ? { ...remembered.models, [choice.engine]: model } : remembered.models,
+        models,
         efforts:
             model && effort ? { ...remembered.efforts, [levelKey(choice.engine, model)]: effort } : remembered.efforts,
         recent: model

@@ -205,6 +205,8 @@
     align-items: center;
     gap: var(--spacing-xs);
     margin-inline-start: auto;
+    min-width: 0;
+    overflow-x: auto;
 }
 
 .tab {
@@ -213,6 +215,7 @@
     justify-content: center;
     width: var(--spacing-30);
     height: var(--spacing-30);
+    flex-shrink: 0;
     padding: 0;
     border: 0;
     border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
