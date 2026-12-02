@@ -5,7 +5,16 @@ import { listItems } from '../src/db/items';
 import { insertWorkflowRun, updateWorkflowRun } from '../src/db/workflowRuns';
 import { createChat } from '../src/domain/chats';
 import { continueText, decideContinue, MAX_CONTINUES } from '../src/runs/autopilot';
-import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, untilAborted, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    latch,
+    restartHarness,
+    ScriptEngine,
+    scriptEngines,
+    startHarness,
+    untilAborted,
+    waitFor,
+} from './helpers';
 
 import type { Chat, TaskStatusCategory, WorkflowRun, WorkflowRunState } from '@clowdy/protocol';
 import type { EngineEvent } from '../src/engine/types';
@@ -162,6 +171,37 @@ describe('a stopped Autopilot orchestrator', () => {
         expect(engine.turns).toHaveLength(1 + MAX_CONTINUES);
         expect(engine.turns[1].prompt).toContain(continueText([FIRST]));
         expect(nudges(made.id)).toEqual(Array(MAX_CONTINUES).fill(continueText([FIRST])));
+    });
+
+    test('recovers the continuation decision before publishing completion', async () => {
+        const gate = latch();
+        const { h, engine, chat, send } = await setup(
+            stopsWith([{ title: 'Build it' }], async function* (turn) {
+                if (turn.number > 1) await gate.wait(turn.signal);
+                yield* [];
+            })
+        );
+        const made = chat();
+        // Simulate a process lost after committing the terminal status and before its post-commit callback.
+        h.daemon.services.runs.onOrchestratorStatus = () => undefined;
+        const { runId } = send(made.id, 'Go');
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn to finish');
+        expect(getChat(h.store.db, made.id)?.completion).toBeUndefined();
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        await waitFor(() => engine.turns.length >= 2, 'the recovered continuation');
+        expect(getChat(restarted.store.db, made.id)?.completion).toBeUndefined();
+        expect(
+            listItems(restarted.store.db, runId, 0).some(
+                item => item.body.kind === 'user' && item.body.from?.kind === 'autopilot'
+            )
+        ).toBe(true);
+        gate.release();
+        await waitFor(
+            () => engine.turns.length === 1 + MAX_CONTINUES && restarted.run(runId).status === 'succeeded',
+            'continuations to settle'
+        );
     });
 
     test('is continued again after the person writes', async () => {

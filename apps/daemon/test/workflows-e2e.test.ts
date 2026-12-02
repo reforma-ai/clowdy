@@ -329,6 +329,7 @@ describe('workflows through the real tools', () => {
             notice: 'pending',
         });
         expect(midway).not.toHaveProperty('result');
+        expect(chatOf(origin.id).completion).toBeUndefined();
 
         countGate.release();
         await waitFor(() => engine.prompts.some(prompt => prompt.includes('Report the count: 12')), 'the second stage');
@@ -423,6 +424,8 @@ describe('workflows through the real tools', () => {
             'the origin to be woken'
         );
         expect(await exec(origin.id, 'workflow_status', { run: runId })).toMatchObject({ notice: 'delivered' });
+        const completion = await waitFor(() => chatOf(origin.id).completion, 'completion after the workflow report');
+        expect(completion.at).toBeGreaterThanOrEqual(runOf(origin.id).finishedAt!);
 
         // The workers are threads of the origin, marked as the run's: three of them (the call that was tried twice has two), listed only when asked, and none woke the origin.
         expect(workers()).toHaveLength(3);

@@ -23,7 +23,6 @@ import {
     MAX_CHILD_WORKFLOWS,
     MAX_LABEL_CHARS,
     MAX_LOG_LINES,
-    NOTICE_MAX_TRIES,
     NOTICE_RETRY_MS,
     type RunConfig,
     type RunCtx,
@@ -71,7 +70,6 @@ export {
     MAX_LOG_LINES,
     MAX_PROMPT_BYTES,
     MAX_RESULT_BYTES,
-    NOTICE_MAX_TRIES,
     NOTICE_RETRY_MS,
     RETRY_DELAYS_MS,
 } from './context';
@@ -872,8 +870,8 @@ export class WorkflowService {
 
     /* ----------------------------------- Notices ----------------------------------- */
 
-    /** Tells the origin chat that a run ended, once; a notice the host cannot deliver now is tried again every 30 s, up to five times. */
-    private announce(runId: string, tries = 1): void {
+    /** Tells the origin chat that a run ended, once; a notice the host cannot deliver now is retried every 30 s. */
+    private announce(runId: string): void {
         if (this.closing) {
             return;
         }
@@ -895,13 +893,9 @@ export class WorkflowService {
             verdict = 'retry';
         }
 
-        if (verdict === 'retry' && tries >= NOTICE_MAX_TRIES) {
-            verdict = 'abandoned';
-        }
-
         if (verdict === 'retry') {
             this.delay(NOTICE_RETRY_MS, this.lifetime.signal).then(
-                () => this.announce(runId, tries + 1),
+                () => this.announce(runId),
                 () => undefined
             );
 
@@ -912,6 +906,10 @@ export class WorkflowService {
             this.patchRun(runId, { notice: verdict });
         } catch (error) {
             this.report(`Could not record that workflow run ${runId} told its origin`, error);
+            this.delay(NOTICE_RETRY_MS, this.lifetime.signal).then(
+                () => this.announce(runId),
+                () => undefined
+            );
         }
     }
 

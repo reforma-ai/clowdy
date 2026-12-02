@@ -265,6 +265,16 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
 
         try {
             return store.tx(() => {
+                // A receipt survives removal of a queued message or a rewind of the stream.
+                if (
+                    store.db
+                        .query(
+                            'SELECT 1 FROM workflow_notice_receipts WHERE origin_chat_id = ? AND workflow_run_id = ?'
+                        )
+                        .get(originChatId, notice.runId)
+                )
+                    return 'delivered';
+
                 const chat = getChat(store.db, originChatId);
                 const run = chat?.orchestratorRunId ? getRun(store.db, chat.orchestratorRunId) : undefined;
 
@@ -272,8 +282,11 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                     return 'abandoned';
                 }
 
-                // A restart between the message and the record of it asks again: the run's id is in the message, so the second one is not sent.
+                // Existing messages from before receipts were added are still recognized.
                 if (this.told(chat, run, notice.runId)) {
+                    store.db
+                        .query('INSERT INTO workflow_notice_receipts (origin_chat_id, workflow_run_id) VALUES (?, ?)')
+                        .run(chat.id, notice.runId);
                     return 'delivered';
                 }
 
@@ -300,6 +313,9 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                     }
                 }
 
+                store.db
+                    .query('INSERT INTO workflow_notice_receipts (origin_chat_id, workflow_run_id) VALUES (?, ?)')
+                    .run(chat.id, notice.runId);
                 return 'delivered';
             });
         } catch (error) {

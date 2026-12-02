@@ -89,10 +89,20 @@ interface Streak {
  */
 export class Autopilot {
     private streaks = new Map<string, Streak>();
+    private stopped = false;
 
     /** Built after the thread notices, whose status hook it extends. */
     constructor(private deps: MessageDeps) {
         const previous = deps.runs.onOrchestratorStatus;
+        const previousInTransaction = deps.runs.onOrchestratorStatusInTransaction;
+        deps.runs.onOrchestratorStatusInTransaction = run => {
+            previousInTransaction(run);
+            if (run.chatId) {
+                deps.store.db
+                    .query('UPDATE chats SET autopilot_pending = ? WHERE id = ?')
+                    .run(run.status === 'succeeded' ? 1 : 0, run.chatId);
+            }
+        };
 
         deps.runs.onOrchestratorStatus = run => {
             previous(run);
@@ -106,12 +116,27 @@ export class Autopilot {
         };
     }
 
+    stop(): void {
+        this.stopped = true;
+    }
+
+    /** Reconsider completed turns whose post-commit decision was interrupted by a restart. */
+    recover(): void {
+        const rows = this.deps.store.db
+            .query(
+                'SELECT id, orchestrator_run_id AS runId FROM chats WHERE autopilot_pending = 1 AND orchestrator_run_id IS NOT NULL'
+            )
+            .all() as { id: string; runId: string }[];
+        for (const row of rows) this.consider(row.id, row.runId);
+    }
+
     /** The person wrote to the chat: the count starts over. */
     personWrote(chatId: string): void {
         this.streaks.delete(chatId);
     }
 
     private consider(chatId: string, runId: string): void {
+        if (this.stopped) return;
         const { store } = this.deps;
 
         try {
@@ -122,6 +147,12 @@ export class Autopilot {
                 if (!chat || !run || chat.orchestratorRunId !== runId) {
                     return;
                 }
+                const pending = store.db.query('SELECT autopilot_pending FROM chats WHERE id = ?').get(chatId) as {
+                    autopilot_pending: number;
+                } | null;
+                if (!pending?.autopilot_pending) return;
+                store.db.query('UPDATE chats SET autopilot_pending = 0 WHERE id = ?').run(chatId);
+                store.afterCommit(store.activitySettled);
 
                 const labels = listLabels(store.db, chat.projectId);
                 const blocked = new Set(labels.filter(isBlockedLabel).map(label => label.id));
