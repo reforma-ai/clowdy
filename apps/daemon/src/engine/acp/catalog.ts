@@ -76,6 +76,8 @@ export interface AgentSpec {
     };
     /** Program names that show the agent is installed; the first one found wins. */
     programs: string[];
+    /** Additional install directories relative to the home directory, searched for all agents. */
+    installDirs?: readonly string[];
     launch: Launch;
     /** Variables the agent is always started with. */
     env?: Record<string, string>;

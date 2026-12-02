@@ -121,7 +121,9 @@ export class AgentRegistry {
                 return spec;
             return { ...spec, settings: [...(spec.settings ?? []), commitMessageSetting(spec.name)] };
         });
-        this.discovery = options.discovery ?? new Discovery();
+        this.discovery =
+            options.discovery ??
+            new Discovery({ providerInstallDirs: this.specs.flatMap(spec => spec.installDirs ?? []) });
         this.now = options.now ?? Date.now;
         this.platform = options.platform ?? process.platform;
         this.runtime =

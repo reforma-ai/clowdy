@@ -156,6 +156,58 @@ describe('buildAgentEnv', () => {
 });
 
 describe('Discovery', () => {
+    test('registered provider directories discover its program and a custom agent', () => {
+        const home = join(root, 'home');
+        const extra = join(home, '.vendor', 'bin');
+        mkdirSync(extra, { recursive: true });
+        for (const name of ['vendor-agent', 'custom-agent']) {
+            writeFileSync(join(extra, name), '#!/bin/sh\n', { mode: 0o755 });
+        }
+        const script = `
+            import { AgentRegistry } from ${JSON.stringify(join(import.meta.dir, '../src/engine/acp/registry.ts'))};
+            const registry = new AgentRegistry({ providers: [{ spec: {
+                id: 'vendor', name: 'Vendor', programs: ['vendor-agent'],
+                installDirs: ['.vendor/bin'], launch: { kind: 'binary', args: [] }
+            } }] });
+            registry.add({ id: 'custom', name: 'Custom', command: 'custom-agent', args: [] });
+            const a = await registry.resolve('vendor');
+            const b = await registry.resolve('custom');
+            console.log(JSON.stringify([a.ok && a.agent.program, b.ok && b.agent.program]));
+        `;
+        const child = Bun.spawnSync([process.execPath, '-e', script], {
+            env: { ...process.env, HOME: home, PATH: '/nowhere', SHELL: '/no-such-shell' },
+        });
+        expect([child.exitCode, child.stdout.toString().trim()]).toEqual([
+            0,
+            JSON.stringify([join(extra, 'vendor-agent'), join(extra, 'custom-agent')]),
+        ]);
+    });
+
+    test('searches provider-declared directories after common home directories and before system directories', async () => {
+        const home = join(root, 'home');
+        const extra = join(home, '.new-agent', 'bin');
+        mkdirSync(extra, { recursive: true });
+        writeFileSync(join(extra, 'new-agent'), '#!/bin/sh\n', { mode: 0o755 });
+        const found = new Discovery({
+            env: { PATH: '/nowhere' },
+            home,
+            loginPath: async () => undefined,
+            providerInstallDirs: ['.new-agent/bin'],
+        });
+
+        expect(await found.find(['new-agent'])).toEqual({ path: join(extra, 'new-agent'), name: 'new-agent' });
+        expect(await found.dirs()).toEqual([
+            '/nowhere',
+            join(home, '.local/bin'),
+            join(home, '.bun/bin'),
+            join(home, '.cargo/bin'),
+            join(home, '.npm-global/bin'),
+            extra,
+            '/opt/homebrew/bin',
+            '/usr/local/bin',
+        ]);
+    });
+
     test('finds a program on the search path, and the first of several names', async () => {
         const path = program('cursor-agent', 'x');
 

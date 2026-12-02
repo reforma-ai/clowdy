@@ -110,6 +110,7 @@ export function claudeWindows(limits: unknown): AgentUsageWindow[] {
 
         windows.push({
             ...base,
+            kind: row.scope?.model ? 'scoped' : 'quota',
             usedPercent: Math.min(100, Math.max(0, row.percent)),
             ...(Number.isFinite(resetsAt) && { resetsAt }),
         });
@@ -166,11 +167,11 @@ export function parseClaudeUsage(stdout: string, program?: string): AgentUsage {
         const used = Number(percent);
 
         if (kind!.toLowerCase() === 'session') {
-            fromText.push({ id: 'session', label: 'Session', usedPercent: used });
+            fromText.push({ id: 'session', label: 'Session', kind: 'quota', usedPercent: used });
         } else if (!scope || /all models/i.test(scope)) {
-            fromText.push({ id: 'weekly', label: 'Week', usedPercent: used });
+            fromText.push({ id: 'weekly', label: 'Week', kind: 'quota', usedPercent: used });
         } else {
-            fromText.push({ id: `weekly:${slug(scope)}`, label: scope, usedPercent: used });
+            fromText.push({ id: `weekly:${slug(scope)}`, label: scope, kind: 'scoped', usedPercent: used });
         }
     }
 
