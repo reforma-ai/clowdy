@@ -108,8 +108,8 @@ export function startServer({
 
         const host = request.headers.get('host');
         const directHost = direct && (direct.host.includes(':') ? `[${direct.host}]` : direct.host);
-        if (direct ? host !== `${directHost}:${direct.port}` && host !== directHost : !isLoopbackHost(host)) {
-            return forbidden('The request was not addressed to a loopback host');
+        if (!isLoopbackHost(host) && (!direct || (host !== `${directHost}:${direct.port}` && host !== directHost))) {
+            return forbidden('The request was not addressed to an allowed host');
         }
 
         if (origin !== null && !isAllowedOrigin(origin, config.corsOrigins)) {

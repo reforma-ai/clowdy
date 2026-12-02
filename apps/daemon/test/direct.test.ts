@@ -40,6 +40,17 @@ test('direct and loopback coexist and rotation rejects the old token after resta
         expect((await fetch(`${url}/v1/snapshot`)).status).toBe(401);
         expect((await fetch(`${url}/v1/snapshot`, { headers: auth('wrong') })).status).toBe(401);
         expect((await fetch(`${url}/v1/snapshot`, { headers: auth(token) })).status).toBe(200);
+        const spliceHost = { host: '127.0.0.1:32123' };
+        expect((await fetch(`${url}/v1/snapshot`, { headers: spliceHost })).status).toBe(401);
+        expect((await fetch(`${url}/v1/snapshot`, { headers: { ...spliceHost, ...auth('wrong') } })).status).toBe(401);
+        expect((await fetch(`${url}/v1/snapshot`, { headers: { ...spliceHost, ...auth(token) } })).status).toBe(200);
+        expect(
+            (
+                await fetch(`${url}/v1/snapshot`, {
+                    headers: { ...spliceHost, ...auth(token), origin: 'https://evil.example' },
+                })
+            ).status
+        ).toBe(403);
         expect(
             (await fetch(`${url}/v1/snapshot`, { headers: { ...auth(token), origin: 'https://evil.example' } })).status
         ).toBe(403);
@@ -68,9 +79,12 @@ test('direct and loopback coexist and rotation rejects the old token after resta
         expect(response.status).toBe(200);
         const terminal = (await response.json()) as { id: string };
         const wsUrl = `ws://127.0.0.1:${port}/v1/terminals/${terminal.id}/stream`;
-        const refused = (protocols: string[]) =>
+        const refused = (protocols: string[], origin = 'app://clowdy') =>
             new Promise<boolean>(resolve => {
-                const client = new WebSocket(wsUrl, { protocols, headers: { origin: 'app://clowdy' } } as never);
+                const client = new WebSocket(wsUrl, {
+                    protocols,
+                    headers: { origin, host: '127.0.0.1:32123' },
+                } as never);
                 client.onopen = () => {
                     client.close();
                     resolve(false);
@@ -79,9 +93,10 @@ test('direct and loopback coexist and rotation rejects the old token after resta
             });
         expect(await refused([TERMINAL_SUBPROTOCOL])).toBe(true);
         expect(await refused([TERMINAL_SUBPROTOCOL, terminalTokenProtocol('wrong')])).toBe(true);
+        expect(await refused([TERMINAL_SUBPROTOCOL, terminalTokenProtocol(token)], 'https://evil.example')).toBe(true);
         const socket = new WebSocket(wsUrl, {
             protocols: [TERMINAL_SUBPROTOCOL, terminalTokenProtocol(token)],
-            headers: { origin: 'app://clowdy' },
+            headers: { origin: 'app://clowdy', host: '127.0.0.1:32123' },
         } as never);
         await new Promise<void>((resolve, reject) => {
             socket.onopen = () => resolve();
