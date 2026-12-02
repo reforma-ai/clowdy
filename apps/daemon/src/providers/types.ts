@@ -82,6 +82,20 @@ export interface UpdateCheck {
 }
 
 /**
+ * The vendor's documented one-line installer (`curl -fsSL <url> | bash`), run when the person presses Install and Clowdy cannot make its own copy from npm (no
+ * package, or one that needs install scripts, or a setting that forbids it). The daemon fetches the script itself, over https from this address only, and runs
+ * it with the shell named here; nothing the person typed is ever part of it. Only listed for an installer that asks nothing when its input is closed.
+ */
+export interface ProviderInstaller {
+    url: string;
+    shell: 'bash' | 'sh';
+    /** Given to the script, as `bash -s -- <args>` would: `--non-interactive` where the vendor documents it. */
+    args?: readonly string[];
+    /** Run this even where Clowdy could make its own copy from npm: the package needs a setup script, and the vendor's copy updates itself where Clowdy's cannot. */
+    preferred?: boolean;
+}
+
+/**
  * Everything the daemon knows about one agent and everything it asks of the agent's vendor, in one object in one module (`providers/<id>.ts`, or
  * `providers/<id>/index.ts` when it has parts), named in `PROVIDERS` (`builtin.ts`), the only registration. An agent whose vendor has nothing to
  * ask is just a `spec`; each method is optional, and the daemon does without the ones a provider does not have.
@@ -113,6 +127,8 @@ export interface Provider {
         managedEnv?: Record<string, string>;
         unavailable?(action: 'install' | 'update'): string | undefined;
     };
+    /** The vendor's own installer, run for a missing client that has no managed copy to make. */
+    installer?: ProviderInstaller;
     /** The CLI's own updater, run for a copy the person installed. */
     updater?: ProviderUpdater;
     /** Fetch the latest stable release; reject when its source cannot be read. */

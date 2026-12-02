@@ -1,12 +1,19 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { runProgram } from '../process/run';
 
+import type { RunResult } from '../process/run';
 import type { Provider, UpdateCheck } from './types';
+
+type Env = Record<string, string>;
 
 /** A download and an install of a whole client can take a while on a slow line. */
 const UPDATE_TIMEOUT_MS = 10 * 60_000;
+/** An installer fetches and unpacks a whole client, and some install their own tools first. */
+const INSTALL_TIMEOUT_MS = 20 * 60_000;
+const SCRIPT_LIMIT = 2 * 1024 * 1024;
 const CHECK_TIMEOUT_MS = 15_000;
 const OUTPUT_LIMIT = 64 * 1024;
 /** The CLI's own words reach a card: the last few lines, cut short. */
@@ -40,38 +47,16 @@ export function updateCommand(provider: Provider, found?: string): string | unde
 }
 
 export interface UpdaterRun {
-    /** Whether the CLI's own updater ended with exit code 0. */
+    /** Whether the program ended with exit code 0. */
     ok: boolean;
     /** What it printed last, or why it did not run. */
     message: string;
 }
 
-/**
- * Runs the CLI's own updater: the program the registry found, in the environment a probe of the agent gets, from a neutral folder, with standard input closed, to its end or
- * the deadline. Nothing is thrown: the failure is the message, in the CLI's own words when it printed any.
- */
-export async function runUpdater(
-    provider: Provider,
-    target: { program: string; env: Record<string, string> },
-    signal: AbortSignal
-): Promise<UpdaterRun> {
-    const updater = provider.updater;
-
-    if (!updater) {
-        return { ok: false, message: `${provider.spec.name} has no updater of its own` };
-    }
-
-    const command = updateCommand(provider)!;
-    const run = await runProgram(target.program, [...updater.args], {
-        env: target.env,
-        cwd: tmpdir(),
-        timeoutMs: UPDATE_TIMEOUT_MS,
-        maxChars: OUTPUT_LIMIT,
-        signal,
-    });
-
+/** What a program that ended came to, in its own words when it printed any. */
+function outcome(run: RunResult, command: string, timeoutMs: number, what: string): UpdaterRun {
     if (run.error === 'stopped') {
-        return { ok: false, message: 'The update was interrupted' };
+        return { ok: false, message: `The ${what} was interrupted` };
     }
 
     if (run.error) {
@@ -79,7 +64,7 @@ export async function runUpdater(
     }
 
     if (run.timedOut) {
-        return { ok: false, message: `\`${command}\` did not finish in ${UPDATE_TIMEOUT_MS / 60_000} minutes` };
+        return { ok: false, message: `\`${command}\` did not finish in ${timeoutMs / 60_000} minutes` };
     }
 
     const said = outputTail(`${run.stdout}\n${run.stderr}`);
@@ -89,6 +74,125 @@ export async function runUpdater(
     }
 
     return { ok: true, message: said };
+}
+
+/**
+ * Runs the CLI's own updater: the program the registry found, in the environment a probe of the agent gets, from a neutral folder, with standard input closed, to its end or
+ * the deadline. Nothing is thrown: the failure is the message, in the CLI's own words when it printed any. `onOutput` hears what it prints as it prints it.
+ */
+export async function runUpdater(
+    provider: Provider,
+    target: { program: string; env: Env },
+    signal: AbortSignal,
+    onOutput?: (text: string) => void
+): Promise<UpdaterRun> {
+    const updater = provider.updater;
+
+    if (!updater) {
+        return { ok: false, message: `${provider.spec.name} has no updater of its own` };
+    }
+
+    const run = await runProgram(target.program, [...updater.args], {
+        env: target.env,
+        cwd: tmpdir(),
+        timeoutMs: UPDATE_TIMEOUT_MS,
+        maxChars: OUTPUT_LIMIT,
+        signal,
+        ...(onOutput && { onStdout: onOutput, onStderr: onOutput }),
+    });
+
+    return outcome(run, updateCommand(provider)!, UPDATE_TIMEOUT_MS, 'update');
+}
+
+/** The vendor's installer as a person would type it, for the card: `curl -fsSL https://claude.ai/install.sh | bash`. */
+export function installCommand(provider: Provider): string | undefined {
+    const installer = provider.installer;
+
+    if (!installer) {
+        return undefined;
+    }
+
+    const args = installer.args?.length ? ` -s -- ${installer.args.join(' ')}` : '';
+
+    return `curl -fsSL ${installer.url} | ${installer.shell}${args}`;
+}
+
+/** The script of an installer, from its own address over https, and nothing else: a page that is not a script is no installer. */
+async function fetchScript(url: string, fetcher: typeof fetch, signal: AbortSignal): Promise<string> {
+    const response = await fetcher(url, { signal, redirect: 'follow' });
+
+    if (!response.ok) {
+        throw new Error(`The installer could not be downloaded (HTTP ${response.status})`);
+    }
+
+    if (response.url && !response.url.startsWith('https://')) {
+        throw new Error('The installer was sent to an address that is not https');
+    }
+
+    const length = Number(response.headers.get('content-length') ?? 0);
+    const script = length > SCRIPT_LIMIT ? '' : await response.text();
+
+    if (length > SCRIPT_LIMIT || script.length > SCRIPT_LIMIT) {
+        throw new Error('The installer is larger than an installer should be');
+    }
+
+    if (!script.startsWith('#!')) {
+        throw new Error('The installer address did not return a script');
+    }
+
+    return script;
+}
+
+/**
+ * Runs the vendor's installer for a client that is not on this machine: the script is fetched here (not piped from `curl`), kept in a folder of its own that ends
+ * with the run, and given to the shell with standard input closed, in the environment of an agent (the person's own, minus the keys an agent never gets) from that
+ * folder. Nothing is thrown: the failure is the message, in the installer's own words when it printed any.
+ */
+export async function runInstaller(
+    provider: Provider,
+    options: { shell: string; env: Env; fetcher: typeof fetch; signal: AbortSignal; onOutput?: (text: string) => void }
+): Promise<UpdaterRun> {
+    const installer = provider.installer;
+
+    if (!installer) {
+        return { ok: false, message: `${provider.spec.name} has no installer of its own` };
+    }
+
+    let script: string;
+
+    try {
+        script = await fetchScript(installer.url, options.fetcher, options.signal);
+    } catch (error) {
+        return {
+            ok: false,
+            message: options.signal.aborted
+                ? 'The installation was interrupted'
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
+        };
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), 'clowdy-install-'));
+
+    try {
+        const file = join(dir, 'install.sh');
+
+        writeFileSync(file, script, { mode: 0o600 });
+
+        const run = await runProgram(options.shell, [file, ...(installer.args ?? [])], {
+            env: options.env,
+            cwd: dir,
+            timeoutMs: INSTALL_TIMEOUT_MS,
+            maxChars: OUTPUT_LIMIT,
+            signal: options.signal,
+            ...(options.onOutput && { onStdout: options.onOutput, onStderr: options.onOutput }),
+        });
+
+        return outcome(run, installCommand(provider)!, INSTALL_TIMEOUT_MS, 'installation');
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 }
 
 /**
@@ -118,7 +222,7 @@ export function readCheckJson(output: string): UpdateCheck | undefined {
 /** Asks the CLI's own check (`ProviderUpdater.check`); rejects when it could not run or did not answer. */
 export async function runCheck(
     provider: Provider,
-    target: { program: string; env: Record<string, string> },
+    target: { program: string; env: Env },
     signal: AbortSignal
 ): Promise<UpdateCheck> {
     const check = provider.updater?.check;

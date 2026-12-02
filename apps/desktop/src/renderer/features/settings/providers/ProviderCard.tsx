@@ -129,15 +129,21 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                         </Tooltip>
                     )}
                     {agent.canInstall && agent.maintenance?.state !== 'running' && (
-                        <Button
-                            variant="filled"
-                            color="primary"
-                            size="sm"
-                            isPending={commands.pending.has('maintain:install')}
-                            onPress={() => void commands.maintain('install')}
+                        <Tooltip
+                            content={
+                                agent.installCommand ? `Runs ${agent.installCommand}` : 'Installs a copy for Clowdy'
+                            }
                         >
-                            {agent.installLabel ?? 'Install'}
-                        </Button>
+                            <Button
+                                variant="filled"
+                                color="primary"
+                                size="sm"
+                                isPending={commands.pending.has('maintain:install')}
+                                onPress={() => void commands.maintain('install')}
+                            >
+                                {agent.installLabel ?? 'Install'}
+                            </Button>
+                        </Tooltip>
                     )}
                     {agent.installGuide && (
                         <>
@@ -201,6 +207,17 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 {agent.maintenance?.state === 'running' && agent.maintenance.action === 'install' && (
                     <Text variant="xs" color="secondary" className={styles.signIn} role="status">
                         Installing in the selected environment…
+                    </Text>
+                )}
+                {agent.maintenance?.state === 'running' && agent.maintenance.message && (
+                    <Text
+                        variant="xs"
+                        color="secondary"
+                        truncate
+                        className={styles.signIn}
+                        title={agent.maintenance.message}
+                    >
+                        {agent.maintenance.message}
                     </Text>
                 )}
                 {agent.maintenance?.state === 'done' && agent.maintenance.message && (

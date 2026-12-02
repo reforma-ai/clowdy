@@ -2896,6 +2896,10 @@ export class FixtureTransport implements Transport {
                             }),
                     };
                     if (agent.updateCommand && latest) agent.version = latest;
+                    if (command.action === 'install' && agent.installCommand) {
+                        agent.maintenance = { state: 'done', action: 'install', message: 'Installed' };
+                        delete agent.installCommand;
+                    }
                     if (command.action === 'install') {
                         agent.status = 'ready';
                         agent.path = '/fixture/managed-client';

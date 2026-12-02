@@ -2,6 +2,8 @@ import type { Provider } from './types';
 
 /** Antigravity keeps its own conversations and account, independently of Gemini CLI. */
 export const antigravity: Provider = {
+    // The installer of the CLI page (`curl -fsSL https://antigravity.google/cli/install.sh | bash`; read, not run, on 2026-12-02): it copies `agy` to `~/.local/bin` and runs `agy install`.
+    installer: { url: 'https://antigravity.google/cli/install.sh', shell: 'bash' },
     installGuide: 'https://antigravity.google/docs/getting-started?tab=cli',
     updateGuide: 'https://antigravity.google/docs/getting-started?tab=cli',
     async latestRelease(fetcher, signal) {

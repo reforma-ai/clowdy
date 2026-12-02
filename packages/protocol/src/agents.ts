@@ -38,6 +38,11 @@ export interface AgentInfo {
      * installed itself, whose update is a fresh install of the newer release into its own folder.
      */
     updateCommand?: string;
+    /**
+     * The command Clowdy runs when the person presses Install and the client is not made by Clowdy's own npm copy: the vendor's one-line installer, as the vendor
+     * documents it (`curl -fsSL https://claude.ai/install.sh | bash`). Pressing the button is the consent. Absent for an installation Clowdy makes itself.
+     */
+    installCommand?: string;
     maintenance?: AgentMaintenance;
     /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.8.0`. */
     launch: string;
@@ -71,8 +76,9 @@ export interface AgentInfo {
 }
 
 export type AgentMaintenance =
-    | { state: 'running'; action: 'install' | 'update' }
-    /** `message`: what an update of the person's own copy came to, in the CLI's own words or as the version change (`Updated from 2.1.312 to 2.1.320`). */
+    /** `message`: what the program printed last, while it runs. */
+    | { state: 'running'; action: 'install' | 'update'; message?: string }
+    /** `message`: what an installation or an update of the person's own copy came to: the version (`Installed 2.1.325`), its change (`Updated from 2.1.312 to 2.1.320`), or the CLI's own words. */
     | { state: 'done'; action: 'install' | 'update'; message?: string }
     | { state: 'failed'; action: 'install' | 'update'; message: string };
 

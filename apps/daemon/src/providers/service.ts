@@ -62,7 +62,14 @@ export class ProvidersService {
     constructor(private options: ProvidersOptions) {
         this.providers = new Map((options.providers ?? PROVIDERS).map(provider => [provider.spec.id, provider]));
         this.now = options.now ?? Date.now;
-        this.maintenance = new Maintenance(options.registry, this.providers, options.dataDir, () => this.announce());
+        this.maintenance = new Maintenance(
+            options.registry,
+            this.providers,
+            options.dataDir,
+            () => this.announce(),
+            options.now,
+            options.fetch
+        );
         this.releases = new ReleaseChecks(
             this.providers,
             () => this.announce(),

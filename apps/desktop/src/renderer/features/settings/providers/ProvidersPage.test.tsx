@@ -171,6 +171,41 @@ describe('the cards', () => {
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.status).toBe('ready'));
     });
 
+    it('installs with the vendor`s installer by one press, with the command on the button and no question first', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.installCommand = 'curl -fsSL https://example.org/install.sh | bash';
+                delete agent.path;
+                delete agent.signIn;
+                delete agent.usage;
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Cursor'), 'Install'));
+        expect(command).toHaveBeenCalledTimes(1);
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'install' });
+        expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'cursor')?.status).toBe('ready'));
+        await draw();
+        expect(card('Cursor').textContent).toContain('Installed');
+    });
+
+    it('shows what the installer prints while it runs', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.maintenance = { state: 'running', action: 'install', message: 'Unpacking the binary' };
+                delete agent.path;
+            })
+        );
+        expect(card('Cursor').textContent).toContain('Installing in the selected environment');
+        expect(card('Cursor').textContent).toContain('Unpacking the binary');
+        expect(button(card('Cursor'), 'Install')).toBeUndefined();
+    });
+
     it('shows a provider-declared managed installation consequence', async () => {
         await start(
             withAgent('codex', agent => {

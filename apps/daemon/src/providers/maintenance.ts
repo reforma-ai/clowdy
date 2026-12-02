@@ -14,8 +14,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { parseVersion } from '../engine/acp/discovery';
+import { buildAgentEnv } from '../engine/acp/env';
 import { killTree } from '../process/kill';
-import { runUpdater, updateCommand } from './updater';
+import { installCommand, outputTail, runInstaller, runUpdater, updateCommand } from './updater';
 
 import type { AgentInfo, AgentMaintenance } from '@clowdy/protocol';
 import type { AgentRegistry } from '../engine/acp/registry';
@@ -93,8 +94,46 @@ export class Maintenance {
         private providers: ReadonlyMap<string, Provider>,
         private dataDir: string | undefined,
         private announce: () => void,
-        private now: () => number = Date.now
+        private now: () => number = Date.now,
+        private fetcher: typeof fetch = fetch
     ) {}
+
+    /** What a running job last printed, for the card; and when the card was last told, so a chatty installer does not flood the clients. */
+    private output = new Map<string, { text: string; announcedAt: number }>();
+
+    /**
+     * How a missing client is installed: Clowdy's own copy from npm where the package allows it, else the vendor's own installer. `undefined` where neither can run
+     * (a platform Clowdy does not install on, a setting that forbids the managed copy and no vendor installer).
+     */
+    private installMode(provider: Provider | undefined): 'managed' | 'vendor' | undefined {
+        const spec = provider?.managedNpm;
+        const onPlatform = process.platform === 'darwin' || process.platform === 'linux';
+        if (!provider || !onPlatform) return undefined;
+        if (provider.installer?.preferred) return 'vendor';
+        if (
+            spec &&
+            provider.latestRelease &&
+            this.dataDir &&
+            ['x64', 'arm64'].includes(process.arch) &&
+            !spec.unavailable?.('install')
+        )
+            return 'managed';
+        return provider.installer ? 'vendor' : undefined;
+    }
+
+    /** Keeps the last of what a job's program printed, and tells the clients at most once a second. */
+    private progress(id: string, action: 'install' | 'update', text: string): void {
+        const kept = this.output.get(id) ?? { text: '', announcedAt: 0 };
+        kept.text = `${kept.text}${text}`.slice(-4096);
+        this.output.set(id, kept);
+        const job = this.jobs.get(id);
+        const message = outputTail(kept.text);
+        if (job?.state !== 'running' || !message || message === job.message || Date.now() - kept.announcedAt < 1000)
+            return;
+        kept.announcedAt = Date.now();
+        this.jobs.set(id, { state: 'running', action, message });
+        this.announce();
+    }
 
     /** A copy the person put on this machine, which the CLI's own updater can update: found by the registry (not chosen by hand), ready to run, and not Clowdy's own. */
     private updatesItself(info: AgentInfo, provider: Provider | undefined): provider is Provider {
@@ -119,6 +158,8 @@ export class Maintenance {
             (process.platform === 'darwin' || process.platform === 'linux') &&
             ['x64', 'arm64'].includes(process.arch);
         const installUnavailable = supported ? spec.unavailable?.('install') : undefined;
+        const vendorInstall =
+            !info.path && !info.overrides?.path && this.installMode(provider) === 'vendor' ? provider : undefined;
         const updateUnavailable = supported ? spec.unavailable?.('update') : undefined;
         const owned =
             supported &&
@@ -168,12 +209,13 @@ export class Maintenance {
                     canInstall: true,
                     ...(spec.installLabel && { installLabel: spec.installLabel }),
                 }),
+            ...(vendorInstall && { canInstall: true, installCommand: installCommand(vendorInstall) }),
             ...(supported &&
                 spec.note &&
                 (owned || (!info.path && !info.overrides?.path && !installUnavailable)) && {
                     maintenanceNote: spec.note,
                 }),
-            ...(!info.path && installUnavailable && { maintenanceUnavailable: installUnavailable }),
+            ...(!info.path && installUnavailable && !vendorInstall && { maintenanceUnavailable: installUnavailable }),
             ...(owned && updateUnavailable && { maintenanceUnavailable: updateUnavailable }),
             ...(owned &&
                 !updateUnavailable &&
@@ -193,11 +235,20 @@ export class Maintenance {
             !!provider.latestRelease &&
             !!this.dataDir &&
             ['x64', 'arm64'].includes(process.arch);
-        if (!provider || !onPlatform || !(managedCopy || (action === 'update' && provider.updater)))
+        if (
+            !provider ||
+            !onPlatform ||
+            !(
+                managedCopy ||
+                (action === 'update' && provider.updater) ||
+                (action === 'install' && this.installMode(provider) === 'vendor')
+            )
+        )
             throw new Error('Automatic installation is not supported in this environment');
         if (this.jobs.get(id)?.state === 'running') throw new Error('An installation is already running');
         this.completed.delete(id);
         this.ownDone.delete(id);
+        this.output.delete(id);
         this.jobs.set(id, { state: 'running', action });
         this.announce();
         void this.run(id, action, provider).catch(error => {
@@ -220,6 +271,7 @@ export class Maintenance {
         const current = (await this.registry.list()).find(info => info.id === id);
         if (action === 'update' && current && this.updatesItself(current, provider))
             return this.runOwnUpdate(id, provider);
+        if (action === 'install' && this.installMode(provider) === 'vendor') return this.runVendorInstall(id, provider);
         if (!provider.managedNpm || !provider.latestRelease || !this.dataDir)
             throw new Error('The selected client cannot be updated by Clowdy');
         const spec = provider.managedNpm;
@@ -354,7 +406,7 @@ export class Maintenance {
         const target = before && this.updatesItself(before, provider) ? await this.registry.probeTarget(id) : undefined;
         if (!before || !target || target.program !== before.path)
             throw new Error('The selected client cannot be updated by Clowdy');
-        const run = await runUpdater(provider, target, this.stopper.signal);
+        const run = await runUpdater(provider, target, this.stopper.signal, text => this.progress(id, 'update', text));
         if (this.stopped) throw new Error('The update was interrupted');
         this.registry.refresh();
         const after = (await this.registry.list()).find(info => info.id === id);
@@ -367,6 +419,43 @@ export class Maintenance {
                   ? `Updated from ${before.version} to ${after.version}`
                   : `Updated to ${after.version}`;
         this.jobs.set(id, { state: 'done', action: 'update', message });
+        this.ownDone.set(id, this.now());
+        this.announce();
+    }
+
+    /**
+     * Installs a missing client with the vendor's own installer. The button is the consent, so nothing is asked first; the person sees what runs on the card
+     * (`installCommand`), the installer's last line while it runs, and its own words if it fails. The registry looks again afterwards: a client that was not found
+     * where the installer says it put it is a failure, whatever the exit code was.
+     */
+    private async runVendorInstall(id: string, provider: Provider): Promise<void> {
+        const installer = provider.installer!;
+        const before = (await this.registry.list()).find(info => info.id === id);
+        if (!before || before.path || before.overrides?.path) throw new Error('The client is already installed');
+        const path = await this.registry.path();
+        const shell = Bun.which(installer.shell, { PATH: path });
+        if (!shell) throw new Error(`Install ${installer.shell} in the selected environment, then try again`);
+        const env = buildAgentEnv({ daemonEnv: process.env, path, scrub: provider.spec.scrub });
+        const run = await runInstaller(provider, {
+            shell,
+            env,
+            fetcher: this.fetcher,
+            signal: this.stopper.signal,
+            onOutput: text => this.progress(id, 'install', text),
+        });
+        if (this.stopped) throw new Error('The installation was interrupted');
+        this.registry.refresh();
+        const after = (await this.registry.list()).find(info => info.id === id);
+        if (!run.ok) throw new Error(run.message);
+        if (!after?.path)
+            throw new Error(
+                `The installer finished, but ${provider.spec.programs[0]} was not found${run.message ? `: ${run.message}` : ''}`
+            );
+        this.jobs.set(id, {
+            state: 'done',
+            action: 'install',
+            message: after.version ? `Installed ${after.version}` : 'Installed',
+        });
         this.ownDone.set(id, this.now());
         this.announce();
     }
