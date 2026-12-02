@@ -431,7 +431,7 @@ describe('a branch that tracks a branch of another name', () => {
     const renamed = (fields: Partial<RepositoryStatus> = {}, upstream: Partial<GitUpstream> = {}) =>
         status(fields, { name: 'origin/main', ahead: 2, behind: 1, ...upstream });
 
-    it('offers to sync under the local name and keeps Create PR hidden until the branch is published', () => {
+    it('offers to sync under the local name and offers Create PR before publishing', () => {
         expect(syncButton(renamed(), undefined, 0)).toMatchObject({
             kind: 'publish',
             label: 'Publish branch',
@@ -442,8 +442,8 @@ describe('a branch that tracks a branch of another name', () => {
         expect(syncButton(renamed(), undefined, 0)?.behind).toBeUndefined();
         expect(syncButton(renamed(), undefined, 0)?.ahead).toBeUndefined();
         expect(syncBlock(renamed())).toBeUndefined();
-        expect(canCreatePullRequest(renamed())).toBe(false);
-        expect(canCreatePullRequest(renamed({}, { ahead: 0, behind: 0 }))).toBe(false);
+        expect(canCreatePullRequest(renamed())).toBe(true);
+        expect(canCreatePullRequest(renamed({}, { ahead: 0, behind: 0 }))).toBe(true);
     });
 
     it('is published once its upstream is the branch of its own name, whatever the branch is called', () => {
@@ -486,10 +486,10 @@ describe('canCreatePullRequest', () => {
         expect(canCreatePullRequest(status({ base: { state: 'no_base' } }))).toBe(true);
     });
 
-    it('rejects a branch that still needs to be published or pushed', () => {
-        expect(canCreatePullRequest(status({}, null))).toBe(false);
-        expect(canCreatePullRequest(status({}, { gone: true }))).toBe(false);
-        expect(canCreatePullRequest(status({}, { ahead: 2 }))).toBe(false);
+    it('allows publication but rejects divergence and foreign tracking', () => {
+        expect(canCreatePullRequest(status({}, null))).toBe(true);
+        expect(canCreatePullRequest(status({}, { gone: true }))).toBe(true);
+        expect(canCreatePullRequest(status({}, { ahead: 2 }))).toBe(true);
         expect(canCreatePullRequest(status({}, { ahead: 1, behind: 1 }))).toBe(false);
         expect(canCreatePullRequest(status({}, { name: 'upstream/feature' }))).toBe(false);
     });
@@ -504,12 +504,14 @@ describe('canCreatePullRequest', () => {
         expect(canCreatePullRequest(status({ base: { ...READY, ahead: 0 } }))).toBe(false);
     });
 
-    it('rejects missing repository or origin, detached HEAD and unborn branches', () => {
+    it('rejects missing repository or origin, detached HEAD, unborn branches and a merge or rebase', () => {
         expect(canCreatePullRequest(undefined)).toBe(false);
         expect(canCreatePullRequest({ isRepository: false })).toBe(false);
         expect(canCreatePullRequest(status({ origin: false }))).toBe(false);
         expect(canCreatePullRequest(status({ head: { kind: 'detached', commit: 'a'.repeat(40) } }, null))).toBe(false);
         expect(canCreatePullRequest(status({ head: { kind: 'unborn', name: 'feature' } }, null))).toBe(false);
+        expect(canCreatePullRequest(status({ merging: { conflicts: 1 } }))).toBe(false);
+        expect(canCreatePullRequest(status({ rebasing: true }))).toBe(false);
     });
 });
 
@@ -526,10 +528,6 @@ describe('GitLab merge request link', () => {
     });
 
     it.each([
-        ['unpublished', status({}, null)],
-        ['gone', status({}, { gone: true })],
-        ['unpushed', status({}, { ahead: 1 })],
-        ['renamed upstream', status({}, { name: 'origin/main' })],
         ['detached', status({ head: { kind: 'detached', commit: 'a'.repeat(40) } }, null)],
         ['unborn', status({ head: { kind: 'unborn', name: 'feature' } }, null)],
         ['no origin', status({ origin: false })],
@@ -553,10 +551,6 @@ describe('GitHub pull request link', () => {
     });
 
     it.each([
-        ['unpublished', status({}, null)],
-        ['gone', status({}, { gone: true })],
-        ['unpushed', status({}, { ahead: 1 })],
-        ['renamed', status({}, { name: 'origin/main' })],
         ['foreign', status({}, { name: 'upstream/feature' })],
         ['detached', status({ head: { kind: 'detached', commit: 'a'.repeat(40) } }, null)],
     ])('does not offer creation for %s', (_label, value) => {

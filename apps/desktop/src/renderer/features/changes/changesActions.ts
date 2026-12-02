@@ -328,20 +328,39 @@ export function updateFromBase(
     };
 }
 
-/** Whether the published branch can be proposed against the base shown in Changes. */
+/**
+ * Whether this branch can be proposed against the base shown in Changes.
+ * A push, when one is still needed, is part of that action.
+ */
 export function canCreatePullRequest(status: GitStatus | undefined): boolean {
-    if (status?.isRepository !== true || !status.origin || status.head.kind !== 'branch') return false;
+    if (!pullRequestPushState(status)) return false;
+    if (status?.isRepository !== true || status.head.kind !== 'branch') return false;
 
     const { base, head } = status;
 
     if (githubBaseName(base) === head.name || (base.state === 'ready' && base.ahead === 0)) return false;
 
-    const tracking = trackingOf(status);
-
-    return tracking.kind === 'published' && tracking.upstream.ahead === 0;
+    return true;
 }
 
-/** GitLab chooses the target; only offer its form for a branch published under its own name. */
+/** Whether creation is safe, and whether the committed branch needs pushing first. */
+export function pullRequestPushState(status: GitStatus | undefined): 'push' | 'ready' | undefined {
+    if (
+        status?.isRepository !== true ||
+        !status.origin ||
+        status.head.kind !== 'branch' ||
+        status.merging ||
+        status.rebasing
+    )
+        return undefined;
+    const tracking = trackingOf(status);
+    if (tracking.kind === 'foreign') return undefined;
+    if (tracking.kind !== 'published') return 'push';
+    if (tracking.upstream.ahead > 0 && tracking.upstream.behind > 0) return undefined;
+    return tracking.upstream.ahead > 0 ? 'push' : 'ready';
+}
+
+/** GitLab chooses the target. Offer its form when the branch can be published to this project under its own name. */
 export function gitLabMergeRequestLink(
     status: GitStatus | undefined,
     repo: GitHubRepo | undefined
@@ -349,21 +368,19 @@ export function gitLabMergeRequestLink(
     if (repo?.host !== 'gitlab.com' || status?.isRepository !== true || !status.origin || status.head.kind !== 'branch')
         return undefined;
 
-    const tracking = trackingOf(status);
-    if (tracking.kind !== 'published' || tracking.upstream.ahead !== 0) return undefined;
+    if (!pullRequestPushState(status)) return undefined;
 
     const project = [...repo.owner.split('/'), repo.name].map(encodeURIComponent).join('/');
     const query = new URLSearchParams({ 'merge_request[source_branch]': status.head.name });
     return `https://gitlab.com/${project}/-/merge_requests/new?${query}`;
 }
 
-/** GitHub chooses the base; the branch must be published on this repository under its own name. */
+/** GitHub chooses the base. Offer its form when the branch can be published to this repository under its own name. */
 export function gitHubPullRequestLink(status: GitStatus | undefined, repo: GitHubRepo | undefined): string | undefined {
     if (repo?.host !== 'github.com' || status?.isRepository !== true || !status.origin || status.head.kind !== 'branch')
         return undefined;
 
-    const tracking = trackingOf(status);
-    if (tracking.kind !== 'published' || tracking.upstream.ahead !== 0) return undefined;
+    if (!pullRequestPushState(status)) return undefined;
 
     return `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/compare/${encodeURIComponent(status.head.name)}?quick_pull=1`;
 }

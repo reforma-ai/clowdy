@@ -647,9 +647,100 @@ withStandIn('PullRequests', () => {
                 isRepository: true,
                 access: 'ready',
                 repo: { host: 'ghe.example.com', owner: 'team', name: 'app' },
+                gitHubCreate: true,
                 pullRequest: { number: 7 },
             });
             expect(gh.calls().some(call => call.includes('ghe.example.com') && call.includes('graphql'))).toBe(true);
+        });
+
+        test('rechecks every enterprise push address after a successful read, including rewrites and ports', async () => {
+            const { path, place } = repoOn('ssh://git@ghe.example.com:2222/team/app.git');
+            gh.reply('feature', { body: graphql([]) });
+            expect(await pullRequests.read(place)).toMatchObject({ access: 'ready', gitHubCreate: true });
+
+            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'ssh://git@ghe.example.com:2222/team/app.git');
+            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'ssh://git@ghe.example.com:3333/team/app.git');
+            expect(await pullRequests.read(place)).not.toHaveProperty('gitHubCreate');
+
+            git(
+                path,
+                'remote',
+                'set-url',
+                '--delete',
+                '--push',
+                'origin',
+                'ssh://git@ghe.example.com:3333/team/app.git'
+            );
+            expect(await pullRequests.read(place)).toMatchObject({ gitHubCreate: true });
+            git(
+                path,
+                'config',
+                'url.ssh://git@other.example.com:2222/.pushInsteadOf',
+                'ssh://git@ghe.example.com:2222/'
+            );
+            git(
+                path,
+                'remote',
+                'set-url',
+                '--delete',
+                '--push',
+                'origin',
+                'ssh://git@ghe.example.com:2222/team/app.git'
+            );
+            expect(await pullRequests.read(place)).not.toHaveProperty('gitHubCreate');
+        });
+
+        test('rejects ambiguous enterprise push schemes and does not disclose credentials', async () => {
+            const { path, place } = repoOn('https://user:secret@ghe.example.com/team/app.git');
+            gh.reply('feature', { body: graphql([]) });
+            const answer = await pullRequests.read(place);
+            expect(answer).toMatchObject({ access: 'ready', gitHubCreate: true });
+            expect(JSON.stringify(answer)).not.toContain('secret');
+            expect(gh.text()).not.toContain('secret');
+            git(path, 'remote', 'set-url', '--push', 'origin', 'git@ghe.example.com:team/app.git');
+            expect(await pullRequests.read(place)).not.toHaveProperty('gitHubCreate');
+        });
+
+        test('verifies an insteadOf rewrite at the host it reaches, without the credential it replaced', async () => {
+            const { path, place } = repoOn('https://user:secret@ghe.example.com/team/app.git');
+            git(path, 'config', 'url.https://other.example.com/.insteadOf', 'https://user:secret@ghe.example.com/');
+            gh.reply('feature', { body: graphql([]) });
+
+            const answer = await pullRequests.read(place);
+
+            expect(answer).toMatchObject({
+                access: 'ready',
+                repo: { host: 'other.example.com', owner: 'team', name: 'app' },
+                gitHubCreate: true,
+            });
+            expect(JSON.stringify(answer)).not.toContain('secret');
+            expect(gh.text()).not.toContain('secret');
+            expect(gh.text()).not.toContain('ghe.example.com');
+            expect(gh.calls().some(call => call.includes('--hostname') && call.includes('other.example.com'))).toBe(
+                true
+            );
+        });
+
+        test('does not claim an unverified host when gh is unavailable, signed out or its read fails', async () => {
+            const { place } = repoOn('git@ghe.example.com:team/app.git');
+            const noGh = new PullRequests({ env: () => ({ PATH: '' }), fallbackPaths: [], now: () => now });
+            expect(await noGh.read(place)).not.toHaveProperty('gitHubCreate');
+            gh.signOut();
+            expect(await pullRequests.read(place)).not.toHaveProperty('gitHubCreate');
+            gh.signIn();
+            now += 60_000;
+            gh.reply('feature', { stderr: 'gh: Bad gateway (HTTP 502)', code: 1 });
+            await expect(pullRequests.read(place)).rejects.toThrow();
+        });
+
+        test('does not retain enterprise verification after a later gh failure', async () => {
+            const { place } = repoOn('git@ghe.example.com:team/app.git');
+            gh.reply('feature', { body: graphql([]) });
+            expect(await pullRequests.read(place)).toMatchObject({ access: 'ready', gitHubCreate: true });
+            now += 60_000;
+            gh.signOut();
+            expect(await pullRequests.read(place)).toMatchObject({ access: 'not_signed_in' });
+            expect(await pullRequests.read(place)).not.toHaveProperty('gitHubCreate');
         });
 
         test('says there is no remote for a repository with no origin, and runs no gh', async () => {
