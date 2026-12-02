@@ -794,27 +794,27 @@
                 },
                 "2962:31356": {
                     "file": "page.svg",
-                    "fingerprint": "9b784e92ba39df4f5dcaebcc49865bae862ddd318bd8940030353a871a2823ad",
+                    "fingerprint": "e40216b19a2125df627e0fe6dd292d27295228264900641f1918b60256ab6a8c",
                     "name": "page",
                     "sourceHash": "4d8ea358a77a852bced5104acacf8a3745e02d1609edc5ba0133944c86d4d19f"
                 },
                 "12368:119417": {
                     "file": "metadata.svg",
-                    "fingerprint": "f2a7587ecfbcb3f8e5a590a1eb0c256e4ab5a77b34937455f65b58b330529203",
+                    "fingerprint": "fb5ce1de4c989356a279fe0d64709267757faa7e90e06c0a2018b75fc17f30d3",
                     "name": "metadata",
-                    "sourceHash": "1280ab32cf67e6c0b2e27b4294923ad48c43556301a0763dbc72accd36f9e0d8"
+                    "sourceHash": "bc10750eab2199ecda6a95adc63bc7768c5e3633d8267262f9c93774ab7d39f1"
                 },
                 "12960:181395": {
                     "file": "file-arrow.svg",
-                    "fingerprint": "0f5f1f1e8a8a536fa0e4b15f48170a43d74f90457740442852f07c47583eff4d",
+                    "fingerprint": "cb27e636fe2b6b6f5d27c12115268018b32157703de0cacc97634ecc00520729",
                     "name": "file-arrow",
-                    "sourceHash": "cb42ae8aac75f6ac540b6c40bd7be886c40197ea4298ac3d7bb750b25c2d172a"
+                    "sourceHash": "391f712337e39e49ed304abc70599cab38b2d794ef7823f61a8f6dc25ef21907"
                 },
                 "16812:136198": {
                     "file": "file-plus.svg",
-                    "fingerprint": "db8b0dd75f1d0818d5b4f6eb7d4a7054ffa33192eba43d96359c583a187d4075",
+                    "fingerprint": "7d0a02e452b4cfc0c29354680f77c90fa2740820d4990c45f359d14a813fb927",
                     "name": "file-plus",
-                    "sourceHash": "b2793bf63e00955282f8e8462d43c5d77efb8a59af6c388a7e740c06ce17aaf0"
+                    "sourceHash": "7a961595e47e29cce1ae5f9241af5c828c5b22cb7bfdcce7e146232ab48998cc"
                 },
                 "1413:6364": {
                     "file": "folder.svg",
@@ -2491,9 +2491,9 @@
                     "sourceHash": "3083e2190996a85572d4a7f005d05f9b4711d8104613ce4478b49b3c5e0097c8"
                 },
                 "16678:129116": {
-                    "file": "merge-into.svg",
-                    "fingerprint": "4f11dcc8b3e91bddf66bffbe65615524f71d87a0bb38f8f4792462fb8bc04c42",
-                    "name": "merge-into",
+                    "file": "unsplit.svg",
+                    "fingerprint": "c4208223a27fc26bd7d8d6c49423e5e2a30841e614896751352473e516c1449c",
+                    "name": "unsplit",
                     "sourceHash": "7dcb92d359277fd3779ceb433de772617ca7c5e8220c8c37af3e1bbca839fdd2"
                 },
                 "11881:127129": {
@@ -2520,6 +2520,12 @@
                     "name": "vsc",
                     "sourceHash": "845b0f7608c04aa04f5b9bbb4b51f3dfc167c227df5d12cdbb6c0283e8b0c388"
                 },
+                "16827:129031": {
+                    "file": "merge-base.svg",
+                    "fingerprint": "4de0d37d96c028e7cf784278d9a6830333a3f9ba872acd3b81fe1878a13bff3d",
+                    "name": "merge-base",
+                    "sourceHash": "0fb30371d5fc5df9efa1574ea9e9aba826a47b14275c5006e7e8aa0fecef2508"
+                },
                 "16637:129550": {
                     "file": "merge.svg",
                     "fingerprint": "3706ec02f0246eafdbc071ff9ef4dd0f9872fe82e39e7a200df8e9e987acde33",
@@ -2532,6 +2538,12 @@
                     "name": "commit",
                     "sourceHash": "b8fef63f8223334cc589ab8230107ece79775176e2dde6dab2508e73edb2df48"
                 },
+                "16816:136218": {
+                    "file": "commit-push.svg",
+                    "fingerprint": "9cd0a7233dfe6b393262975dcedd56415aa1d24758ecc1c84c8d6479593226b1",
+                    "name": "commit-push",
+                    "sourceHash": "6353df24ddabb2ae856f902e92c68bca6a031065dc8bf871c182d5bc3fb9db27"
+                },
                 "11881:142701": {
                     "file": "version-2.svg",
                     "fingerprint": "1a26698fedd7315d6353d7673724f848804de6cdf15320d0b3917ada6a783833",
@@ -2540,9 +2552,21 @@
                 },
                 "16678:11": {
                     "file": "merge-cancel.svg",
-                    "fingerprint": "ae9e1e53333a583aadfab91b2330a4fc3ca944443cf6e8ecad5622b3de6ea700",
+                    "fingerprint": "1e93cf0a828e62df40f301505a6edb497a5fea025c87bb6a80d22e03e8b59395",
                     "name": "merge-cancel",
-                    "sourceHash": "3f39a06bc80f4704326f0e2e417b3993d7083e2d705c337db74170fa7328ed24"
+                    "sourceHash": "c2aea711572166012cf3b318cdc271f8e94f7a60ad43e11cfc20b1757d792d59"
+                },
+                "16862:132269": {
+                    "file": "merge-into.svg",
+                    "fingerprint": "ac841f6c478d8227e0f05bc3ed0508c475e8b1a2aa41793a98dfb2f61ed04edf",
+                    "name": "merge-into",
+                    "sourceHash": "2a3259bb0894e0d7bca2d40fa79a4f97c7e1152f9be92523c87cd91caae2b8fe"
+                },
+                "16827:129039": {
+                    "file": "diff.svg",
+                    "fingerprint": "3c37cd6624af0a1a67e39d5ce599f0c10fa0768f840657d1889c572eb9186902",
+                    "name": "diff",
+                    "sourceHash": "ba00f8860658f74f48de42c4e10750dbe1ed3a000920f47d9c38fb571fe21db0"
                 },
                 "12365:119400": {
                     "file": "camera.svg",
@@ -2837,18 +2861,6 @@
                     "fingerprint": "cf26e80e3149a3ec327a79bce086cd2cbabe4e33a93540358bddf325f35f7297",
                     "name": "spatula",
                     "sourceHash": "c0d6dda7e2a79d30089d9d49dc1eb6b1114ebd8c58c6a114b21a2fdcc63dd73f"
-                },
-                "16827:129031": {
-                    "file": "merge-base.svg",
-                    "fingerprint": "4de0d37d96c028e7cf784278d9a6830333a3f9ba872acd3b81fe1878a13bff3d",
-                    "name": "merge-base",
-                    "sourceHash": "0fb30371d5fc5df9efa1574ea9e9aba826a47b14275c5006e7e8aa0fecef2508"
-                },
-                "16827:129039": {
-                    "file": "diff.svg",
-                    "fingerprint": "3c37cd6624af0a1a67e39d5ce599f0c10fa0768f840657d1889c572eb9186902",
-                    "name": "diff",
-                    "sourceHash": "ba00f8860658f74f48de42c4e10750dbe1ed3a000920f47d9c38fb571fe21db0"
                 }
             },
             "nodeId": "12522:118247"
