@@ -109,3 +109,21 @@
     opacity: 1;
     pointer-events: auto;
 }
+
+/* Wide has no resize edge, so draw its line while the return control is hovered. */
+.panel[data-expanded] .sizeHandle::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    left: 50%;
+    width: var(--spacing-2);
+    translate: -50% 0;
+    border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
+    background-color: var(--color-primary-light);
+    opacity: 0;
+    pointer-events: none;
+}
+
+.panel[data-expanded] .sizeHandle:hover::before {
+    opacity: 1;
+}

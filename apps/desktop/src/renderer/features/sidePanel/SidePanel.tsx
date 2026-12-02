@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { PanelLoadingState } from '@clowdy/components/Panel';
-import { Collapse, Expand } from '@clowdy/icons/16';
+import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
 import { lazy, Suspense } from 'react';
 
 import { useProjectUi } from '../../stores';
@@ -50,7 +50,7 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                         tooltip={expanded ? 'Use half width' : 'Expand side panel'}
                         onPress={() => setSize(expanded ? 'half' : 'wide')}
                     >
-                        {expanded ? <Collapse /> : <Expand />}
+                        {expanded ? <ArrowRight size={12} /> : <ArrowLeft size={12} />}
                     </Button>
                 </div>
             )}
