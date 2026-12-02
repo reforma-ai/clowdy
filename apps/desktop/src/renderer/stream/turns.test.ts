@@ -567,6 +567,18 @@ describe('streamBlocks', () => {
         expect(streamBlocks(items, active)).toEqual(groupToolRuns(foldFinishedWork(items, active)));
     });
 
+    it('reuses earlier turns until a child link in that turn changes', () => {
+        const items = conversation();
+        const first = streamBlocks(items, true, new Set(['another-run:call']));
+        const unrelated = streamBlocks(items, true, new Set(['another-run:call', 'another-run:second']));
+        const linked = streamBlocks(items, true, new Set(['r:t-1000']));
+        const removed = streamBlocks(items, true, new Set());
+
+        expect(unrelated[0]).toBe(first[0]);
+        expect(linked[0]).not.toBe(unrelated[0]);
+        expect(removed[0]).not.toBe(linked[0]);
+    });
+
     it("keeps the blocks of a turn the person wrote past while the latest one streams, and makes them again when one of the turn's items changes", () => {
         const items = conversation();
         const first = streamBlocks(items, true);

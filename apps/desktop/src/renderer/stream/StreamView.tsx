@@ -4,8 +4,10 @@ import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { useStickToBottom } from '@clowdy/components/hooks';
 import { Show } from '@clowdy/components/Show';
 import { ArrowDown } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { Fragment, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 
+import { useOptionalProjectState } from '../stores/hooks';
 import { COMPACT_TOOL } from './compaction';
 import { ForkDivider, type ForkOrigin } from './ForkDivider';
 import { IdleNotice } from './IdleNotice';
@@ -128,7 +130,7 @@ export interface StreamViewProps {
  * while it is there. A turn that is over shows what was asked and the answer, and the work between them under one
  * "Worked for" line.
  */
-export function StreamView({
+export const StreamView = observer(function StreamView({
     items,
     entranceIds,
     onEntrancesShown,
@@ -190,8 +192,20 @@ export function StreamView({
         },
         [initialPosition, scrollMemory, stickScrollRef]
     );
+    const project = useOptionalProjectState();
+    const nextChildCalls = new Set<string>();
+    for (const run of project?.runs.values() ?? []) {
+        if (run.parentRunId && run.parentToolCallId) nextChildCalls.add(`${run.parentRunId}:${run.parentToolCallId}`);
+    }
+    const childCallsRef = useRef<ReadonlySet<string>>(nextChildCalls);
+    if (
+        childCallsRef.current.size !== nextChildCalls.size ||
+        [...nextChildCalls].some(key => !childCallsRef.current.has(key))
+    )
+        childCallsRef.current = nextChildCalls;
+    const childCalls = childCallsRef.current;
     const marks = useMemo(() => turnMarks(items), [items]);
-    const blocks = useMemo(() => streamBlocks(items, active), [items, active]);
+    const blocks = useMemo(() => streamBlocks(items, active, childCalls), [items, active, childCalls]);
     const imageAttachments = useMemo(
         () =>
             items.flatMap(item =>
@@ -240,8 +254,9 @@ export function StreamView({
             onDecide,
             errorAction,
             active,
+            childCalls,
         }),
-        [messageActions, editing, onAnswer, onDecide, errorAction, active]
+        [messageActions, editing, onAnswer, onDecide, errorAction, active, childCalls]
     );
 
     const divider = forkedFrom && <ForkDivider title={forkedFrom.title} onOpen={forkedFrom.onOpen} />;
@@ -346,7 +361,7 @@ export function StreamView({
             </ImageAttachmentsContext>
         </StreamLinksContext>
     );
-}
+});
 
 function WaitingNotice({ message, until }: { message: string; until?: number }) {
     const [now, setNow] = useState(() => Date.now());

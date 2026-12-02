@@ -124,6 +124,52 @@ async function draw(calls: StreamItemBody[], active = true, given: StreamLinks =
 }
 
 describe("the card of an agent's own sub-agent", () => {
+    it('promotes a linked tool into a card when its child arrives, including in finished work', async () => {
+        const project = store.selectedProject!;
+        const child = project.runs.get('r-na-01')!;
+        const call: ToolBody = {
+            ...fixtureCall('tc-agent-1'),
+            name: 'Task: read hello.txt',
+            input: { _toolName: 'task', prompt: 'Read hello.txt' },
+        };
+        const items: StreamItem[] = [
+            { id: 'question', runId: 'r-orch-1', seq: 0, at: 0, body: { kind: 'user', text: 'Read it' } },
+            {
+                id: 'other',
+                runId: 'r-orch-1',
+                seq: 1,
+                at: 1,
+                body: { ...call, toolCallId: 'other', name: 'Task: unrelated' },
+            },
+            { id: 'call', runId: 'r-orch-1', seq: 2, at: 2, body: call },
+            { id: 'answer', runId: 'r-orch-1', seq: 3, at: 3, body: { kind: 'assistant', text: 'Done', done: true } },
+        ];
+        runInAction(() => project.runs.delete(child.id));
+        const opened = vi.fn();
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <StreamView items={items} links={{ onOpenRun: opened }} />
+                </RootStoreProvider>
+            )
+        );
+        const worked = [...container.querySelectorAll('button')].find(button =>
+            button.textContent?.startsWith('Worked')
+        )!;
+        await act(async () => worked.click());
+        expect(cards()).toHaveLength(0);
+
+        await act(async () => {
+            runInAction(() => project.runs.set(child.id, child));
+        });
+        expect(cards()).toHaveLength(1);
+        expect(card().getAttribute('data-outcome')).toBe('finished');
+        expect(text()).toContain(child.result);
+        await act(async () => opener()!.click());
+        expect(opened).toHaveBeenCalledWith(child.id);
+        expect(container.textContent).toContain('Task: unrelated');
+    });
+
     it('keeps the sub-agent card and its link when an image result cannot be displayed', async () => {
         await draw([{ ...fixtureCall('tc-agent-1'), imageError: 'Image unavailable' }]);
 

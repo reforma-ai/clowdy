@@ -160,12 +160,17 @@ export function agentReport(
 }
 
 /** The native child a sub-agent call started: the run of the project that names the call as its `parentToolCallId`. */
-export function childOfCall(runs: Iterable<Run>, toolCallId: string): Run | undefined {
+export function childOfCall(runs: Iterable<Run>, toolCallId: string, parentRunId?: string): Run | undefined {
     let found: Run | undefined;
 
     for (const run of runs) {
         // Tool call ids are the agent's own, unique in practice; the newest run wins should two ever share one.
-        if (run.parentToolCallId === toolCallId && (!found || run.createdAt >= found.createdAt)) found = run;
+        if (
+            run.parentToolCallId === toolCallId &&
+            (!parentRunId || run.parentRunId === parentRunId) &&
+            (!found || run.createdAt >= found.createdAt)
+        )
+            found = run;
     }
 
     return found;

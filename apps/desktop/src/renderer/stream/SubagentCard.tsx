@@ -24,6 +24,7 @@ export interface SubagentCardProps {
     call: ToolBody;
     /** The stream's run is going: a call that is still running may be live, not left unfinished. */
     active: boolean;
+    parentRunId?: string;
 }
 
 /**
@@ -32,10 +33,10 @@ export interface SubagentCardProps {
  * When the agent reported the sub-agent's work, the daemon made a native child run under this call, which the activity and the report come from and a press
  * opens; an agent that reported nothing leaves a card that only says it ran.
  */
-export function SubagentCard({ call, active }: SubagentCardProps) {
+export function SubagentCard({ call, active, parentRunId }: SubagentCardProps) {
     const project = useProjectState();
     const { onOpenRun } = use(StreamLinksContext);
-    const child = childOfCall(project.runs.values(), call.toolCallId);
+    const child = childOfCall(project.runs.values(), call.toolCallId, parentRunId);
     // The child run, when there is one, says how it ended; a call that never ended is over once its run is, though the run may work again.
     const outcome = agentOutcome(call, child, active);
     const live = outcome === undefined;
