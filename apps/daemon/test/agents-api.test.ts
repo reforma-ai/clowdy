@@ -60,6 +60,7 @@ describe('GET /v1/agents', () => {
             'grok',
             'omp',
             'hermes',
+            'pi',
         ]);
         // The test daemon finds nothing on this machine, so every built-in agent is missing whatever is installed here.
         expect(
