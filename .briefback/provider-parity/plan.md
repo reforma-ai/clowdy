@@ -89,15 +89,15 @@ Move vendor-specific launch effects, limits, names and question matching into pr
 
 Probe installed providers and their current primary documentation; enable only supported, verified capabilities using provider-owned fields and document remaining gaps.
 
-- [ ] Complete
-  - [ ] Evidence-backed feasible parity improvements implemented
-  - [ ] Remaining unknowns and unsupported capabilities recorded
+- [x] Complete
+  - [x] Evidence-backed feasible parity improvements implemented
+  - [x] Remaining unknowns and unsupported capabilities recorded
 
 **Files:** `apps/daemon/src/providers/` modules and relevant tests; `.briefback/provider-parity/research/` for evidence.
 
 **Done when:** Each investigated provider's added capability is backed by a probe or primary documentation and gaps are explicit.
 **Verify:** Focused provider tests and isolated real provider flows where available.
-**Commits:** None yet.
+**Commits:** d79271534, 4ca42ae60, ff032ae85, 2f83c1630, ba41e3105 — OpenCode, Gemini, omp, and Hermes capabilities. Checked: disposable provider handshakes and Hermes compaction with a local mock, focused daemon tests, and the full integrated test suite at ba41e3105. Not checked: real accounts and model responses, actual omp compaction, Hermes post-compression reload, and other platforms. Copilot and Grok required sign-in to open a session; OpenCode did not advertise compact in the tested release.
 
 ## Stage 6 — Provider-owned discovery and usage facts (CLO-466)
 

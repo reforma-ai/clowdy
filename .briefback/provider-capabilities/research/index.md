@@ -2,6 +2,8 @@
 
 Research only, for `CLO-463`. Snapshot 2026-12-02 on the worktree `clowdy/dev`. No production files were edited, no tests were run, and no sign-in was started.
 
+This is the initial research snapshot, not a description of the final implementation. Later disposable CLI probes and changes are recorded on `CLO-463`. OpenCode, Gemini, and omp gained model discovery; Gemini gained legacy model and permission selection; omp gained compact support; and Hermes gained edit-policy presets and compress support. Hermes v0.23.3 compressed a resumed 30-message session to 12 using a local mock model. Real account behavior, real model responses, and reloading the compressed transcript remain unverified.
+
 ## Question and scope
 
 Which capability gaps for the nine registered agents are backed by a live handshake or by current primary docs, and which of those Clowdy can already apply without a new engine concept?
