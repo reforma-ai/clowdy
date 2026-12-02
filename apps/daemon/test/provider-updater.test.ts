@@ -367,6 +367,64 @@ esac
         service.stop();
     });
 
+    test('Grok`s own check and updater, as grok.ts is meant to declare them, offer and run the update', async () => {
+        // The data `grok.ts` takes (CLO-486 owns the file): `updater: { args: ['update'], check: { args: ['update', '--check', '--json'], read: readCheckJson } }`.
+        const s = setup('grok', {
+            provider: original => ({
+                ...original,
+                updater: { args: ['update'], check: { args: ['update', '--check', '--json'], read: readCheckJson } },
+            }),
+        });
+        const program = join(s.bin, 'grok');
+        writeFileSync(join(s.bin, 'grok.version'), '1.0.98');
+        writeFileSync(
+            program,
+            `#!/bin/sh
+dir="${s.bin}"
+installed="$(cat "$dir/grok.version")"
+case "$1" in
+  --version) echo "grok $installed (11c359439e88) [stable]" ;;
+  update)
+    if [ "$2" = "--check" ] && [ "$3" = "--json" ]; then
+      if [ "$installed" = "1.0.99" ]; then available=false; else available=true; fi
+      echo "{\\"currentVersion\\":\\"$installed\\",\\"latestVersion\\":\\"1.0.99\\",\\"updateAvailable\\":$available,\\"installer\\":\\"npm\\",\\"channel\\":\\"stable\\",\\"autoUpdate\\":null,\\"error\\":null}"
+    else
+      echo 1.0.99 > "$dir/grok.version"; echo "Updated grok to 1.0.99"
+    fi ;;
+  *) exit 2 ;;
+esac
+`,
+            { mode: 0o755 }
+        );
+        const service = new ProvidersService({
+            registry: s.registry,
+            providers: [{ ...s.provider, read: undefined, login: undefined }],
+            announce: () => undefined,
+            dataDir: join(s.dir, 'data'),
+        });
+        const view = async () => service.decorate(await s.registry.list())[0]!;
+        const until = async (done: (info: Awaited<ReturnType<typeof view>>) => boolean) => {
+            for (let attempt = 0; attempt < 300; attempt++) {
+                const info = await view();
+                if (done(info)) return info;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            throw new Error('The card did not reach the state');
+        };
+        expect(await until(info => info.release?.state === 'available')).toMatchObject({
+            version: '1.0.98',
+            updateCommand: 'grok update',
+            release: { state: 'available', latestVersion: '1.0.99' },
+        });
+        service.maintain('grok', 'update');
+        expect(await until(info => info.maintenance?.state === 'done')).toMatchObject({
+            version: '1.0.99',
+            maintenance: { message: 'Updated from 1.0.98 to 1.0.99' },
+        });
+        expect((await until(info => info.release?.state === 'current')).release?.latestVersion).toBe('1.0.99');
+        service.stop();
+    });
+
     test('a check that fails or is not understood leaves the release unknown, and an override path is not asked', async () => {
         const s = setup('cursor');
         fakeCursor(s.bin);
