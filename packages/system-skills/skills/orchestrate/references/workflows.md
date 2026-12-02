@@ -20,7 +20,7 @@ Load this when work looks like a fan-out over a list, a fixed gate or many simil
 | Same mechanical change in many places (rename, API migration, doc fix in 30 files) | Many similar units, a known list, checkable results; a restart must not redo finished files | Pipeline over the list with `isolation: 'worktree'` writers, then your merge of the branches |
 | Research across many sources or subsystems | Breadth beyond one context, independent reads | Parallel readers that return a small schema, one synthesis call |
 | Independent judges on a design | Diverse approaches before committing | N drafts from different angles, a voting panel of judges, one synthesis or your decision |
-| Long gate (build, test, lint, probe) that runs in order and survives a restart | Fixed steps, checkable outcomes | One call per step returning `{ ok, evidence }`; stop at the first failure |
+| Long gate (build, test, lint, probe) that must run in order and survive a restart | Fixed steps, checkable outcomes | One call per step returning `{ ok, evidence }`; stop at the first failure |
 | Discovery of unknown size (bugs, edge cases) | Loop until nothing new arrives | Loop with a hard cap of rounds, a `log` of what the cap left out, and `complete: false` in the result when it stopped there |
 
 ## 3. The five that do not
