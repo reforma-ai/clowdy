@@ -28,6 +28,9 @@ export interface AgentInfo {
     updateGuide?: string;
     /** Latest stable release check in the selected environment. */
     release?: AgentRelease;
+    canInstall?: boolean;
+    canUpdate?: boolean;
+    maintenance?: AgentMaintenance;
     /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.8.0`. */
     launch: string;
     /** The package fetched on first start (an adapter), when there is one. Needs network once. */
@@ -58,6 +61,10 @@ export interface AgentInfo {
     /** What the person changed about how the agent starts: a program they chose, variables they added. Absent when nothing was changed. */
     overrides?: AgentOverrides;
 }
+
+export type AgentMaintenance =
+    | { state: 'running' | 'done'; action: 'install' | 'update' }
+    | { state: 'failed'; action: 'install' | 'update'; message: string };
 
 export type AgentRelease =
     | { state: 'checking' | 'unknown' }

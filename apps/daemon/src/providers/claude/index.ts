@@ -15,6 +15,8 @@ import type { Provider } from '../types';
 const CLOWDY_COMMAND: SettingEffect = { providerData: { allowedTools: ['Bash(clowdy:*)'] } };
 
 export const claude: Provider = {
+    installGuide: 'https://code.claude.com/docs/en/setup',
+    updateGuide: 'https://code.claude.com/docs/en/setup',
     gitTextPriority: 1,
     pullRequest: { kind: 'comparison', run: claudePullRequest },
     commitMessage: { kind: 'process', recipe: claudeCommitRecipe },

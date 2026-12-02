@@ -2,6 +2,7 @@ import { homedir, tmpdir } from 'node:os';
 
 import { PROVIDERS } from './builtin';
 import { LoginSessions } from './login';
+import { Maintenance } from './maintenance';
 import { ReleaseChecks } from './releases';
 
 import type { AgentInfo, AgentSignIn, AgentUsage } from '@clowdy/protocol';
@@ -28,6 +29,7 @@ export interface ProvidersOptions {
     home?: string;
     cwd?: string;
     loginTimeoutMs?: number;
+    dataDir?: string;
 }
 
 interface Entry {
@@ -53,12 +55,14 @@ export class ProvidersService {
     private freshMs: number;
     private logins: LoginSessions;
     private releases: ReleaseChecks;
+    private maintenance: Maintenance;
     /** Fires in `stop`: programs a read started end, and nothing starts or announces after it. */
     private stopper = new AbortController();
 
     constructor(private options: ProvidersOptions) {
         this.providers = new Map((options.providers ?? PROVIDERS).map(provider => [provider.spec.id, provider]));
         this.now = options.now ?? Date.now;
+        this.maintenance = new Maintenance(options.registry, this.providers, options.dataDir, () => this.announce());
         this.releases = new ReleaseChecks(this.providers, () => this.announce(), options.fetch, this.now);
         this.freshMs = options.freshMs ?? FRESH_MS;
         this.logins = new LoginSessions({
@@ -71,6 +75,10 @@ export class ProvidersService {
             cwd: options.cwd ?? tmpdir(),
             timeoutMs: options.loginTimeoutMs,
         });
+    }
+
+    maintain(id: string, action: 'install' | 'update'): void {
+        this.maintenance.start(id, action);
     }
 
     /** Starts the agent's own login for the person; progress shows in `signInSession`. */
@@ -87,12 +95,13 @@ export class ProvidersService {
         this.stopper.abort();
         this.logins.stop();
         this.releases.stop();
+        this.maintenance.stop();
     }
 
     /** The agents as `GET /v1/agents` answers: what the registry found, plus what is known of each account and its usage; stale reads start in the background. */
     decorate(infos: AgentInfo[]): AgentInfo[] {
         return infos.map(raw => {
-            const info = this.releases.decorate(raw);
+            const info = this.maintenance.decorate(this.releases.decorate(raw));
             const provider = this.providers.get(info.id);
 
             // A provider with no reader and no login has nothing to add to what the registry found.

@@ -558,6 +558,13 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     /** Starts the agent's own login for the person (also to sign in again as someone else). Answers at once; the progress is `AgentInfo.signInSession`. Refused when one is running. */
     z.object({ ...base, type: z.literal('agent.signIn'), id: z.string().min(1) }),
+    /** Installs a missing client or updates a Clowdy-managed client. */
+    z.object({
+        ...base,
+        type: z.literal('agent.maintain'),
+        id: z.string().min(1),
+        action: z.enum(['install', 'update']),
+    }),
     /** Stops a sign-in in progress. */
     z.object({ ...base, type: z.literal('agent.cancelSignIn'), id: z.string().min(1) }),
     /** Removes an agent that was added; the built-in ones can only be switched off. */

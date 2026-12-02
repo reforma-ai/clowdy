@@ -58,6 +58,28 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             onRefresh={() => void commands.refresh()}
                         />
                     )}
+                    {agent.canInstall && agent.maintenance?.state !== 'running' && (
+                        <Button
+                            variant="filled"
+                            color="primary"
+                            size="sm"
+                            onPress={() => void commands.maintain('install')}
+                        >
+                            Install
+                        </Button>
+                    )}
+                    {agent.canUpdate &&
+                        agent.release?.state === 'available' &&
+                        agent.maintenance?.state !== 'running' && (
+                            <Button
+                                variant="filled"
+                                color="primary"
+                                size="sm"
+                                onPress={() => void commands.maintain('update')}
+                            >
+                                Update
+                            </Button>
+                        )}
                     {agent.installGuide && (
                         <>
                             <Button
@@ -89,7 +111,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             Check for updates
                         </Button>
                     )}
-                    {agent.release?.state === 'available' && agent.updateGuide && (
+                    {agent.release?.state === 'available' && agent.updateGuide && !agent.canUpdate && (
                         <Button variant="bordered" size="sm" href={agent.updateGuide} target="_blank" rel="noreferrer">
                             Update instructions
                         </Button>
@@ -106,9 +128,22 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     />
                 </div>
 
+                {agent.maintenance?.state === 'running' && (
+                    <Text variant="xs" color="secondary" className={styles.signIn} role="status">
+                        {agent.maintenance.action === 'install' ? 'Installing' : 'Updating'} in the selected
+                        environment…
+                    </Text>
+                )}
+                {agent.maintenance?.state === 'failed' && (
+                    <Text variant="xs" color="danger" className={styles.signIn} role="alert">
+                        {agent.maintenance.message}
+                    </Text>
+                )}
                 {agent.release?.state === 'available' && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
-                        {`A newer release, ${agent.release.latestVersion}, has been published. Update using the method that installed this client`}
+                        {agent.canUpdate
+                            ? `A newer release, ${agent.release.latestVersion}, has been published`
+                            : `A newer release, ${agent.release.latestVersion}, has been published. Update using the method that installed this client`}
                     </Text>
                 )}
                 {agent.release?.state === 'checking' && (

@@ -10,6 +10,7 @@ import type { Provider } from '../types';
 export const codex: Provider = {
     installGuide: 'https://developers.openai.com/codex/cli/',
     updateGuide: 'https://developers.openai.com/codex/cli/',
+    managedNpm: { package: '@openai/codex', binary: 'codex' },
     async latestRelease(fetcher, signal) {
         const response = await fetcher('https://registry.npmjs.org/@openai%2fcodex/latest', { signal });
         if (!response.ok) throw new Error('Cannot read the Codex release');

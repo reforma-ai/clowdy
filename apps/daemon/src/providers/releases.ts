@@ -69,7 +69,8 @@ export class ReleaseChecks {
             if (!installed) throw new Error('Installed version or release channel is unknown');
             const version = await check(
                 this.fetcher,
-                AbortSignal.any([this.abort.signal, entry.controller.signal, AbortSignal.timeout(10_000)])
+                AbortSignal.any([this.abort.signal, entry.controller.signal, AbortSignal.timeout(10_000)]),
+                info.version
             );
             const latest = stableVersion(version);
             if (!latest) throw new Error('The available version is not a stable release');

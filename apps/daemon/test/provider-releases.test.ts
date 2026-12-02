@@ -80,3 +80,38 @@ describe('provider release checks', () => {
         service.stop();
     });
 });
+
+describe('OpenCode release channels', () => {
+    test('checks the v1 release without crossing into v2', async () => {
+        let url = '';
+        const fetcher = (async (input: RequestInfo | URL) => {
+            url = String(input);
+            return Response.json({ version: '1.19.6' });
+        }) as typeof fetch;
+        const opencode = PROVIDERS.find(provider => provider.spec.id === 'opencode')!;
+        expect(await opencode.latestRelease!(fetcher, AbortSignal.timeout(1000), '1.0.0')).toBe('1.19.6');
+        expect(url).toBe('https://registry.npmjs.org/opencode-ai/latest');
+    });
+
+    test('checks the v2 release without crossing into v1', async () => {
+        let url = '';
+        const fetcher = (async (input: RequestInfo | URL) => {
+            url = String(input);
+            return Response.json({ version: '2.4.3' });
+        }) as typeof fetch;
+        const opencode = PROVIDERS.find(provider => provider.spec.id === 'opencode')!;
+        expect(await opencode.latestRelease!(fetcher, AbortSignal.timeout(1000), '2.0.0')).toBe('2.4.3');
+        expect(url).toBe('https://registry.npmjs.org/@opencode%2fcli/latest');
+    });
+
+    test('refuses an unknown major version', async () => {
+        const opencode = PROVIDERS.find(provider => provider.spec.id === 'opencode')!;
+        await expect(opencode.latestRelease!(fetch, AbortSignal.timeout(1000), '3.0.0')).rejects.toThrow();
+    });
+
+    test('refuses a release returned for a different major version', async () => {
+        const fetcher = (async () => Response.json({ version: '2.4.3' })) as unknown as typeof fetch;
+        const opencode = PROVIDERS.find(provider => provider.spec.id === 'opencode')!;
+        await expect(opencode.latestRelease!(fetcher, AbortSignal.timeout(1000), '1.0.0')).rejects.toThrow();
+    });
+});

@@ -4,6 +4,7 @@ import { COMMIT_MESSAGE_SETTING_ID, PERMISSION_PRESET_NAMES, PERMISSION_PRESETS 
 
 import { errorMessage } from '../../errors';
 import { PROVIDERS } from '../../providers/builtin';
+import { managedProgram } from '../../providers/maintenance';
 import { clientPermissions } from '../../providers/permissions';
 import { AGENT_ID, commitMessageSetting } from './catalog';
 import { Discovery } from './discovery';
@@ -446,7 +447,9 @@ export class AgentRegistry {
                 : (await this.discovery.find([entry.agent.command]))?.path;
         }
 
-        return (await this.discovery.find(entry.spec.programs))?.path;
+        const external = (await this.discovery.find(entry.spec.programs))?.path;
+        const managed = this.providers.find(provider => provider.spec.id === entry.id)?.managedNpm;
+        return external ?? (managed && managedProgram(this.dataDir, entry.id, managed.binary));
     }
 
     private async resolveAs(id: string, isolate: boolean): Promise<Resolution> {

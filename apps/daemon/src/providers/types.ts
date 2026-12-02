@@ -68,8 +68,10 @@ export interface Provider {
     installGuide?: string;
     /** Official instructions for updating an existing installation. */
     updateGuide?: string;
+    /** npm package and binary for Clowdy-owned, immutable installs. */
+    managedNpm?: { package: string; binary: string };
     /** Fetch the latest stable release; reject when its source cannot be read. */
-    latestRelease?(fetcher: typeof fetch, signal: AbortSignal): Promise<string>;
+    latestRelease?(fetcher: typeof fetch, signal: AbortSignal, installedVersion?: string): Promise<string>;
     commitMessage?:
         | { kind: 'process'; recipe: Recipe }
         | {

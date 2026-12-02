@@ -157,6 +157,32 @@ describe('the cards', () => {
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
     });
 
+    it('starts installation and refreshes after the managed client is ready', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                delete agent.path;
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Install'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'install' });
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.status).toBe('ready'));
+    });
+
+    it('starts an update only when the daemon offers a managed update', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.release = { state: 'available', latestVersion: '1.2.3' };
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Update'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+    });
+
     it('shows a note, and no usage or sign-in, for a program that is not installed', async () => {
         await start(
             withAgent('cursor', agent => {

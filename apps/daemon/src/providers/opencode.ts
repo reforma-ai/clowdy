@@ -30,6 +30,25 @@ export async function openCodeModels(context: ProbeContext): Promise<AgentModels
 }
 
 export const opencode: Provider = {
+    installGuide: 'https://opencode.ai/docs/',
+    updateGuide: 'https://opencode.ai/docs/',
+    async latestRelease(fetcher, signal, installedVersion) {
+        const major = installedVersion?.split('.')[0];
+        if (major !== '1' && major !== '2') throw new Error('Unknown OpenCode release channel');
+        const name = major === '1' ? 'opencode-ai' : '@opencode%2fcli';
+        const response = await fetcher(`https://registry.npmjs.org/${name}/latest`, { signal });
+        if (!response.ok) throw new Error('Cannot read the OpenCode release');
+        const data: unknown = await response.json();
+        if (
+            !data ||
+            typeof data !== 'object' ||
+            !('version' in data) ||
+            typeof data.version !== 'string' ||
+            !data.version.startsWith(`${major}.`)
+        )
+            throw new Error('Invalid OpenCode release');
+        return data.version;
+    },
     spec: {
         id: 'opencode',
         name: 'OpenCode',
