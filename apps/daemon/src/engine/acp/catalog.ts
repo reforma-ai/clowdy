@@ -88,6 +88,8 @@ export interface AgentSpec {
     isolation?: { env: string; dir: string; platforms: NodeJS.Platform[] };
     /** The `_meta` of the client capabilities in `initialize`: what this agent needs to hear to offer its full options (Cursor lists a model's effort only to a client that says it can show one). */
     clientMeta?: Record<string, unknown>;
+    /** Provider-specific ACP v1 child-session wire extension. */
+    v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** The message that makes the agent compact its conversation (verified: both report it as a "Compact conversation" tool call and a smaller context). Absent when it has none. */
     compact?: string;
     /**
