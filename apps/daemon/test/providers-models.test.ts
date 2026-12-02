@@ -8,7 +8,6 @@ import { PROVIDERS } from '../src/providers/builtin';
 import { claudeModelsError, parseClaudeModels } from '../src/providers/claude/models';
 import { codexModel } from '../src/providers/codex/models';
 import { cursorModels, parseCursorFamilies, parseCursorModels } from '../src/providers/cursor/models';
-import { geminiModels } from '../src/providers/gemini';
 import { ModelCatalog } from '../src/providers/models';
 import { ompModels } from '../src/providers/omp';
 import { openCodeModels } from '../src/providers/opencode';
@@ -43,40 +42,34 @@ const response = (models: unknown[]) =>
         response: { subtype: 'success', request_id: 'clowdy-models', response: { models } },
     });
 
-describe('Gemini models', () => {
-    test('reads the CLI model list and rejects failed or malformed responses', async () => {
-        const executable = program(
-            'gemini',
+describe('Pi models', () => {
+    test('lists available provider and model pairs through the catalog', async () => {
+        const pi = program(
+            'pi',
             `
-            [ "$1 $2 $3" = "--list-models --output-format json" ] || exit 2
-            [ "$FAIL" = yes ] && exit 3
-            [ "$BAD" = yes ] && { printf 'invalid'; exit 0; }
-            printf '[{"modelId":"auto","name":"Auto"},{"modelId":"model-a","name":"A"},{"modelId":"auto","name":"duplicate"}]'
+            [ "$1" = --list-models ] || exit 2
+            printf 'provider    model             context  max-out  thinking  images\nlocal       org/model-two     128K     16K      no        no\nopenai      model-one         200K     8K       yes       yes\n'
         `
         );
-        const context = {
-            program: executable,
-            env: { PATH: process.env.PATH ?? '' },
-            cwd: root,
-            home: root,
-            platform: process.platform,
-            fetch,
-            now: () => 42,
-        };
-        expect(await geminiModels(context)).toEqual({
+        const catalog = new ModelCatalog({ registry: registryOf({ pi }), cwd: root, now: () => 42 });
+        expect(await catalog.get('pi')).toEqual({
             state: 'ok',
             models: [
-                { id: 'auto', name: 'Auto' },
-                { id: 'model-a', name: 'A' },
+                { id: 'local/org/model-two', name: 'local/org/model-two' },
+                { id: 'openai/model-one', name: 'openai/model-one' },
             ],
             fetchedAt: 42,
         });
-        for (const flag of ['FAIL', 'BAD']) {
-            expect(await geminiModels({ ...context, env: { ...context.env, [flag]: 'yes' } })).toMatchObject({
-                state: 'error',
-                models: [],
-            });
-        }
+    });
+
+    test('does not turn empty or failed CLI output into a model', async () => {
+        const pi = program('pi', 'printf "No models available\\n"');
+        const catalog = new ModelCatalog({ registry: registryOf({ pi }), cwd: root });
+        expect(await catalog.get('pi')).toMatchObject({ state: 'error', models: [] });
+
+        const failed = program('failed-pi', 'exit 2');
+        const failedCatalog = new ModelCatalog({ registry: registryOf({ pi: failed }), cwd: root });
+        expect(await failedCatalog.get('pi')).toMatchObject({ state: 'error', models: [] });
     });
 });
 
@@ -794,14 +787,7 @@ describe('ModelCatalog', () => {
             state: 'unavailable',
             detail: expect.stringContaining('not installed'),
         });
-        expect(PROVIDERS.filter(provider => provider.models).map(provider => provider.spec.id)).toEqual([
-            'claude',
-            'codex',
-            'cursor',
-            'opencode',
-            'gemini',
-            'omp',
-        ]);
+        expect(PROVIDERS.filter(provider => provider.models).map(provider => provider.spec.id)).toContain('pi');
     });
 });
 

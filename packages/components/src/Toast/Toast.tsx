@@ -24,6 +24,8 @@ export type ToastOptions = {
     progress?: ToastProgress;
     /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
     action?: { label: string; onPress: () => void };
+    /** Makes the toast pressable without adding a visible action button. */
+    press?: { label: string; onPress: () => void };
     /** Dark on a light page, light on a dark page. On unless set to false. */
     contrast?: boolean;
 };
@@ -66,6 +68,17 @@ export function ToastRegion() {
                     data-type={t.content.type ?? 'default'}
                     data-contrast={t.content.contrast === false ? 'false' : undefined}
                 >
+                    {t.content.press && (
+                        <button
+                            type="button"
+                            className={styles.pressTarget}
+                            aria-label={t.content.press.label}
+                            onClick={() => {
+                                t.content.press?.onPress();
+                                queue.close(t.key);
+                            }}
+                        />
+                    )}
                     <div className={styles.body}>
                         <div className={styles.line} aria-hidden />
                         <div className={styles.content}>

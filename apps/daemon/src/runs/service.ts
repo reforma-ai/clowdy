@@ -227,7 +227,11 @@ export class RunService {
             const number = countRunsWithRole(this.store.db, project.id, input.role) + 1;
             const engine = this.resolveEngine(project, input.engine);
             // The project's model belongs to the project's agent: another agent has other models.
-            const model = input.model ?? (engine === this.resolveEngine(project) ? project.settings.model : undefined);
+            const model =
+                input.model ??
+                (engine === (projectEngine(project.settings) ?? this.config.engine)
+                    ? project.settings.model
+                    : undefined);
             const run: Run = {
                 id,
                 projectId: project.id,

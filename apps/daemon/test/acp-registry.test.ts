@@ -11,6 +11,7 @@ import { PROVIDERS } from '../src/providers/builtin';
 import type { AgentPermissions } from '@clowdy/protocol';
 
 const SPECS = PROVIDERS.map(provider => provider.spec);
+const STABLE_ADAPTER = /^(?:@[a-z0-9-]+\/)?[a-z0-9-]+@\d+\.\d+\.\d+$/;
 
 /** What `AgentInfo.permissions` says for an agent whose provider declares none: the client's pair, `full` by default. */
 const GENERIC_PERMISSIONS: AgentPermissions = {
@@ -112,9 +113,20 @@ describe('shared agent settings', () => {
 describe('Antigravity', () => {
     test('discovers the separate agent and preserves Gemini settings', async () => {
         const dataDir = join(root, 'antigravity-data');
+        mkdirSync(dataDir);
+        const oldSettings = {
+            enabled: false,
+            path: '/old/gemini',
+            env: { EXAMPLE: 'kept' },
+            permission: 'accept-edits',
+        };
+        writeFileSync(join(dataDir, 'agents.json'), JSON.stringify({ agents: [], overrides: { gemini: oldSettings } }));
         const reg = new AgentRegistry({ discovery: discovery(), dataDir });
         program('gemini', '1.0.0');
-        reg.update('gemini', { enabled: false });
+        expect((await reg.list()).some(agent => agent.id === 'gemini')).toBe(false);
+        expect((await reg.resolve('gemini')).ok).toBe(false);
+        reg.update('claude', { enabled: false });
+        expect(JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8')).overrides.gemini).toEqual(oldSettings);
         expect((await reg.resolve('antigravity')).ok).toBe(false);
         const agy = program('agy', '1.5.22');
         reg.refresh();
@@ -127,7 +139,7 @@ describe('Antigravity', () => {
             },
         });
         const restarted = new AgentRegistry({ discovery: discovery(), dataDir });
-        expect((await restarted.list()).find(agent => agent.id === 'gemini')).toMatchObject({ status: 'disabled' });
+        expect((await restarted.list()).some(agent => agent.id === 'gemini')).toBe(false);
         expect(await restarted.resolve('antigravity')).toMatchObject({ ok: true });
     });
 });
@@ -139,8 +151,20 @@ describe('the catalog', () => {
         expect(packages.length).toBeGreaterThan(0);
 
         for (const name of packages) {
-            expect(name).toMatch(/^@[a-z0-9-]+\/[a-z0-9-]+@\d+\.\d+\.\d+$/);
+            expect(name).toMatch(STABLE_ADAPTER);
         }
+    });
+
+    test.each([
+        ['pi-acp@0.0.35', true],
+        ['@vendor/adapter@1.2.3', true],
+        ['pi-acp@^0.0.35', false],
+        ['pi-acp@~0.0.35', false],
+        ['pi-acp@latest', false],
+        ['pi-acp@0.0.35-beta.1', false],
+        ['@vendor/adapter@1.2.3-rc.1', false],
+    ])('accepts only exact stable adapter pins: %s', (name, valid) => {
+        expect(STABLE_ADAPTER.test(name)).toBe(valid);
     });
 });
 
@@ -1235,6 +1259,33 @@ describe('AgentRegistry', () => {
         });
         expect(resolved.ok && resolved.agent.env).toMatchObject({ CODEX_PATH: codex, npm_config_omit: 'optional' });
         expect(resolved.ok && resolved.agent.scrub.some(pattern => pattern.test('OPENAI_API_KEY'))).toBe(true);
+    });
+
+    test('Pi uses the discovered executable and offers no unsupported approval preset', async () => {
+        const pi = program('pi', '1.7.0');
+        const reg = registry();
+
+        expect(await byId(reg, 'pi')).toMatchObject({
+            status: 'ready',
+            permissions: { default: 'full', presets: [{ id: 'full' }] },
+        });
+        expect(await reg.resolve('pi')).toMatchObject({
+            ok: true,
+            agent: {
+                command: process.execPath,
+                args: ['x', '--bun', 'pi-acp@0.0.35'],
+                env: { PI_ACP_PI_COMMAND: pi },
+                permission: { preset: 'full', answer: 'ask' },
+            },
+        });
+        const resolved = await reg.resolve('pi');
+        expect(
+            resolved.ok &&
+                resolved.agent.cancelPermissionRequest?.({
+                    toolCall: { toolCallId: 'pi-ui-choice', rawInput: { method: 'select' } },
+                    options: [],
+                })
+        ).toBe(true);
     });
 
     test('a path the user chose replaces the search, and a switch turns an agent off', async () => {
