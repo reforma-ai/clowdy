@@ -149,7 +149,6 @@
 
     [data-streamdown='inline-code-chip'] > * > span:first-child:not(:last-child) {
         margin-inline-end: var(--spacing-xs);
-        vertical-align: middle;
     }
 
     /* Lists */
