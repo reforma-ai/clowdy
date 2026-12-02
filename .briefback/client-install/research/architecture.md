@@ -29,3 +29,20 @@ This is static inspection and current source research, not a working installatio
 [Claude Code setup](https://code.claude.com/docs/en/setup) describes separate stable and latest channels, version limits and npm postinstall. Its recommended native installer manages its own versions; an npm latest check cannot establish the channel or constraints of an existing installation. Running sessions can retain executable files, so updates must not remove their old versions.
 
 [OpenCode](https://opencode.ai/docs/) v2 uses `@opencode/cli`; [the migration guide](https://opencode.ai/docs/migrate-v1/) explains that v1 and v2 share a command and configuration and migration can affect plugins. Do not silently migrate v1. The [ACP guide](https://opencode.ai/docs/cli/acp/) documents v2's ACP command, but compatibility with Clowdy remains unverified. The v1 and v2 release channels require separate checks.
+
+## Built-in provider coverage, 2026-12-02
+
+| Provider | Official methods and implications | Clowdy coverage |
+| --- | --- | --- |
+| Codex | npm and Homebrew have separate ownership; [OpenAI guide](https://developers.openai.com/codex/cli/) | Managed npm install/update on macOS and Linux x64/arm64; external installs use guide |
+| Claude | [Anthropic setup](https://code.claude.com/docs/en/setup) documents native, Homebrew and WinGet; channels and managed policies can pin versions | Published latest release comparison and managed npm installation; updates use the guide because effective MDM/server policy is unknown |
+| OpenCode | [Installation](https://opencode.ai/docs/) and [migration](https://opencode.ai/docs/migrate-v1/); v1 and v2 have incompatible configuration and separate releases | Managed npm install chooses v1 explicitly and falls back to the guide if existing state or custom config might belong to v2; existing v1 and v2 are compared only to their own release line |
+| Cursor | Cursor CLI documents Unix and Windows installers and its own updater | Manual only; the documented CLI guide redirected to an unrelated site when checked, so no link is exposed |
+| Copilot | [GitHub](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) documents npm, Homebrew, WinGet and native installers; prerelease/pins differ | Manual guide; no ownership or channel detection |
+| Antigravity | [CLI setup](https://antigravity.google/docs/getting-started?tab=cli) has separate Windows and Unix installers | Manual guide; desktop and CLI ownership not inferred |
+| Grok | [xAI package](https://www.npmjs.com/package/@xai-official/grok) documents npm/native methods with distinct update paths | Not changed here; another thread owns its provider |
+| Hermes | [Hermes installation](https://hermes-agent.nousresearch.com/docs/getting-started/installation) varies by platform and gateway | Manual guide; CLI updates can affect gateway |
+| OMP | [OMP](https://omp.sh/docs/install) supports package managers, pins and stable/canary channels | Manual guide; active channel not inferred |
+| Pi | [Pi upstream](https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md) documents npm and native installs; package name changed | Manual guide; adapter compatibility with the current npm package is unverified |
+
+Managed npm jobs run on the connected daemon, including a remote Linux daemon; actual remote execution has not been exercised. Windows automatic jobs are not offered: process spawning, command shims and atomic publication need native verification. Manual vendor instructions remain available. No provider installed outside disposable local directories was changed during development.
