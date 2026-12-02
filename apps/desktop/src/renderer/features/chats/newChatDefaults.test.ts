@@ -44,8 +44,13 @@ describe('NewChatDefaults', () => {
 
         first.setEngine('codex');
         first.setMode('default');
+        first.setWorktree('new');
 
-        expect([new NewChatDefaults(storage).engine, new NewChatDefaults(storage).mode]).toEqual(['codex', 'default']);
+        expect([
+            new NewChatDefaults(storage).engine,
+            new NewChatDefaults(storage).mode,
+            new NewChatDefaults(storage).worktree,
+        ]).toEqual(['codex', 'default', 'new']);
 
         first.setEngine(undefined);
         first.setMode(undefined);

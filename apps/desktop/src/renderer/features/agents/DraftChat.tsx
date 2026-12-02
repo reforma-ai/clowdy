@@ -129,7 +129,8 @@ export function DraftChat({
     // A project with no chat shows this page whether or not the store says the new-chat page is open (`resolveSelection`), and the store keeps what is chosen here (the folder, where it works, the
     // branch) only while the page is open: an empty project's first chat would otherwise ignore every pick of the pill. Opening it changes nothing the person sees.
     useEffect(() => {
-        if (!ui.draft && !ui.chatId && !ui.runId) ui.openDraft();
+        if (!ui.draft && !ui.chatId && !ui.runId)
+            ui.openDraft([], null, newChatDefaults.worktree === 'new' ? { mode: 'new' } : null);
     }, [ui]);
 
     // Files a hand-off left here join the message as if they were picked: the box uploads them to this project. What the effect adds is

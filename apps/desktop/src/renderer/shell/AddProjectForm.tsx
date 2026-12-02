@@ -5,7 +5,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { folderNames } from '@clowdy/protocol';
-import { type FormEvent, useId, useState } from 'react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
 import styles from './AddProjectForm.module.css';
 import { FolderList } from './FolderList';
@@ -30,6 +30,13 @@ function withFolders(folders: readonly string[], added: readonly string[]): stri
 export function AddProjectForm({ root }: { root: RootStore }) {
     const { modal } = useModalContext();
     const foldersId = useId();
+    const active = useRef(true);
+    useEffect(() => {
+        active.current = true;
+        return () => {
+            active.current = false;
+        };
+    }, []);
     const [folders, setFolders] = useState<string[]>([]);
     const [typedName, setTypedName] = useState<string | null>(null);
     const [error, setError] = useState('');
@@ -50,6 +57,7 @@ export function AddProjectForm({ root }: { root: RootStore }) {
 
         if (!canSubmit || isPending) return;
 
+        active.current = false;
         setIsPending(true);
         setError('');
 
@@ -58,6 +66,7 @@ export function AddProjectForm({ root }: { root: RootStore }) {
         setIsPending(false);
 
         if (!result.ok) {
+            active.current = true;
             setError(result.error.message);
 
             return;
@@ -97,7 +106,9 @@ export function AddProjectForm({ root }: { root: RootStore }) {
                     // The focus moves on from a removed row by itself, so it stays in the dialog, where Escape closes it.
                     onRemove={entry => changeFolders(current => current.filter(path => path !== entry.path))}
                     onReorder={next => changeFolders(() => next.map(entry => entry.path))}
-                    onAdd={added => changeFolders(current => withFolders(current, added))}
+                    onAdd={added => {
+                        if (active.current) changeFolders(current => withFolders(current, added));
+                    }}
                     transport={root.transport}
                     empty="Without folders, Clowdy creates one named after the space"
                 />

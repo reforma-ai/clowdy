@@ -7,6 +7,10 @@ import type { ChatMode, ProjectSettings } from '@clowdy/protocol';
 
 const ENGINE_KEY = 'clowdy:new-chat-engine';
 const MODE_KEY = 'clowdy:new-chat-mode';
+const WORKTREE_KEY = 'clowdy:new-chat-worktree';
+
+export type NewChatWorktree = 'current' | 'main' | 'new';
+const WORKTREES: readonly NewChatWorktree[] = ['current', 'main', 'new'];
 
 const MODES: readonly ChatMode[] = ['autopilot', 'default'];
 
@@ -17,6 +21,7 @@ const MODES: readonly ChatMode[] = ['autopilot', 'default'];
 export class NewChatDefaults {
     engine: string | undefined;
     mode: ChatMode | undefined;
+    worktree: NewChatWorktree;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage: KeyValueStorage | undefined) {
@@ -25,6 +30,7 @@ export class NewChatDefaults {
 
         this.engine = typeof engine === 'string' && engine !== '' ? engine : undefined;
         this.mode = MODES.find(mode => mode === readStored(storage, MODE_KEY));
+        this.worktree = WORKTREES.find(choice => choice === readStored(storage, WORKTREE_KEY)) ?? 'current';
         makeAutoObservable(this);
     }
 
@@ -36,6 +42,11 @@ export class NewChatDefaults {
     setMode(mode: ChatMode | undefined): void {
         this.mode = mode;
         writeStored(this.#storage, MODE_KEY, mode ?? null);
+    }
+
+    setWorktree(worktree: NewChatWorktree): void {
+        this.worktree = worktree;
+        writeStored(this.#storage, WORKTREE_KEY, worktree);
     }
 }
 

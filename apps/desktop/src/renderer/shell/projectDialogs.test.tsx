@@ -12,7 +12,12 @@ import { openAddProject } from './projectDialogs';
 import type { SortableList as SortableListComponent } from '@clowdy/components/SortableList';
 import type { Transport } from '../daemon/transport';
 
-const toasts = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn(), success: vi.fn() }));
+const toasts = vi.hoisted(() => ({
+    info: vi.fn(),
+    error: vi.fn(),
+    success: vi.fn(),
+    progress: vi.fn(() => ({ update: vi.fn(), close: vi.fn() })),
+}));
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
@@ -126,6 +131,7 @@ afterEach(async () => {
     vi.restoreAllMocks();
     delete (window as { desktop?: unknown }).desktop;
     toasts.info.mockReset();
+    toasts.success.mockReset();
     store.dispose();
     document.body.innerHTML = '';
 });
@@ -319,6 +325,30 @@ describe('the Add space form', () => {
             expect(button('Clone repository…')).not.toBeUndefined();
         });
 
+        it('keeps the cloned folder location available when the new space form was closed', async () => {
+            let finish!: (path: string) => void;
+            const cloneGit: Transport['cloneGit'] = () =>
+                new Promise(resolve => {
+                    finish = resolve;
+                });
+            desktop([]);
+            await open({ cloneGit });
+            await press(button('Clone repository…'));
+            type(cloneAddress(), 'https://github.com/acme/booking-api.git');
+            await afterDelay();
+            await press(button('Clone'));
+            await act(async () => {
+                for (const modal of Modal.opened) await modal.close(false);
+            });
+            await act(async () => finish('/Users/dev/Clowdy/Projects/booking-api'));
+            expect(toasts.success).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    message: '/Users/dev/Clowdy/Projects/booking-api',
+                    timeout: 0,
+                })
+            );
+        });
+
         it('puts the folder a clone made into the list, like a picked one, and leaves the form open', async () => {
             // The first answer is for Choose folder… in the clone dialog.
             desktop(['/Users/dev/code']);
@@ -344,26 +374,6 @@ describe('the Add space form', () => {
             // Only the clone dialog went; the form is where it was, with the folder in its list.
             expect(document.body.querySelectorAll('form')).toHaveLength(1);
             expect(button('Add space')!.disabled).toBe(false);
-        });
-
-        it('leaves the list as it was when the clone is cancelled with Escape', async () => {
-            desktop([]);
-            const cloneGit: Transport['cloneGit'] = (_request, _progress, signal) =>
-                new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason)));
-
-            await open({ cloneGit });
-            await press(button('Clone repository…'));
-            type(cloneAddress(), 'https://github.com/acme/booking-api.git');
-            await afterDelay();
-            await press(button('Clone'));
-            await act(async () => {
-                document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-            });
-            await settle();
-
-            // The clone dialog closed and the form under it stayed.
-            expect(document.body.querySelectorAll('form')).toHaveLength(1);
-            expect(paths()).toEqual([]);
         });
     });
 });

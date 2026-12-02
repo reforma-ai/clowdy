@@ -30,6 +30,7 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
+import { newChatDefaults } from '../chats/newChatDefaults';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { chatListPreferences } from './chatListPreferences';
@@ -721,6 +722,18 @@ describe('the new-chat row', () => {
         expect(rowKeys()).toEqual([`@draft:${draft}`]);
         expect(isSelected(`@draft:${draft}`)).toBe(true);
         expect(field()).not.toBeNull();
+    });
+
+    it('uses the new worktree default for the first draft in an empty project', async () => {
+        newChatDefaults.setWorktree('new');
+        try {
+            store.selectProject(FIXTURE_EMPTY_PROJECT_ID);
+            await vi.waitFor(() => expect(store.selectedProject?.status).toBe('ready'));
+            await draw();
+            expect(store.ui.forProject(FIXTURE_EMPTY_PROJECT_ID).draftWorkspace).toEqual({ mode: 'new' });
+        } finally {
+            newChatDefaults.setWorktree('current');
+        }
     });
 });
 
@@ -2327,6 +2340,23 @@ describe('a chat that works in a worktree', () => {
             expect([ui().draft, ui().draftWorkspace]).toEqual([true, { mode: 'existing', path: workspace.path }]);
         }
     );
+
+    it.each([
+        ['main', null],
+        ['new', { mode: 'new' }],
+    ] as const)('uses the %s setting for the general New chat action', async (choice, expected) => {
+        await restart();
+        await draw(() => {
+            ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
+            newChatDefaults.setWorktree(choice);
+        });
+        try {
+            await press(buttonNamed('New chat'));
+            expect(ui().draftWorkspace).toEqual(expected);
+        } finally {
+            newChatDefaults.setWorktree('current');
+        }
+    });
 
     it('returns to the active worktree chat after closing the shortcut draft', async () => {
         await restart();

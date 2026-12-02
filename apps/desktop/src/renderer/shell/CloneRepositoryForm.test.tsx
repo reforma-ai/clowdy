@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import { ToastRegion } from '@clowdy/components/Toast';
 import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
@@ -25,11 +27,18 @@ const afterDelay = () => settle(450);
 
 const REPOSITORY = 'https://github.com/acme/booking-api.git';
 
+let toastRoot: Root;
+let toastHost: HTMLDivElement;
+
 let onAdd: ReturnType<typeof vi.fn<(paths: string[]) => void>>;
 
 async function open(overrides: Partial<Transport> = {}, bridge?: { chooseDirectories: () => Promise<string[]> }) {
     if (bridge) (window as { desktop?: unknown }).desktop = bridge;
 
+    toastHost = document.createElement('div');
+    document.body.append(toastHost);
+    toastRoot = createRoot(toastHost);
+    await act(async () => toastRoot.render(<ToastRegion />));
     onAdd = vi.fn();
     act(() => openCloneRepository({ transport: overrideTransport(new FixtureTransport(), overrides), onAdd }));
     await settle();
@@ -96,6 +105,13 @@ beforeEach(() => {
 afterEach(async () => {
     for (const modal of Modal.opened) await modal.close(false);
 
+    await act(async () => {
+        for (const close of document.querySelectorAll<HTMLButtonElement>('[data-toast] button[aria-label="Close"]')) {
+            close.click();
+        }
+    });
+    if (toastRoot) await act(async () => toastRoot.unmount());
+    toastHost?.remove();
     vi.restoreAllMocks();
     delete (window as { desktop?: unknown }).desktop;
     homeFolder.set(undefined);
@@ -294,126 +310,43 @@ describe('Clone repository', () => {
         expect(button('Clone')!.disabled).toBe(false);
     });
 
-    it("clones into the path it showed, shows git's progress with the fields locked, and adds the made folder when it is done", async () => {
+    it('closes the dialog, shows progress and adds the finished clone', async () => {
         const clone = pendingClone();
-
         await open({ cloneGit: clone.cloneGit });
         await aim(REPOSITORY, '/Users/dev/code');
         await press(button('Clone'));
-
-        expect(clone.calls).toHaveLength(1);
+        expect(dialog()).toBeNull();
         expect(clone.calls[0].request).toEqual({ url: REPOSITORY, path: '/Users/dev/code/booking-api' });
-        // While it runs: no more changes to the address or the folder, no second Clone, and a Cancel.
-        expect(address().disabled).toBe(true);
-        expect(folderField().disabled).toBe(true);
-        expect(button('Clone')!.disabled).toBe(true);
-        expect(button('Clone')!.dataset.pending).toBe('true');
-        expect(button('Cancel')).not.toBeUndefined();
-        expect(document.body.textContent).toContain('Starting the clone');
-
+        expect(button('Cancel')).toBeDefined();
+        expect(document.querySelector('button[aria-label="Close"]')).toBeNull();
         act(() => clone.calls[0].progress!({ label: 'Receiving objects', percent: 42 }));
         await settle();
-
-        expect(document.body.textContent).toContain('Receiving objects');
-        expect(document.body.textContent).toContain('42%');
         expect(bar()?.getAttribute('aria-valuenow')).toBe('42');
-
-        act(() => clone.calls[0].progress!({ label: 'Resolving deltas' }));
-        await settle();
-
-        // A line with no percent shows the line alone.
-        expect(document.body.textContent).toContain('Resolving deltas');
-        expect(bar()).toBeNull();
-
         await act(async () => clone.settle().resolve('/Users/dev/code/booking-api'));
-        await settle();
-
         expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/Users/dev/code/booking-api']);
-        expect(dialog()).toBeNull();
     });
 
-    it('aborts the request on Cancel, keeps the dialog open and the address, and adds nothing', async () => {
+    it('cancels the background clone without adding a folder', async () => {
         const clone = pendingClone();
-
         await open({ cloneGit: clone.cloneGit });
         await aim(REPOSITORY);
         await press(button('Clone'));
         await press(button('Cancel'));
-
-        expect(clone.calls[0].signal?.aborted).toBe(true);
-        expect(dialog()).not.toBeNull();
-        expect(address().value).toBe(REPOSITORY);
-        expect(address().disabled).toBe(false);
-        expect(button('Clone')!.disabled).toBe(false);
-        expect(alertText()).toBeUndefined();
-        expect(onAdd).not.toHaveBeenCalled();
-    });
-
-    it('cancels the clone when Escape closes the dialog, with no question', async () => {
-        const clone = pendingClone();
-
-        await open({ cloneGit: clone.cloneGit });
-        await aim(REPOSITORY);
-        await press(button('Clone'));
-
-        expect(clone.calls[0].signal?.aborted).toBe(false);
-
-        // Escape goes to what has the focus, which must be inside the window (the address and Clone are disabled by now).
-        expect(dialog()!.contains(document.activeElement)).toBe(true);
-        expect(document.activeElement).toBe(button('Cancel'));
-        await act(async () => {
-            document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        });
-        await settle();
-
-        expect(clone.calls[0].signal?.aborted).toBe(true);
-        expect(dialog()).toBeNull();
-        expect(onAdd).not.toHaveBeenCalled();
-    });
-
-    it('cancels the clone when the window closes some other way', async () => {
-        const clone = pendingClone();
-
-        await open({ cloneGit: clone.cloneGit });
-        await aim(REPOSITORY);
-        await press(button('Clone'));
-        await act(async () => {
-            for (const modal of Modal.opened) await modal.close(false);
-        });
-        await settle();
-
         expect(clone.calls[0].signal?.aborted).toBe(true);
         expect(onAdd).not.toHaveBeenCalled();
     });
 
-    it('shows the error and its hint, keeps the dialog open and editable, and clones again from there', async () => {
+    it('reports a background clone failure', async () => {
         const clone = pendingClone();
-
         await open({ cloneGit: clone.cloneGit });
         await aim(REPOSITORY);
         await press(button('Clone'));
         await act(async () =>
-            clone.settle().reject(new TransportError("fatal: repository 'x' not found", 409, 'Check the address'))
+            clone.settle().reject(new TransportError('repository not found', 409, 'Check the address'))
         );
-        await settle();
-
-        expect(alertText()).toContain("fatal: repository 'x' not found");
-        expect(alertText()).toContain('Check the address');
-        expect(dialog()).not.toBeNull();
-        expect(address().disabled).toBe(false);
-        expect(button('Clone')!.disabled).toBe(false);
+        expect(document.body.textContent).toContain('repository not found');
+        expect(document.body.textContent).toContain('Check the address');
         expect(onAdd).not.toHaveBeenCalled();
-
-        // Changing the address takes the old failure away.
-        await aim('https://github.com/acme/other.git');
-        expect(alertText()).toBeUndefined();
-
-        await press(button('Clone'));
-        expect(clone.calls).toHaveLength(2);
-        expect(clone.calls[1].request).toEqual({
-            url: 'https://github.com/acme/other.git',
-            path: '/Users/dev/Clowdy/Projects/other',
-        });
     });
 
     it('keeps the last answer on the card, dimmed, while the next one is on its way, and offers no Clone meanwhile', async () => {
@@ -477,53 +410,6 @@ describe('Clone repository', () => {
         expect(where()).not.toContain('empty');
         // The button that was pressed is gone with the folder: the focus is in the window, on the way to choose another.
         expect(document.activeElement).toBe(button('Choose folder…'));
-    });
-
-    it('puts the focus back in the dialog when a clone stops, so Escape still closes it', async () => {
-        const clone = pendingClone();
-
-        await open({ cloneGit: clone.cloneGit });
-        await aim(REPOSITORY);
-        await press(button('Clone'));
-        await press(button('Cancel'));
-
-        expect(document.activeElement).toBe(address());
-
-        await press(button('Clone'));
-        await act(async () => clone.settle().reject(new TransportError('fatal: no', 409)));
-        await settle();
-
-        expect(document.activeElement).toBe(address());
-    });
-
-    it('asks again where the clone would go after it failed, and keeps the failure until the address or the folder changes', async () => {
-        const clone = pendingClone();
-        const asked: string[] = [];
-        const base = new FixtureTransport();
-
-        await open({
-            cloneGit: clone.cloneGit,
-            getGitCloneTarget: (url, folder, signal) => {
-                asked.push(`${url}|${folder ?? ''}`);
-
-                return base.getGitCloneTarget(url, folder, signal);
-            },
-        });
-        await aim(REPOSITORY);
-        await press(button('Clone'));
-
-        const before = asked.length;
-
-        await act(async () => clone.settle().reject(new TransportError('fatal: no', 409)));
-        await settle();
-
-        expect(asked.length).toBe(before + 1);
-        expect(alertText()).toContain('fatal: no');
-        // The new answer is not waited for as a typed change is, and Clone is there again.
-        expect(button('Clone')!.disabled).toBe(false);
-
-        await aim(REPOSITORY, '/Users/dev/code');
-        expect(alertText()).toBeUndefined();
     });
 
     it('takes one folder from the system dialog and says so when it hands back several', async () => {

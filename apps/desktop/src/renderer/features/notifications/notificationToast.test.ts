@@ -29,7 +29,7 @@ it('keeps an in-app notification until the window is focused and opens its chat'
         expect.objectContaining({
             timeout: 12_000,
             type: 'success',
-            badge: expect.objectContaining({ label: 'Clowdy' }),
+            source: expect.objectContaining({ label: 'Clowdy' }),
         })
     );
     info.mock.calls[0][0].press?.onPress();

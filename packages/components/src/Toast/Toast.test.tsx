@@ -168,7 +168,7 @@ it('still opens on a new click after an incomplete touch swipe', async () => {
     element.remove();
 });
 
-it('shows a badge after the message', async () => {
+it('shows its source after the message as plain text', async () => {
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
@@ -177,7 +177,7 @@ it('shows a badge after the message', async () => {
         toast.info({
             title: 'Example',
             message: 'Chat finished',
-            badge: { label: 'Clowdy', icon: <svg data-testid="icon" /> },
+            source: { label: 'Clowdy', icon: <svg data-testid="icon" /> },
             timeout: 0,
         });
     });
@@ -189,6 +189,34 @@ it('shows a badge after the message', async () => {
     // A toast is a non-modal alert dialog that the page tells from a dialog by this mark.
     expect(toastNode.getAttribute('role')).toBe('alertdialog');
     expect(toastNode.hasAttribute('data-toast')).toBe(true);
+    await act(async () => root.unmount());
+    element.remove();
+});
+
+it('keeps cancellable progress visible when swiped and lets Cancel stop it', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const cancel = vi.fn();
+    await act(async () => root.render(<ToastRegion />));
+    let progress!: ReturnType<typeof toast.progress>;
+    await act(async () => {
+        progress = toast.progress({
+            title: 'Cloning',
+            total: 100,
+            initialValue: null,
+            cancel: { label: 'Cancel', onPress: cancel },
+        });
+    });
+    const card = document.querySelector<HTMLElement>('[data-toast]')!;
+    await act(async () => {
+        card.dispatchEvent(new WheelEvent('wheel', { deltaX: -100, deltaY: 0, bubbles: true }));
+    });
+    expect(document.querySelector('[data-toast]')).not.toBeNull();
+    expect(card.querySelector('[aria-label="Close"]')).toBeNull();
+    await act(async () => card.querySelector<HTMLButtonElement>('button')!.click());
+    expect(cancel).toHaveBeenCalledOnce();
+    await act(async () => progress.close());
     await act(async () => root.unmount());
     element.remove();
 });

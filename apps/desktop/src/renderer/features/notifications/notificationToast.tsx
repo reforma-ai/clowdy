@@ -34,7 +34,7 @@ function flush(): void {
                       : kind === 'failure'
                         ? 'error'
                         : 'info',
-            badge: project && { label: project.name, icon: <ProjectIcon project={project} size={12} /> },
+            source: project && { label: project.name, icon: <ProjectIcon project={project} size={12} /> },
             title: notification.title,
             message: notification.body,
             timeout: 12_000,
