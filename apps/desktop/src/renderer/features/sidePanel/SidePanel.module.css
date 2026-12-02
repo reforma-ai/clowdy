@@ -104,6 +104,7 @@
     translate: -50% 0;
     opacity: 0;
     pointer-events: none;
+    transition-property: background-color, border-color, color, transform;
 }
 
 .sizeHandle:hover .sizeButton,
