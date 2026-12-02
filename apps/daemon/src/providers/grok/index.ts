@@ -1,4 +1,6 @@
-import type { Provider } from './types';
+import { grokAccount } from './account';
+
+import type { Provider } from '../types';
 
 export const grok: Provider = {
     spec: {
@@ -8,5 +10,5 @@ export const grok: Provider = {
         launch: { kind: 'binary', args: ['agent', 'stdio'] },
         login: 'grok login --device-auth',
     },
-    login: { args: ['login', '--device-auth'] },
+    ...grokAccount,
 };
