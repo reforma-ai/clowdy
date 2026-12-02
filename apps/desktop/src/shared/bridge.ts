@@ -163,6 +163,7 @@ export interface NativeScrollSnapshot {
 
 /** A notification and the chat to open when it is selected. */
 export interface DesktopNotification {
+    kind?: 'completion' | 'attention' | 'failure';
     title: string;
     body: string;
     projectId: string;

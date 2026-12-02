@@ -19,7 +19,7 @@ import styles from './Toast.module.css';
 export type ToastOptions = {
     title?: string;
     message?: string;
-    type?: 'default' | 'info' | 'warning' | 'success' | 'error';
+    type?: 'default' | 'info' | 'accent' | 'warning' | 'success' | 'error';
     timeout?: number;
     progress?: ToastProgress;
     /** A button beside the message. Pressing it runs `onPress` and closes the toast. */

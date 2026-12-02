@@ -87,8 +87,9 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
         !ui.runId;
     if ((!visible || notificationPreferences.playInOpenChat) && notify) {
         const notification = {
+            kind: failed ? ('failure' as const) : kind,
             title: chat.title.slice(0, 512) || 'Chat',
-            body: failed ? 'Chat failed' : kind === 'attention' ? 'Waiting for you' : 'Chat finished',
+            body: failed ? 'Chat failed' : kind === 'attention' ? 'Chat needs your attention' : 'Chat finished',
             projectId: event.projectId,
             chatId,
         };

@@ -74,14 +74,20 @@ const desktop: DesktopBridge = {
     onNotificationFailure: listener => {
         const handler = (_event: unknown, value: unknown) => {
             if (typeof value !== 'object' || value === null) return listener();
-            const { title, body, projectId, chatId } = value as Record<string, unknown>;
+            const { title, body, projectId, chatId, kind } = value as Record<string, unknown>;
             if (
                 typeof title === 'string' &&
                 typeof body === 'string' &&
                 typeof projectId === 'string' &&
                 typeof chatId === 'string'
             ) {
-                listener({ title, body, projectId, chatId });
+                listener({
+                    title,
+                    body,
+                    projectId,
+                    chatId,
+                    ...(kind === 'completion' || kind === 'attention' || kind === 'failure' ? { kind } : {}),
+                });
             } else listener();
         };
         ipcRenderer.on(IPC_CHANNELS.notificationFailed, handler);

@@ -188,6 +188,9 @@ describe('system notifications', () => {
         const valid = { title: 'Chat', body: 'Finished', projectId: 'p1', chatId: 'c1' };
         expect(() => show(callFrom({ url: 'https://example.com/' }), valid)).toThrow('Untrusted sender');
         expect(() => show(callFrom({ url: `${TRUSTED}/` }), { ...valid, chatId: '' })).toThrow('Invalid notification');
+        expect(() => show(callFrom({ url: `${TRUSTED}/` }), { ...valid, kind: 'unknown' })).toThrow(
+            'Invalid notification'
+        );
         expect(() => show(callFrom({ url: `${TRUSTED}/` }), { ...valid, title: 'x'.repeat(513) })).toThrow(
             'Invalid notification'
         );
@@ -201,11 +204,15 @@ describe('system notifications', () => {
         const show = register().handlers.get(IPC_CHANNELS.showNotification)!;
         const frame = { url: `${TRUSTED}/` };
         const sender = { mainFrame: frame, isDestroyed: () => false, getURL: () => `${TRUSTED}/`, send: vi.fn() };
-        show({ sender, senderFrame: frame }, { title: 'Chat', body: 'Finished', projectId: 'p1', chatId: 'c1' });
+        show(
+            { sender, senderFrame: frame },
+            { title: 'Chat', body: 'Finished', projectId: 'p1', chatId: 'c1', kind: 'completion' }
+        );
         (showNotification.mock.instances.at(-1)! as { emit: (event: string) => boolean }).emit('failed');
         expect(sender.send).toHaveBeenCalledWith(IPC_CHANNELS.notificationFailed, {
             title: 'Chat',
             body: 'Finished',
+            kind: 'completion',
             projectId: 'p1',
             chatId: 'c1',
         });

@@ -13,7 +13,25 @@ function flush(): void {
     document.removeEventListener('visibilitychange', flush);
     for (const { notification, root } of pending.splice(0)) {
         if (notificationPreferences.scope === 'none') continue;
-        toast.info({
+        // Older shells can report a failure without the event kind.
+        const kind =
+            notification.kind ??
+            (notification.body === 'Chat finished'
+                ? 'completion'
+                : notification.body === 'Chat needs your attention'
+                  ? 'attention'
+                  : notification.body === 'Chat failed'
+                    ? 'failure'
+                    : undefined);
+        toast.show({
+            type:
+                kind === 'completion'
+                    ? 'success'
+                    : kind === 'attention'
+                      ? 'accent'
+                      : kind === 'failure'
+                        ? 'error'
+                        : 'info',
             title: notification.title,
             message: notification.body,
             timeout: 12_000,

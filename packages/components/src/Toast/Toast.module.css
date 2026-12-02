@@ -140,7 +140,7 @@
     .content > * {
         display: flex;
         flex-direction: column;
-        gap: var(--spacing-sm);
+        gap: var(--spacing-xxs);
         min-width: 0;
     }
 
@@ -175,6 +175,10 @@
 
     .toast[data-type='info'] .line {
         background: var(--color-primary);
+    }
+
+    .toast[data-type='accent'] .line {
+        background: var(--color-accent);
     }
 
     .toast[data-type='warning'] .line {

@@ -28,8 +28,9 @@ const activeNotifications = new Set<Notification>();
 
 function parseNotification(value: unknown): DesktopNotification {
     if (typeof value !== 'object' || value === null) throw new Error('Invalid notification');
-    const { title, body, projectId, chatId } = value as Record<string, unknown>;
+    const { title, body, projectId, chatId, kind } = value as Record<string, unknown>;
     if (
+        (kind !== undefined && kind !== 'completion' && kind !== 'attention' && kind !== 'failure') ||
         typeof title !== 'string' ||
         title.length === 0 ||
         title.length > 512 ||
@@ -44,7 +45,7 @@ function parseNotification(value: unknown): DesktopNotification {
     )
         throw new Error('Invalid notification');
 
-    return { title, body, projectId, chatId };
+    return { title, body, projectId, chatId, ...(kind === undefined ? {} : { kind }) };
 }
 
 function isTrustedSender({ sender, senderFrame }: Sender, trustedOrigin: string): boolean {
@@ -138,7 +139,8 @@ export function registerIpc(
 
     ipcMain.handle(IPC_CHANNELS.showNotification, (event, input: unknown) => {
         assertTrustedSender(event, trustedOrigin);
-        const { title, body, projectId, chatId } = parseNotification(input);
+        const details = parseNotification(input);
+        const { title, body, projectId, chatId } = details;
         if (!Notification.isSupported()) throw new Error('Notifications unavailable');
 
         const notification = new Notification({ title, body, silent: true });
@@ -149,7 +151,7 @@ export function registerIpc(
         notification.once('failed', () => {
             forget();
             if (!event.sender.isDestroyed() && isTrustedUrl(event.sender.getURL(), trustedOrigin)) {
-                event.sender.send(IPC_CHANNELS.notificationFailed, { title, body, projectId, chatId });
+                event.sender.send(IPC_CHANNELS.notificationFailed, details);
                 failureReported = true;
             }
         });
