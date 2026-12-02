@@ -20,6 +20,16 @@ export function thoughtLabel(done: boolean, durationMs?: number): string {
     return minutes % 60 === 0 ? `Thought ${hours}h` : `Thought ${hours}h ${minutes % 60}m`;
 }
 
+/**
+ * Puts an opening heading in place of the word `Thought`, keeping the time that follows it (`Checking tests 2s`).
+ * The heading is copied as text, so a `$` in it stays as it was written.
+ */
+export function headingLabel(fallback: string, title: string): string {
+    const word = 'Thought';
+
+    return fallback.startsWith(word) ? title + fallback.slice(word.length) : fallback;
+}
+
 /** Extract a standalone opening bold heading, leaving all other Markdown untouched. */
 export function splitThought(text: string): { title?: string; body: string } {
     const match = /^\s*\*\*([^\n*]+)\*\*(?=\s*(?:\r?\n|$))[^\S\r\n]*(?:\r?\n)?/.exec(text);

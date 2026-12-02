@@ -322,6 +322,23 @@ describe("the agent's reasoning", () => {
         expect(container.textContent).toContain('Details');
     });
 
+    it('keeps a dollar sign in the heading instead of reading it as a replacement', async () => {
+        await act(async () =>
+            root.render(
+                <StreamView
+                    items={[asked, thought(1, '**Match $&**\n\nThe pattern stays.', true, 2000)]}
+                    active
+                    working
+                />
+            )
+        );
+        expect(line('Match $& 2s')).toBeDefined();
+        expect(container.textContent).not.toContain('Match Thought');
+        expect(container.textContent).not.toContain('The pattern stays.');
+        await act(async () => line('Match $& 2s')!.click());
+        expect(container.textContent).toContain('The pattern stays.');
+    });
+
     it('does not offer an empty disclosure for a heading alone', async () => {
         await act(async () =>
             root.render(<StreamView items={[asked, thought(1, '**Checking tests**')]} active working />)
