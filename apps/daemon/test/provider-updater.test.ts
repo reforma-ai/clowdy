@@ -138,7 +138,7 @@ describe('update through the CLI`s own updater', () => {
         s.maintenance.stop();
     });
 
-    test('gives the updater the person`s environment and what they saved, without the keys an agent never gets and without a run`s tuning', async () => {
+    test('gives the updater the person`s environment and what they saved, keys included, and none of a run`s tuning', async () => {
         const s = setup();
         const seen = join(s.dir, 'seen');
         fakeCli(
@@ -164,8 +164,8 @@ describe('update through the CLI`s own updater', () => {
         }
         const text = readFileSync(seen, 'utf8');
         expect(text).toContain(`path=${s.bin}`);
-        expect(text).toContain('key=none');
-        expect(text).not.toContain('sk-test-secret');
+        // Nothing of the provider is taken away: the updater runs as the person's own program would.
+        expect(text).toContain('key=sk-test-secret');
         // What a run of the agent starts with is not what its updater needs: an npm-installed client would be left without its binary.
         expect(text).toContain('omit=none');
         expect(text).toContain('tuning=none');
