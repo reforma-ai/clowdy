@@ -91,6 +91,7 @@ export async function renameWhenFree(from: string, to: string): Promise<void> {
  * `scripts/ripgrep.ts`. A runtime without ripgrep (an old shell's) has none.
  */
 export const RG_VERSION_FILE = 'RG_VERSION';
+export const RTK_VERSION_FILE = 'RTK_VERSION';
 
 /** The ripgrep executable's name on `platform`. */
 function rgName(platform: NodeJS.Platform): string {
@@ -124,14 +125,23 @@ export async function installBun({
     const source = path.join(resources, 'bun');
     const version = (await readFile(path.join(source, 'VERSION'), 'utf8')).trim();
     const rgVersion = (await readFile(path.join(source, RG_VERSION_FILE), 'utf8').catch(() => '')).trim();
+    const rtkVersion = (await readFile(path.join(source, RTK_VERSION_FILE), 'utf8').catch(() => '')).trim();
     // Per arch too: a folder moved from an Intel Mac to Apple silicon must not hand over its x64 Bun.
-    const dir = path.join(updates, 'bun', `${version}${rgVersion ? `-rg${rgVersion}` : ''}-${arch}`);
+    const dir = path.join(
+        updates,
+        'bun',
+        `${version}${rgVersion ? `-rg${rgVersion}` : ''}${rtkVersion ? `-rtk${rtkVersion}` : ''}-${arch}`
+    );
     const bun = path.join(dir, exe);
 
     if (!(await exists(bun))) {
         const rg = rgName(platform);
 
-        await copyFolder(source, dir, (await exists(path.join(source, rg))) ? [exe, rg] : [exe]);
+        const rtk = platform === 'win32' ? 'rtk.exe' : 'rtk';
+        const executables = [exe];
+        if (await exists(path.join(source, rg))) executables.push(rg);
+        if (await exists(path.join(source, 'rtk-bin', rtk))) executables.push(path.join('rtk-bin', rtk));
+        await copyFolder(source, dir, executables);
     }
 
     return bun;
@@ -145,6 +155,14 @@ export async function installedRipgrep(
     const rg = path.join(path.dirname(bun), rgName(platform));
 
     return (await exists(rg)) ? rg : undefined;
+}
+
+export async function installedRtk(
+    bun: string,
+    platform: NodeJS.Platform = process.platform
+): Promise<string | undefined> {
+    const rtk = path.join(path.dirname(bun), 'rtk-bin', platform === 'win32' ? 'rtk.exe' : 'rtk');
+    return (await exists(rtk)) ? rtk : undefined;
 }
 
 /** The app's own bundle (its daemon and system skills), copied to `<updates>/bundles/<version>/` like Bun; resolves to that folder. */
@@ -165,12 +183,13 @@ export async function installOwnBundle({
 }
 
 /** The daemon of a bundle folder (the app's own copy or an installed OTA bundle), run by `bun`, with `rg` to search files when the app has one. */
-export function bundleRuntime(bun: string, dir: string, rg?: string): DaemonRuntime {
+export function bundleRuntime(bun: string, dir: string, rg?: string, rtk?: string): DaemonRuntime {
     return {
         bun,
         entry: path.join(dir, 'daemon/main.js'),
         skillsDir: path.join(dir, 'system-skills'),
         ...(rg && { rg }),
+        ...(rtk && { rtk }),
     };
 }
 

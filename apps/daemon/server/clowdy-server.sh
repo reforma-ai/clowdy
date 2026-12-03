@@ -718,8 +718,9 @@ cmd_run() {
     current_dir=$RELEASE_DIR
     CLOWDY_SYSTEM_SKILLS_DIR=$current_dir/system-skills
     CLOWDY_RG=$current_dir/rg
+    CLOWDY_RTK=$current_dir/rtk-bin/rtk
     PATH=$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.npm-global/bin:$HOME/.claude/local:$PATH
-    export CLOWDY_SYSTEM_SKILLS_DIR CLOWDY_RG PATH
+    export CLOWDY_SYSTEM_SKILLS_DIR CLOWDY_RG CLOWDY_RTK PATH
     load_env_file
     exec "$BUN" "$current_dir/daemon/main.js"
 }

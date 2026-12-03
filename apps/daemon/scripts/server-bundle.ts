@@ -84,6 +84,8 @@ async function layOut(folder: string, version: string, target: ServerTarget): Pr
     await copyFile(path.join(runtime, 'bun'), path.join(folder, 'bun/bun'), 0o755);
     await copyFile(path.join(runtime, 'VERSION'), path.join(folder, 'bun/VERSION'), 0o644);
     await copyFile(path.join(runtime, 'rg'), path.join(folder, 'rg'), 0o755);
+    await copyFile(path.join(runtime, 'rtk-bin/rtk'), path.join(folder, 'rtk-bin/rtk'), 0o755);
+    await copyFile(path.join(runtime, 'rtk-LICENSE'), path.join(folder, 'licenses/rtk-LICENSE'), 0o644);
 
     for (const name of await readdir(runtime)) {
         if (name.startsWith('ripgrep-'))

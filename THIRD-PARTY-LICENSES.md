@@ -16,6 +16,10 @@ The daemon runs on Bun, which ships inside the app as the release binary from <h
 
 Clowdy ships the ripgrep binary (`rg`) next to Bun: <https://github.com/BurntSushi/ripgrep>. ripgrep is dual-licensed under the MIT license and the Unlicense, at your option, Copyright (c) 2015 Andrew Gallant. Its license files ship beside the binary as `ripgrep-COPYING`, `ripgrep-LICENSE-MIT` and `ripgrep-UNLICENSE`.
 
+## RTK
+
+Clowdy ships the Apache-2.0 edition of RTK: <https://github.com/rtk-ai/rtk>. Its license ships with the binary as `rtk-LICENSE`.
+
 ## Onest
 
 The interface font is Onest, <https://github.com/googlefonts/onest>, under the SIL Open Font License 1.1. The copyright notice and the license follow.

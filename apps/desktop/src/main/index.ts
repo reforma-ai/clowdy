@@ -26,7 +26,7 @@ import { DEV_BUILD_MARKER } from '../shared/dev';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { type BootWindow, showBootWindow } from './bootWindow';
-import { bundleRuntime, installBun, installedRipgrep, pruneBunCopies, updatesDir } from './bundle';
+import { bundleRuntime, installBun, installedRipgrep, installedRtk, pruneBunCopies, updatesDir } from './bundle';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
 import {
     attachDaemon,
@@ -520,8 +520,9 @@ async function daemonRuntime(bundle: RunningBundle, updates: string): Promise<Da
     const resources = process.resourcesPath;
     const bun = await installBun({ resources, updates });
     const rg = await installedRipgrep(bun);
+    const rtk = await installedRtk(bun);
 
-    if (bundle.dir) return bundleRuntime(bun, bundle.dir, rg);
+    if (bundle.dir) return bundleRuntime(bun, bundle.dir, rg, rtk);
 
     throw new Error('No bundle is installed');
 }
