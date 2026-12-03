@@ -23,6 +23,7 @@ let root: Root;
 const card = (label: string) => container.querySelector<HTMLElement>(`[role="button"][aria-label="${label}"]`)!;
 
 beforeEach(() => {
+    localStorage.removeItem('clowdy:mascot-appearance');
     theme.current = 'system';
     theme.set.mockClear();
     container = document.createElement('div');
@@ -37,6 +38,19 @@ afterEach(() => {
 });
 
 describe('AppearancePage', () => {
+    it('persists mascot choices and restores them when reopened', () => {
+        const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+        act(() => button('Star').click());
+        act(() => button('Pink').click());
+        expect(button('Star').getAttribute('aria-pressed')).toBe('true');
+        expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
+        act(() => root.unmount());
+        root = createRoot(container);
+        act(() => root.render(<AppearancePage />));
+        expect(button('Star').getAttribute('aria-pressed')).toBe('true');
+        expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
+    });
+
     it('offers light, dark and system, with the current one pressed', () => {
         expect(['Light', 'Dark', 'System'].map(label => card(label).getAttribute('aria-pressed'))).toEqual([
             'false',

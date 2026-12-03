@@ -3,8 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
 import styles from './CornerMascot.module.css';
+import { colors, shapes, useMascotAppearance } from './mascotAppearance';
 
 export const CornerMascot = observer(function CornerMascot() {
+    const appearance = useMascotAppearance();
     const root = useRootStore();
     const spaces = root.activity.spaces;
     const attention = spaces.some(space => space.attention);
@@ -245,7 +247,8 @@ export const CornerMascot = observer(function CornerMascot() {
                 {/* Cloud shape adapted from DiceBear Shape Face, CC0 1.0. */}
                 <path
                     className={styles.cloud}
-                    d="M50 17a11.2 11.2 0 0 1 19.4 6.3 11.2 11.2 0 0 1 11.98 16.5 11.2 11.2 0 0 1 0 20.4A11.2 11.2 0 0 1 69.4 76.7 11.2 11.2 0 0 1 50 83a11.2 11.2 0 0 1-19.4-6.3 11.2 11.2 0 0 1-11.98-16.5 11.2 11.2 0 0 1 0-20.4A11.2 11.2 0 0 1 30.6 23.3 11.2 11.2 0 0 1 50 17"
+                    d={shapes[appearance.shape]}
+                    style={{ fill: colors[appearance.color] || undefined }}
                 />
                 <g transform="translate(-4 4)">
                     <g ref={face} className={styles.face}>

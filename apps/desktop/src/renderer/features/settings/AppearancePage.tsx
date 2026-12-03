@@ -6,6 +6,7 @@ import { cn } from '@clowdy/lib';
 import { useState } from 'react';
 
 import { getTheme, setTheme } from '../../theme';
+import { colors, setMascotAppearance, shapes, useMascotAppearance } from '../sidePanel/mascotAppearance';
 import styles from './AppearancePage.module.css';
 import { PanelOrderSettings } from './PanelOrderSettings';
 import { ThemePreview } from './ThemePreview';
@@ -38,6 +39,7 @@ function applyTheme(theme: Theme): void {
 /** Settings > Appearance: the color theme, each choice with a picture of the app in it. */
 export function AppearancePage() {
     const [theme, setThemeState] = useState(getTheme);
+    const mascot = useMascotAppearance();
 
     return (
         <SettingsLayout.Page description="How Clowdy looks on this computer">
@@ -58,6 +60,59 @@ export function AppearancePage() {
                                 />
                             ))}
                         </Box>
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title="Mascot">
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row title="Shape">
+                        <div className={styles.choices} role="group" aria-label="Mascot shape">
+                            {(Object.keys(shapes) as Array<keyof typeof shapes>).map(shape => (
+                                <button
+                                    key={shape}
+                                    type="button"
+                                    className={styles.choice}
+                                    aria-label={shape}
+                                    aria-pressed={mascot.shape === shape}
+                                    onClick={() => setMascotAppearance({ ...mascot, shape })}
+                                >
+                                    <svg viewBox="0 0 100 100" aria-hidden="true">
+                                        <path
+                                            d={shapes[shape]}
+                                            fill={colors[mascot.color] || 'var(--color-primary-a40)'}
+                                        />
+                                        <circle cx="40" cy="48" r="3" fill="#231a36" />
+                                        <circle cx="60" cy="48" r="3" fill="#231a36" />
+                                        <path
+                                            d="M44 58q6 6 12 0"
+                                            fill="none"
+                                            stroke="#231a36"
+                                            strokeWidth="3"
+                                            strokeLinecap="round"
+                                        />
+                                    </svg>
+                                </button>
+                            ))}
+                        </div>
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row title="Color">
+                        <div className={styles.choices} role="group" aria-label="Mascot color">
+                            {(Object.keys(colors) as Array<keyof typeof colors>).map(color => (
+                                <button
+                                    key={color}
+                                    type="button"
+                                    className={styles.choice}
+                                    aria-label={color}
+                                    aria-pressed={mascot.color === color}
+                                    onClick={() => setMascotAppearance({ ...mascot, color })}
+                                >
+                                    <span
+                                        className={styles.swatch}
+                                        style={{ background: colors[color] || 'var(--color-primary-a40)' }}
+                                    />
+                                </button>
+                            ))}
+                        </div>
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
