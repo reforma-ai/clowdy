@@ -62,10 +62,11 @@
     opacity: 0.6;
 }
 
-.updating {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-sm);
+.updateLog {
+    display: block;
+    white-space: pre-wrap;
+    max-height: 50vh;
+    overflow: auto;
 }
 
 @container (max-width: 600px) {

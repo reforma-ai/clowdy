@@ -196,13 +196,16 @@ export function AccountNotice({ agent, className }: { agent: AgentInfo; classNam
 
     return (
         <>
-            {detail && detail.toLowerCase() !== line.text.toLowerCase() && (
-                <Alert color="secondary" role="note" className={className}>
-                    <AlertDescription>
-                        <InlineCode text={detail} />
-                    </AlertDescription>
-                </Alert>
-            )}
+            {detail &&
+                (agent.status !== 'missing' || !!agent.overrides?.path) &&
+                !(agent.id === 'hermes' && detail.startsWith('Provider:')) &&
+                detail.toLowerCase() !== line.text.toLowerCase() && (
+                    <Alert color="secondary" role="note" className={className}>
+                        <AlertDescription>
+                            <InlineCode text={detail} />
+                        </AlertDescription>
+                    </Alert>
+                )}
             {failure && (
                 <Alert color="danger" className={className}>
                     <AlertIcon>

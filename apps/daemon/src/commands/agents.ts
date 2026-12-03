@@ -92,13 +92,8 @@ export const agentsHandlers: Pick<
         }
         return { id };
     },
-    'agents.installNode': services => {
-        try {
-            services.providers.installNode();
-        } catch (error) {
-            throw invalid(error instanceof Error ? error.message : String(error));
-        }
-        return {};
+    'agents.installNode': () => {
+        throw invalid('Install Node.js and npm in the selected environment, then try again');
     },
     'agent.signIn': (services, { id }) => {
         try {

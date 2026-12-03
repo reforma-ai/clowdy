@@ -10,7 +10,7 @@ import { readCursorAbout } from '../src/providers/cursor/update';
 import { Maintenance } from '../src/providers/maintenance';
 import { ReleaseChecks } from '../src/providers/releases';
 import { ProvidersService } from '../src/providers/service';
-import { outputTail, readCheckJson, runCheck, updateCommand } from '../src/providers/updater';
+import { outputLog, outputTail, readCheckJson, runCheck, updateCommand } from '../src/providers/updater';
 
 import type { Provider } from '../src/providers/types';
 
@@ -87,7 +87,12 @@ describe('update through the CLI`s own updater', () => {
         expect((await s.info()).maintenance).toEqual({ state: 'running', action: 'update' });
         const after = await s.settle();
         expect(after.version).toBe('2.2.0');
-        expect(after.maintenance).toEqual({ state: 'done', action: 'update', message: 'Updated from 2.1.0 to 2.2.0' });
+        expect(after.maintenance).toEqual({
+            state: 'done',
+            action: 'update',
+            message: 'Updated from 2.1.0 to 2.2.0',
+            log: 'Updated to version 2.2.0\n',
+        });
         expect(after.path).toBe(before.path);
         expect(s.announced.length).toBeGreaterThanOrEqual(2);
         s.maintenance.stop();
@@ -103,6 +108,7 @@ describe('update through the CLI`s own updater', () => {
             state: 'done',
             action: 'update',
             message: 'Claude Code is up to date (2.1.0)',
+            log: 'Claude Code is up to date (2.1.0)\n',
         });
         s.maintenance.stop();
     });
@@ -129,6 +135,7 @@ describe('update through the CLI`s own updater', () => {
             state: 'failed',
             action: 'update',
             message: 'Error: EACCES: permission denied, rename /x/claude Update failed',
+            log: 'Error: EACCES: permission denied, rename /x/claude\nUpdate failed\n',
         });
         expect(failed.canUpdate).toBe(true);
         rmSync(marker);
@@ -278,6 +285,11 @@ describe('what the updater printed', () => {
         const long = outputTail(`${'x'.repeat(1000)}\n`);
         expect(long.length).toBeLessThanOrEqual(401);
         expect(long.startsWith('…')).toBe(true);
+    });
+
+    test('keeps bounded multiline output without terminal controls', () => {
+        expect(outputLog('\u001b[31mfirst\u001b[0m\nsecond\n')).toBe('first\nsecond\n');
+        expect(outputLog('x'.repeat(5000)).length).toBe(4096);
     });
 
     test('names the command a person would type', () => {

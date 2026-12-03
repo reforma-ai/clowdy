@@ -1,20 +1,20 @@
 import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
+import { Dialog } from '@clowdy/components/Modal';
+import { DialogLayout } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { Spinner } from '@clowdy/components/Spinner';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
+import { useState } from 'react';
 
 import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
 import styles from './ProviderCard.module.css';
 import { ProviderIcon } from './ProviderIcon';
 import { PermissionPresets, ProviderAdvanced, ProviderSettings } from './ProviderSettings';
-import { isSignInRunning, nodeNeed } from './providerView';
 import { UsageBlock } from './UsageBlock';
-import { RefreshUsageButton } from './UsageRows';
 import { useAgentCommands } from './useAgentCommands';
 
 import type { AgentInfo } from '@clowdy/protocol';
@@ -32,6 +32,11 @@ function updateHint(agent: AgentInfo, version: string): string {
  */
 export function ProviderCard({ agent }: { agent: AgentInfo }) {
     const commands = useAgentCommands(agent.id);
+    const [showUpdate, setShowUpdate] = useState(false);
+    const update = async () => {
+        setShowUpdate(true);
+        if (!(await commands.maintain('update'))) setShowUpdate(false);
+    };
     const installed = agent.status !== 'missing' && agent.status !== 'needs-runtime';
     const isOn = agent.enabled && installed;
     const usage = isOn ? agent.usage : undefined;
@@ -44,9 +49,6 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
         !!agent.updateCommand &&
         agent.maintenance?.state !== 'running' &&
         (!agent.release || agent.release.state === 'unknown');
-    // Installing it needs a Node.js the environment lacks: the page offers Install Node.js once for all, so the button waits for it instead of failing.
-    const waitsForNode = !!agent.canInstall && !!agent.node && agent.node.state !== 'ready';
-    const nodeFixable = waitsForNode && (!!agent.node?.canInstall || agent.node?.job?.state === 'running');
     const settings =
         agent.settings?.filter(
             setting => ![COMMIT_MESSAGE_SETTING_ID, 'subagents', 'promptSuggestions'].includes(setting.id)
@@ -67,20 +69,32 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                         {agent.version && (
                             <Text variant="xs" color="secondary" className={styles.version}>{`v${agent.version}`}</Text>
                         )}
-                        {updating ? (
-                            <Text as="span" variant="xs" className={styles.updating} role="status">
-                                <Spinner size="xs" /> Updating
+                        {!updating && (agent.release?.state === 'unknown' || agent.release?.state === 'current') && (
+                            <Button
+                                variant="inline"
+                                isPending={commands.pending.has('rescan')}
+                                onPress={() => void commands.rescan()}
+                            >
+                                Check for updates
+                            </Button>
+                        )}
+                        {agent.release?.state === 'checking' && !updating && (
+                            <Text variant="xs" color="secondary" role="status">
+                                Checking for updates
                             </Text>
+                        )}
+                        {updating ? (
+                            <span role="status">
+                                <Button variant="inline" onPress={() => setShowUpdate(true)}>
+                                    Updating
+                                </Button>
+                            </span>
                         ) : agent.canUpdate &&
                           agent.release?.state === 'available' &&
                           agent.maintenance?.state !== 'running' ? (
                             <Text as="span" variant="xs">
                                 <Tooltip content={updateHint(agent, agent.release.latestVersion)}>
-                                    <Button
-                                        variant="inline"
-                                        color="primary"
-                                        onPress={() => void commands.maintain('update')}
-                                    >
+                                    <Button variant="inline" color="primary" onPress={update}>
                                         Update available
                                     </Button>
                                 </Tooltip>
@@ -112,20 +126,13 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 </div>
 
                 <div className={styles.actions}>
-                    {usage && !isSignInRunning(agent.signInSession) && (
-                        <RefreshUsageButton
-                            size="sm"
-                            isRefreshing={commands.pending.has('refresh')}
-                            onRefresh={() => void commands.refresh()}
-                        />
-                    )}
                     {updateUnchecked && (
                         <Tooltip content={`Runs ${agent.updateCommand}`}>
                             <Button
                                 variant="bordered"
                                 size="sm"
                                 isPending={commands.pending.has('maintain:update')}
-                                onPress={() => void commands.maintain('update')}
+                                onPress={update}
                             >
                                 Update
                             </Button>
@@ -144,8 +151,6 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                                 color="primary"
                                 size="sm"
                                 isPending={commands.pending.has('maintain:install')}
-                                isDisabled={nodeFixable}
-                                disabledReason="Install Node.js first"
                                 onPress={() => void commands.maintain('install')}
                             >
                                 {agent.installLabel ?? 'Install'}
@@ -173,16 +178,6 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             </Button>
                         </>
                     )}
-                    {(agent.release?.state === 'unknown' || agent.release?.state === 'current') && (
-                        <Button
-                            variant="bordered"
-                            size="sm"
-                            isPending={commands.pending.has('rescan')}
-                            onPress={() => void commands.rescan()}
-                        >
-                            Check for updates
-                        </Button>
-                    )}
                     {agent.updateGuide && !agent.canUpdate && (!agent.release || agent.release.state === 'unknown') && (
                         <Button variant="bordered" size="sm" href={agent.updateGuide} target="_blank" rel="noreferrer">
                             Update instructions
@@ -201,11 +196,6 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 </div>
 
                 <AccountNotice agent={agent} className={styles.signIn} />
-                {waitsForNode && agent.node && (
-                    <Text variant="xs" color="secondary" className={styles.signIn}>
-                        {nodeNeed(agent.node)}
-                    </Text>
-                )}
                 {agent.maintenanceNote && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         {agent.maintenanceNote}
@@ -221,17 +211,13 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                         Installing in the selected environment…
                     </Text>
                 )}
-                {agent.maintenance?.state === 'running' && agent.maintenance.message && (
-                    <Text
-                        variant="xs"
-                        color="secondary"
-                        truncate
-                        className={styles.signIn}
-                        title={agent.maintenance.message}
-                    >
-                        {agent.maintenance.message}
-                    </Text>
-                )}
+                {agent.maintenance?.state === 'running' &&
+                    agent.maintenance.action === 'install' &&
+                    agent.maintenance.message && (
+                        <Text variant="xs" color="secondary" className={styles.signIn}>
+                            {agent.maintenance.message}
+                        </Text>
+                    )}
                 {agent.maintenance?.state === 'done' && agent.maintenance.message && (
                     <Text variant="xs" color="secondary" className={styles.signIn} role="status">
                         {agent.maintenance.message}
@@ -250,11 +236,6 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                         Update using the method that installed this client
                     </Text>
                 )}
-                {agent.release?.state === 'checking' && (
-                    <Text variant="xs" color="secondary" className={styles.signIn} role="status">
-                        Checking for updates
-                    </Text>
-                )}
                 {agent.release?.state === 'unknown' && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         Could not check for updates in the selected environment
@@ -268,6 +249,25 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 <SignInPanel agent={agent} commands={commands} className={styles.signIn} />
                 <SignInTerminalPanel agent={agent} commands={commands} className={styles.signIn} />
             </SettingsLayout.Block>
+            <Dialog
+                name={`provider-update-${agent.id}`}
+                isOpen={showUpdate}
+                onOpenChange={setShowUpdate}
+                closeButton
+                closeOnEscape
+                clickOut
+            >
+                <DialogLayout title={`${updating ? 'Updating' : 'Update'} ${agent.name}`}>
+                    <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
+                        {agent.maintenance?.log || agent.maintenance?.message || 'Starting update'}
+                    </Text>
+                    {agent.maintenance?.state !== 'running' && agent.maintenance?.log && agent.maintenance?.message && (
+                        <Text variant="sm" color={agent.maintenance.state === 'failed' ? 'danger' : 'secondary'}>
+                            {agent.maintenance.message}
+                        </Text>
+                    )}
+                </DialogLayout>
+            </Dialog>
 
             {usage && (
                 <SettingsLayout.Block>
