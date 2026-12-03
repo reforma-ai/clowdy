@@ -17,9 +17,9 @@ const release = (tagName: string, flags: Partial<Release> = {}): Release => ({
 
 describe('shell archive contents', () => {
     const windows =
-        'Path = Clowdy.exe\nSize = 15\n\nPath = resources/app.asar\nSize = 12\n\nPath = resources/bun/bun.exe\nSize = 42\n\nPath = resources/bun/rg.exe\nSize = 23\n';
+        'Path = Clowdy.exe\nSize = 15\n\nPath = resources/app.asar\nSize = 12\n\nPath = resources/bun/bun.exe\nSize = 42\n\nPath = resources/bun/rg.exe\nSize = 23\n\nPath = resources/bun/rtk-bin/rtk.exe\nSize = 27\n';
     const mac =
-        'Path = Clowdy.app/Contents/MacOS/Clowdy\nSize = 15\n\nPath = Clowdy.app/Contents/Resources/app.asar\nSize = 12\n\nPath = Clowdy.app/Contents/Resources/bun/bun\nSize = 42\n\nPath = Clowdy.app/Contents/Resources/bun/rg\nSize = 23\n';
+        'Path = Clowdy.app/Contents/MacOS/Clowdy\nSize = 15\n\nPath = Clowdy.app/Contents/Resources/app.asar\nSize = 12\n\nPath = Clowdy.app/Contents/Resources/bun/bun\nSize = 42\n\nPath = Clowdy.app/Contents/Resources/bun/rg\nSize = 23\n\nPath = Clowdy.app/Contents/Resources/bun/rtk-bin/rtk\nSize = 27\n';
     test('accepts required runtime files on each platform', () => {
         expect(() => checkShellListing(windows, 'win')).not.toThrow();
         expect(() => checkShellListing(mac, 'mac')).not.toThrow();
@@ -31,6 +31,9 @@ describe('shell archive contents', () => {
     });
     test('rejects an empty runtime file', () => {
         expect(() => checkShellListing(mac.replace('Size = 23', 'Size = 0'), 'mac')).toThrow();
+    });
+    test('rejects an archive missing RTK', () => {
+        expect(() => checkShellListing(windows.replace('resources/bun/rtk-bin/rtk.exe', 'unrelated'), 'win')).toThrow();
     });
     test('checks the application and runtime under the same disk image folder', () => {
         const dmg = mac.replaceAll('Path = Clowdy.app', 'Path = Clowdy 0.1.3-arm64/Clowdy.app');

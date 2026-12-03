@@ -130,8 +130,15 @@ export function checkShellListing(listing: string, platform: 'mac' | 'mac-dmg' |
                   'Clowdy.app/Contents/Resources/app.asar',
                   'Clowdy.app/Contents/Resources/bun/bun',
                   'Clowdy.app/Contents/Resources/bun/rg',
+                  'Clowdy.app/Contents/Resources/bun/rtk-bin/rtk',
               ]
-            : ['Clowdy.exe', 'resources/app.asar', 'resources/bun/bun.exe', 'resources/bun/rg.exe'];
+            : [
+                  'Clowdy.exe',
+                  'resources/app.asar',
+                  'resources/bun/bun.exe',
+                  'resources/bun/rg.exe',
+                  'resources/bun/rtk-bin/rtk.exe',
+              ];
     for (const item of required) {
         const name = prefix + item;
         const matches = entries.filter(entry => entry.path === name);

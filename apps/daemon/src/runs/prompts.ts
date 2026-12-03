@@ -185,6 +185,7 @@ export function systemPrompt(
                 ? 'Ask the user about significant open product or scope decisions with ask_user; if it is unavailable or fails, ask in chat. Decide routine matters yourself.'
                 : 'Do not ask the user. Decide within the user’s request and continue independently, like a developer who wants the feature released. Consult a sub-agent as an advisor when useful, including for a grill. Report your choices, reasons and assumptions; note each assumption on its task. Stop only when the work needs what only the user can provide (a secret, an account, a choice the request leaves open), and say what.'),
         projectFacts(project, cwd, chat?.workspace?.folder),
+        'When rtk is on PATH, prefer its commands (for example, `rtk git status`) without bypassing applicable command permissions, and use `rtk bypass` when the complete output is needed.',
         terminalsDir &&
             `The app's terminal logs for this space are in ${terminalsDir}, one plain file per shell. Read one when the user mentions the terminal.`,
         chat?.workspace && workspaceFacts(chat.workspace),

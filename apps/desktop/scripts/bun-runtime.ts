@@ -16,6 +16,7 @@ import path from 'node:path';
 import { $ } from 'bun';
 
 import { layoutRipgrep, RG_ARCHIVES, RG_VERSION, rgUrl, ripgrepLaidOut } from './ripgrep';
+import { layoutRtk, RTK_ARCHIVES, RTK_VERSION, rtkLaidOut, rtkUrl } from './rtk';
 
 /** The platforms the desktop app ships for. */
 export type DesktopTarget = 'darwin-arm64' | 'darwin-x64' | 'win32-x64' | 'win32-arm64';
@@ -207,6 +208,14 @@ export async function fetchBunRuntimes(targets: readonly RuntimeTarget[]): Promi
 
         // After Bun, whose layout empties the folder.
         if (!(await ripgrepLaidOut(out, target))) await layRipgrep(target, out);
+
+        if (!(await rtkLaidOut(out, target))) {
+            const { file, sha256 } = RTK_ARCHIVES[target];
+            await withUnpacked(await fetchVerified(rtkUrl(target), file, sha256), unpacked =>
+                layoutRtk(unpacked, out, target)
+            );
+            console.log(`RTK ${RTK_VERSION} for ${target} is in ${out}`);
+        }
     }
 }
 

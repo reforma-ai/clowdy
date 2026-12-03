@@ -57,6 +57,7 @@
 }
 .host[data-expression='sleeping'] .openEyes,
 .host[data-expression='happy'] .openEyes,
+.host[data-expression='poked'] .openEyes,
 .host[data-expression='starting'] .openEyes {
     opacity: 0;
     transform: scaleY(0.2);
@@ -66,8 +67,10 @@
 .host[data-expression='happy'] .closedEyes,
 .host[data-expression='working'] .brows,
 .host[data-expression='waiting'] .openMouth,
+.host[data-expression='poked'] .openMouth,
 .host[data-expression='happy'] .happyMouth,
-.host[data-expression='starting'] .squint {
+.host[data-expression='starting'] .squint,
+.host[data-expression='poked'] .squint {
     opacity: 1;
     transform: scale(1);
 }
@@ -76,6 +79,7 @@
 }
 .host[data-expression='waiting'] .smallMouth,
 .host[data-expression='happy'] .smallMouth,
+.host[data-expression='poked'] .smallMouth,
 .host[data-expression='starting'] .smallMouth {
     opacity: 0;
     transform: scale(0.8);
@@ -290,7 +294,7 @@
     font: 600 9px / 1 monospace;
     opacity: 0;
 }
-.host[data-expression='working'] .sparks > span,
+.host[data-working] .sparks > span,
 .host[data-expression='sleeping'] .sparks > span {
     animation: coding-symbol 3.6s ease-out infinite;
 }
@@ -330,7 +334,7 @@
     .host[data-expression='working'][data-high-load] .loadLean {
         transform: none;
     }
-    .host[data-expression='working'] .sparks > span,
+    .host[data-working] .sparks > span,
     .host[data-expression='sleeping'] .sparks > span {
         animation: none;
     }

@@ -8,7 +8,7 @@ import {
     type RichInputHandle,
 } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
-import { Clip } from '@clowdy/icons/14';
+import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
 import { type MouseEvent, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import { Unavailable } from '../../shared/Unavailable';
@@ -250,6 +250,38 @@ export function Composer({
     const project = useProjectState();
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
+    const fieldBox = useRef<HTMLDivElement>(null);
+    const [collapsed, setCollapsed] = useState(false);
+    const [canCollapse, setCanCollapse] = useState(false);
+    useEffect(() => {
+        const container = fieldBox.current;
+        if (!container) return;
+
+        const measure = () => {
+            const editor = container.querySelector<HTMLElement>('[contenteditable="true"]');
+            if (!editor || !container.getClientRects().length) return;
+            const lineHeight = Number.parseFloat(getComputedStyle(editor).lineHeight) || LINE_HEIGHT;
+            // The editor's inline minimum may itself be taller than four lines. Measure the content without it.
+            const minimum = editor.style.getPropertyValue('min-height');
+            const priority = editor.style.getPropertyPriority('min-height');
+            editor.style.setProperty('min-height', '0px');
+            const contentHeight = editor.scrollHeight;
+            if (minimum) editor.style.setProperty('min-height', minimum, priority);
+            else editor.style.removeProperty('min-height');
+            const long = contentHeight > lineHeight * 4 + 1;
+            setCanCollapse(long);
+            if (!long) setCollapsed(false);
+        };
+        const resize = new ResizeObserver(measure);
+        const mutation = new MutationObserver(measure);
+        resize.observe(container);
+        mutation.observe(container, { subtree: true, childList: true, characterData: true });
+        measure();
+        return () => {
+            resize.disconnect();
+            mutation.disconnect();
+        };
+    }, []);
     // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
     const key = editMode?.draftKey ?? chat?.id ?? start?.draftKey ?? newChatDraftKey(start?.projectId);
     const activeKey = useRef<string | undefined>(key);
@@ -909,30 +941,52 @@ export function Composer({
                             </div>
                         )}
 
-                        <RichInput
-                            ref={field}
-                            disabled={draftLocked}
-                            value={doc}
-                            onChange={edit}
-                            triggers={triggers}
-                            renderMention={MentionChip}
-                            serializeMention={serializeMention}
-                            autoFocus={!hidden && !draftLocked}
-                            className={styles.field}
-                            minHeight={minLines ? minLines * LINE_HEIGHT : undefined}
-                            aria-label={editMode ? 'Edit message' : 'Message'}
-                            placeholder={
-                                editMode ? 'Edit message' : busy ? 'Queue another message…' : 'Write a message…'
-                            }
-                            suggestion={suggestion}
-                            submitOnEnter
-                            onSubmit={(next, origin) =>
-                                editMode ? submitEdit(next) : void send(next, origin?.mod === true)
-                            }
-                            onEscape={editMode?.onCancel}
-                            // Files before text, as the zone around the page does: a file copied in Finder also puts its name on the clipboard as text.
-                            onPasteFiles={pasted}
-                        />
+                        <div
+                            ref={fieldBox}
+                            className={styles.fieldBox}
+                            data-collapsed={collapsed || undefined}
+                            data-has-toggle={canCollapse || collapsed || undefined}
+                        >
+                            <RichInput
+                                ref={field}
+                                disabled={draftLocked}
+                                value={doc}
+                                onChange={edit}
+                                triggers={triggers}
+                                renderMention={MentionChip}
+                                serializeMention={serializeMention}
+                                autoFocus={!hidden && !draftLocked}
+                                className={styles.field}
+                                minHeight={minLines ? minLines * LINE_HEIGHT : undefined}
+                                aria-label={editMode ? 'Edit message' : 'Message'}
+                                placeholder={
+                                    editMode ? 'Edit message' : busy ? 'Queue another message…' : 'Write a message…'
+                                }
+                                suggestion={suggestion}
+                                submitOnEnter
+                                onSubmit={(next, origin) =>
+                                    editMode ? submitEdit(next) : void send(next, origin?.mod === true)
+                                }
+                                onEscape={editMode?.onCancel}
+                                // Files before text, as the zone around the page does: a file copied in Finder also puts its name on the clipboard as text.
+                                onPasteFiles={pasted}
+                            />
+                            {(canCollapse || collapsed) && (
+                                <Button
+                                    className={styles.collapse}
+                                    variant="filling"
+                                    color="secondary"
+                                    size="xs"
+                                    iconOnly
+                                    aria-label={collapsed ? 'Expand composer' : 'Collapse composer'}
+                                    aria-expanded={!collapsed}
+                                    tooltip={collapsed ? 'Expand composer' : 'Collapse composer'}
+                                    onPress={() => setCollapsed(value => !value)}
+                                >
+                                    {collapsed ? <ExpandAll /> : <CollapseAll />}
+                                </Button>
+                            )}
+                        </div>
 
                         <div className={styles.row}>
                             <div className={styles.start}>

@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -113,7 +122,7 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
         expect(prompt).toContain(base);
         expect(prompt).toContain(head);
         expect(prompt).toContain(JSON.stringify(dir));
-        expect(prompt).toContain('entire branch comparison');
+        expect(prompt).toContain('Inspect selected diffs');
         expect(prompt).toContain('templates');
         expect(prompt).toContain('Do not claim separate changes form an integrated user workflow');
     });
@@ -160,7 +169,7 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
         });
     });
 
-    test('gives Claude the complete pinned comparison without tools', async () => {
+    test('gives Claude bounded pinned evidence without tools', async () => {
         const { dir, service } = setup(
             JSON.stringify({ result: JSON.stringify({ title: 'Large change', body: 'Full description' }) })
         );
@@ -176,11 +185,17 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
         git('config', 'user.name', 'Test');
         git('config', 'user.email', 'test@example.com');
         writeFileSync(join(dir, 'file'), 'before\n');
-        git('add', 'file');
+        mkdirSync(join(dir, '.github'));
+        writeFileSync(join(dir, '.github', 'PULL_REQUEST_TEMPLATE.md'), '## Testing evidence\n');
+        writeFileSync(join(dir, 'details.txt'), 'old setting\n');
+        writeFileSync(join(dir, 'binary.dat'), Buffer.from([0, 1, 2]));
+        git('add', '.');
         git('commit', '-m', 'base');
         const before = git('rev-parse', 'HEAD');
         writeFileSync(join(dir, 'file'), `${'large change\n'.repeat(100000)}final marker\n`);
-        git('add', 'file');
+        writeFileSync(join(dir, 'details.txt'), 'export enabled by default\n');
+        writeFileSync(join(dir, 'binary.dat'), Buffer.from([0, 1, 3]));
+        git('add', 'file', 'details.txt', 'binary.dat');
         git('update-index', '--add', '--cacheinfo', `160000,${before},submodule`);
         git('config', 'diff.ignoreSubmodules', 'all');
         git('commit', '-m', 'large change');
@@ -191,7 +206,12 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
             body: 'Full description',
         });
         const prompt = readFileSync(join(dir, 'prompt'), 'utf8');
-        expect(prompt).toContain('+final marker');
+        expect(prompt).toContain('large change');
+        expect(prompt).toContain('+export enabled by default');
+        expect(prompt).toContain('Binary files');
+        expect(prompt).toContain('## Testing evidence');
+        expect(prompt).toContain('[Truncated]');
+        expect(Buffer.byteLength(prompt)).toBeLessThan(100_000);
         expect(prompt).toContain(`+Subproject commit ${before}`);
         expect(prompt).not.toContain('uncommitted work');
         const args = readFileSync(join(dir, 'args'), 'utf8');
@@ -200,7 +220,7 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
         expect(readFileSync(join(dir, 'file'), 'utf8')).toBe('uncommitted work\n');
     });
 
-    test('gives Cursor a complete pinned comparison in an isolated workspace', async () => {
+    test('gives Cursor bounded pinned evidence in an isolated workspace', async () => {
         const { dir, service } = setup(
             JSON.stringify({
                 type: 'result',
@@ -236,40 +256,14 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
             body: 'Full description',
         });
         const prompt = readFileSync(join(dir, 'prompt'), 'utf8');
-        expect(prompt).toContain('+final marker');
+        expect(prompt).toContain('large change');
+        expect(Buffer.byteLength(prompt)).toBeLessThan(100_000);
         expect(prompt).toContain(`+Subproject commit ${before}`);
         expect(prompt).not.toContain('uncommitted work');
         const args = readFileSync(join(dir, 'args'), 'utf8');
         expect(args).toContain('--mode\nask\n');
         expect(args).toContain('--sandbox\nenabled\n');
         expect(readFileSync(join(dir, 'file'), 'utf8')).toBe('uncommitted work\n');
-    });
-
-    test('rejects a Cursor comparison over its input limit rather than sending an excerpt', async () => {
-        const { dir, service } = setup('');
-        const git = (...args: string[]) => {
-            const result = Bun.spawnSync(['git', ...args], {
-                cwd: dir,
-                env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
-            });
-            if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-            return result.stdout.toString().trim();
-        };
-        git('init');
-        git('config', 'user.name', 'Test');
-        git('config', 'user.email', 'test@example.com');
-        writeFileSync(join(dir, 'file'), 'base\n');
-        git('add', 'file');
-        git('commit', '-m', 'base');
-        const before = git('rev-parse', 'HEAD');
-        writeFileSync(join(dir, 'file'), 'large comparison\n'.repeat(35000));
-        git('add', 'file');
-        git('commit', '-m', 'large');
-        const after = git('rev-parse', 'HEAD');
-        await expect(
-            service.generate({ agentId: 'cursor', cwd: dir, base: before, head: after })
-        ).rejects.toMatchObject({ reason: 'too_large' });
-        expect(existsSync(join(dir, 'args'))).toBe(false);
     });
 
     test('rejects a malformed commit before starting the agent', async () => {

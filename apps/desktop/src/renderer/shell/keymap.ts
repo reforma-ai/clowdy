@@ -4,6 +4,7 @@ import { quickSearchCommands } from '../features/quickSearch/quickSearchCommands
 import { type TaskCommandDeps, taskCommands } from '../features/tasks/taskCommands';
 import { type Command, createRegistry, hotkeys, type Platform } from '../hotkeys';
 import { type HelpEntry, helpEntries } from '../hotkeys/helpEntries';
+import { selectionReplyCommand } from '../stream/selectionReplyCommand';
 import { findCommands } from './findCommands';
 import { shellCommands } from './shellCommands';
 
@@ -27,6 +28,7 @@ export function wholeKeymap(): Command[] {
         ...taskCommands(nothing as TaskCommandDeps),
         ...agentCommands({ list: () => null, ids: () => [], openId: () => undefined }),
         ...filesCommands({ toggleHidden: () => undefined }),
+        selectionReplyCommand('selection-reply', () => undefined),
     ];
 }
 

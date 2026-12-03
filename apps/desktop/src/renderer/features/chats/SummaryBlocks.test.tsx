@@ -467,6 +467,42 @@ describe('the context block', () => {
 });
 
 describe('the changes block', () => {
+    it('keeps branch files and commit counts visible while the same place refreshes', async () => {
+        let release: (() => void) | undefined;
+        let waiting: Promise<void> | undefined;
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (...args) => {
+                        if (args[2] === 'branch' && waiting) await waiting;
+                        return base.getGitChanges(...args);
+                    },
+                }),
+        });
+        await open();
+        expect(rowIn('Changed files', 'Open src/booking/price.ts in Changes')).toBeTruthy();
+        expect(rowIn('Workspace', 'Show branch commits')).toBeTruthy();
+
+        waiting = new Promise(resolve => {
+            release = resolve;
+        });
+        const chat = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        act(() =>
+            gitFactsOf(store.transport).refresh({
+                projectId: FIXTURE_PROJECT_ID,
+                folderId: chat.workspace!.folderId,
+                workspaceId: chat.workspace!.id,
+            })
+        );
+        await settle();
+        expect(rowIn('Changed files', 'Open src/booking/price.ts in Changes')).toBeTruthy();
+        expect(rowIn('Workspace', 'Show branch commits')).toBeTruthy();
+
+        await act(async () => release!());
+        await settle();
+        expect(rowIn('Changed files', 'Open src/booking/price.ts in Changes')).toBeTruthy();
+    });
+
     it('counts the files not committed and what is committed on the branch, and opens the Changes tab on a press', async () => {
         await start();
         await open();
