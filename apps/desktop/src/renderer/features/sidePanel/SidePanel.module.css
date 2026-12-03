@@ -104,13 +104,24 @@
     translate: -50% 0;
     opacity: 0;
     pointer-events: none;
-    transition-property: background-color, border-color, color, transform;
+    transition:
+        background-color 150ms ease-out,
+        border-color 150ms ease-out,
+        color 150ms ease-out,
+        transform 150ms ease-out,
+        opacity var(--transition-duration-fast) var(--ease) 0s;
 }
 
-.sizeHandle:hover .sizeButton,
+.sizeHandle:hover .sizeButton {
+    opacity: 1;
+    pointer-events: auto;
+    transition-delay: 0s, 0s, 0s, 0s, var(--transition-delay-fast);
+}
+
 .sizeButton:focus-visible {
     opacity: 1;
     pointer-events: auto;
+    transition-delay: 0s;
 }
 
 /* Wide has no resize edge, so draw its line while the return control is hovered. */
@@ -125,8 +136,15 @@
     background-color: var(--color-primary-light);
     opacity: 0;
     pointer-events: none;
+    transition: opacity var(--transition-duration-fast) var(--ease) 0s;
 }
 
 .panel[data-expanded] .sizeHandle:hover::before {
     opacity: 1;
+    transition-delay: var(--transition-delay-fast);
+}
+
+.panel[data-expanded] .sizeHandle:has(.sizeButton:focus-visible)::before {
+    opacity: 1;
+    transition-delay: 0s;
 }
