@@ -104,7 +104,6 @@ const tab = (name: string) =>
         button => button.lastElementChild?.textContent === name
     );
 const ui = () => store.ui.forProject(store.selectedProjectId!);
-const expandButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Side panel"]');
 const settingsItem = () =>
     [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Settings');
 
@@ -141,26 +140,6 @@ afterEach(() => {
 });
 
 describe('the corner at the top of the rail', () => {
-    it('toggles visibility and keeps the chosen width', async () => {
-        await draw(<Frame />);
-        const corner = () => expandButton()!;
-        expect(corner().getAttribute('aria-pressed')).toBe('false');
-        await press(corner());
-        expect(panel()).not.toBeNull();
-        expect(corner().getAttribute('aria-pressed')).toBe('true');
-        expect(document.querySelector('[aria-label="Side panel size"]')).toBeNull();
-
-        const edgeButton = container.querySelector<HTMLButtonElement>('button[aria-label="Expand side panel"]')!;
-        await press(edgeButton);
-        expect(panel()?.hasAttribute('data-expanded')).toBe(true);
-        await press(corner());
-        expect(panel()).toBeNull();
-        await press(corner());
-        expect(panel()?.hasAttribute('data-expanded')).toBe(true);
-        await press(container.querySelector<HTMLButtonElement>('button[aria-label="Use half width"]')!);
-        expect(panel()?.hasAttribute('data-expanded')).toBe(false);
-    });
-
     it('offers width changes only when both sizes are available', async () => {
         await draw(<Frame />);
         await press(tab('Files')!);
@@ -179,17 +158,17 @@ describe('the corner at the top of the rail', () => {
         expect(sizeButton()).toBeNull();
     });
 
-    it('is the first item of the rail, and the rail keeps its top empty when there is no project, with no button there', async () => {
+    it('keeps the top of the rail empty with and without a project', async () => {
         await draw(<Rail />);
 
         expect(container.firstElementChild?.firstElementChild?.className).toMatch(/corner/);
-        expect(container.firstElementChild?.firstElementChild?.contains(expandButton())).toBe(true);
+        expect(container.firstElementChild?.firstElementChild?.childElementCount).toBe(0);
 
         await withoutProjects();
         await draw(<Rail />);
 
         expect(container.firstElementChild?.firstElementChild?.className).toMatch(/corner/);
-        expect(expandButton()).toBeNull();
+        expect(container.firstElementChild?.firstElementChild?.childElementCount).toBe(0);
     });
 });
 
@@ -490,13 +469,12 @@ describe('the rail of the side panel', () => {
         expect(ui().sidePanelOpen).toBe(true);
     });
 
-    it("has the panel's button first and Settings at the bottom", async () => {
+    it('has the panel tabs first and Settings at the bottom', async () => {
         await draw(<Frame />);
 
         const items = [...container.querySelectorAll<HTMLButtonElement>('button')];
 
-        expect(items[0]).toBe(expandButton());
-        expect(items.slice(1).map(button => button.textContent)).toEqual([
+        expect(items.map(button => button.textContent)).toEqual([
             'Info',
             'Files',
             'Changes',
