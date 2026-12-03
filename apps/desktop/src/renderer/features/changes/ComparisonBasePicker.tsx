@@ -7,7 +7,7 @@ import { PickerList, PickerPopover } from '../../shared/PickerPopover';
 import { useRootStore } from '../../stores';
 import styles from './BranchPicker.module.css';
 import { type BranchListing, branchOptions } from './branchChoices';
-import { placeRef } from './gitFacts';
+import { cachedBranchListing, readBranchListing } from './branchListings';
 
 import type { PlaceFacts } from './gitFacts';
 
@@ -25,17 +25,22 @@ export function ComparisonBasePicker({
     onPick: (base: string) => void;
 }) {
     const root = useRootStore();
-    const [listing, setListing] = useState<BranchListing>();
+    const [listing, setListing] = useState<BranchListing | undefined>(() => {
+        const cached = cachedBranchListing(root.transport, facts.key);
+        return cached?.isRepository ? cached : undefined;
+    });
     const [error, setError] = useState<string>();
     const [loading, setLoading] = useState(true);
     useEffect(() => {
         let active = true;
-        root.transport
-            .getGitBranches(facts.key.projectId, placeRef(facts.key))
+        readBranchListing(root.transport, facts.key)
             .then(result => {
                 if (!active) return;
                 if (result.isRepository) setListing(result);
-                else setError('This folder is not a repository');
+                else {
+                    setListing(undefined);
+                    setError('This folder is not a repository');
+                }
             })
             .catch(reason => {
                 if (active) setError(errorMessage(reason));
