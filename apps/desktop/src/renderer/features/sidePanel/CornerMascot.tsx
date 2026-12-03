@@ -13,6 +13,15 @@ export const CornerMascot = observer(function CornerMascot() {
         .filter(chat => chat.archivedAt === undefined)
         .map(chat => [chat.id, chat.completion?.id] as const);
     const completionKey = JSON.stringify(completions);
+    const activeKey = JSON.stringify(
+        [...root.activity.chats.values()]
+            .filter(chat => chat.archivedAt === undefined)
+            .map(chat => {
+                const run = chat.orchestratorRunId && root.activity.runs.get(chat.orchestratorRunId);
+                return [chat.id, run?.id, run?.status] as const;
+            })
+    );
+    const previousActive = useRef<Map<string, string | undefined> | undefined>(undefined);
     const loaded = root.activity.loaded;
     const previous = useRef<Map<string, string | undefined> | undefined>(undefined);
     const timer = useRef<number | undefined>(undefined);
@@ -34,7 +43,7 @@ export const CornerMascot = observer(function CornerMascot() {
         if (!finished) return;
         setCelebrating(true);
         window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => setCelebrating(false), 1800);
+        timer.current = window.setTimeout(() => setCelebrating(false), 4000);
         if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
             svg.current?.animate?.(
                 [
@@ -49,6 +58,29 @@ export const CornerMascot = observer(function CornerMascot() {
         }
     }, [completionKey, loaded]);
 
+    useEffect(() => {
+        if (!loaded) return;
+        const current = new Map(
+            (JSON.parse(activeKey) as [string, string | undefined, string | undefined][]).map(([chat, id, status]) => [
+                chat,
+                status === 'running' || status === 'queued' ? id : undefined,
+            ])
+        );
+        const started =
+            previousActive.current && [...current].some(([chat, id]) => id && previousActive.current?.get(chat) !== id);
+        previousActive.current = current;
+        if (!started || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        svg.current?.animate?.(
+            [
+                { transform: 'rotate(0)' },
+                { transform: 'rotate(-8deg)' },
+                { transform: 'rotate(8deg)' },
+                { transform: 'rotate(0)' },
+            ],
+            { duration: 350, easing: 'ease-in-out' }
+        );
+    }, [activeKey, loaded]);
+
     useEffect(() => () => window.clearTimeout(timer.current), []);
 
     useEffect(() => {
@@ -58,18 +90,24 @@ export const CornerMascot = observer(function CornerMascot() {
             const dx = event.clientX - (rect.left + rect.width / 2);
             const dy = event.clientY - (rect.top + rect.height / 2);
             const distance = Math.hypot(dx, dy);
-            setNear(distance < 180);
-            const scale = distance < 180 ? (Math.min(distance / 60, 1) * 2.5) / (distance || 1) : 0;
+            const overChrome = event.target instanceof Element && !!event.target.closest('[data-mascot-chrome]');
+            setNear(overChrome);
+            const scale = overChrome ? (Math.min(distance / 60, 1) * 2.5) / (distance || 1) : 0;
             face.current.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
         };
         const reset = () => {
             if (face.current) face.current.style.transform = '';
             setNear(false);
         };
+        const leave = (event: PointerEvent) => {
+            if (!event.relatedTarget) reset();
+        };
         window.addEventListener('pointermove', move);
+        window.addEventListener('pointerout', leave);
         window.addEventListener('blur', reset);
         return () => {
             window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerout', leave);
             window.removeEventListener('blur', reset);
         };
     }, []);
@@ -79,7 +117,7 @@ export const CornerMascot = observer(function CornerMascot() {
             ref={host}
             className={styles.host}
             data-expression={
-                near ? 'curious' : celebrating ? 'happy' : attention ? 'waiting' : working ? 'working' : 'sleeping'
+                celebrating ? 'happy' : near ? 'curious' : attention ? 'waiting' : working ? 'working' : 'sleeping'
             }
             aria-hidden="true"
         >

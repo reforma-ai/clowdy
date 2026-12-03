@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { ArrowDown, ArrowUp, Commit, Merge } from '@clowdy/icons/14';
+import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -166,6 +167,84 @@ describe('the corner at the top of the rail', () => {
         expect(container.querySelector('[data-expression][aria-hidden="true"] svg')).not.toBeNull();
     });
 
+    it('wobbles once when another chat starts a turn, but not for activity already present', async () => {
+        act(() =>
+            runInAction(() => {
+                store.activity.chats.clear();
+                store.activity.runs.clear();
+                store.activity.chats.set('start-a', {
+                    id: 'start-a',
+                    projectId: FIXTURE_PROJECT_ID,
+                    title: 'A',
+                    orchestratorRunId: 'start-run-a',
+                });
+                store.activity.chats.set('start-b', {
+                    id: 'start-b',
+                    projectId: FIXTURE_PROJECT_ID,
+                    title: 'B',
+                    orchestratorRunId: 'start-run-b',
+                });
+                store.activity.runs.set('start-run-a', {
+                    id: 'start-run-a',
+                    projectId: FIXTURE_PROJECT_ID,
+                    rootRunId: 'start-run-a',
+                    chatId: 'start-a',
+                    name: 'A',
+                    summary: 'A',
+                    status: 'running',
+                });
+                store.activity.runs.set('start-run-b', {
+                    id: 'start-run-b',
+                    projectId: FIXTURE_PROJECT_ID,
+                    rootRunId: 'start-run-b',
+                    chatId: 'start-b',
+                    name: 'B',
+                    summary: 'B',
+                    status: 'succeeded',
+                });
+            })
+        );
+        const previous = Object.getOwnPropertyDescriptor(SVGElement.prototype, 'animate');
+        const animate = vi.fn();
+        const media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
+        Object.defineProperty(SVGElement.prototype, 'animate', { configurable: true, value: animate });
+        try {
+            await draw(<Rail />);
+            expect(animate).not.toHaveBeenCalled();
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'queued' });
+                })
+            );
+            expect(animate).toHaveBeenCalledTimes(1);
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'running' });
+                })
+            );
+            expect(animate).toHaveBeenCalledTimes(1);
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'succeeded' });
+                })
+            );
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'queued' });
+                })
+            );
+            expect(animate).toHaveBeenCalledTimes(2);
+        } finally {
+            media.mockRestore();
+            if (previous) Object.defineProperty(SVGElement.prototype, 'animate', previous);
+            else Reflect.deleteProperty(SVGElement.prototype, 'animate');
+        }
+    });
+
     it('reacts to activity across chats, pointer proximity and a completion', async () => {
         act(() => {
             store.activity.chats.clear();
@@ -211,17 +290,38 @@ describe('the corner at the top of the rail', () => {
             store.activity.chats.set(chat.id, { ...chat, completion: { id: 'finished-b', at: 42, runId: waiting.id } });
         });
         expect(mascot.dataset.expression).toBe('happy');
-        act(() => window.dispatchEvent(new PointerEvent('pointermove', { clientX: 0, clientY: 0 })));
-        expect(mascot.dataset.expression).toBe('curious');
-        act(() => window.dispatchEvent(new Event('blur')));
+        act(() =>
+            container
+                .querySelector('[data-mascot-chrome]')!
+                .dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 0, clientY: 0 }))
+        );
+        expect(mascot.dataset.expression).toBe('happy');
+        act(() => window.dispatchEvent(new PointerEvent('pointerout', { relatedTarget: null })));
+        expect(mascot.dataset.expression).toBe('happy');
+        const titleBand = document.createElement('header');
+        titleBand.setAttribute('data-mascot-chrome', '');
+        const titleButton = document.createElement('button');
+        titleBand.append(titleButton);
+        container.append(titleBand);
+        act(() => titleButton.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })));
+        expect(mascot.dataset.expression).toBe('happy');
+        act(() => container.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 0, clientY: 0 })));
         expect(mascot.dataset.expression).toBe('happy');
         act(() => {
             const chat = store.activity.chats.get('mascot-b')!;
             store.activity.chats.set(chat.id, { ...chat, completion: undefined });
         });
         await act(async () => {
-            await new Promise(resolve => setTimeout(resolve, 1850));
+            await new Promise(resolve => setTimeout(resolve, 4050));
         });
+        expect(mascot.dataset.expression).toBe('working');
+        act(() =>
+            container
+                .querySelector('[data-mascot-chrome]')!
+                .dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 0, clientY: 0 }))
+        );
+        expect(mascot.dataset.expression).toBe('curious');
+        act(() => container.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 0, clientY: 0 })));
         expect(mascot.dataset.expression).toBe('working');
         act(() => store.activity.runs.clear());
         expect(mascot.dataset.expression).toBe('sleeping');

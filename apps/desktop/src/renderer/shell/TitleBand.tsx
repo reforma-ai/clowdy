@@ -21,7 +21,7 @@ export function TitleBand() {
     const { history } = root;
 
     return (
-        <header className={styles.band}>
+        <header className={styles.band} data-mascot-chrome="">
             {root.phase === 'ready' && (
                 <>
                     <div className={styles.history}>
