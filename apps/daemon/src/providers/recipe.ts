@@ -54,6 +54,20 @@ export interface Prepared {
     env?: Record<string, string>;
 }
 
+/** What `Recipe.cleanup` is given to remove what the program left outside the folder of the run. */
+export interface CleanupContext {
+    target: GenerateTarget;
+    /** The environment the run had: the person's, the recipe's and what `prepare` added. A command that removes a leftover runs in it, so it finds what the run made. */
+    env: Record<string, string>;
+    /** The run's folder (`Recipe.prepare` made its files there) and the empty working folder in it. */
+    dir: string;
+    cwd: string;
+    /** What the program printed and how it ended; `undefined` when `prepare` refused, so nothing was started. A run that was stopped has what it printed so far. */
+    run?: RunResult;
+    /** Fires after `CLEANUP_TIMEOUT_MS`: a command that removes a leftover must end by then. */
+    signal: AbortSignal;
+}
+
 /** What an agent's run for plain text is: the arguments its program takes, how its answer is read, and what it is told as instructions. */
 export interface Recipe {
     /** The one line that replaces the agent's own instructions. */
@@ -72,9 +86,23 @@ export interface Recipe {
      * when the agent cannot do it (nothing is started then). Never copies a file of the person's: what it takes from them goes into `dir`, only what the run needs, and goes with it.
      */
     prepare?(context: PrepareContext): Promise<Prepared>;
+    /**
+     * The prompt as the program is given it, for an agent whose instructions are added to a system prompt of its own that tells it to work (Copilot, Hermes): the task goes in front of the
+     * message, in the message too, since an instruction in a system prompt alone did not steer it. Without it the prompt is sent as it is.
+     */
+    input?(prompt: string, instructions: string): string;
+    /**
+     * Removes what the program left that the folder of the run does not hold (a session in the person's own data, a row in a database of theirs), with the program's own command. It runs
+     * after the program ended, however it ended, before the folder goes, and is bounded; whatever it throws is dropped, so a leftover that cannot be removed stays and is said so in the
+     * recipe's own comment.
+     */
+    cleanup?(context: CleanupContext): Promise<void>;
     /** The text the run answered with, or `undefined` for a run that did not answer (a failure, or no message in what it printed). */
-    answer(run: RunResult): string | undefined;
+    answer(run: RunResult, prepared?: Prepared): string | undefined;
 }
+
+/** How long a command that removes what a run left may take. */
+export const CLEANUP_TIMEOUT_MS = 15_000;
 
 /**
  * One run of a recipe with the instructions it is to have: a folder of its own (and in it an empty working folder, so the agent reads no project's documents and nothing of the person's
@@ -91,6 +119,8 @@ export async function runRecipe(
     const dir = await mkdtemp(join(tmpdir(), 'clowdy-generate-'));
     const cwd = join(dir, 'work');
     const began = Date.now();
+    let env: Record<string, string> = {};
+    let run: RunResult | undefined;
 
     try {
         await mkdir(cwd);
@@ -101,28 +131,35 @@ export async function runRecipe(
         signal.throwIfAborted();
         beforeStart?.();
 
-        const run = await runProgram(target.program, [...recipe.args(instructions), ...(prepared?.args ?? [])], {
-            env: {
-                ...Object.fromEntries(Object.entries(target.env).filter(([name]) => !recipe.scrub?.test(name))),
-                ...recipe.env,
-                ...prepared?.env,
-            },
+        env = {
+            ...Object.fromEntries(Object.entries(target.env).filter(([name]) => !recipe.scrub?.test(name))),
+            ...recipe.env,
+            ...prepared?.env,
+        };
+        run = await runProgram(target.program, [...recipe.args(instructions), ...(prepared?.args ?? [])], {
+            env,
             cwd,
             timeoutMs: Math.max(1000, timeoutMs - (Date.now() - began)),
             maxChars: MAX_PRINTED_CHARS,
-            input: prompt,
+            input: recipe.input ? recipe.input(prompt, instructions) : prompt,
             signal,
         });
 
         signal.throwIfAborted();
         if (run.timedOut) throw new GenerateFailure('timed_out');
 
-        const answer = recipe.answer(run);
+        const answer = recipe.answer(run, prepared);
 
         if (answer === undefined || answer.trim() === '') throw new GenerateFailure('failed');
 
         return answer;
     } finally {
+        // The leftovers of a run that was stopped are removed too: the daemon stopping is no reason to leave a session in the person's data.
+        if (recipe.cleanup)
+            await recipe
+                .cleanup({ target, env, dir, cwd, run, signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS) })
+                .catch(() => undefined);
+
         await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
 }

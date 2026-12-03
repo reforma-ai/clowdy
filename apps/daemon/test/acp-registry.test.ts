@@ -76,7 +76,7 @@ describe('shared agent settings', () => {
         const dataDir = join(root, 'additional-provider');
         const additional = {
             spec: { id: 'other', name: 'Other', programs: ['other'], launch: { kind: 'binary' as const, args: [] } },
-            gitTextPriority: 5,
+            gitTextPriority: 20,
             commitMessage: { kind: 'custom' as const, run: async () => 'fix: example' },
             pullRequest: { kind: 'repository' as const, run: async () => '{"title":"Example","body":"Details"}' },
         };
@@ -85,7 +85,7 @@ describe('shared agent settings', () => {
         reg.setCommitMessageProvider('other');
         expect(() => reg.setCommitMessageProvider('hermes')).toThrow(AgentRegistryError);
         const reloaded = new AgentRegistry({ discovery: discovery(), dataDir, providers });
-        expect(reloaded.gitTextProviders()).toEqual(['codex', 'claude', 'cursor', 'opencode', 'pi', 'other']);
+        expect(reloaded.gitTextProviders()).toEqual(['codex', 'claude', 'cursor', 'opencode', 'pi', 'grok', 'other']);
         expect(reloaded.setting('other', 'commitMessage')).toBe(true);
         expect(reloaded.setting('codex', 'commitMessage')).toBe(false);
     });
@@ -948,7 +948,7 @@ describe('AgentRegistry', () => {
 
             // The first words are the default: nothing leaves the chat's own provider.
             expect(reg.chatTitleProvider()).toBeUndefined();
-            expect(reg.chatTitleProviders()).toEqual(['claude', 'codex', 'cursor', 'opencode', 'pi']);
+            expect(reg.chatTitleProviders()).toEqual(['claude', 'codex', 'cursor', 'opencode', 'grok', 'pi']);
             expect(
                 Object.fromEntries(
                     (await reg.list()).map(info => [info.id, info.chatTitles]).filter(([, value]) => value)
@@ -958,6 +958,7 @@ describe('AgentRegistry', () => {
                 codex: { selected: false },
                 cursor: { selected: false },
                 opencode: { selected: false, ownModel: true },
+                grok: { selected: false },
                 pi: { selected: false, ownModel: true },
             });
 
