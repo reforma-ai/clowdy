@@ -368,3 +368,309 @@ withStandIn('Grok writes text', () => {
         expect(grok.ownModel).toBeUndefined();
     });
 });
+
+const copilotEvent = (type: string, data: Record<string, unknown> = {}) => JSON.stringify({ type, data });
+const copilotResult = (exitCode: number) =>
+    JSON.stringify({ type: 'result', sessionId: 'abc', exitCode, usage: { premiumRequests: exitCode === 0 ? 1 : 0 } });
+
+/** What `copilot --output-format json` printed for a run that thought aloud first and then answered. */
+const COPILOT_ANSWER = [
+    copilotEvent('session.start'),
+    copilotEvent('assistant.message', { phase: 'commentary', content: 'Let me think about the title.' }),
+    copilotEvent('assistant.message', { phase: 'final_answer', content: 'Fix Settings Login Redirect' }),
+    copilotEvent('assistant.idle'),
+    copilotResult(0),
+].join('\n');
+
+/**
+ * A stand-in `copilot`. For a run it records how it was called, its environment and the agent file it was pointed at, writes a session into its `COPILOT_HOME` as the real one does, and prints
+ * `answer` (a file of the stand-in, standard error from `stderr`) with the exit code `code`. With `--acp` it answers `initialize` and `session/new` as ACP does, or refuses `session/new` with
+ * `Authentication required` when the file `auth-required` exists.
+ */
+function standInCopilot(answer = COPILOT_ANSWER, { code = 0, stderr = '' }: { code?: number; stderr?: string } = {}) {
+    const stand = standIn('copilot', () => [
+        'if [ "$1" = "--acp" ]; then',
+        '  echo "$@" > "$dir/acp-argv"',
+        '  printenv COPILOT_HOME > "$dir/acp-home"',
+        '  printenv COPILOT_CACHE_HOME > "$dir/acp-cache"',
+        '  env | cut -d= -f1 > "$dir/acp-env-names"',
+        '  mkdir -p "$COPILOT_HOME/session-state/s1"',
+        '  while IFS= read -r line; do',
+        '    id=$(printf \'%s\' "$line" | sed -n \'s/.*"id":\\([0-9]*\\).*/\\1/p\')',
+        '    case "$line" in',
+        '      *\'"method":"initialize"\'*) printf \'{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\\n\' "$id";;',
+        '      *\'"method":"session/new"\'*)',
+        '        if [ -f "$dir/auth-required" ]; then printf \'{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\\n\' "$id"',
+        '        else printf \'{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s1","configOptions":[]}}\\n\' "$id"; fi;;',
+        '    esac',
+        '  done',
+        '  exit 0',
+        'fi',
+        'echo run >> "$dir/count"',
+        ': > "$dir/argv"',
+        'for arg in "$@"; do printf \'%s\\n\' "$arg" >> "$dir/argv"; done',
+        'cat > "$dir/stdin"',
+        'pwd -P > "$dir/cwd"',
+        'ls -A | wc -l | tr -d " " > "$dir/cwd-entries"',
+        'printenv COPILOT_HOME > "$dir/home"',
+        'printenv COPILOT_CACHE_HOME > "$dir/cache"',
+        'printenv COPILOT_AUTO_UPDATE > "$dir/autoupdate"',
+        'env | cut -d= -f1 > "$dir/env-names"',
+        'ls -A "$COPILOT_HOME" > "$dir/home-entries"',
+        'ls -A "$COPILOT_HOME/agents" > "$dir/agents"',
+        'cat "$COPILOT_HOME/agents/oneshot.agent.md" > "$dir/agent-file"',
+        'mkdir -p "$COPILOT_HOME/session-state/s1" && echo x > "$COPILOT_HOME/session-state/s1/events.jsonl"',
+        'cat "$dir/answer"',
+        '[ -f "$dir/stderr" ] && cat "$dir/stderr" >&2',
+        `exit ${code}`,
+    ]);
+
+    writeFileSync(join(stand.dir, 'answer'), answer);
+    if (stderr) writeFileSync(join(stand.dir, 'stderr'), stderr);
+
+    return stand;
+}
+
+/** The person's Copilot home, with what a run must neither read nor write: an MCP server, an instruction file, a skill and their sessions. */
+function copilotPerson(name = 'person') {
+    const home = join(root, name);
+    const copilot = join(home, '.copilot');
+
+    mkdirSync(join(copilot, 'session-state', 'mine'), { recursive: true });
+    mkdirSync(join(copilot, 'skills', 'mine'), { recursive: true });
+    writeFileSync(join(copilot, 'mcp-config.json'), '{"mcpServers":{"codegraph":{"command":"x"}}}');
+    writeFileSync(join(copilot, 'copilot-instructions.md'), 'PERSONS-COPILOT-RULES');
+    writeFileSync(join(copilot, 'session-state', 'mine', 'events.jsonl'), 'MY-SESSION');
+
+    return { home, copilot, env: { PATH: process.env.PATH ?? '', HOME: home } as Record<string, string> };
+}
+
+const SAME_COPILOT_FILES = (copilot: string) =>
+    ['mcp-config.json', 'copilot-instructions.md', 'session-state/mine/events.jsonl'].map(file =>
+        readFileSync(join(copilot, file), 'utf8')
+    );
+
+withStandIn('Copilot writes text', () => {
+    test('runs `copilot` with no tool, no instruction file of the person and no MCP server, as an agent of its own in a home of its own, and the task in the prompt as well', async () => {
+        const copilot = standInCopilot();
+        const person = copilotPerson();
+        const before = SAME_COPILOT_FILES(person.copilot);
+        const answer = await generation(copilot.program, {
+            ...person.env,
+            // What would send the text to another model, or change which.
+            COPILOT_PROVIDER_BASE_URL: 'http://127.0.0.1:1/v1',
+            COPILOT_PROVIDER_API_KEY: 'BYOK-SECRET',
+            COPILOT_MODEL: 'expensive-model',
+            COPILOT_SKILLS_DIRS: join(person.copilot, 'skills'),
+            COPILOT_HOME: person.copilot,
+        }).run('copilot', 'Files changed: a.ts', { kind: 'commitMessage' });
+
+        expect(answer).toBe('Fix Settings Login Redirect');
+        // Every argument is on its own line, the empty one too (`lines` would drop it).
+        expect(copilot.read('argv').split('\n').slice(0, -1)).toEqual([
+            '-s',
+            '--no-auto-update',
+            '--available-tools',
+            '',
+            '--no-custom-instructions',
+            '--disable-builtin-mcps',
+            '--agent',
+            'oneshot',
+            '--output-format',
+            'json',
+        ]);
+        expect(copilot.read('stdin')).toBe(
+            'You write git commit messages. Reply with the single line asked for, nothing else.\n\nFiles changed: a.ts'
+        );
+
+        const file = copilot.read('agent-file');
+
+        expect(file).toStartWith('---\nname: oneshot\ndescription: One shot text agent\ntools: []\n---\n');
+        expect(file).toContain('You are a plain text writer, not a coding agent.');
+        expect(file).toContain(
+            'Instruction: You write git commit messages. Reply with the single line asked for, nothing else.'
+        );
+        expect(lines(copilot.read('agents'))).toEqual(['oneshot.agent.md']);
+
+        // A home and a cache folder of the run's own, with the settings of an unattended run; none of the person's variables that change the model or the place.
+        expect(copilot.read('home').trim()).not.toBe(person.copilot);
+        expect(copilot.read('home').trim()).not.toStartWith(person.home);
+        expect(copilot.read('cache').trim()).not.toStartWith(person.home);
+        expect(copilot.read('autoupdate').trim()).toBe('false');
+        expect(copilot.read('cwd-entries').trim()).toBe('0');
+        expect(lines(copilot.read('env-names'))).not.toEqual(expect.arrayContaining(['COPILOT_PROVIDER_BASE_URL']));
+        expect(copilot.read('env-names')).not.toMatch(/^COPILOT_(?:PROVIDER_|MODEL$|SKILLS_DIRS$)/m);
+
+        // Everything the run made goes with it, and the person's folder is as it was.
+        expect(existsSync(copilot.read('home').trim())).toBe(false);
+        expect(existsSync(copilot.read('cache').trim())).toBe(false);
+        expect(existsSync(copilot.read('cwd').trim())).toBe(false);
+        expect(SAME_COPILOT_FILES(person.copilot)).toEqual(before);
+        expect(existsSync(join(person.copilot, 'agents'))).toBe(false);
+    });
+
+    test('reads the last final answer of the JSON lines, and the last unlabelled message when none is labelled', async () => {
+        const copilot = standInCopilot();
+
+        expect(await generation(copilot.program, copilotPerson().env).run('copilot', 'x')).toBe(
+            'Fix Settings Login Redirect'
+        );
+
+        writeFileSync(
+            join(copilot.dir, 'answer'),
+            [
+                'not json at all',
+                copilotEvent('assistant.message', { content: 'First' }),
+                copilotEvent('assistant.message', { content: 'Second' }),
+                copilotResult(0),
+            ].join('\n')
+        );
+
+        expect(await generation(copilot.program, copilotPerson().env).run('copilot', 'x')).toBe('Second');
+    });
+
+    test('writes a chat title and a pull request description with their own instructions, in the agent and in the prompt', async () => {
+        const copilot = standInCopilot();
+        const person = copilotPerson();
+
+        await generation(copilot.program, person.env).run('copilot', '<message>\nhi\n</message>', {
+            kind: 'chatTitle',
+        });
+
+        expect(copilot.read('agent-file')).toContain('Instruction: You write titles for chats.');
+        expect(copilot.read('stdin')).toStartWith('You write titles for chats.');
+        expect(copilot.read('stdin')).toEndWith('<message>\nhi\n</message>');
+
+        writeFileSync(
+            join(copilot.dir, 'answer'),
+            [
+                copilotEvent('assistant.message', {
+                    phase: 'final_answer',
+                    content: '```json\n{"title":"T","body":"B"}\n```',
+                }),
+                copilotResult(0),
+            ].join('\n')
+        );
+
+        const written = await describePullRequest('copilot', 'Diff of a branch', {
+            program: copilot.program,
+            env: person.env,
+        });
+
+        expect(JSON.parse(written)).toEqual({ title: 'T', body: 'B' });
+        expect(copilot.read('agent-file')).toContain('Instruction: Write pull request descriptions.');
+    });
+
+    test('is a failure, with a sentence and nothing of what Copilot printed, when the result says it failed or the output is not events', async () => {
+        const failed = standInCopilot(
+            [
+                copilotEvent('session.error', { errorType: 'query', message: 'THE-PERSONS-TEXT-ECHOED' }),
+                copilotResult(1),
+            ].join('\n'),
+            { code: 1 }
+        );
+        const refused = await failure(generation(failed.program, copilotPerson().env).run('copilot', 'x'));
+
+        expect(refused.reason).toBe('failed');
+        expect(refused.hint).toBe(
+            'GitHub Copilot ended without an answer: try again, or run copilot in a terminal to see why'
+        );
+        expect(`${refused.hint}${refused.message}`).not.toContain('THE-PERSONS-TEXT-ECHOED');
+
+        // A result that says 1 under a process that exits 0 is a failure too, and so is a run with no answer in it.
+        const lying = standInCopilot(
+            [copilotEvent('assistant.message', { phase: 'final_answer', content: 'x' }), copilotResult(1)].join('\n')
+        );
+
+        expect((await failure(generation(lying.program, copilotPerson().env).run('copilot', 'x'))).hint).toBe(
+            refused.hint
+        );
+
+        const empty = standInCopilot(copilotResult(0));
+
+        expect((await failure(generation(empty.program, copilotPerson().env).run('copilot', 'x'))).reason).toBe(
+            'failed'
+        );
+    });
+
+    test('says that Copilot found no sign-in, in the person words, for the run that has no login', async () => {
+        const unsigned = standInCopilot(copilotResult(1), {
+            code: 1,
+            stderr: 'Error: No authentication information found.\n\nTo authenticate, you can use any of the following methods:',
+        });
+        const refused = await failure(generation(unsigned.program, copilotPerson().env).run('copilot', 'x'));
+
+        expect(refused.hint).toBe(
+            'GitHub Copilot found no sign-in: use copilot login or gh auth login. A token that Copilot keeps in a plain text file under ~/.copilot is not used for this'
+        );
+        expect(refused.hint).not.toContain('To authenticate, you can use');
+    });
+
+    test('is a provider the choosers list after Grok, which says in its setting and its note what a run costs', () => {
+        const copilot = provider('copilot');
+
+        expect(copilot.gitTextPriority).toBe(6);
+        expect([copilot.commitMessage, copilot.chatTitle].map(capability => capability?.kind)).toEqual([
+            'process',
+            'process',
+        ]);
+        expect(copilot.pullRequest?.kind).toBe('comparison');
+        expect(copilot.ownModel).toBeUndefined();
+        expect(copilot.textNote).toBe(
+            'Each commit message, pull request description and chat title uses one premium request'
+        );
+        expect(copilot.spec.settings?.map(setting => setting.id)).toEqual(['commitMessage']);
+        expect(copilot.spec.settings?.[0]?.description).toBe(
+            'Send the changed files to GitHub Copilot CLI to write commit messages. Each commit message, pull request description and chat title uses one premium request'
+        );
+    });
+});
+
+withStandIn('what Copilot says of being signed in, which the choosers need', () => {
+    const context = (program: string, env: Record<string, string>) => ({
+        program,
+        env,
+        cwd: root,
+        fetch,
+        now: Date.now,
+        platform: process.platform,
+        home: root,
+    });
+    const read = (program: string, env: Record<string, string>) => provider('copilot').read!(context(program, env));
+
+    test('is signed in when a session opens, signed out when Copilot asks for authentication, in a home of its own that is gone afterwards', async () => {
+        const copilot = standInCopilot();
+        const person = copilotPerson();
+        const before = SAME_COPILOT_FILES(person.copilot);
+
+        expect(
+            (await read(copilot.program, { ...person.env, COPILOT_PROVIDER_BASE_URL: 'http://127.0.0.1:1/v1' })).signIn
+        ).toEqual({
+            status: 'signed-in',
+        });
+        // No premium request is made and no person's folder is used: the session is opened with no prompt in a folder that is removed.
+        expect(copilot.read('acp-home').trim()).not.toStartWith(person.home);
+        expect(copilot.read('acp-argv').trim()).toBe(
+            '--acp --no-auto-update --no-custom-instructions --disable-builtin-mcps'
+        );
+        expect(copilot.read('acp-env-names')).not.toContain('COPILOT_PROVIDER_BASE_URL');
+        expect(existsSync(copilot.read('acp-home').trim())).toBe(false);
+        expect(existsSync(copilot.read('acp-cache').trim())).toBe(false);
+        expect(SAME_COPILOT_FILES(person.copilot)).toEqual(before);
+        expect(existsSync(join(copilot.dir, 'count'))).toBe(false);
+
+        writeFileSync(join(copilot.dir, 'auth-required'), '');
+
+        const signedOut = await read(copilot.program, person.env);
+
+        expect(signedOut.signIn.status).toBe('signed-out');
+        expect(signedOut.usage.state).toBe('unavailable');
+    });
+
+    test('is not known when Copilot cannot be started or does not answer: never signed out', async () => {
+        const read1 = await read(join(root, 'no-such-copilot'), copilotPerson().env);
+
+        expect(read1.signIn.status).toBe('unknown');
+        expect(read1.signIn.detail).toBe('Could not start Copilot');
+    });
+});

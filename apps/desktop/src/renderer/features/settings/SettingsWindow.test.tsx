@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider, SETTINGS_PAGES } from '../../stores';
 import { SourceControlPreferences, sourceControlPreferences } from '../changes/sourceControlPreferences';
@@ -216,6 +217,20 @@ describe('Settings', () => {
 
         await pick('Off');
         expect(commitMessageAgent(await store.transport.getAgents())).toBeUndefined();
+    });
+
+    it('says what a run costs under the Git text provider when the chosen agent bills it', async () => {
+        const data = createFixtureData();
+
+        data.agents.find(agent => agent.id === 'codex')!.textNote = 'Each commit message uses one premium request';
+        store.dispose();
+        store = new RootStore(new FixtureTransport({ data }), { storage: undefined });
+        await store.load();
+        store.ui.openSettings('source-control');
+        await draw();
+
+        expect(named(container, 'button', 'Git text provider')?.textContent).toBe('Codex');
+        expect(container.textContent).toContain('Each commit message uses one premium request');
     });
 
     it('has Add space… at the end of the title of Projects, and not on another page', async () => {

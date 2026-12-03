@@ -65,11 +65,11 @@ describe('GitHub Copilot CLI provider', () => {
             compact: '/compact',
             clientMeta: { 'github.com/copilot': { interactive: true } },
         });
-        // Copilot gives one title, the start of the first message, which the chat refuses, and it has no switch for it.
-        expect(copilot.spec.settings).toBeUndefined();
+        // Copilot gives one title, the start of the first message, which the chat refuses; its one switch is the commit message provider choice.
+        expect(copilot.spec.settings?.map(setting => setting.id)).toEqual(['commitMessage']);
         expect(copilot.login).toEqual({ args: ['login', '--device-code'] });
-        // A session leaves a folder in the person's Copilot home, so neither the account nor the models are read from one.
-        expect(copilot.read).toBeUndefined();
+        // A session leaves a folder in the Copilot home, so whether somebody is signed in is read in a home of its own that is removed (`providers/copilot.ts`); the models are not read at all.
+        expect(copilot.read).toBeDefined();
         expect(copilot.models).toBeUndefined();
     });
 

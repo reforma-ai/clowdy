@@ -85,7 +85,16 @@ describe('shared agent settings', () => {
         reg.setCommitMessageProvider('other');
         expect(() => reg.setCommitMessageProvider('hermes')).toThrow(AgentRegistryError);
         const reloaded = new AgentRegistry({ discovery: discovery(), dataDir, providers });
-        expect(reloaded.gitTextProviders()).toEqual(['codex', 'claude', 'cursor', 'opencode', 'pi', 'grok', 'other']);
+        expect(reloaded.gitTextProviders()).toEqual([
+            'codex',
+            'claude',
+            'cursor',
+            'opencode',
+            'pi',
+            'grok',
+            'copilot',
+            'other',
+        ]);
         expect(reloaded.setting('other', 'commitMessage')).toBe(true);
         expect(reloaded.setting('codex', 'commitMessage')).toBe(false);
     });
@@ -948,7 +957,15 @@ describe('AgentRegistry', () => {
 
             // The first words are the default: nothing leaves the chat's own provider.
             expect(reg.chatTitleProvider()).toBeUndefined();
-            expect(reg.chatTitleProviders()).toEqual(['claude', 'codex', 'cursor', 'opencode', 'grok', 'pi']);
+            expect(reg.chatTitleProviders()).toEqual([
+                'claude',
+                'codex',
+                'cursor',
+                'opencode',
+                'copilot',
+                'grok',
+                'pi',
+            ]);
             expect(
                 Object.fromEntries(
                     (await reg.list()).map(info => [info.id, info.chatTitles]).filter(([, value]) => value)
@@ -958,6 +975,7 @@ describe('AgentRegistry', () => {
                 codex: { selected: false },
                 cursor: { selected: false },
                 opencode: { selected: false, ownModel: true },
+                copilot: { selected: false },
                 grok: { selected: false },
                 pi: { selected: false, ownModel: true },
             });
