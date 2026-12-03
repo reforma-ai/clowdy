@@ -1711,6 +1711,31 @@ describe('sub-agents of the work that waits', () => {
         ]);
     });
 
+    test('saves a reply while a native agent works and replaces it with final completion', async () => {
+        const finished = latch();
+        const { h, chat, runId, waits } = await setup(async function* (turn) {
+            yield { type: 'session', sessionId: 's-1' };
+            yield { type: 'subagent', agentId: 'agent-1', name: 'Explore', state: 'running' };
+            yield { type: 'background', items: [{ id: 'agent-1', kind: 'subagent', title: 'Explore' }] };
+            yield { type: 'text', delta: 'I started an agent', done: true };
+            yield { type: 'done', result: 'I started an agent' };
+            if (await turn.hold(finished)) {
+                yield { type: 'subagent', agentId: 'agent-1', name: 'Explore', state: 'done' };
+                yield { type: 'background', items: [] };
+                yield { type: 'text', delta: 'Finished', done: true };
+                yield { type: 'done', result: 'Finished' };
+            }
+        });
+        await waits();
+        const reply = getChat(h.store.db, chat.id)?.intermediateReply;
+        expect(reply).toMatchObject({ runId });
+        expect(getChat(h.store.db, chat.id)?.completion).toBeUndefined();
+        finished.release();
+        await waitFor(() => !!getChat(h.store.db, chat.id)?.completion, 'the whole chat to finish');
+        expect(getChat(h.store.db, chat.id)?.intermediateReply).toBeUndefined();
+        expect(getChat(h.store.db, chat.id)?.completion).toMatchObject({ runId });
+    });
+
     test('end with the run when it is stopped while they work', async () => {
         const finished = latch();
         const { h, runId, waits } = await setup(async function* (turn) {
