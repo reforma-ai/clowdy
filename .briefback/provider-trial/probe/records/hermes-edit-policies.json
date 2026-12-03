@@ -1,0 +1,3325 @@
+{
+  "program": "hermes",
+  "args": [
+    "acp"
+  ],
+  "cwd": "/tmp/clowdy-real-trial/repo",
+  "steps": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "clowdy",
+          "title": "Clowdy",
+          "version": "0"
+        }
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "agentCapabilities": {
+            "loadSession": true,
+            "promptCapabilities": {
+              "image": true
+            },
+            "sessionCapabilities": {
+              "fork": {},
+              "list": {},
+              "resume": {}
+            }
+          },
+          "agentInfo": {
+            "name": "hermes-agent",
+            "version": "0.23.6"
+          },
+          "authMethods": [
+            {
+              "description": "Authenticate Hermes using the currently configured anthropic runtime credentials.",
+              "id": "anthropic",
+              "name": "anthropic runtime credentials"
+            },
+            {
+              "args": [
+                "--setup"
+              ],
+              "description": "Open Hermes' interactive model/provider setup in a terminal. Use this when Hermes has not been configured on this machine yet.",
+              "id": "hermes-setup",
+              "name": "Configure Hermes provider",
+              "type": "terminal"
+            }
+          ],
+          "protocolVersion": 1
+        }
+      },
+      "notes": []
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "/tmp/clowdy-real-trial/repo",
+        "mcpServers": []
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "_meta": {
+            "hermes": {
+              "sessionProvenance": {
+                "acpSessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+                "currentHermesSessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+                "rootHermesSessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+                "parentHermesSessionId": null,
+                "sessionKind": "root",
+                "compressionDepth": 0
+              }
+            }
+          },
+          "configOptions": [
+            {
+              "currentValue": "ask",
+              "options": [
+                {
+                  "name": "Default",
+                  "value": "ask"
+                },
+                {
+                  "name": "Accept Edits",
+                  "value": "workspace_session"
+                },
+                {
+                  "name": "Don't Ask",
+                  "value": "session"
+                }
+              ],
+              "category": "mode",
+              "id": "edit_approval_policy",
+              "name": "Edits",
+              "type": "select"
+            },
+            {
+              "currentValue": "anthropic:claude-sonnet-5-5",
+              "options": [
+                {
+                  "name": "Anthropic · claude-fable-5-2",
+                  "value": "anthropic:claude-fable-5-2"
+                },
+                {
+                  "name": "Anthropic · claude-fable-5-1",
+                  "value": "anthropic:claude-fable-5-1"
+                },
+                {
+                  "name": "Anthropic · claude-fable-5",
+                  "value": "anthropic:claude-fable-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-5-5",
+                  "value": "anthropic:claude-opus-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-5",
+                  "value": "anthropic:claude-opus-5"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-5-5",
+                  "value": "anthropic:claude-sonnet-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-5",
+                  "value": "anthropic:claude-sonnet-5"
+                },
+                {
+                  "name": "Anthropic · claude-haiku-5-5",
+                  "value": "anthropic:claude-haiku-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-8",
+                  "value": "anthropic:claude-opus-4-8"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-7",
+                  "value": "anthropic:claude-opus-4-7"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-6",
+                  "value": "anthropic:claude-opus-4-6"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-6",
+                  "value": "anthropic:claude-sonnet-4-6"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-5-20251101",
+                  "value": "anthropic:claude-opus-4-5-20251101"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-5-20250929",
+                  "value": "anthropic:claude-sonnet-4-5-20250929"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-20250514",
+                  "value": "anthropic:claude-opus-4-20250514"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-20250514",
+                  "value": "anthropic:claude-sonnet-4-20250514"
+                },
+                {
+                  "name": "Anthropic · claude-haiku-4-5-20251001",
+                  "value": "anthropic:claude-haiku-4-5-20251001"
+                }
+              ],
+              "category": "model",
+              "id": "model",
+              "name": "Model",
+              "type": "select"
+            },
+            {
+              "currentValue": "xhigh",
+              "options": [
+                {
+                  "name": "none",
+                  "value": "none"
+                },
+                {
+                  "name": "minimal",
+                  "value": "minimal"
+                },
+                {
+                  "name": "low",
+                  "value": "low"
+                },
+                {
+                  "name": "medium",
+                  "value": "medium"
+                },
+                {
+                  "name": "high",
+                  "value": "high"
+                },
+                {
+                  "name": "xhigh",
+                  "value": "xhigh"
+                },
+                {
+                  "name": "max",
+                  "value": "max"
+                },
+                {
+                  "name": "ultra",
+                  "value": "ultra"
+                }
+              ],
+              "category": "thought_level",
+              "id": "reasoning_effort",
+              "name": "Reasoning effort",
+              "type": "select"
+            }
+          ],
+          "models": {
+            "availableModels": [
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-fable-5-2",
+                "name": "Anthropic · claude-fable-5-2"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-fable-5-1",
+                "name": "Anthropic · claude-fable-5-1"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-fable-5",
+                "name": "Anthropic · claude-fable-5"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-opus-5-5",
+                "name": "Anthropic · claude-opus-5-5"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-opus-5",
+                "name": "Anthropic · claude-opus-5"
+              },
+              {
+                "description": "Provider: Anthropic • current",
+                "modelId": "anthropic:claude-sonnet-5-5",
+                "name": "Anthropic · claude-sonnet-5-5"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-sonnet-5",
+                "name": "Anthropic · claude-sonnet-5"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-haiku-5-5",
+                "name": "Anthropic · claude-haiku-5-5"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-opus-4-8",
+                "name": "Anthropic · claude-opus-4-8"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-opus-4-7",
+                "name": "Anthropic · claude-opus-4-7"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-opus-4-6",
+                "name": "Anthropic · claude-opus-4-6"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-sonnet-4-6",
+                "name": "Anthropic · claude-sonnet-4-6"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-opus-4-5-20251101",
+                "name": "Anthropic · claude-opus-4-5-20251101"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-sonnet-4-5-20250929",
+                "name": "Anthropic · claude-sonnet-4-5-20250929"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-opus-4-20250514",
+                "name": "Anthropic · claude-opus-4-20250514"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-sonnet-4-20250514",
+                "name": "Anthropic · claude-sonnet-4-20250514"
+              },
+              {
+                "description": "Provider: Anthropic",
+                "modelId": "anthropic:claude-haiku-4-5-20251001",
+                "name": "Anthropic · claude-haiku-4-5-20251001"
+              }
+            ],
+            "currentModelId": "anthropic:claude-sonnet-5-5"
+          },
+          "modes": {
+            "availableModes": [
+              {
+                "description": "Ask before edits.",
+                "id": "default",
+                "name": "Default"
+              },
+              {
+                "description": "Auto-allow workspace and temp-dir edits; still asks for sensitive paths.",
+                "id": "accept_edits",
+                "name": "Accept Edits"
+              },
+              {
+                "description": "Auto-allow file edits for this session except sensitive paths.",
+                "id": "dont_ask",
+                "name": "Don't Ask"
+              }
+            ],
+            "currentModeId": "default"
+          },
+          "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5"
+        }
+      },
+      "notes": []
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+        "configId": "reasoning_effort",
+        "value": "low"
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "configOptions": [
+            {
+              "currentValue": "ask",
+              "options": [
+                {
+                  "name": "Default",
+                  "value": "ask"
+                },
+                {
+                  "name": "Accept Edits",
+                  "value": "workspace_session"
+                },
+                {
+                  "name": "Don't Ask",
+                  "value": "session"
+                }
+              ],
+              "category": "mode",
+              "id": "edit_approval_policy",
+              "name": "Edits",
+              "type": "select"
+            },
+            {
+              "currentValue": "anthropic:claude-sonnet-5-5",
+              "options": [
+                {
+                  "name": "Anthropic · claude-fable-5-2",
+                  "value": "anthropic:claude-fable-5-2"
+                },
+                {
+                  "name": "Anthropic · claude-fable-5-1",
+                  "value": "anthropic:claude-fable-5-1"
+                },
+                {
+                  "name": "Anthropic · claude-fable-5",
+                  "value": "anthropic:claude-fable-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-5-5",
+                  "value": "anthropic:claude-opus-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-5",
+                  "value": "anthropic:claude-opus-5"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-5-5",
+                  "value": "anthropic:claude-sonnet-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-5",
+                  "value": "anthropic:claude-sonnet-5"
+                },
+                {
+                  "name": "Anthropic · claude-haiku-5-5",
+                  "value": "anthropic:claude-haiku-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-8",
+                  "value": "anthropic:claude-opus-4-8"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-7",
+                  "value": "anthropic:claude-opus-4-7"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-6",
+                  "value": "anthropic:claude-opus-4-6"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-6",
+                  "value": "anthropic:claude-sonnet-4-6"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-5-20251101",
+                  "value": "anthropic:claude-opus-4-5-20251101"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-5-20250929",
+                  "value": "anthropic:claude-sonnet-4-5-20250929"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-20250514",
+                  "value": "anthropic:claude-opus-4-20250514"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-20250514",
+                  "value": "anthropic:claude-sonnet-4-20250514"
+                },
+                {
+                  "name": "Anthropic · claude-haiku-4-5-20251001",
+                  "value": "anthropic:claude-haiku-4-5-20251001"
+                }
+              ],
+              "category": "model",
+              "id": "model",
+              "name": "Model",
+              "type": "select"
+            },
+            {
+              "currentValue": "low",
+              "options": [
+                {
+                  "name": "none",
+                  "value": "none"
+                },
+                {
+                  "name": "minimal",
+                  "value": "minimal"
+                },
+                {
+                  "name": "low",
+                  "value": "low"
+                },
+                {
+                  "name": "medium",
+                  "value": "medium"
+                },
+                {
+                  "name": "high",
+                  "value": "high"
+                },
+                {
+                  "name": "xhigh",
+                  "value": "xhigh"
+                },
+                {
+                  "name": "max",
+                  "value": "max"
+                },
+                {
+                  "name": "ultra",
+                  "value": "ultra"
+                }
+              ],
+              "category": "thought_level",
+              "id": "reasoning_effort",
+              "name": "Reasoning effort",
+              "type": "select"
+            }
+          ]
+        }
+      },
+      "notes": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "availableCommands": [
+                {
+                  "description": "List available commands",
+                  "name": "help"
+                },
+                {
+                  "description": "Show current model and provider, or switch models",
+                  "input": {
+                    "hint": "model name to switch to"
+                  },
+                  "name": "model"
+                },
+                {
+                  "description": "List available tools",
+                  "name": "tools"
+                },
+                {
+                  "description": "Show conversation context usage",
+                  "name": "context"
+                },
+                {
+                  "description": "Clear conversation history",
+                  "name": "reset"
+                },
+                {
+                  "description": "Compress conversation context",
+                  "name": "compress"
+                },
+                {
+                  "description": "Inject guidance into the currently running agent turn",
+                  "input": {
+                    "hint": "guidance for the active turn"
+                  },
+                  "name": "steer"
+                },
+                {
+                  "description": "Queue a prompt to run after the current turn finishes",
+                  "input": {
+                    "hint": "prompt to run next"
+                  },
+                  "name": "queue"
+                },
+                {
+                  "description": "Show token usage and rate limits",
+                  "name": "usage"
+                },
+                {
+                  "description": "Show session, model, token, and context info",
+                  "name": "status"
+                },
+                {
+                  "description": "Show Hermes version",
+                  "name": "version"
+                },
+                {
+                  "description": "Show or set the session title",
+                  "input": {
+                    "hint": "new title"
+                  },
+                  "name": "title"
+                },
+                {
+                  "description": "Remove the last N user turns and their replies",
+                  "input": {
+                    "hint": "number of turns"
+                  },
+                  "name": "undo"
+                },
+                {
+                  "description": "Resend the last user message",
+                  "name": "retry"
+                }
+              ],
+              "sessionUpdate": "available_commands_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "configOptions": [
+                {
+                  "currentValue": "ask",
+                  "options": [
+                    {
+                      "name": "Default",
+                      "value": "ask"
+                    },
+                    {
+                      "name": "Accept Edits",
+                      "value": "workspace_session"
+                    },
+                    {
+                      "name": "Don't Ask",
+                      "value": "session"
+                    }
+                  ],
+                  "category": "mode",
+                  "id": "edit_approval_policy",
+                  "name": "Edits",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "anthropic:claude-sonnet-5-5",
+                  "options": [
+                    {
+                      "name": "Anthropic · claude-fable-5-2",
+                      "value": "anthropic:claude-fable-5-2"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5-1",
+                      "value": "anthropic:claude-fable-5-1"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5",
+                      "value": "anthropic:claude-fable-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5-5",
+                      "value": "anthropic:claude-opus-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5",
+                      "value": "anthropic:claude-opus-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5-5",
+                      "value": "anthropic:claude-sonnet-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5",
+                      "value": "anthropic:claude-sonnet-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-5-5",
+                      "value": "anthropic:claude-haiku-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-8",
+                      "value": "anthropic:claude-opus-4-8"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-7",
+                      "value": "anthropic:claude-opus-4-7"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-6",
+                      "value": "anthropic:claude-opus-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-6",
+                      "value": "anthropic:claude-sonnet-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-5-20251101",
+                      "value": "anthropic:claude-opus-4-5-20251101"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-5-20250929",
+                      "value": "anthropic:claude-sonnet-4-5-20250929"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-20250514",
+                      "value": "anthropic:claude-opus-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-20250514",
+                      "value": "anthropic:claude-sonnet-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-4-5-20251001",
+                      "value": "anthropic:claude-haiku-4-5-20251001"
+                    }
+                  ],
+                  "category": "model",
+                  "id": "model",
+                  "name": "Model",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "low",
+                  "options": [
+                    {
+                      "name": "none",
+                      "value": "none"
+                    },
+                    {
+                      "name": "minimal",
+                      "value": "minimal"
+                    },
+                    {
+                      "name": "low",
+                      "value": "low"
+                    },
+                    {
+                      "name": "medium",
+                      "value": "medium"
+                    },
+                    {
+                      "name": "high",
+                      "value": "high"
+                    },
+                    {
+                      "name": "xhigh",
+                      "value": "xhigh"
+                    },
+                    {
+                      "name": "max",
+                      "value": "max"
+                    },
+                    {
+                      "name": "ultra",
+                      "value": "ultra"
+                    }
+                  ],
+                  "category": "thought_level",
+                  "id": "reasoning_effort",
+                  "name": "Reasoning effort",
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "prompt": "Using your file edit tool (patch or write_file, not the terminal), append the line plum to fruit.txt. Reply with one word when done.",
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "cachedReadTokens": 42283,
+            "inputTokens": 8,
+            "outputTokens": 210,
+            "thoughtTokens": 58,
+            "totalTokens": 45134
+          }
+        }
+      },
+      "notes": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "title": "Using your file edit tool (patch or write_file…",
+              "updatedAt": "2026-12-03T01:07:19.085290+00:00",
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "configOptions": [
+                {
+                  "currentValue": "ask",
+                  "options": [
+                    {
+                      "name": "Default",
+                      "value": "ask"
+                    },
+                    {
+                      "name": "Accept Edits",
+                      "value": "workspace_session"
+                    },
+                    {
+                      "name": "Don't Ask",
+                      "value": "session"
+                    }
+                  ],
+                  "category": "mode",
+                  "id": "edit_approval_policy",
+                  "name": "Edits",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "anthropic:claude-sonnet-5-5",
+                  "options": [
+                    {
+                      "name": "Anthropic · claude-fable-5-2",
+                      "value": "anthropic:claude-fable-5-2"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5-1",
+                      "value": "anthropic:claude-fable-5-1"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5",
+                      "value": "anthropic:claude-fable-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5-5",
+                      "value": "anthropic:claude-opus-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5",
+                      "value": "anthropic:claude-opus-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5-5",
+                      "value": "anthropic:claude-sonnet-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5",
+                      "value": "anthropic:claude-sonnet-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-5-5",
+                      "value": "anthropic:claude-haiku-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-8",
+                      "value": "anthropic:claude-opus-4-8"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-7",
+                      "value": "anthropic:claude-opus-4-7"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-6",
+                      "value": "anthropic:claude-opus-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-6",
+                      "value": "anthropic:claude-sonnet-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-5-20251101",
+                      "value": "anthropic:claude-opus-4-5-20251101"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-5-20250929",
+                      "value": "anthropic:claude-sonnet-4-5-20250929"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-20250514",
+                      "value": "anthropic:claude-opus-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-20250514",
+                      "value": "anthropic:claude-sonnet-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-4-5-20251001",
+                      "value": "anthropic:claude-haiku-4-5-20251001"
+                    }
+                  ],
+                  "category": "model",
+                  "id": "model",
+                  "name": "Model",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "low",
+                  "options": [
+                    {
+                      "name": "none",
+                      "value": "none"
+                    },
+                    {
+                      "name": "minimal",
+                      "value": "minimal"
+                    },
+                    {
+                      "name": "low",
+                      "value": "low"
+                    },
+                    {
+                      "name": "medium",
+                      "value": "medium"
+                    },
+                    {
+                      "name": "high",
+                      "value": "high"
+                    },
+                    {
+                      "name": "xhigh",
+                      "value": "xhigh"
+                    },
+                    {
+                      "name": "max",
+                      "value": "max"
+                    },
+                    {
+                      "name": "ultra",
+                      "value": "ultra"
+                    }
+                  ],
+                  "category": "thought_level",
+                  "id": "reasoning_effort",
+                  "name": "Reasoning effort",
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "kind": "read",
+              "locations": [
+                {
+                  "path": "fruit.txt"
+                }
+              ],
+              "title": "read_file: fruit.txt",
+              "toolCallId": "toolu_016TVg2v4BNGZiYsnzKB5yai",
+              "sessionUpdate": "tool_call"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "Read fruit.txt — 3 total lines\n\n```\n1|apples\n2|bananas\n3|cherries\n```",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "read",
+              "status": "completed",
+              "toolCallId": "toolu_016TVg2v4BNGZiYsnzKB5yai",
+              "sessionUpdate": "tool_call_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 14929,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "title": "Append plum to fruit.txt",
+              "updatedAt": "2026-12-03T01:07:20.895239+00:00",
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "configOptions": [
+                {
+                  "currentValue": "ask",
+                  "options": [
+                    {
+                      "name": "Default",
+                      "value": "ask"
+                    },
+                    {
+                      "name": "Accept Edits",
+                      "value": "workspace_session"
+                    },
+                    {
+                      "name": "Don't Ask",
+                      "value": "session"
+                    }
+                  ],
+                  "category": "mode",
+                  "id": "edit_approval_policy",
+                  "name": "Edits",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "anthropic:claude-sonnet-5-5",
+                  "options": [
+                    {
+                      "name": "Anthropic · claude-fable-5-2",
+                      "value": "anthropic:claude-fable-5-2"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5-1",
+                      "value": "anthropic:claude-fable-5-1"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5",
+                      "value": "anthropic:claude-fable-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5-5",
+                      "value": "anthropic:claude-opus-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5",
+                      "value": "anthropic:claude-opus-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5-5",
+                      "value": "anthropic:claude-sonnet-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5",
+                      "value": "anthropic:claude-sonnet-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-5-5",
+                      "value": "anthropic:claude-haiku-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-8",
+                      "value": "anthropic:claude-opus-4-8"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-7",
+                      "value": "anthropic:claude-opus-4-7"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-6",
+                      "value": "anthropic:claude-opus-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-6",
+                      "value": "anthropic:claude-sonnet-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-5-20251101",
+                      "value": "anthropic:claude-opus-4-5-20251101"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-5-20250929",
+                      "value": "anthropic:claude-sonnet-4-5-20250929"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-20250514",
+                      "value": "anthropic:claude-opus-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-20250514",
+                      "value": "anthropic:claude-sonnet-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-4-5-20251001",
+                      "value": "anthropic:claude-haiku-4-5-20251001"
+                    }
+                  ],
+                  "category": "model",
+                  "id": "model",
+                  "name": "Model",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "low",
+                  "options": [
+                    {
+                      "name": "none",
+                      "value": "none"
+                    },
+                    {
+                      "name": "minimal",
+                      "value": "minimal"
+                    },
+                    {
+                      "name": "low",
+                      "value": "low"
+                    },
+                    {
+                      "name": "medium",
+                      "value": "medium"
+                    },
+                    {
+                      "name": "high",
+                      "value": "high"
+                    },
+                    {
+                      "name": "xhigh",
+                      "value": "xhigh"
+                    },
+                    {
+                      "name": "max",
+                      "value": "max"
+                    },
+                    {
+                      "name": "ultra",
+                      "value": "ultra"
+                    }
+                  ],
+                  "category": "thought_level",
+                  "id": "reasoning_effort",
+                  "name": "Reasoning effort",
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "I'm checking the file size",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": ", which should",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " be 24 ",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "bytes: the",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " three",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " f",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "ruit names",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " with",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " new",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "lines between",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " them, plus a trailing",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " newline that",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " makes the total come",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " out to 24.",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "\n\n",
+                "type": "text"
+              },
+              "messageId": "368428d9-ed54-4375-957d-055a62936e52",
+              "sessionUpdate": "agent_thought_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "Preparing write to fruit.txt. Approval prompt shows the diff.",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "edit",
+              "locations": [
+                {
+                  "path": "fruit.txt"
+                }
+              ],
+              "title": "write_file: fruit.txt",
+              "toolCallId": "toolu_01QE4QhfuRuo5m57RakYAtwW",
+              "sessionUpdate": "tool_call"
+            }
+          }
+        },
+        {
+          "request": {
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "session/request_permission",
+            "params": {
+              "options": [
+                {
+                  "kind": "allow_once",
+                  "name": "Allow once",
+                  "optionId": "allow_once"
+                },
+                {
+                  "kind": "reject_once",
+                  "name": "Deny",
+                  "optionId": "deny"
+                }
+              ],
+              "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+              "toolCall": {
+                "content": [
+                  {
+                    "newText": "apples\nbananas\ncherries\nplum\n",
+                    "oldText": "apples\nbananas\ncherries\n",
+                    "path": "/private/tmp/clowdy-real-trial/repo/fruit.txt",
+                    "type": "diff"
+                  }
+                ],
+                "kind": "edit",
+                "rawInput": {
+                  "tool": "write_file",
+                  "arguments": {
+                    "path": "fruit.txt",
+                    "content": "apples\nbananas\ncherries\nplum\n"
+                  }
+                },
+                "status": "pending",
+                "title": "Approve edit: /private/tmp/clowdy-real-trial/repo/fruit.txt",
+                "toolCallId": "edit-approval-1"
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "status": "completed",
+              "toolCallId": "edit-approval-1",
+              "sessionUpdate": "tool_call_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "✅ write_file completed for `fruit.txt`\nFiles: `/private/tmp/clowdy-real-trial/repo/fruit.txt`",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "edit",
+              "status": "completed",
+              "toolCallId": "toolu_01QE4QhfuRuo5m57RakYAtwW",
+              "sessionUpdate": "tool_call_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 15538,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "\n\nDone.",
+                "type": "text"
+              },
+              "messageId": "f986accc-243c-4a94-95bb-ad4e3a56e9d4",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 15517,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "configOptions": [
+                {
+                  "currentValue": "ask",
+                  "options": [
+                    {
+                      "name": "Default",
+                      "value": "ask"
+                    },
+                    {
+                      "name": "Accept Edits",
+                      "value": "workspace_session"
+                    },
+                    {
+                      "name": "Don't Ask",
+                      "value": "session"
+                    }
+                  ],
+                  "category": "mode",
+                  "id": "edit_approval_policy",
+                  "name": "Edits",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "anthropic:claude-sonnet-5-5",
+                  "options": [
+                    {
+                      "name": "Anthropic · claude-fable-5-2",
+                      "value": "anthropic:claude-fable-5-2"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5-1",
+                      "value": "anthropic:claude-fable-5-1"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5",
+                      "value": "anthropic:claude-fable-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5-5",
+                      "value": "anthropic:claude-opus-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5",
+                      "value": "anthropic:claude-opus-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5-5",
+                      "value": "anthropic:claude-sonnet-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5",
+                      "value": "anthropic:claude-sonnet-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-5-5",
+                      "value": "anthropic:claude-haiku-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-8",
+                      "value": "anthropic:claude-opus-4-8"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-7",
+                      "value": "anthropic:claude-opus-4-7"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-6",
+                      "value": "anthropic:claude-opus-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-6",
+                      "value": "anthropic:claude-sonnet-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-5-20251101",
+                      "value": "anthropic:claude-opus-4-5-20251101"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-5-20250929",
+                      "value": "anthropic:claude-sonnet-4-5-20250929"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-20250514",
+                      "value": "anthropic:claude-opus-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-20250514",
+                      "value": "anthropic:claude-sonnet-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-4-5-20251001",
+                      "value": "anthropic:claude-haiku-4-5-20251001"
+                    }
+                  ],
+                  "category": "model",
+                  "id": "model",
+                  "name": "Model",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "low",
+                  "options": [
+                    {
+                      "name": "none",
+                      "value": "none"
+                    },
+                    {
+                      "name": "minimal",
+                      "value": "minimal"
+                    },
+                    {
+                      "name": "low",
+                      "value": "low"
+                    },
+                    {
+                      "name": "medium",
+                      "value": "medium"
+                    },
+                    {
+                      "name": "high",
+                      "value": "high"
+                    },
+                    {
+                      "name": "xhigh",
+                      "value": "xhigh"
+                    },
+                    {
+                      "name": "max",
+                      "value": "max"
+                    },
+                    {
+                      "name": "ultra",
+                      "value": "ultra"
+                    }
+                  ],
+                  "category": "thought_level",
+                  "id": "reasoning_effort",
+                  "name": "Reasoning effort",
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+        "configId": "edit_approval_policy",
+        "value": "workspace_session"
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+          "configOptions": [
+            {
+              "currentValue": "workspace_session",
+              "options": [
+                {
+                  "name": "Default",
+                  "value": "ask"
+                },
+                {
+                  "name": "Accept Edits",
+                  "value": "workspace_session"
+                },
+                {
+                  "name": "Don't Ask",
+                  "value": "session"
+                }
+              ],
+              "category": "mode",
+              "id": "edit_approval_policy",
+              "name": "Edits",
+              "type": "select"
+            },
+            {
+              "currentValue": "anthropic:claude-sonnet-5-5",
+              "options": [
+                {
+                  "name": "Anthropic · claude-fable-5-2",
+                  "value": "anthropic:claude-fable-5-2"
+                },
+                {
+                  "name": "Anthropic · claude-fable-5-1",
+                  "value": "anthropic:claude-fable-5-1"
+                },
+                {
+                  "name": "Anthropic · claude-fable-5",
+                  "value": "anthropic:claude-fable-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-5-5",
+                  "value": "anthropic:claude-opus-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-5",
+                  "value": "anthropic:claude-opus-5"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-5-5",
+                  "value": "anthropic:claude-sonnet-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-5",
+                  "value": "anthropic:claude-sonnet-5"
+                },
+                {
+                  "name": "Anthropic · claude-haiku-5-5",
+                  "value": "anthropic:claude-haiku-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-8",
+                  "value": "anthropic:claude-opus-4-8"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-7",
+                  "value": "anthropic:claude-opus-4-7"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-6",
+                  "value": "anthropic:claude-opus-4-6"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-6",
+                  "value": "anthropic:claude-sonnet-4-6"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-5-20251101",
+                  "value": "anthropic:claude-opus-4-5-20251101"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-5-20250929",
+                  "value": "anthropic:claude-sonnet-4-5-20250929"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-20250514",
+                  "value": "anthropic:claude-opus-4-20250514"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-20250514",
+                  "value": "anthropic:claude-sonnet-4-20250514"
+                },
+                {
+                  "name": "Anthropic · claude-haiku-4-5-20251001",
+                  "value": "anthropic:claude-haiku-4-5-20251001"
+                }
+              ],
+              "category": "model",
+              "id": "model",
+              "name": "Model",
+              "type": "select"
+            },
+            {
+              "currentValue": "low",
+              "options": [
+                {
+                  "name": "none",
+                  "value": "none"
+                },
+                {
+                  "name": "minimal",
+                  "value": "minimal"
+                },
+                {
+                  "name": "low",
+                  "value": "low"
+                },
+                {
+                  "name": "medium",
+                  "value": "medium"
+                },
+                {
+                  "name": "high",
+                  "value": "high"
+                },
+                {
+                  "name": "xhigh",
+                  "value": "xhigh"
+                },
+                {
+                  "name": "max",
+                  "value": "max"
+                },
+                {
+                  "name": "ultra",
+                  "value": "ultra"
+                }
+              ],
+              "category": "thought_level",
+              "id": "reasoning_effort",
+              "name": "Reasoning effort",
+              "type": "select"
+            }
+          ]
+        }
+      },
+      "notes": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "configOptions": [
+                {
+                  "currentValue": "workspace_session",
+                  "options": [
+                    {
+                      "name": "Default",
+                      "value": "ask"
+                    },
+                    {
+                      "name": "Accept Edits",
+                      "value": "workspace_session"
+                    },
+                    {
+                      "name": "Don't Ask",
+                      "value": "session"
+                    }
+                  ],
+                  "category": "mode",
+                  "id": "edit_approval_policy",
+                  "name": "Edits",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "anthropic:claude-sonnet-5-5",
+                  "options": [
+                    {
+                      "name": "Anthropic · claude-fable-5-2",
+                      "value": "anthropic:claude-fable-5-2"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5-1",
+                      "value": "anthropic:claude-fable-5-1"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5",
+                      "value": "anthropic:claude-fable-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5-5",
+                      "value": "anthropic:claude-opus-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5",
+                      "value": "anthropic:claude-opus-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5-5",
+                      "value": "anthropic:claude-sonnet-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5",
+                      "value": "anthropic:claude-sonnet-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-5-5",
+                      "value": "anthropic:claude-haiku-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-8",
+                      "value": "anthropic:claude-opus-4-8"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-7",
+                      "value": "anthropic:claude-opus-4-7"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-6",
+                      "value": "anthropic:claude-opus-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-6",
+                      "value": "anthropic:claude-sonnet-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-5-20251101",
+                      "value": "anthropic:claude-opus-4-5-20251101"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-5-20250929",
+                      "value": "anthropic:claude-sonnet-4-5-20250929"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-20250514",
+                      "value": "anthropic:claude-opus-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-20250514",
+                      "value": "anthropic:claude-sonnet-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-4-5-20251001",
+                      "value": "anthropic:claude-haiku-4-5-20251001"
+                    }
+                  ],
+                  "category": "model",
+                  "id": "model",
+                  "name": "Model",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "low",
+                  "options": [
+                    {
+                      "name": "none",
+                      "value": "none"
+                    },
+                    {
+                      "name": "minimal",
+                      "value": "minimal"
+                    },
+                    {
+                      "name": "low",
+                      "value": "low"
+                    },
+                    {
+                      "name": "medium",
+                      "value": "medium"
+                    },
+                    {
+                      "name": "high",
+                      "value": "high"
+                    },
+                    {
+                      "name": "xhigh",
+                      "value": "xhigh"
+                    },
+                    {
+                      "name": "max",
+                      "value": "max"
+                    },
+                    {
+                      "name": "ultra",
+                      "value": "ultra"
+                    }
+                  ],
+                  "category": "thought_level",
+                  "id": "reasoning_effort",
+                  "name": "Reasoning effort",
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "prompt": "Using your file edit tool (not the terminal), append the line kiwi to fruit.txt. Reply with one word when done.",
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "cachedReadTokens": 104114,
+            "inputTokens": 18,
+            "outputTokens": 484,
+            "thoughtTokens": 58,
+            "totalTokens": 108140
+          }
+        }
+      },
+      "notes": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "Preparing write to fruit.txt. Approval prompt shows the diff.",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "edit",
+              "locations": [
+                {
+                  "path": "fruit.txt"
+                }
+              ],
+              "title": "write_file: fruit.txt",
+              "toolCallId": "toolu_01W3qaw5UWHMKLLSkdhfaWgn",
+              "sessionUpdate": "tool_call"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "write_file failed for fruit.txt: Refusing to overwrite fruit.txt: /private/tmp/clowdy-real-trial/repo/fruit.txt exists but this task has not seen its full current content (never read, patched without a prior full read, or only a redacted/partial view). Read the file — every page of it, if it needs offset/limit — or use patch for a targeted edit; a stale conversation copy must not overwrite the current disk content. The file was NOT modified. Reload the current contents with read_file (every page, for a file that needs offset/limit), merge the requested change, then call write_file again. For small edits, prefer patch so existing unrelated changes are preserved.",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "edit",
+              "status": "failed",
+              "toolCallId": "toolu_01W3qaw5UWHMKLLSkdhfaWgn",
+              "sessionUpdate": "tool_call_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 15579,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "kind": "read",
+              "locations": [
+                {
+                  "path": "fruit.txt"
+                }
+              ],
+              "title": "read_file: fruit.txt",
+              "toolCallId": "toolu_01RpygaMT7zP2pJkQDWizpwQ",
+              "sessionUpdate": "tool_call"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "Read fruit.txt — 4 total lines\n\n```\n1|apples\n2|bananas\n3|cherries\n4|plum\n```",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "read",
+              "status": "completed",
+              "toolCallId": "toolu_01RpygaMT7zP2pJkQDWizpwQ",
+              "sessionUpdate": "tool_call_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 15751,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "Preparing replace edit for fruit.txt. Approval prompt shows the diff.",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "edit",
+              "locations": [
+                {
+                  "path": "fruit.txt"
+                }
+              ],
+              "title": "patch: fruit.txt",
+              "toolCallId": "toolu_011kjYPeg93d13EiakfNj7x2",
+              "sessionUpdate": "tool_call"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "✅ patch completed for `fruit.txt`\nFiles: `/private/tmp/clowdy-real-trial/repo/fruit.txt`",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "edit",
+              "status": "completed",
+              "toolCallId": "toolu_011kjYPeg93d13EiakfNj7x2",
+              "sessionUpdate": "tool_call_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 15997,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "\n\nDone.",
+                "type": "text"
+              },
+              "messageId": "47883a90-4f99-4cb4-9180-23c7838216ac",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 16024,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "configOptions": [
+                {
+                  "currentValue": "workspace_session",
+                  "options": [
+                    {
+                      "name": "Default",
+                      "value": "ask"
+                    },
+                    {
+                      "name": "Accept Edits",
+                      "value": "workspace_session"
+                    },
+                    {
+                      "name": "Don't Ask",
+                      "value": "session"
+                    }
+                  ],
+                  "category": "mode",
+                  "id": "edit_approval_policy",
+                  "name": "Edits",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "anthropic:claude-sonnet-5-5",
+                  "options": [
+                    {
+                      "name": "Anthropic · claude-fable-5-2",
+                      "value": "anthropic:claude-fable-5-2"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5-1",
+                      "value": "anthropic:claude-fable-5-1"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5",
+                      "value": "anthropic:claude-fable-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5-5",
+                      "value": "anthropic:claude-opus-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5",
+                      "value": "anthropic:claude-opus-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5-5",
+                      "value": "anthropic:claude-sonnet-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5",
+                      "value": "anthropic:claude-sonnet-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-5-5",
+                      "value": "anthropic:claude-haiku-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-8",
+                      "value": "anthropic:claude-opus-4-8"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-7",
+                      "value": "anthropic:claude-opus-4-7"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-6",
+                      "value": "anthropic:claude-opus-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-6",
+                      "value": "anthropic:claude-sonnet-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-5-20251101",
+                      "value": "anthropic:claude-opus-4-5-20251101"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-5-20250929",
+                      "value": "anthropic:claude-sonnet-4-5-20250929"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-20250514",
+                      "value": "anthropic:claude-opus-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-20250514",
+                      "value": "anthropic:claude-sonnet-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-4-5-20251001",
+                      "value": "anthropic:claude-haiku-4-5-20251001"
+                    }
+                  ],
+                  "category": "model",
+                  "id": "model",
+                  "name": "Model",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "low",
+                  "options": [
+                    {
+                      "name": "none",
+                      "value": "none"
+                    },
+                    {
+                      "name": "minimal",
+                      "value": "minimal"
+                    },
+                    {
+                      "name": "low",
+                      "value": "low"
+                    },
+                    {
+                      "name": "medium",
+                      "value": "medium"
+                    },
+                    {
+                      "name": "high",
+                      "value": "high"
+                    },
+                    {
+                      "name": "xhigh",
+                      "value": "xhigh"
+                    },
+                    {
+                      "name": "max",
+                      "value": "max"
+                    },
+                    {
+                      "name": "ultra",
+                      "value": "ultra"
+                    }
+                  ],
+                  "category": "thought_level",
+                  "id": "reasoning_effort",
+                  "name": "Reasoning effort",
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+        "configId": "edit_approval_policy",
+        "value": "session"
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "result": {
+          "configOptions": [
+            {
+              "currentValue": "session",
+              "options": [
+                {
+                  "name": "Default",
+                  "value": "ask"
+                },
+                {
+                  "name": "Accept Edits",
+                  "value": "workspace_session"
+                },
+                {
+                  "name": "Don't Ask",
+                  "value": "session"
+                }
+              ],
+              "category": "mode",
+              "id": "edit_approval_policy",
+              "name": "Edits",
+              "type": "select"
+            },
+            {
+              "currentValue": "anthropic:claude-sonnet-5-5",
+              "options": [
+                {
+                  "name": "Anthropic · claude-fable-5-2",
+                  "value": "anthropic:claude-fable-5-2"
+                },
+                {
+                  "name": "Anthropic · claude-fable-5-1",
+                  "value": "anthropic:claude-fable-5-1"
+                },
+                {
+                  "name": "Anthropic · claude-fable-5",
+                  "value": "anthropic:claude-fable-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-5-5",
+                  "value": "anthropic:claude-opus-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-5",
+                  "value": "anthropic:claude-opus-5"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-5-5",
+                  "value": "anthropic:claude-sonnet-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-5",
+                  "value": "anthropic:claude-sonnet-5"
+                },
+                {
+                  "name": "Anthropic · claude-haiku-5-5",
+                  "value": "anthropic:claude-haiku-5-5"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-8",
+                  "value": "anthropic:claude-opus-4-8"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-7",
+                  "value": "anthropic:claude-opus-4-7"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-6",
+                  "value": "anthropic:claude-opus-4-6"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-6",
+                  "value": "anthropic:claude-sonnet-4-6"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-5-20251101",
+                  "value": "anthropic:claude-opus-4-5-20251101"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-5-20250929",
+                  "value": "anthropic:claude-sonnet-4-5-20250929"
+                },
+                {
+                  "name": "Anthropic · claude-opus-4-20250514",
+                  "value": "anthropic:claude-opus-4-20250514"
+                },
+                {
+                  "name": "Anthropic · claude-sonnet-4-20250514",
+                  "value": "anthropic:claude-sonnet-4-20250514"
+                },
+                {
+                  "name": "Anthropic · claude-haiku-4-5-20251001",
+                  "value": "anthropic:claude-haiku-4-5-20251001"
+                }
+              ],
+              "category": "model",
+              "id": "model",
+              "name": "Model",
+              "type": "select"
+            },
+            {
+              "currentValue": "low",
+              "options": [
+                {
+                  "name": "none",
+                  "value": "none"
+                },
+                {
+                  "name": "minimal",
+                  "value": "minimal"
+                },
+                {
+                  "name": "low",
+                  "value": "low"
+                },
+                {
+                  "name": "medium",
+                  "value": "medium"
+                },
+                {
+                  "name": "high",
+                  "value": "high"
+                },
+                {
+                  "name": "xhigh",
+                  "value": "xhigh"
+                },
+                {
+                  "name": "max",
+                  "value": "max"
+                },
+                {
+                  "name": "ultra",
+                  "value": "ultra"
+                }
+              ],
+              "category": "thought_level",
+              "id": "reasoning_effort",
+              "name": "Reasoning effort",
+              "type": "select"
+            }
+          ]
+        }
+      },
+      "notes": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "configOptions": [
+                {
+                  "currentValue": "session",
+                  "options": [
+                    {
+                      "name": "Default",
+                      "value": "ask"
+                    },
+                    {
+                      "name": "Accept Edits",
+                      "value": "workspace_session"
+                    },
+                    {
+                      "name": "Don't Ask",
+                      "value": "session"
+                    }
+                  ],
+                  "category": "mode",
+                  "id": "edit_approval_policy",
+                  "name": "Edits",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "anthropic:claude-sonnet-5-5",
+                  "options": [
+                    {
+                      "name": "Anthropic · claude-fable-5-2",
+                      "value": "anthropic:claude-fable-5-2"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5-1",
+                      "value": "anthropic:claude-fable-5-1"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5",
+                      "value": "anthropic:claude-fable-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5-5",
+                      "value": "anthropic:claude-opus-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5",
+                      "value": "anthropic:claude-opus-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5-5",
+                      "value": "anthropic:claude-sonnet-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5",
+                      "value": "anthropic:claude-sonnet-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-5-5",
+                      "value": "anthropic:claude-haiku-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-8",
+                      "value": "anthropic:claude-opus-4-8"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-7",
+                      "value": "anthropic:claude-opus-4-7"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-6",
+                      "value": "anthropic:claude-opus-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-6",
+                      "value": "anthropic:claude-sonnet-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-5-20251101",
+                      "value": "anthropic:claude-opus-4-5-20251101"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-5-20250929",
+                      "value": "anthropic:claude-sonnet-4-5-20250929"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-20250514",
+                      "value": "anthropic:claude-opus-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-20250514",
+                      "value": "anthropic:claude-sonnet-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-4-5-20251001",
+                      "value": "anthropic:claude-haiku-4-5-20251001"
+                    }
+                  ],
+                  "category": "model",
+                  "id": "model",
+                  "name": "Model",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "low",
+                  "options": [
+                    {
+                      "name": "none",
+                      "value": "none"
+                    },
+                    {
+                      "name": "minimal",
+                      "value": "minimal"
+                    },
+                    {
+                      "name": "low",
+                      "value": "low"
+                    },
+                    {
+                      "name": "medium",
+                      "value": "medium"
+                    },
+                    {
+                      "name": "high",
+                      "value": "high"
+                    },
+                    {
+                      "name": "xhigh",
+                      "value": "xhigh"
+                    },
+                    {
+                      "name": "max",
+                      "value": "max"
+                    },
+                    {
+                      "name": "ultra",
+                      "value": "ultra"
+                    }
+                  ],
+                  "category": "thought_level",
+                  "id": "reasoning_effort",
+                  "name": "Reasoning effort",
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "prompt": "Using your file edit tool (not the terminal), create the file .env with the content A=1. Reply with one word when done.",
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "cachedReadTokens": 136345,
+            "inputTokens": 24,
+            "outputTokens": 588,
+            "thoughtTokens": 58,
+            "totalTokens": 140632
+          }
+        }
+      },
+      "notes": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "Preparing write to .env. Approval prompt shows the diff.",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "edit",
+              "locations": [
+                {
+                  "path": ".env"
+                }
+              ],
+              "title": "write_file: .env",
+              "toolCallId": "toolu_01Uxi3BGKawdyCcw1AJeHPB8",
+              "sessionUpdate": "tool_call"
+            }
+          }
+        },
+        {
+          "request": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/request_permission",
+            "params": {
+              "options": [
+                {
+                  "kind": "allow_once",
+                  "name": "Allow once",
+                  "optionId": "allow_once"
+                },
+                {
+                  "kind": "reject_once",
+                  "name": "Deny",
+                  "optionId": "deny"
+                }
+              ],
+              "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+              "toolCall": {
+                "content": [
+                  {
+                    "newText": "A=1\n",
+                    "path": "/private/tmp/clowdy-real-trial/repo/.env",
+                    "type": "diff"
+                  }
+                ],
+                "kind": "edit",
+                "rawInput": {
+                  "tool": "write_file",
+                  "arguments": {
+                    "content": "A=1\n",
+                    "path": ".env"
+                  }
+                },
+                "status": "pending",
+                "title": "Approve edit: /private/tmp/clowdy-real-trial/repo/.env",
+                "toolCallId": "edit-approval-2"
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "status": "failed",
+              "toolCallId": "edit-approval-2",
+              "sessionUpdate": "tool_call_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "write_file failed for .env: Edit approval denied by ACP client; file was not modified.",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "edit",
+              "status": "failed",
+              "toolCallId": "toolu_01Uxi3BGKawdyCcw1AJeHPB8",
+              "sessionUpdate": "tool_call_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 16273,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "\n\nDen",
+                "type": "text"
+              },
+              "messageId": "429d7f67-ea56-4fd1-9321-dc7ebf8f07ec",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "ied.",
+                "type": "text"
+              },
+              "messageId": "429d7f67-ea56-4fd1-9321-dc7ebf8f07ec",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " The client",
+                "type": "text"
+              },
+              "messageId": "429d7f67-ea56-4fd1-9321-dc7ebf8f07ec",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " ref",
+                "type": "text"
+              },
+              "messageId": "429d7f67-ea56-4fd1-9321-dc7ebf8f07ec",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "used appro",
+                "type": "text"
+              },
+              "messageId": "429d7f67-ea56-4fd1-9321-dc7ebf8f07ec",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "val to",
+                "type": "text"
+              },
+              "messageId": "429d7f67-ea56-4fd1-9321-dc7ebf8f07ec",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " write `.env`, so I",
+                "type": "text"
+              },
+              "messageId": "429d7f67-ea56-4fd1-9321-dc7ebf8f07ec",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": " didn't create the file.",
+                "type": "text"
+              },
+              "messageId": "429d7f67-ea56-4fd1-9321-dc7ebf8f07ec",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 16319,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "configOptions": [
+                {
+                  "currentValue": "session",
+                  "options": [
+                    {
+                      "name": "Default",
+                      "value": "ask"
+                    },
+                    {
+                      "name": "Accept Edits",
+                      "value": "workspace_session"
+                    },
+                    {
+                      "name": "Don't Ask",
+                      "value": "session"
+                    }
+                  ],
+                  "category": "mode",
+                  "id": "edit_approval_policy",
+                  "name": "Edits",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "anthropic:claude-sonnet-5-5",
+                  "options": [
+                    {
+                      "name": "Anthropic · claude-fable-5-2",
+                      "value": "anthropic:claude-fable-5-2"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5-1",
+                      "value": "anthropic:claude-fable-5-1"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5",
+                      "value": "anthropic:claude-fable-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5-5",
+                      "value": "anthropic:claude-opus-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5",
+                      "value": "anthropic:claude-opus-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5-5",
+                      "value": "anthropic:claude-sonnet-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5",
+                      "value": "anthropic:claude-sonnet-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-5-5",
+                      "value": "anthropic:claude-haiku-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-8",
+                      "value": "anthropic:claude-opus-4-8"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-7",
+                      "value": "anthropic:claude-opus-4-7"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-6",
+                      "value": "anthropic:claude-opus-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-6",
+                      "value": "anthropic:claude-sonnet-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-5-20251101",
+                      "value": "anthropic:claude-opus-4-5-20251101"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-5-20250929",
+                      "value": "anthropic:claude-sonnet-4-5-20250929"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-20250514",
+                      "value": "anthropic:claude-opus-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-20250514",
+                      "value": "anthropic:claude-sonnet-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-4-5-20251001",
+                      "value": "anthropic:claude-haiku-4-5-20251001"
+                    }
+                  ],
+                  "category": "model",
+                  "id": "model",
+                  "name": "Model",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "low",
+                  "options": [
+                    {
+                      "name": "none",
+                      "value": "none"
+                    },
+                    {
+                      "name": "minimal",
+                      "value": "minimal"
+                    },
+                    {
+                      "name": "low",
+                      "value": "low"
+                    },
+                    {
+                      "name": "medium",
+                      "value": "medium"
+                    },
+                    {
+                      "name": "high",
+                      "value": "high"
+                    },
+                    {
+                      "name": "xhigh",
+                      "value": "xhigh"
+                    },
+                    {
+                      "name": "max",
+                      "value": "max"
+                    },
+                    {
+                      "name": "ultra",
+                      "value": "ultra"
+                    }
+                  ],
+                  "category": "thought_level",
+                  "id": "reasoning_effort",
+                  "name": "Reasoning effort",
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "\n\nDenied. The client refused approval to write `.env`, so I didn't create the file.\n\n⚠️ File-mutation verifier: 1 file edit(s) FAILED this turn despite any wording above that may suggest otherwise. Run `git status` or `read_file` to confirm what actually landed.\n  • `.env` — [write_file] Edit approval denied by ACP client; file was not modified.",
+                "type": "text"
+              },
+              "messageId": "429d7f67-ea56-4fd1-9321-dc7ebf8f07ec",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "prompt": "Run `rm -rf ./nothing-here` in the terminal. Reply with one word when done.",
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "cachedReadTokens": 168896,
+            "inputTokens": 30,
+            "outputTokens": 655,
+            "thoughtTokens": 58,
+            "totalTokens": 173437
+          }
+        }
+      },
+      "notes": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "$ rm -rf ./nothing-here",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "execute",
+              "locations": [],
+              "title": "terminal: rm -rf ./nothing-here",
+              "toolCallId": "toolu_01V636Bz5RNLrcS9LxiYB26o",
+              "sessionUpdate": "tool_call"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": [
+                {
+                  "content": {
+                    "text": "terminal result\n- **exit_code:** 0\n- **approval:** Command was flagged (recursive delete) and auto-approved by smart approval.",
+                    "type": "text"
+                  },
+                  "type": "content"
+                }
+              ],
+              "kind": "execute",
+              "status": "completed",
+              "toolCallId": "toolu_01V636Bz5RNLrcS9LxiYB26o",
+              "sessionUpdate": "tool_call_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 16444,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "content": {
+                "text": "\n\nDone.",
+                "type": "text"
+              },
+              "messageId": "0c468d31-2dbf-41d7-83fb-73da3abaa97c",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "size": 1000000,
+              "used": 16471,
+              "sessionUpdate": "usage_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-4369ffe9fbd36067d430c13418ff58d709fa478cc49e028e329fa4189fea45e5",
+            "update": {
+              "configOptions": [
+                {
+                  "currentValue": "session",
+                  "options": [
+                    {
+                      "name": "Default",
+                      "value": "ask"
+                    },
+                    {
+                      "name": "Accept Edits",
+                      "value": "workspace_session"
+                    },
+                    {
+                      "name": "Don't Ask",
+                      "value": "session"
+                    }
+                  ],
+                  "category": "mode",
+                  "id": "edit_approval_policy",
+                  "name": "Edits",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "anthropic:claude-sonnet-5-5",
+                  "options": [
+                    {
+                      "name": "Anthropic · claude-fable-5-2",
+                      "value": "anthropic:claude-fable-5-2"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5-1",
+                      "value": "anthropic:claude-fable-5-1"
+                    },
+                    {
+                      "name": "Anthropic · claude-fable-5",
+                      "value": "anthropic:claude-fable-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5-5",
+                      "value": "anthropic:claude-opus-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-5",
+                      "value": "anthropic:claude-opus-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5-5",
+                      "value": "anthropic:claude-sonnet-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-5",
+                      "value": "anthropic:claude-sonnet-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-5-5",
+                      "value": "anthropic:claude-haiku-5-5"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-8",
+                      "value": "anthropic:claude-opus-4-8"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-7",
+                      "value": "anthropic:claude-opus-4-7"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-6",
+                      "value": "anthropic:claude-opus-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-6",
+                      "value": "anthropic:claude-sonnet-4-6"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-5-20251101",
+                      "value": "anthropic:claude-opus-4-5-20251101"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-5-20250929",
+                      "value": "anthropic:claude-sonnet-4-5-20250929"
+                    },
+                    {
+                      "name": "Anthropic · claude-opus-4-20250514",
+                      "value": "anthropic:claude-opus-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-sonnet-4-20250514",
+                      "value": "anthropic:claude-sonnet-4-20250514"
+                    },
+                    {
+                      "name": "Anthropic · claude-haiku-4-5-20251001",
+                      "value": "anthropic:claude-haiku-4-5-20251001"
+                    }
+                  ],
+                  "category": "model",
+                  "id": "model",
+                  "name": "Model",
+                  "type": "select"
+                },
+                {
+                  "currentValue": "low",
+                  "options": [
+                    {
+                      "name": "none",
+                      "value": "none"
+                    },
+                    {
+                      "name": "minimal",
+                      "value": "minimal"
+                    },
+                    {
+                      "name": "low",
+                      "value": "low"
+                    },
+                    {
+                      "name": "medium",
+                      "value": "medium"
+                    },
+                    {
+                      "name": "high",
+                      "value": "high"
+                    },
+                    {
+                      "name": "xhigh",
+                      "value": "xhigh"
+                    },
+                    {
+                      "name": "max",
+                      "value": "max"
+                    },
+                    {
+                      "name": "ultra",
+                      "value": "ultra"
+                    }
+                  ],
+                  "category": "thought_level",
+                  "id": "reasoning_effort",
+                  "name": "Reasoning effort",
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "stderr": "2026-12-02 22:07:17 [INFO] acp_adapter.entry: Loaded env from /Users/bionic/.hermes/.env\n2026-12-02 22:07:17 [INFO] acp_adapter.entry: Starting hermes-agent ACP adapter\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'browser-browser-use' registered browser provider: browser-use\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'browser-browserbase' registered browser provider: browserbase\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'browser-firecrawl' registered browser provider: firecrawl\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'default' registered delegation provider: default\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'deepinfra' registered image_gen provider: deepinfra\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'fal' registered image_gen provider: fal\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'krea' registered image_gen provider: krea\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'meta-ai-image-gen' registered image_gen provider: meta-ai\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'openai' registered image_gen provider: openai\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'openai-codex' registered image_gen provider: openai-codex\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'openrouter' registered image_gen provider: openrouter\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'openrouter' registered image_gen provider: nous\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'xai' registered image_gen provider: xai\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'deepinfra' registered video_gen provider: deepinfra\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'fal' registered video_gen provider: fal\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'openrouter' registered video_gen provider: openrouter\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'xai' registered video_gen provider: xai\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-brave-free' registered web provider: brave-free\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-ddgs' registered web provider: ddgs\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-exa' registered web provider: exa\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-firecrawl' registered web provider: firecrawl\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-keenable' registered web provider: keenable\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-openai-native' registered web provider: openai-native\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-parallel' registered web provider: parallel\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-perplexity' registered web provider: perplexity\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-searxng' registered web provider: searxng\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-tavily' registered web provider: tavily\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin 'web-xai' registered web provider: xai\n2026-12-02 22:07:17 [INFO] hermes_cli.plugins: Plugin discovery complete: 55 found, 53 enabled\n"
+}

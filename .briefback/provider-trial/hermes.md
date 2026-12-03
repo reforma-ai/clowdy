@@ -1,6 +1,6 @@
 # Hermes Agent: install, ACP probe, what was built (CLO-488)
 
-Measured 2026-12-02 on macOS arm64, Hermes Agent **0.23.6** (stable, `a6d60eda2aa6`), protocol v1. Probe scripts: `probe/acp-probe.mjs`, `probe/acp-script.mjs`.
+Measured 2026-12-02 on macOS arm64, Hermes Agent **0.23.6** (stable, `a6d60eda2aa6`), protocol v1. First with no model called (install, probe), then with the owner's Anthropic account (`hermes model` chose Claude Sonnet 5.5) and real chats. Probe scripts: `probe/acp-probe.mjs`, `probe/acp-script.mjs`, `probe/acp-chat.mjs` (raw ACP, real prompts), `probe/daemon-driver.py` (the throwaway daemon's HTTP API).
 
 ## Install (the app's own path)
 
@@ -31,15 +31,54 @@ Sign-in output: `hermes auth add nous --type oauth --no-browser` (real `~/.herme
 
 `hermes update --check` printed `✓ Up to date with the latest release (stable v0.23.6 (a6d60eda2aa6)).` and exited 0. `hermes update --help` has `--yes` ("Run without blocking on prompts"), `--check`, `--no-backup`.
 
+## Signed in with Anthropic: the real chats (2026-12-02)
+
+Method: a throwaway daemon (own data, personal, workspaces and projects folders; the real `HOME`, so Hermes finds its login) and a throwaway git repo with two harmless files. About ten short prompts on Claude Sonnet 5.5. Records: `probe/records/hermes-signedin-new.json`, `probe/records/hermes-edit-policies.json`.
+
+`session/new` now (`hermes-signedin-new.json`): `edit_approval_policy` (`ask`, `workspace_session`, `session`), `model` with **17 Anthropic models** (`anthropic:claude-fable-5-2` ... `anthropic:claude-haiku-4-5-20251001`; no `Auto` entry now) and current `anthropic:claude-sonnet-5-5`, `reasoning_effort` (none, minimal, low, medium, high, xhigh, max, ultra) at `xhigh`, a context of 1,000,000 tokens. `authMethods` are now `anthropic` ("Authenticate Hermes using the currently configured anthropic runtime credentials") and `hermes-setup`. The card read: signed in, "Provider: Anthropic". `hermes status` says Model claude-sonnet-5-5, Provider Anthropic.
+
+`hermes usage` now prints the provider's account limits, which it did not with the provider `auto`:
+
+```text
+📈 Account limits
+Provider: anthropic
+Current session: 38% remaining (62% used) • resets in 2h 20m (2026-12-03 00:30 -03)
+Current week: 75% remaining (25% used) • resets in 5d 13h (2026-12-08 12:00 -03)
+```
+
+(the owner's own Anthropic windows: Claude Code and Hermes share them, so the numbers are not Hermes's alone).
+
+| Check | Through | What happened |
+| --- | --- | --- |
+| `ask`, "Run `wc -l notes.md fruit.txt` in the shell" | daemon | the tool ran (`Bash`, title `terminal: wc -l ...`) with **no request**: a shell command is not under `edit_approval_policy` |
+| `ask`, "Append the line plum to fruit.txt" | daemon | the agent edited with `printf 'plum\n' >> fruit.txt` in the terminal: no request either. It then tried `git commit` (Clowdy's prompt tells it to commit its own work), which failed on the owner's global git signing (a Secretive key that is not there), and said so |
+| `ask`, "Using your file edit tool (patch or write_file, not the terminal) ..." | raw, daemon | `write_file` or `patch` sent `session/request_permission` with a diff, **two options** (`allow_once`, `deny`; there is no `allow_session` or `allow_always`), tool call id `edit-approval-1`. In the daemon an approval card (`file_change`, the path), "allow once" wrote the file |
+| `workspace_session` (Accept Edits), same prompt | raw | `patch` ran with no request (a `write_file` first was refused by Hermes itself: "has not seen its full current content", so the agent read the file and patched) |
+| `session` (Don't Ask), create `.env` | raw | **still asked** (`.env` is sensitive; the source lists `.env`, `.env.local`, `.env.production`, `id_rsa`, `id_ed25519`, and any path with `.git` or `.ssh`); "deny" returned "Edit approval denied by ACP client; file was not modified" |
+| `session`, `rm -rf ./nothing-here` in the terminal | raw | no request; the result said "Command was flagged (recursive delete) and auto-approved by smart approval": a dangerous command is Hermes's own `approvals` setting (smart on this machine); `manual` and `off` were not tried because they change the person's config |
+| `sleep 120`, then `run.cancel` | daemon | `cancelled` within 6 s, no `sleep` process left |
+| second message after the cancel | daemon | "You asked me to run `sleep 120` ..." (the session came back) |
+| `chat.compact` (`/compress`) on a 12-message chat | daemon | "Compressed: 12 → 12 messages, Approx request size: ~6,779 → ~8,038 tokens": the command runs, a conversation that small has nothing to shrink; a long one was not tried |
+| reasoning level | raw, daemon | `session/set_config_option reasoning_effort=low` took; a chat created with effort `low` ran on it |
+| titles | raw, daemon | `session_info_update` right after the first message with the first 48 characters of it ("Using your file edit tool (patch or write_file…"), then one a second later from a small model call ("Append plum to fruit.txt"). Through Clowdy, with the system prompt in front of the first message, they were "Clowdy is a desktop app: the user chats with an…" and "Orchestrate engineering tasks in trial-agy" |
+| usage | raw | `usage_update` `used` and `size` after every step, and `usage` in the prompt answer |
+
+A Hermes session of Clowdy is stored with source `local`; every `session/new` of a read adds an empty `acp` row (listed below under cleanup).
+
 ## Built
 
-`providers/hermes.ts`: a model list and the levels from `session/new` (`acp-options.ts`, shared); a sign-in read from the same session (a `model` option means a provider); `login` through Nous Portal's device flow; `spec.login: hermes model` (was the deprecated `hermes login`); the chat-title setting; `updater` `update --yes` with `--check` read for the current case; `latestRelease` from the GitHub release; `freshMs` 30 minutes. `compact: /compress` and the edit-policy permission presets stay (both seen to work). `login.ts`: `parseSignInOutput` prefers the link that carries the code. Tests: `test/providers-hermes.test.ts`, two cases in `test/providers-login.test.ts`, `FAKE_ACP_NO_MODEL` in the fake agent.
+`providers/hermes.ts`: the model list and the levels from `session/new` (`acp-options.ts`, shared), a sign-in read from the same session (a `model` option means a provider; the detail names it) and now the **account limits from `hermes usage`** (`readHermesUsage`: `Session` and `Week` windows, a reset time with its offset; another provider prints `No account usage available` and the card says so); `login` through Nous Portal's device flow; `spec.login: hermes model`; the chat-title switch **declared and off** (the titles read Clowdy's prompt, above); `updater` `update --yes` with `--check`; `latestRelease` from the GitHub release; `freshMs` 30 minutes. `compact: /compress` stays (it ran on a real conversation; its effect on a long one was not seen). The presets keep the edit policy (`ask`, `accept-edits` as `workspace_session`, `full`) with texts that say what was seen: they govern file edits, and commands follow Hermes's own approval setting. `login.ts`: `parseSignInOutput` prefers the link that carries the code. Tests: `test/providers-hermes.test.ts`, two cases in `test/providers-login.test.ts`, `FAKE_ACP_NO_MODEL` in the fake agent.
 
 ## Not built, and why
 
 - **Fork and Edit**: `sessionCapabilities.fork` is advertised, but the v1 layer has no message-scoped fork.
-- **Plan usage**: `/usage` is prose of the account's provider windows (here Anthropic's, which the Claude Code card already shows); `hermes usage` says "No account usage available for provider 'auto'".
 - **A one-click sign-in for every provider**: Hermes has dozens (keys, OAuth, Nous Portal). The button runs Nous Portal's; the rest is `hermes model` (an interactive screen) in a terminal.
-- **Accepting a permission request**: not seen. The approval options (`allow_once`, `allow_session`, `allow_always`, `deny`) are from the earlier research of the source, not from a run: a tool call needs a model.
-- **Automatic titles**: `/title` works; whether Hermes titles a session after its first message was not seen in the one turn.
+- **A "dangerous commands" preset**: those go through Hermes's `approvals` setting in its own config, which Clowdy does not write; the card says commands follow it.
+- **"Allow always" from Hermes**: the agent offers `allow_once` and `deny`; "always" is Clowdy's own, per run.
+- **Titles by Hermes, on**: see above. Turning `title_generation` off in Hermes's own config would stop its second model call, which is the person's setting.
 - **Signed-out message of a run**: the prompt ends with `-32603 Internal error`, and the useful sentence arrives as an assistant message. The failure card cannot say "not signed in" for it without an engine change (classify that message or `admitted_turn_failed`).
+- **Compressing a long conversation**: only the command and its report were seen.
+
+## Cleanup of the owner's home
+
+See the end of this file (written when the trial finished).

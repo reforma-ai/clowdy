@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { modelsOf, parseOptions } from '../src/providers/acp-options';
 import { PROVIDERS } from '../src/providers/builtin';
-import { hermes, providersOf, readHermesUpdateCheck } from '../src/providers/hermes';
+import { hermes, providersOf, readHermesUpdateCheck, readHermesUsage } from '../src/providers/hermes';
 import { FAKE_AGENT } from './acp-helpers';
 import { cleanTempDirs, tempDir } from './helpers';
 
@@ -12,12 +12,24 @@ import type { ProbeContext } from '../src/providers/types';
 
 afterAll(cleanTempDirs);
 
-/** A `hermes` that is the fake ACP agent, so `hermes acp` opens a session the way the real one does. */
-function fakeHermes(env: Record<string, string>): ProbeContext {
+/** What `hermes usage` printed on 2026-12-02 with Anthropic as the provider. */
+const USAGE = [
+    '📈 Account limits',
+    'Provider: anthropic',
+    'Current session: 38% remaining (62% used) • resets in 2h 20m (2026-12-03 00:30 -03)',
+    'Current week: 75% remaining (25% used) • resets in 5d 13h (2026-12-08 12:00 -03)',
+    '',
+].join('\n');
+
+/** A `hermes` that is the fake ACP agent, so `hermes acp` opens a session the way the real one does, and `hermes usage` prints `usage`. */
+function fakeHermes(env: Record<string, string>, usage = ''): ProbeContext {
     const dir = tempDir('clowdy-hermes');
     const program = join(dir, 'hermes');
 
-    writeFileSync(program, `#!/bin/sh\n[ "$1" = acp ] || exit 2\nexec "${process.execPath}" "${FAKE_AGENT}"\n`);
+    writeFileSync(
+        program,
+        `#!/bin/sh\ncase "$1" in\nacp) exec "${process.execPath}" "${FAKE_AGENT}" ;;\nusage) cat <<'EOF'\n${usage}EOF\n;;\n*) exit 2 ;;\nesac\n`
+    );
     chmodSync(program, 0o755);
 
     return {
@@ -87,7 +99,8 @@ describe('Hermes Agent provider', () => {
             login: 'hermes model',
             compact: '/compress',
         });
-        expect(hermes.spec.settings?.map(setting => setting.id)).toContain('chatTitle');
+        // Hermes and Clowdy's prompt in front of the first message make its titles read the prompt, so the switch is there and off.
+        expect(hermes.spec.settings).toEqual([expect.objectContaining({ id: 'chatTitle', default: false })]);
         expect(hermes.login).toEqual({ args: ['auth', 'add', 'nous', '--type', 'oauth', '--no-browser'] });
         expect(hermes.updater).toMatchObject({ args: ['update', '--yes'], check: { args: ['update', '--check'] } });
     });
@@ -153,6 +166,59 @@ describe('Hermes Agent provider', () => {
 
         expect(await hermes.read!(broken)).toMatchObject({ signIn: { status: 'unknown' }, usage: { state: 'error' } });
         expect(await hermes.models!(broken)).toMatchObject({ state: 'error', models: [] });
+    });
+
+    test('reads the account limits of hermes usage as windows', () => {
+        expect(readHermesUsage(USAGE)).toEqual([
+            {
+                id: 'session',
+                label: 'Session',
+                kind: 'quota',
+                usedPercent: 62,
+                resetsAt: Date.parse('2026-12-03T00:30:00-03:00'),
+            },
+            {
+                id: 'weekly',
+                label: 'Week',
+                kind: 'quota',
+                usedPercent: 25,
+                resetsAt: Date.parse('2026-12-08T12:00:00-03:00'),
+            },
+        ]);
+        // Another window is scoped by its own name, the used share comes from the remainder when it is not printed, and a reset that is not there is left out.
+        expect(readHermesUsage('Current week (Sonnet): 90% remaining\n')).toEqual([
+            { id: 'week-sonnet', label: 'week (Sonnet)', kind: 'scoped', usedPercent: 10 },
+        ]);
+        expect(readHermesUsage("No account usage available for provider 'auto'.\n")).toEqual([]);
+    });
+
+    test('shows the limits in the read when a provider is there, and none when it is not or Hermes has none to show', async () => {
+        const env = { FAKE_ACP_HERMES_MODES: '1', FAKE_ACP_EFFORT: '1' };
+
+        expect(await hermes.read!(fakeHermes(env, USAGE))).toMatchObject({
+            signIn: { status: 'signed-in' },
+            usage: { state: 'ok', fetchedAt: 42, windows: [{ id: 'session', usedPercent: 62 }, { id: 'weekly' }] },
+        });
+        expect(await hermes.read!(fakeHermes(env, "No account usage available for provider 'auto'.\n"))).toMatchObject({
+            signIn: { status: 'signed-in' },
+            usage: { state: 'unavailable', windows: [] },
+        });
+        expect(await hermes.read!(fakeHermes({ ...env, FAKE_ACP_NO_MODEL: '1' }, USAGE))).toMatchObject({
+            signIn: { status: 'signed-out' },
+            usage: { state: 'unavailable', windows: [] },
+        });
+    });
+
+    test('asks for the edit policy the preset names, and Clowdy answers for full', () => {
+        const permissions = hermes.permissions!;
+
+        expect(permissions.apply('ask')).toEqual({ mode: 'ask', strictMode: true, answer: 'ask' });
+        expect(permissions.apply('accept-edits')).toEqual({
+            mode: 'workspace_session',
+            strictMode: true,
+            answer: 'ask',
+        });
+        expect(permissions.apply('full')).toEqual({ answer: 'allow' });
     });
 
     test('names the providers a Hermes has, not its own Auto', () => {
