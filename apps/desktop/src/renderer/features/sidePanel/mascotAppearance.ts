@@ -43,7 +43,11 @@ export function useMascotAppearance() {
         return { shape: 'Cloud' as Shape, color: 'Default' as Color };
     }
 }
-export function setMascotAppearance(value: { shape: Shape; color: Color }) {
-    localStorage.setItem(key, JSON.stringify(value));
+export function setMascotAppearance(value: Partial<{ shape: Shape; color: Color }>) {
+    let current = {};
+    try {
+        current = JSON.parse(snapshot());
+    } catch {}
+    localStorage.setItem(key, JSON.stringify({ ...current, ...value }));
     window.dispatchEvent(new Event(event));
 }

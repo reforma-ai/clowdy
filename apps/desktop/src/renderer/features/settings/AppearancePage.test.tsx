@@ -40,8 +40,10 @@ afterEach(() => {
 describe('AppearancePage', () => {
     it('persists mascot choices and restores them when reopened', () => {
         const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-        act(() => button('Star').click());
-        act(() => button('Pink').click());
+        act(() => {
+            button('Star').click();
+            button('Pink').click();
+        });
         expect(button('Star').getAttribute('aria-pressed')).toBe('true');
         expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
         act(() => root.unmount());

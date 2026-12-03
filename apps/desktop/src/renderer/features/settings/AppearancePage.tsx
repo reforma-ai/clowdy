@@ -74,7 +74,7 @@ export function AppearancePage() {
                                     className={styles.choice}
                                     aria-label={shape}
                                     aria-pressed={mascot.shape === shape}
-                                    onClick={() => setMascotAppearance({ ...mascot, shape })}
+                                    onClick={() => setMascotAppearance({ shape })}
                                 >
                                     <svg viewBox="0 0 100 100" aria-hidden="true">
                                         <path
@@ -104,7 +104,7 @@ export function AppearancePage() {
                                     className={styles.choice}
                                     aria-label={color}
                                     aria-pressed={mascot.color === color}
-                                    onClick={() => setMascotAppearance({ ...mascot, color })}
+                                    onClick={() => setMascotAppearance({ color })}
                                 >
                                     <span
                                         className={styles.swatch}
