@@ -294,8 +294,8 @@ export interface CommitMessagesOptions {
     generation: TextGeneration;
 }
 
-const failed = (reason: GitMessageFailure, code: 'invalid' | 'unavailable' = 'unavailable') =>
-    new CommandError(code, MESSAGE_FAILED, { reason } satisfies GitErrorDetails);
+const failed = (reason: GitMessageFailure, code: 'invalid' | 'unavailable' = 'unavailable', hint?: string) =>
+    new CommandError(code, MESSAGE_FAILED, { reason, ...(hint && { hint }) } satisfies GitErrorDetails);
 
 interface MessageRun {
     controller: AbortController;
@@ -392,7 +392,9 @@ export class CommitMessages {
             signal.throwIfAborted();
             if (error instanceof CommandError) throw error;
 
-            throw failed(error instanceof GenerateFailure ? error.reason : 'failed');
+            if (error instanceof GenerateFailure) throw failed(error.reason, 'unavailable', error.hint);
+
+            throw failed('failed');
         }
 
         const message = cleanSubject(answer);

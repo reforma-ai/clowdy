@@ -35,10 +35,13 @@ export interface AgentSettingSpec {
  */
 export const COMMIT_MESSAGE_SETTING = COMMIT_MESSAGE_SETTING_ID;
 
-export const commitMessageSetting = (agent: string): AgentSettingSpec => ({
+export const commitMessageSetting = (agent: string, ownModel = false): AgentSettingSpec => ({
     id: COMMIT_MESSAGE_SETTING,
     label: 'Commit messages',
-    description: `Send the changed files to ${agent} to write commit messages`,
+    // An agent that has no model of its own (OpenCode, Pi) sends it to whichever model the person set it up with: where that is, is theirs to know.
+    description: ownModel
+        ? `Send the changed files to the model ${agent} is set up with to write commit messages`
+        : `Send the changed files to ${agent} to write commit messages`,
     default: false,
 });
 
@@ -78,6 +81,14 @@ export interface AgentSpec {
      * Its session then has the prompt, and the first message is not put behind it. ACP v1 only.
      */
     systemPromptMeta?: (text: string) => Record<string, unknown>;
+    /**
+     * For an agent that reads its standing instructions from its own configuration, which it takes from its environment when its process starts (OpenCode's `instructions`
+     * in `OPENCODE_CONFIG_CONTENT`): given the path of a file that holds the system prompt (`systemPromptFile`) and the environment the process would start with, the variables
+     * to add so that the configuration names the file, and `undefined` when the environment cannot carry it (the person's own configuration there is not an object of JSON).
+     * The environment is made for each launch, and a launch is a session (a new one, or a resume in a new process), so the prompt is with the agent in each; the file may
+     * not be written (no data directory, a disk error), and the prompt then goes in front of the first message as for an agent with no channel. Never a write to the person's files.
+     */
+    systemPromptEnv?: (file: string, env: Readonly<Record<string, string>>) => Record<string, string> | undefined;
     /** The agent's own switches, shown with its account. */
     settings?: AgentSettingSpec[];
     /**

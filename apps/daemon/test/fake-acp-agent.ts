@@ -835,6 +835,7 @@ const app = agent({ name: 'fake-acp-agent' })
                                 servers: session.mcpServers.map(server => server.name),
                                 systemPrompt: session.systemPrompt,
                                 meta: session.meta,
+                                promptFile: process.env.FAKE_ACP_PROMPT_FILE,
                                 model: session.model,
                                 prompts: session.count,
                             })

@@ -487,7 +487,7 @@ describe('the chat title provider setting', () => {
         h.ok('agents.setChatTitleProvider', { provider: 'cursor' });
         expect(await chosen(h)).toEqual(['cursor']);
 
-        for (const provider of ['opencode', 'hermes', 'nobody']) {
+        for (const provider of ['hermes', 'kimi', 'nobody']) {
             const result = h.send('agents.setChatTitleProvider', { provider });
 
             expect(result).toMatchObject({ ok: false, error: { code: 'invalid' } });

@@ -55,6 +55,10 @@ export interface RigOptions {
     sessionMeta?: Record<string, unknown>;
     /** The `_meta` that carries the system prompt, for an agent that takes it there (`AgentSpec.systemPromptMeta`, Antigravity). */
     systemPromptMeta?: ResolvedAgent['systemPromptMeta'];
+    /** How the system prompt reaches an agent through its environment (`AgentSpec.systemPromptEnv`, OpenCode). */
+    systemPromptEnv?: ResolvedAgent['systemPromptEnv'];
+    /** The daemon's data directory, where the file of such a prompt is written. */
+    dataDir?: string;
     /** What the agent is told it can do in `initialize`, as the built-in catalog gives it to Cursor. */
     clientMeta?: Record<string, unknown>;
     v1Subagents?: ResolvedAgent['v1Subagents'];
@@ -88,6 +92,7 @@ export function rig(options: RigOptions = {}): Rig {
                 ...(options.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
                 ...(options.sessionMeta && { sessionMeta: options.sessionMeta }),
                 ...(options.systemPromptMeta && { systemPromptMeta: options.systemPromptMeta }),
+                ...(options.systemPromptEnv && { systemPromptEnv: options.systemPromptEnv }),
                 ...(options.clientMeta && { clientMeta: options.clientMeta }),
                 ...(options.v1Subagents && { v1Subagents: options.v1Subagents }),
                 ...(options.permission && { permission: options.permission }),
@@ -108,6 +113,7 @@ export function rig(options: RigOptions = {}): Rig {
         bridge,
         shim: options.shim,
         env,
+        dataDir: options.dataDir,
         initializeTimeoutMs: options.initializeTimeoutMs,
         forkTimeoutMs: options.forkTimeoutMs,
         titleWaitMs: options.titleWaitMs,

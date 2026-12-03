@@ -1,6 +1,26 @@
+import { commitMessageSetting } from '../engine/acp/catalog';
 import { piModels } from './pi-models';
+import { piCommitRecipe, piTitleRecipe } from './pi-text';
+import { pullRequestFrom } from './pullRequestRecipe';
 
-import type { Provider } from './types';
+import type { ProbeContext, Provider, ProviderRead } from './types';
+
+const PI_NOTE =
+    'In Pi, use /login to connect a provider. Pi can run tools without approval. Question cards, structured workflow results and extension selections are unavailable';
+
+/**
+ * Pi lists a model only when it finds a credential for it (or defines the provider itself, a local model): a list with a model in it is the one answer Pi gives to whether it can write.
+ * Then `signed-in` means that and no more. A file's presence cannot establish which model will work, so a list with none is `unknown` and never `signed-out`: Pi's chats run on what the
+ * person has set up, and one with no model is for Pi's own message to say.
+ */
+async function piRead(context: ProbeContext): Promise<ProviderRead> {
+    const listed = await piModels(context);
+
+    return {
+        signIn: { status: listed.models.length > 0 ? 'signed-in' : 'unknown', detail: PI_NOTE },
+        usage: { state: 'unavailable', windows: [] },
+    };
+}
 
 export const pi: Provider = {
     managedNpm: {
@@ -39,6 +59,7 @@ export const pi: Provider = {
         launch: { kind: 'package', package: 'pi-acp@0.0.35', pathEnv: 'PI_ACP_PI_COMMAND' },
         login: 'pi',
         compact: '/compact',
+        settings: [commitMessageSetting('Pi', true)],
         // pi-acp represents extension selections as approval requests, but the approval UI cannot show their choices.
         cancelPermissionRequest: ({ toolCall }) =>
             !!(
@@ -51,15 +72,14 @@ export const pi: Provider = {
     },
     // Pi's sign-in is a menu inside the program (`/login`, one entry for each vendor), and `pi auth login <provider>` refuses to run without a terminal: a terminal on the host runs `pi`.
     terminalLogin: { args: [] },
-    // Pi supports multiple credentials and extensions. A file's presence cannot establish which model will work.
-    read: async () => ({
-        signIn: {
-            status: 'unknown',
-            detail: 'In Pi, use /login to connect a provider. Pi can run tools without approval. Question cards, structured workflow results and extension selections are unavailable',
-        },
-        usage: { state: 'unavailable', windows: [] },
-    }),
+    read: piRead,
     models: piModels,
+    // Writes commit messages, pull request descriptions and chat titles with the model the person has in Pi (`pi-text.ts`), with the key `pi auth print-api-key` gives.
+    gitTextPriority: 4,
+    ownModel: true,
+    commitMessage: { kind: 'process', recipe: piCommitRecipe },
+    chatTitle: { kind: 'process', recipe: piTitleRecipe },
+    pullRequest: pullRequestFrom(piCommitRecipe),
     permissions: {
         // The one preset Pi has, in plain words: `pi-acp` 0.0.35 never raises a permission request (measured with a shell command on 2026-12-02), so there is nothing to approve.
         presets: [

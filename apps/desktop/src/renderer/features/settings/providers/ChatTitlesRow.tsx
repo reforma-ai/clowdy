@@ -37,6 +37,8 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
             .map(agent => ({ id: agent.id, label: agent.name, provider: agent.id })),
     ];
     const problem = selected && problemOf(selected);
+    // OpenCode and Pi write with the model the person set up in them: where the message goes is theirs to know, so it is not said to stay here.
+    const ownModel = selected?.chatTitles?.ownModel === true;
 
     async function choose(provider: string | null) {
         setSaving(true);
@@ -56,10 +58,20 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
                     title="Title provider"
                     description="The first message of a chat that its agent does not name itself is sent to this provider to write a short title"
                     footer={
-                        problem && (
-                            <Text variant="sm" color="secondary">
-                                {problem}, so these chats keep the first words of the message
-                            </Text>
+                        (problem || ownModel) && (
+                            <>
+                                {problem && (
+                                    <Text variant="sm" color="secondary">
+                                        {problem}, so these chats keep the first words of the message
+                                    </Text>
+                                )}
+                                {ownModel && (
+                                    <Text variant="sm" color="secondary">
+                                        {selected?.name} sends the message to the model you set up in it, which keeps it
+                                        on this machine only if that model runs here
+                                    </Text>
+                                )}
+                            </>
                         )
                     }
                 >
