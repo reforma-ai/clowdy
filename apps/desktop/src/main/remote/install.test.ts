@@ -14,7 +14,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-it('passes the fixed fresh-only flag to the unpacked installer', () => {
+// These cases execute the Linux server's shell commands locally; the macOS release job runs them.
+it.skipIf(process.platform === 'win32')('passes the fixed fresh-only flag to the unpacked installer', () => {
     writeFileSync(path.join(dir, 'package/install.sh'), '#!/bin/sh\nprintf "%s" "$1" > "$TEST_RESULT"\n', {
         mode: 0o755,
     });
@@ -28,7 +29,7 @@ it('passes the fixed fresh-only flag to the unpacked installer', () => {
     expect(readdirSync(dir).sort()).toEqual(['archive.tar.gz', 'package', 'result']);
 });
 
-it('does not retry without the guard when an older installer rejects it', () => {
+it.skipIf(process.platform === 'win32')('does not retry without the guard when an older installer rejects it', () => {
     writeFileSync(path.join(dir, 'package/install.sh'), '#!/bin/sh\n[ "$1" != --fresh-only ]\n', { mode: 0o755 });
     execFileSync('tar', ['-czf', path.join(dir, 'archive.tar.gz'), '-C', dir, 'package']);
     const archive = readFileSync(path.join(dir, 'archive.tar.gz'));
@@ -39,7 +40,9 @@ it('does not retry without the guard when an older installer rejects it', () => 
     expect(result.status).toBe(1);
 });
 
-it.each(['substituted', 'truncated', 'unavailable hash tool', 'missing hash tool'])(
+it
+    .skipIf(process.platform === 'win32')
+    .each(['substituted', 'truncated', 'unavailable hash tool', 'missing hash tool'])(
     'rejects %s before extracting or executing',
     failure => {
         writeFileSync(path.join(dir, 'package/install.sh'), '#!/bin/sh\ntouch "$TEST_RESULT"\n', { mode: 0o755 });
@@ -72,6 +75,7 @@ it.each(['substituted', 'truncated', 'unavailable hash tool', 'missing hash tool
                 TMPDIR: dir,
             },
         });
+        expect(result.error).toBeUndefined();
         expect(result.status).not.toBe(0);
         if (failure === 'missing hash tool') {
             expect(result.status).toBe(1);
@@ -136,7 +140,7 @@ it('does not start the installer when cancellation arrives during a download', a
     expect(run).toHaveBeenCalledTimes(2);
 });
 
-it('passes the update-only flag to the verified package', () => {
+it.skipIf(process.platform === 'win32')('passes the update-only flag to the verified package', () => {
     writeFileSync(path.join(dir, 'package/install.sh'), '#!/bin/sh\nprintf "%s" "$1" > "$TEST_RESULT"\n', {
         mode: 0o755,
     });
