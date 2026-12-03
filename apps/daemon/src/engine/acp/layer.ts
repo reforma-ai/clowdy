@@ -54,6 +54,8 @@ export interface LayerHost {
         | 'backgroundReportMs'
         | 'log'
     >;
+    /** The session put the system prompt in the agent's environment (`AgentSpec.systemPromptEnv`), so the agent has it and the first message goes without it. */
+    systemPromptInEnv: boolean;
     /**
      * The session's access to the tool bridge, registered before the process started (its `clowdy` command has the credential in its environment), with
      * the MCP server to name in the session when the run has tools that are not shell commands. `undefined` when the run has no tools.

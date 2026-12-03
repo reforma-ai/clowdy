@@ -34,6 +34,7 @@ export function createEngines(
             bridge,
             shim,
             env,
+            dataDir: config.dataDir,
             clientVersion: pkg.version,
             debug: Boolean(env.CLOWDY_DEBUG),
         });

@@ -22,6 +22,44 @@ export const OPENCODE_ASK_CONFIG = JSON.stringify({
     agent: { build: { permission: { bash: 'ask', shell: 'ask', edit: 'ask', webfetch: 'ask' } } },
 });
 
+/**
+ * Names the file that holds Clowdy's system prompt in `instructions` of `OPENCODE_CONFIG_CONTENT` (`AgentSpec.systemPromptEnv`), after what the content already has: the `ask`
+ * preset's, or the person's own that they saved for the agent in Advanced or have in their shell. `instructions` is a list of files or addresses OpenCode adds to the
+ * agent's own prompt as "Instructions from: <path>" (measured on 2.4.4 against a stand-in server: in the system message of every request, the person's first message untouched, and
+ * again after `session/resume` in a new process); the person's own `opencode.json` and `AGENTS.md` are not touched. A content that is not an object of JSON, or an `instructions`
+ * that is not a list, is not ours to rewrite: `undefined`, and the prompt goes in front of the first message.
+ */
+export function openCodeInstructionsEnv(
+    file: string,
+    env: Readonly<Record<string, string>>
+): Record<string, string> | undefined {
+    const raw = env.OPENCODE_CONFIG_CONTENT;
+    let config: Record<string, unknown> = {};
+
+    if (raw !== undefined && raw.trim() !== '') {
+        let parsed: unknown;
+
+        try {
+            parsed = JSON.parse(raw);
+        } catch {
+            return undefined;
+        }
+
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+
+        config = parsed as Record<string, unknown>;
+    }
+
+    if (config.instructions !== undefined && !Array.isArray(config.instructions)) return undefined;
+
+    return {
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+            ...config,
+            instructions: [...((config.instructions as unknown[] | undefined) ?? []), file],
+        }),
+    };
+}
+
 /** List the installed account's model IDs without creating a session or making a model call. */
 export async function openCodeModels(context: ProbeContext): Promise<AgentModels> {
     const run = await runProgram(context.program, ['models'], {
@@ -90,6 +128,8 @@ export const opencode: Provider = {
         // done and the next turn's context fell from 10941 to 6026 tokens with the earlier answer still known. A model that cannot write the summary template fails
         // it in the open (`opencode-compaction.ts`). OpenCode sends no `usage_update` when it ends, so the ring keeps the old reading until the next message.
         compact: '/compact',
+        // OpenCode has no system prompt field in ACP; its `instructions` take the prompt from a file, in the content of the same variable (above).
+        systemPromptEnv: openCodeInstructionsEnv,
     },
     // `opencode auth login` asks which integration and method in a menu (`opencode auth login <integration> --method <id>` skips the menu; the wizard needs a terminal), so the
     // card opens a terminal on the host with it typed.

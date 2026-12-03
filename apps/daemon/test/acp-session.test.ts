@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { STOPPED_TOOL } from '@clowdy/protocol';
@@ -670,6 +670,72 @@ eachProtocol('a turn on an ACP agent', protocol => {
             expect((await heard({})).systemPrompt).toBeUndefined();
         }
     );
+
+    describe('a system prompt through the environment of the agent (`AgentSpec.systemPromptEnv`)', () => {
+        let dataDir: string;
+
+        beforeEach(() => {
+            dataDir = mkdtempSync(join(tmpdir(), 'clowdy-prompt-env-'));
+        });
+        afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
+
+        const heard = async (rigged: Rig, options: Parameters<Rig['start']>[1] = {}) => {
+            const { session } = rigged.start('info', { systemPrompt: 'be brief', ...options });
+            const events = await collect(session);
+
+            await session.close();
+
+            return JSON.parse(textOf(events)) as { systemPrompt?: string; promptFile?: string };
+        };
+
+        test('is a file the agent is told of at every launch, a resume in a new process included, and is not put in front of the message', async () => {
+            const rigged = use({
+                agentEnv: { FAKE_ACP_SYSTEM_PROMPT: '0' },
+                dataDir,
+                systemPromptEnv: file => ({ FAKE_ACP_PROMPT_FILE: file }),
+            });
+
+            // `info` is the message itself: it was not put behind the system prompt, or the fake agent would have taken it for text.
+            const first = await heard(rigged);
+            const resumed = await heard(rigged, { resumeSessionId: 'earlier-7' });
+
+            expect(first.systemPrompt).toBeUndefined();
+            expect(first.promptFile).toStartWith(join(dataDir, 'system-prompts'));
+            expect(readFileSync(first.promptFile!, 'utf8')).toBe('be brief');
+            expect(resumed.promptFile).toBe(first.promptFile);
+
+            if (process.platform !== 'win32') expect(statSync(first.promptFile!).mode & 0o777).toBe(0o600);
+        });
+
+        const sentFirst = async (rigged: Rig) => {
+            const { session } = rigged.start('prompt', { systemPrompt: 'be brief' });
+            const events = await collect(session);
+
+            await session.close();
+
+            return JSON.parse(textOf(events).replace(/^(ok)+/, ''));
+        };
+        const inFront = '<clowdy-system-instruction>\nbe brief\n</clowdy-system-instruction>\n\nprompt';
+
+        test('goes in front of the first message when the environment cannot carry it', async () => {
+            const rigged = use({
+                agentEnv: { FAKE_ACP_SYSTEM_PROMPT: '0' },
+                dataDir,
+                systemPromptEnv: () => undefined,
+            });
+
+            expect(await sentFirst(rigged)).toBe(inFront);
+        });
+
+        test('goes in front of the first message when there is no data directory to write it in', async () => {
+            const rigged = use({
+                agentEnv: { FAKE_ACP_SYSTEM_PROMPT: '0' },
+                systemPromptEnv: file => ({ FAKE_ACP_PROMPT_FILE: file }),
+            });
+
+            expect(await sentFirst(rigged)).toBe(inFront);
+        });
+    });
 
     test("the agent gets the daemon's environment without its secrets or the provider keys of the agent", async () => {
         const env = {

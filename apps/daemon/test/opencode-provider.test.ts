@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { PROVIDERS } from '../src/providers/builtin';
-import { OPENCODE_ASK_CONFIG } from '../src/providers/opencode';
+import { OPENCODE_ASK_CONFIG, openCodeInstructionsEnv } from '../src/providers/opencode';
 
 let root: string;
 let bin: string;
@@ -114,5 +114,53 @@ describe('what OpenCode names a chat', () => {
         // It sends its title as `session_info_update` during the first turn, which the chat takes like any agent's.
         expect(info?.settings?.map(setting => setting.id)).not.toContain('chatTitle');
         expect(info?.chatTitles).toBeUndefined();
+    });
+});
+
+describe('the system prompt of OpenCode', () => {
+    const FILE = '/data/system-prompts/abc.md';
+
+    test('is named in `instructions` of the content that ask starts it with, after the rules, and nothing else of the content changes', async () => {
+        const agent = await start(registry());
+        const added = agent.systemPromptEnv?.(FILE, agent.env);
+
+        expect(JSON.parse(added!.OPENCODE_CONFIG_CONTENT!)).toEqual({
+            ...JSON.parse(OPENCODE_ASK_CONFIG),
+            instructions: [FILE],
+        });
+        expect(Object.keys(added!)).toEqual(['OPENCODE_CONFIG_CONTENT']);
+    });
+
+    test('goes on a content the person saved for the agent, and after the instructions it names', async () => {
+        const reg = registry();
+        reg.update('opencode', {
+            env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: 'a/b', instructions: ['/mine.md'] }) },
+        });
+        const agent = await start(reg);
+
+        expect(JSON.parse(agent.systemPromptEnv!(FILE, agent.env)!.OPENCODE_CONFIG_CONTENT!)).toEqual({
+            model: 'a/b',
+            instructions: ['/mine.md', FILE],
+        });
+    });
+
+    test('makes a content of its own when there is none', () => {
+        expect(JSON.parse(openCodeInstructionsEnv(FILE, {})!.OPENCODE_CONFIG_CONTENT!)).toEqual({
+            instructions: [FILE],
+        });
+        expect(
+            JSON.parse(openCodeInstructionsEnv(FILE, { OPENCODE_CONFIG_CONTENT: ' ' })!.OPENCODE_CONFIG_CONTENT!)
+        ).toEqual({
+            instructions: [FILE],
+        });
+    });
+
+    test.each([
+        ['text that is not JSON', '{ "model": "a/b", // comment\n}'],
+        ['a list', '[]'],
+        ['a string', '"x"'],
+        ['instructions that are not a list', '{"instructions":"/mine.md"}'],
+    ])('is left to the first message when the content is %s', (_name, content) => {
+        expect(openCodeInstructionsEnv(FILE, { OPENCODE_CONFIG_CONTENT: content })).toBeUndefined();
     });
 });
