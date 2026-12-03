@@ -548,6 +548,85 @@ describe.skipIf(!posix)('a terminal on a real PTY', () => {
 
     afterEach(() => service.stop());
 
+    test('an operation receives only its explicit environment and writes no terminal log', () => {
+        const pty = fakePty();
+        const isolated = new TerminalService({
+            env: () => ({ CLOWDY_TOKEN: 'do-not-inherit' }),
+            spawn: pty.spawn,
+            logsDir: tempDir('operation-logs'),
+        });
+        try {
+            const info = isolated.createOperation(
+                project,
+                { projectId: 'prj_1', folderId: 'fld_1', cols: 80, rows: 24 },
+                { command: '/bin/sh', args: [], cwd: root, env: { PATH: '/bin' }, onExit: () => undefined }
+            );
+            expect(pty.state.spec?.env).toEqual({ PATH: '/bin', TERM: 'xterm-256color' });
+            expect(info.logPath).toBeUndefined();
+        } finally {
+            isolated.stop();
+        }
+    });
+
+    test('an operation accepts terminal input and reports its exit', async () => {
+        const exits: number[] = [];
+        const info = service.createOperation(
+            project,
+            { projectId: 'prj_1', folderId: 'fld_1', cols: 80, rows: 24 },
+            {
+                command: '/bin/sh',
+                args: ['-c', 'printf "Confirm? "; read answer; test "$answer" = Y && test -z "${CLOWDY_TOKEN+x}"'],
+                cwd: root,
+                env: { PATH: '/usr/bin:/bin' },
+                onExit: code => exits.push(code),
+            }
+        );
+        const session = service.require(info.id);
+        let output = '';
+        await session.attach({
+            screen: m => {
+                output += m.screen;
+            },
+            output: data => {
+                output += decoder.decode(data);
+            },
+            exit: () => {},
+            gone: () => {},
+        });
+        await waitFor(() => output.includes('Confirm?'), 'operation prompt');
+        session.write('Y\r');
+        await waitFor(() => exits.length > 0, 'operation exit');
+        expect(exits).toEqual([0]);
+    });
+
+    test('closing an operation terminates it and reports a failure', async () => {
+        const exits: number[] = [];
+        const info = service.createOperation(
+            project,
+            { projectId: 'prj_1', folderId: 'fld_1', cols: 80, rows: 24 },
+            {
+                command: '/bin/sh',
+                args: ['-c', 'printf "Waiting "; read answer'],
+                cwd: root,
+                env: { PATH: '/usr/bin:/bin' },
+                onExit: code => exits.push(code),
+            }
+        );
+        const session = service.require(info.id);
+        let output = '';
+        await session.attach({
+            screen: message => void (output += message.screen),
+            output: data => void (output += decoder.decode(data)),
+            exit: () => undefined,
+            gone: () => undefined,
+        });
+        await waitFor(() => output.includes('Waiting'), 'operation prompt');
+        service.remove(info.id);
+        await waitFor(() => exits.length > 0, 'operation exit');
+        expect(exits.length).toBe(1);
+        expect(exits[0]).not.toBe(0);
+    });
+
     /** Creates a terminal and collects what it prints as text. */
     async function open(request: Partial<{ path: string; cols: number; rows: number }> = {}) {
         const info = service.create(project, { projectId: 'prj_1', folderId: 'fld_1', cols: 80, rows: 24, ...request });
