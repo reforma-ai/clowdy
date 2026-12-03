@@ -23,7 +23,6 @@
 /* The line of the edge between the plates, which shows while it is hovered or dragged, runs the plates' height: the edge's own is the window's, and reaches into the room under the plates. */
 .edge::after {
     bottom: var(--plate-inset);
-    transition: none;
 }
 
 /* The edge between the page and the panel lies under the expanded panel: it is not there to be seen, reached by key or dragged. It keeps its place, so nothing moves. */
@@ -43,5 +42,9 @@
 .edge:hover::after,
 .layout:has(:global([data-side-panel-size]:hover)) .edge:not(.edgeCovered)::after {
     background-color: var(--color-primary-light);
+    transition-delay: var(--transition-delay-fast);
+}
+
+.edge[data-separator='active']::after {
     transition-delay: 0s;
 }
