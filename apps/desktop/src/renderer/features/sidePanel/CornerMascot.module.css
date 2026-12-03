@@ -71,6 +71,9 @@
     opacity: 1;
     transform: scale(1);
 }
+.host[data-expression='sleeping'] .closedEyes {
+    stroke-width: 3px;
+}
 .host[data-expression='waiting'] .smallMouth,
 .host[data-expression='happy'] .smallMouth,
 .host[data-expression='starting'] .smallMouth {
@@ -79,9 +82,6 @@
 }
 .host[data-expression='working'] .openEyes {
     animation: reading 24s infinite;
-}
-.host[data-expression='curious'] .openEyes {
-    animation: none;
 }
 .host[data-expression='working'] .brows {
     animation: concentrate 24s ease-in-out infinite;
