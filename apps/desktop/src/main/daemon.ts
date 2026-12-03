@@ -39,6 +39,7 @@ export interface DaemonRuntime {
     skillsDir?: string;
     /** The ripgrep the app ships, passed as `CLOWDY_RG` for the daemon's file search; without it the daemon uses `rg` from the PATH, or searches by itself. */
     rg?: string;
+    rtk?: string;
 }
 
 export interface DaemonContext {
@@ -120,7 +121,8 @@ export function daemonEnvironment(
     dataDir: string,
     loginPath?: string,
     skillsDir?: string,
-    rg?: string
+    rg?: string,
+    rtk?: string
 ): Record<string, string> {
     const result: Record<string, string> = {};
 
@@ -136,6 +138,7 @@ export function daemonEnvironment(
     if (skillsDir) result.CLOWDY_SYSTEM_SKILLS_DIR = skillsDir;
 
     if (rg) result.CLOWDY_RG = rg;
+    if (rtk) result.CLOWDY_RTK = rtk;
 
     if (loginPath) result.PATH = mergePaths(loginPath, env.PATH);
 
@@ -202,7 +205,7 @@ async function startDaemon(context: DaemonContext): Promise<DaemonInfo> {
             bun,
             entry,
             cwd: path.dirname(path.dirname(entry)),
-            env: daemonEnvironment(env, dataDir, loginPath, skillsDir, rg),
+            env: daemonEnvironment(env, dataDir, loginPath, skillsDir, rg, runtime.rtk),
             logPath,
         });
     } catch (error) {

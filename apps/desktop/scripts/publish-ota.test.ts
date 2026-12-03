@@ -188,6 +188,7 @@ describe('shellChangedSince', () => {
         ['the main process', { 'apps/desktop/src/main/index.ts': 'main 2' }],
         ['the daemon data folder', { 'packages/protocol/src/paths.ts': 'paths' }],
         ['the Bun it ships', { 'package.json': JSON.stringify({ packageManager: 'bun@1.3.1' }) }],
+        ['the RTK it ships', { 'apps/desktop/scripts/rtk.ts': 'rtk version 2' }],
         ['the protocol', { 'packages/protocol/src/api.ts': 'export const PROTOCOL_VERSION = 2;\n' }],
     ])('sees a change to %s', async (_, files) => {
         commit(files);

@@ -1,10 +1,13 @@
 import { Button } from '@clowdy/components/Button';
+import { Hotkey } from '@clowdy/components/Hotkey';
 import { Reply } from '@clowdy/icons/14';
-import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type MouseEvent, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { commandPresses, useCommands, useHotkeyScope } from '../hotkeys';
 import styles from './SelectionReply.module.css';
 import { placeToolbar, readSelection, type SelectedText, sameSelection, visibleBounds } from './selectedMessage';
+import { selectionReplyCommand } from './selectionReplyCommand';
 
 export interface SelectionReplyProps {
     /** The element that holds the messages: only a selection inside one of its messages is offered. Another list on the page has its own. */
@@ -24,6 +27,25 @@ export interface SelectionReplyProps {
 export function SelectionReply({ scope, onReply }: SelectionReplyProps) {
     const [selected, setSelected] = useState<SelectedText | null>(null);
     const box = useRef<HTMLDivElement>(null);
+    const hotkeyScope = `selection-reply-${useId()}`;
+    const reply = (text: string) => {
+        window.getSelection()?.removeAllRanges();
+        setSelected(null);
+        onReply(text);
+    };
+    const command = selectionReplyCommand(hotkeyScope, () => {
+        const current = readSelection(scope.current);
+
+        if (current) reply(current.text);
+    });
+
+    useHotkeyScope(hotkeyScope, undefined, !!selected);
+    useCommands(
+        hotkeyScope,
+        [{ ...command, when: () => !!selected && !!readSelection(scope.current) }],
+        undefined,
+        !!selected
+    );
 
     useEffect(() => {
         let frame = 0;
@@ -118,14 +140,13 @@ export function SelectionReply({ scope, onReply }: SelectionReplyProps) {
                 size="sm"
                 preventFocusOnPress
                 onPress={() => {
-                    // The selection goes first: the caller moves the focus into the message box, and clearing the selection after that would take its caret.
-                    window.getSelection()?.removeAllRanges();
-                    setSelected(null);
-                    onReply(selected.text);
+                    // Clear before the caller moves focus, so clearing cannot take the composer's caret.
+                    reply(selected.text);
                 }}
             >
                 <Reply />
                 Reply
+                <Hotkey hotkey={commandPresses(command)[0]} />
             </Button>
         </div>,
         document.body

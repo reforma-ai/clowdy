@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { Discovery, parseVersion, readLoginPath } from '../src/engine/acp/discovery';
-import { buildAgentEnv } from '../src/engine/acp/env';
+import { buildAgentEnv, withRtk } from '../src/engine/acp/env';
 import { AgentRegistry, AgentRegistryError } from '../src/engine/acp/registry';
 import { PROVIDERS } from '../src/providers/builtin';
 
@@ -213,6 +213,13 @@ describe('buildAgentEnv', () => {
 
     test('a path variable spelled another way does not survive next to the real one', () => {
         expect(buildAgentEnv({ daemonEnv: { Path: 'C:\\bare' }, path: 'C:\\found' })).toEqual({ PATH: 'C:\\found' });
+    });
+
+    test('makes the bundled RTK available without changing the path when it is missing', () => {
+        const env = { PATH: '/user/bin' };
+        expect(withRtk(env, join(bin, 'rtk'))).toEqual(env);
+        writeFileSync(join(bin, 'rtk'), 'rtk');
+        expect(withRtk(env, join(bin, 'rtk'))).toEqual({ PATH: `${bin}${delimiter}/user/bin` });
     });
 });
 

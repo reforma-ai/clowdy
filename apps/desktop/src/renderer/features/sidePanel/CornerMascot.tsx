@@ -31,6 +31,7 @@ export const CornerMascot = observer(function CornerMascot() {
     const previous = useRef<Map<string, string | undefined> | undefined>(undefined);
     const timer = useRef<number | undefined>(undefined);
     const startTimer = useRef<number | undefined>(undefined);
+    const pokeTimer = useRef<number | undefined>(undefined);
     const svg = useRef<SVGSVGElement>(null);
     const pokeMotion = useRef<HTMLDivElement>(null);
     const [symbols, setSymbols] = useState(() => Array.from({ length: 3 }, randomSymbol));
@@ -39,6 +40,7 @@ export const CornerMascot = observer(function CornerMascot() {
     const [highLoad, setHighLoad] = useState(false);
     const [starting, setStarting] = useState(false);
     const [celebrating, setCelebrating] = useState(false);
+    const [poked, setPoked] = useState(false);
     const face = useRef<SVGGElement>(null);
     const host = useRef<HTMLDivElement>(null);
 
@@ -107,6 +109,7 @@ export const CornerMascot = observer(function CornerMascot() {
         () => () => {
             window.clearTimeout(timer.current);
             window.clearTimeout(startTimer.current);
+            window.clearTimeout(pokeTimer.current);
         },
         []
     );
@@ -286,20 +289,23 @@ export const CornerMascot = observer(function CornerMascot() {
         <div
             ref={host}
             className={styles.host}
+            data-working={working || undefined}
             data-high-load={highLoad || undefined}
             data-default-color={appearance.color === 'Default' || undefined}
             data-expression={
-                celebrating
-                    ? 'happy'
-                    : starting
-                      ? 'starting'
-                      : near || watchingComposer
-                        ? 'curious'
-                        : attention
-                          ? 'waiting'
-                          : working
-                            ? 'working'
-                            : 'sleeping'
+                poked
+                    ? 'poked'
+                    : celebrating
+                      ? 'happy'
+                      : starting
+                        ? 'starting'
+                        : near || watchingComposer
+                          ? 'curious'
+                          : attention
+                            ? 'waiting'
+                            : working
+                              ? 'working'
+                              : 'sleeping'
             }
         >
             <div className={styles.sparks} aria-hidden="true">
@@ -393,6 +399,9 @@ export const CornerMascot = observer(function CornerMascot() {
                 className={styles.poke}
                 aria-label="Poke mascot"
                 onClick={() => {
+                    setPoked(true);
+                    window.clearTimeout(pokeTimer.current);
+                    pokeTimer.current = window.setTimeout(() => setPoked(false), 350);
                     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
                     const target = pokeMotion.current;
                     target?.getAnimations().forEach(animation => animation.cancel());

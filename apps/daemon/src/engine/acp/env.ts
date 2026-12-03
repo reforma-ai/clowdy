@@ -1,4 +1,5 @@
-import { delimiter } from 'node:path';
+import { existsSync } from 'node:fs';
+import { delimiter, dirname, isAbsolute } from 'node:path';
 
 import { inheritedEnv } from '../../process/env';
 
@@ -6,6 +7,13 @@ import type { Shim } from '../../cli/shim';
 import type { CliAccess } from './bridge';
 
 type Env = Record<string, string | undefined>;
+
+/** Make the bundled binary available to agents without changing the user's shell. */
+export function withRtk(env: Record<string, string>, binary: string | undefined): Record<string, string> {
+    if (!binary || !isAbsolute(binary) || !existsSync(binary)) return env;
+    const dir = dirname(binary);
+    return { ...env, PATH: env.PATH ? `${dir}${delimiter}${env.PATH}` : dir };
+}
 
 export interface AgentEnvInput {
     /** The daemon's own environment. */

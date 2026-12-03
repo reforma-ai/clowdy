@@ -7,10 +7,12 @@ import {
     bundleRuntime,
     installBun,
     installedRipgrep,
+    installedRtk,
     installOwnBundle,
     parseBundleInfo,
     pruneBunCopies,
     RG_VERSION_FILE,
+    RTK_VERSION_FILE,
     updatesDir,
 } from './bundle';
 
@@ -160,6 +162,21 @@ describe('the ripgrep beside Bun', () => {
 
         expect(bun).toBe(path.join(updates, 'bun/1.4.4-rg15.2.0-x64/bun.exe'));
         expect(await installedRipgrep(bun, 'win32')).toBe(path.join(updates, 'bun/1.4.4-rg15.2.0-x64/rg.exe'));
+    });
+
+    test('a new RTK version gets its own runtime copy and reaches the daemon', async () => {
+        const older = await installBun({ resources, updates, platform: 'darwin', arch: 'arm64' });
+        await mkdir(path.join(resources, 'bun/rtk-bin'));
+        await writeFile(path.join(resources, 'bun/rtk-bin/rtk'), 'rtk 1.3.0');
+        await writeFile(path.join(resources, 'bun', RTK_VERSION_FILE), '1.3.0\n');
+        const bun = await installBun({ resources, updates, platform: 'darwin', arch: 'arm64' });
+        const rtk = await installedRtk(bun, 'darwin');
+
+        expect(bun).not.toBe(older);
+        expect(await installedRtk(older, 'darwin')).toBeUndefined();
+        expect(await readFile(rtk!, 'utf8')).toBe('rtk 1.3.0');
+        expect(bundleRuntime(bun, path.join(updates, 'bundles/412'), undefined, rtk).rtk).toBe(rtk);
+        if (process.platform !== 'win32') expect((await stat(rtk!)).mode & 0o111).not.toBe(0);
     });
 
     test('is not handed over when the runtime has none, and the daemon starts without it', async () => {

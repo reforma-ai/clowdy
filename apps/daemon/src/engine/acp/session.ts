@@ -1,6 +1,6 @@
 import { EngineFailure, errorMessage } from '../../errors';
 import { spawnInOwnGroup } from '../process';
-import { buildAgentEnv, withCli } from './env';
+import { buildAgentEnv, withCli, withRtk } from './env';
 import { classifyThrown, failureEvent } from './failure';
 import { wait } from './layer';
 import { classify, optionFor } from './permission';
@@ -459,7 +459,7 @@ export class AcpSession implements EngineSession {
             command: agent.command,
             args: agent.args,
             cwd: this.options.cwd,
-            env: await this.withSystemPrompt(agent, env),
+            env: await this.withSystemPrompt(agent, withRtk(env, this.deps.env.CLOWDY_RTK)),
         });
     }
 

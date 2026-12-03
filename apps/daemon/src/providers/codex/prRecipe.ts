@@ -119,10 +119,10 @@ export async function codexPullRequest(
     const prompt = [
         'Write a GitHub pull request title and description as a JSON object with exactly the string fields title and body.',
         `The repository is at ${JSON.stringify(input.cwd)}. Use git -C with that path and absolute file paths to inspect it.`,
-        'Study the repository and the entire branch comparison before writing. The comparison is pinned to these commit hashes:',
+        'Start with commit subjects and changed file names for the comparison pinned to these commit hashes:',
         `base: ${input.base}`,
         `head: ${input.head}`,
-        'Inspect the complete commit history and the merge-base-to-head diff, including all changes when there are many commits. Use the pinned hashes rather than the current branch.',
+        'Use the merge-base and pinned head rather than the current branch. Inspect selected diffs or files at the pinned head when important changes are ambiguous or need verification; do not inspect every change by default.',
         'The working tree can contain uncommitted changes. Describe only changes in the pinned comparison, and use files at the pinned head to verify behavior; do not treat uncommitted work as part of the pull request.',
         'Do not claim separate changes form an integrated user workflow unless the pinned code shows they are connected. Describe each separately when their connection is not evidenced.',
         'Read applicable repository PR instructions and pull request templates, and follow them. Summarize meaningful changes in product terms.',
