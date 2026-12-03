@@ -950,7 +950,12 @@ export class RunDriver {
                 return { kind: 'stopped' };
             }
 
-            if (error instanceof EngineFailure && error.code === 'usage_limit' && !signal.aborted) {
+            if (
+                error instanceof EngineFailure &&
+                error.code === 'usage_limit' &&
+                !signal.aborted &&
+                !(run.chatId && getChat(store.db, run.chatId)?.workflowRunId)
+            ) {
                 this.onLimit(run, { status: 'rejected' });
                 return { kind: 'limit', until: runs.limits.pausedUntil(run.engine) as number };
             }
@@ -958,6 +963,7 @@ export class RunDriver {
             if (
                 error instanceof EngineFailure &&
                 error.retryable &&
+                error.code !== 'usage_limit' &&
                 failures < MAX_TRANSIENT_FAILURES &&
                 !signal.aborted
             ) {
