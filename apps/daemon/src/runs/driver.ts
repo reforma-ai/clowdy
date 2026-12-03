@@ -13,8 +13,16 @@ import { gitLine } from '../domain/git';
 import { appendItem, markRewindPoint, updateItem } from '../domain/items';
 import { workingFolder } from '../domain/places';
 import { isBeingRemoved } from '../domain/workspaceRemoval';
-import { canNameBranch, needsPreparing, ownsWorktree, prepareWorkspace } from '../domain/workspaces';
-import { EngineFailure, errorMessage } from '../errors';
+import {
+    canNameBranch,
+    needsPreparing,
+    ownsWorktree,
+    placeOf,
+    prepareWorkspace,
+    samePlace,
+} from '../domain/workspaces';
+import { conflict, EngineFailure, errorMessage } from '../errors';
+import { isBelow } from '../fs/paths';
 import { TurnSnapshots, type TurnTrees } from '../git/snapshot';
 import { conversationRecord } from './history';
 import { backoffDelay, engineName, formatMoment, parseLimit, sleep } from './limits';
@@ -79,6 +87,8 @@ export interface DriverDeps {
 }
 
 interface LiveRun {
+    idleLease?: boolean;
+    idleTimer?: ReturnType<typeof setTimeout>;
     session?: EngineSession;
     engine?: EngineId;
     /** Writes the running turn's stream; a steer the agent took closes its open message. */
@@ -267,6 +277,8 @@ export class RunDriver {
     private sessions = 0;
     /** A session that failed to close must not be followed by another one in this daemon. */
     private unclosed = new Set<string>();
+    private unclosedIdle = new Set<string>();
+    private idleLeases = new Map<string, LiveRun>();
     /** Aborted when the daemon stops. A session may run on after its turn (`EngineStartOptions.title`), when its run's own signal is gone. */
     private stopping = new AbortController();
 
@@ -275,6 +287,51 @@ export class RunDriver {
         deps.runs.stopNative = (child, reason) => this.stopSubagent(child, reason);
         deps.runs.stopCommand = (runId, itemId) => this.stopCommand(runId, itemId);
         deps.runs.onDurableAnswer = runId => this.launch(runId);
+        deps.store.assertIdleSessionsStopped = target => {
+            let pending = false;
+            for (const id of new Set([...this.idleLeases.keys(), ...this.unclosedIdle])) {
+                const run = getRun(deps.store.db, id);
+                if (!run) continue;
+                const live = this.idleLeases.get(id);
+                const path = target.path && placeOf(target.path);
+                const cwd =
+                    path &&
+                    (live?.cwd ??
+                        workingFolder(
+                            deps.runs.projectOf(run),
+                            run.chatId ? getChat(deps.store.db, run.chatId) : undefined,
+                            getRunWork(deps.store.db, id).cwd
+                        ));
+                const matches =
+                    (run.chatId && target.chatIds?.has(run.chatId)) ||
+                    (target.projectId && run.projectId === target.projectId) ||
+                    (path && cwd && (samePlace(path, cwd) || isBelow(path, placeOf(cwd))));
+                if (!matches) continue;
+                if (!live && this.reapIdleProcess(id)) continue;
+                if (live) live.turn?.abort();
+                pending = true;
+            }
+            if (pending) throw conflict('The previous agent session is stopping. Try again when it has stopped');
+        };
+        deps.store.subscribe(() => {
+            for (const [runId, live] of this.idleLeases) {
+                const run = getRun(deps.store.db, runId);
+                const chat = run?.chatId ? getChat(deps.store.db, run.chatId) : undefined;
+                if (!chat || chat.archivedAt !== undefined) live.turn?.abort();
+            }
+        });
+    }
+
+    /** Forgets an unconfirmed idle process only when its recorded identity is gone. */
+    private reapIdleProcess(id: string): boolean {
+        if (!this.unclosedIdle.has(id) || !getRun(this.deps.store.db, id)) return false;
+        const process = getRunWork(this.deps.store.db, id).process;
+        if (!process || mayBeSameProcess(process)) return false;
+        setRunWork(this.deps.store.db, id, { process: null });
+        this.unclosedIdle.delete(id);
+        this.unclosed.delete(id);
+        this.sessions--;
+        return true;
     }
 
     /* --------------------------------- Starting -------------------------------- */
@@ -291,6 +348,9 @@ export class RunDriver {
             // even if its flight still waits for a slot or workspace preparation.
             this.deps.store.forgetPromptSuggestion(runId);
             const waiting = this.live.get(runId);
+
+            // The old process must be gone before a new process resumes its transcript.
+            if (waiting?.idleLease) waiting.turn?.abort();
 
             // A session that is being shut down (a Stop, a daemon stop) takes nothing: its flight ends it, and the message starts the next flight behind it.
             if (waiting?.lingering && !waiting.ended?.aborted) {
@@ -588,10 +648,21 @@ export class RunDriver {
         live.signal = signal;
 
         try {
-            const previous = getRunWork(this.deps.store.db, runId).process;
+            let previous = getRunWork(this.deps.store.db, runId).process;
+            // An unconfirmed idle process owns the transcript until its exit is observable.
+            // Keep the new prompt in run work and release its run slot while waiting.
+            if (this.unclosedIdle.has(runId) && (!previous || mayBeSameProcess(previous))) {
+                await runs.acquireSlot(runId, signal);
+                runs.setStatus(runId, 'blocked', { reason: 'Waiting for the previous agent session to stop' });
+                while (this.unclosedIdle.has(runId) && (!previous || mayBeSameProcess(previous))) {
+                    await sleep(250, signal);
+                    previous = getRunWork(this.deps.store.db, runId).process;
+                }
+            }
             if (previous && !mayBeSameProcess(previous)) {
                 setRunWork(this.deps.store.db, runId, { process: null });
                 this.unclosed.delete(runId);
+                if (this.unclosedIdle.delete(runId)) this.sessions--;
             }
             if (this.unclosed.has(runId) || (previous && mayBeSameProcess(previous))) {
                 throw new EngineFailure('The previous agent session could not be confirmed stopped');
@@ -633,7 +704,7 @@ export class RunDriver {
             }
         } catch (error) {
             if (live.questionPause) runs.cancelPreparedQuestion(runId, live.questionPause);
-            if (!signal.aborted) {
+            if (!signal.aborted && !live.idleLease) {
                 this.fail(runId, error);
             }
         } finally {
@@ -774,6 +845,15 @@ export class RunDriver {
         // The sessions of runs that just ended or were cancelled still shut down while the next runs already hold their
         // slots, so a start waits for them before it counts as a runaway. No await between this check and `sessions++`.
         while (this.sessions >= config.maxProcesses) {
+            // A failed close may have completed later. Reclaim only a recorded process
+            // whose identity is known to have left, never one with no process record.
+            for (const id of this.unclosedIdle) {
+                this.reapIdleProcess(id);
+            }
+            if (this.sessions < config.maxProcesses) break;
+            // A revoked lease remains in the map until close completes. Skip it so
+            // a slow close cannot hide another lease that can release capacity.
+            [...this.idleLeases.values()].find(lease => !lease.ended?.aborted)?.turn?.abort();
             if (Date.now() >= deadline) {
                 throw new EngineFailure(
                     `${this.sessions} engine processes are alive, the most this daemon allows (CLOWDY_MAX_PROCESSES); the run was not started`
@@ -870,7 +950,7 @@ export class RunDriver {
         const close = () =>
             (closing ??= (async () => {
                 try {
-                    await session.close({ ensureStopped: live.interrupted || live.restart });
+                    await session.close({ ensureStopped: live.interrupted || live.restart || live.idleLease });
                 } catch (error) {
                     this.unclosed.add(runId);
                     throw error;
@@ -878,7 +958,7 @@ export class RunDriver {
             })());
         // A session that waits for background work is read from an iterator that blocks until the agent says something: a Stop or a daemon stop must not wait for it.
         const onEnded = () => {
-            if (live.lingering) {
+            if (live.lingering || live.idleLease) {
                 void close().catch(() => undefined);
             }
         };
@@ -899,6 +979,8 @@ export class RunDriver {
 
         try {
             const result = await this.consume(run, session, writer, live);
+
+            if (live.idleLease) return undefined;
 
             // A message was on its way to the session when it ended; its refusal (the session is over) makes it the next turn of a new one.
             await live.delivery;
@@ -933,6 +1015,8 @@ export class RunDriver {
             return undefined;
         } catch (error) {
             await live.delivery;
+
+            if (live.idleLease) return undefined;
 
             if (live.questionPause && !signal.aborted) return { kind: 'question', questionId: live.questionPause };
 
@@ -978,12 +1062,15 @@ export class RunDriver {
 
             throw error;
         } finally {
+            if (live.idleTimer) clearTimeout(live.idleTimer);
             ended.removeEventListener('abort', onEnded);
             // Whatever the agent and its sub-agents left running ends with the session: a Stop or a failure mid-call would otherwise leave the call shimmering.
             const reason = signal.aborted || live.interrupted ? STOPPED_TOOL : UNFINISHED_TOOL;
 
-            writer.finish(reason);
-            native.finish(reason);
+            if (getRun(store.db, runId)) {
+                writer.finish(reason);
+                native.finish(reason);
+            }
             live.session = undefined;
             live.writer = undefined;
             live.pausedUntil = undefined;
@@ -995,13 +1082,15 @@ export class RunDriver {
                 closed = true;
             } finally {
                 // A session that waited for background work was not counted.
-                if (live.counted) {
+                if (!closed && live.counted && live.idleLease) this.unclosedIdle.add(runId);
+                if (this.idleLeases.get(runId) === live) this.idleLeases.delete(runId);
+                if (live.counted && (closed || !live.idleLease)) {
                     this.sessions--;
                     live.counted = false;
                 }
 
                 // Keep a process reference after failed cleanup so recovery can still find it.
-                if (closed) runs.setProcess(runId, null);
+                if (closed && getRun(store.db, runId)) runs.setProcess(runId, null);
                 // A turn that ended with no `done` is measured once its agent is gone.
                 if (!this.stopping.signal.aborted) await live.trees?.end();
             }
@@ -1263,6 +1352,16 @@ export class RunDriver {
 
         try {
             for await (const event of session) {
+                if (live.idleLease) {
+                    if (live.ended?.aborted || !getRun(this.deps.store.db, run.id)) continue;
+                    if (event.type === 'tool' && event.name === 'compact') writer.tool(event);
+                    if (event.type === 'context') {
+                        context = { used: event.used, size: event.size };
+                        runs.setContext(run.id, context, true);
+                    }
+                    if (event.type === 'usage') runs.addUsage(run.id, event);
+                    continue;
+                }
                 // An adapter can already be yielding an event when another run aborts this turn for a limit.
                 if (live.pausedUntil !== undefined && live.ended?.aborted) {
                     throw new EngineFailure('The engine was interrupted by a usage limit');
@@ -1398,11 +1497,11 @@ export class RunDriver {
         } finally {
             // However the turn ended (a result, a failure, a cancel, an engine that threw), the number shown afterwards is the last one it reported,
             // whatever the throttle skipped on the way, and what the last list lost is gone for good.
-            if (context) {
+            if (context && getRun(this.deps.store.db, run.id)) {
                 runs.setContext(run.id, context, true);
             }
 
-            this.settleFinished(run, live, writer, native);
+            if (getRun(this.deps.store.db, run.id)) this.settleFinished(run, live, writer, native);
 
             // Nothing more can be handed to a session that is over.
             live.lingering = false;
@@ -1579,6 +1678,30 @@ export class RunDriver {
             (live.background?.length ?? 0) > 0;
 
         if (!waits) {
+            const chat = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
+            const canRetain =
+                run.engine === 'claude' &&
+                run.role === 'orchestrator' &&
+                chat &&
+                chat.archivedAt === undefined &&
+                !chat.workflowRunId &&
+                !live.ended?.aborted &&
+                !this.isCompactCommand(run.engine, live.prompt) &&
+                this.deps.config.maxProcesses > 1 &&
+                session.retainIdle?.();
+            if (canRetain) {
+                // New sessions get a chance even when older sessions cannot compact.
+                // A revoked process stays counted and registered until close completes.
+                const retained = [...this.idleLeases.values()].filter(lease => !lease.ended?.aborted);
+                if (retained.length >= 2) retained[0]?.turn?.abort();
+                live.idleLease = true;
+                this.idleLeases.set(run.id, live);
+                live.idleTimer = setTimeout(() => live.turn?.abort(), 60 * 60_000);
+                live.idleTimer.unref();
+                this.settle(run.id, live, result);
+                writer.finish();
+                return true;
+            }
             return false;
         }
 

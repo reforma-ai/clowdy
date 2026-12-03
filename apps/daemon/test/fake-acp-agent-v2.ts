@@ -1562,6 +1562,14 @@ async function turn(session: FakeSession, sessionId: string, text: string, clien
             setTimeout(() => void send(prediction), predictionMode === 'slow' ? 1500 : 20);
         }
 
+        // Simulate a provider-initiated compaction after an otherwise idle turn.
+        if (session.count === 1 && process.env.FAKE_ACP_IDLE_COMPACT_MS) {
+            setTimeout(() => {
+                session.prompting = true;
+                void turn(session, sessionId, '/compact', client);
+            }, Number(process.env.FAKE_ACP_IDLE_COMPACT_MS));
+        }
+
         // A prompt held for this turn's end (`FAKE_ACP_QUEUE`) runs next; work that ended meanwhile is reported once the agent is free.
         session.queue.shift()?.();
         report(session);

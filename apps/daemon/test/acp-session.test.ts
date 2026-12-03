@@ -1780,6 +1780,50 @@ describe('an ACP v2 session that outlives its turn', () => {
     }
 
     const pidOf = (events: EngineEvent[]) => events.find(event => event.type === 'process')?.pid ?? -1;
+
+    test('retains a Claude session for an unsolicited idle compaction and closes on abort', async () => {
+        const runtime = use({ backgroundHandoffMs: 30, agentEnv: { FAKE_ACP_IDLE_COMPACT_MS: '200' } });
+        const resolve = runtime.registry.resolve.bind(runtime.registry);
+        runtime.registry.resolve = () => resolve('fake-acp');
+        const abort = new AbortController();
+        const session = new AcpSession(
+            { cwd: process.cwd(), prompt: 'say answer', tools: [], signal: abort.signal },
+            {
+                agentId: 'claude',
+                registry: runtime.registry,
+                bridge: runtime.bridge,
+                env: process.env,
+                costs: new Map(),
+                downgraded: new Set(),
+                clientVersion: 'test',
+                backgroundHandoffMs: 30,
+            }
+        );
+        const events: EngineEvent[] = [];
+        let retained = false;
+        const reading = (async () => {
+            for await (const event of session) {
+                events.push(event);
+                if (event.type === 'done' && !retained) retained = session.retainIdle();
+            }
+        })();
+        try {
+            await until(
+                () =>
+                    events.some(event => event.type === 'tool' && event.name === 'compact' && event.state === 'done') &&
+                    events.filter(event => event.type === 'done').length === 2,
+                'the unsolicited compaction'
+            );
+            expect(retained).toBe(true);
+            expect(events.filter(event => event.type === 'done')).toHaveLength(2);
+        } finally {
+            abort.abort();
+            await reading;
+            await session.close({ ensureStopped: true });
+        }
+        expect(alive(pidOf(events))).toBe(false);
+    });
+
     const backgrounds = (events: EngineEvent[]) =>
         events.flatMap(event => (event.type === 'background' ? [event.items] : []));
     /** What the agent said, message by message, with a `done:<result>` where each `done` came. */
