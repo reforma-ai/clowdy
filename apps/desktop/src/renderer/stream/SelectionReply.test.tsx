@@ -3,6 +3,7 @@ import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { hotkeys, installDispatcher } from '../hotkeys';
 import { SelectionReply } from './SelectionReply';
 import { placeToolbar, readSelection } from './selectedMessage';
 
@@ -12,6 +13,7 @@ let container: HTMLDivElement;
 let root: Root;
 let frames: Map<number, FrameRequestCallback>;
 let nextFrame: number;
+let removeDispatcher: () => void;
 const onReply = vi.fn();
 
 /**
@@ -99,10 +101,12 @@ beforeEach(() => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    removeDispatcher = installDispatcher(hotkeys);
 });
 
 afterEach(() => {
     act(() => root.unmount());
+    removeDispatcher();
     container.remove();
     window.getSelection()?.removeAllRanges();
     vi.unstubAllGlobals();
@@ -123,7 +127,8 @@ describe('SelectionReply', () => {
             await paint();
 
             expect(toolbar()).not.toBeNull();
-            expect(replyButton()?.textContent).toBe('Reply');
+            expect(replyButton()?.textContent).toContain('Reply');
+            expect(replyButton()?.querySelector('[data-hotkey]')).not.toBeNull();
         });
 
         it('offers words across the paragraphs of one message', async () => {
@@ -352,6 +357,43 @@ describe('SelectionReply', () => {
     });
 
     describe('Reply', () => {
+        const shortcut = (target: EventTarget = document.body) => {
+            const event = new KeyboardEvent('keydown', {
+                key: 'i',
+                code: 'KeyI',
+                metaKey: hotkeys.family === 'mac',
+                ctrlKey: hotkeys.family !== 'mac',
+                bubbles: true,
+                cancelable: true,
+            });
+
+            target.dispatchEvent(event);
+            return event;
+        };
+
+        it('replies to the current message selection with the shortcut', async () => {
+            select(textOf('first'), 6, textOf('first'), 13);
+            await paint();
+            let event!: KeyboardEvent;
+            await act(async () => {
+                event = shortcut();
+            });
+
+            expect(event.defaultPrevented).toBe(true);
+            expect(onReply).toHaveBeenCalledExactlyOnceWith('message');
+            expect(window.getSelection()!.isCollapsed).toBe(true);
+            expect(toolbar()).toBeNull();
+        });
+
+        it('leaves the shortcut alone in an editor and when the selection has gone', async () => {
+            select(textOf('first'), 6, textOf('first'), 13);
+            await paint();
+            expect(shortcut(part('field')).defaultPrevented).toBe(false);
+            window.getSelection()!.removeAllRanges();
+            expect(shortcut().defaultPrevented).toBe(false);
+            expect(onReply).not.toHaveBeenCalled();
+        });
+
         it('quotes the selected words as they are drawn, trimmed, then collapses the selection and goes', async () => {
             select(textOf('first'), 5, textOf('first'), 14);
             await paint();
