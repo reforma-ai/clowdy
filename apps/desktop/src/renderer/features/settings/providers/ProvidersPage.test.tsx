@@ -987,7 +987,8 @@ describe('signing in in a terminal', () => {
             agent.canSignInInTerminal = true;
             agent.signIn = { status: 'signed-out', checkedAt: 1 };
         });
-    const terminalHost = () => card('Cursor').querySelector('[data-terminal]');
+    const terminalDialog = () => document.querySelector<HTMLElement>('[data-modal="provider-terminal-cursor"]');
+    const terminalHost = () => terminalDialog()?.querySelector('[data-terminal]') ?? null;
 
     it('offers Sign in in terminal in place of the command to run by hand', async () => {
         await start(noLogin());
@@ -997,7 +998,7 @@ describe('signing in in a terminal', () => {
         expect(card('Cursor').textContent).not.toContain('in a terminal');
     });
 
-    it('opens the terminal of the daemon this page shows, inside the card, and reads the sign-in again when it ends', async () => {
+    it('opens the terminal of the daemon this page shows, in a dialog, and reads the sign-in again when it ends', async () => {
         const base = noLogin();
         const open = vi.spyOn(base, 'createSignInTerminal');
         const send = vi.spyOn(base, 'command');
@@ -1007,8 +1008,8 @@ describe('signing in in a terminal', () => {
         await vi.waitFor(() => expect(terminalHost()).not.toBeNull());
 
         expect(open).toHaveBeenCalledWith('cursor', { cols: 80, rows: 24 });
-        expect(card('Cursor').textContent).toContain('Finish signing in to Cursor in the terminal');
-        expect(button(card('Cursor'), 'Cancel')).toBeDefined();
+        expect(terminalDialog()?.textContent).toContain('Finish signing in to Cursor in the terminal');
+        expect(button(terminalDialog()!, 'Cancel')).toBeDefined();
         // The terminal is the card's: no second button while it runs.
         expect(button(card('Cursor'), 'Sign in in terminal')).toBeUndefined();
 
@@ -1021,18 +1022,20 @@ describe('signing in in a terminal', () => {
         await draw();
         await vi.waitFor(() => expect(refreshes()).toBe(before + 1));
 
-        expect(card('Cursor').textContent).toContain('The sign-in ended');
-        expect(button(card('Cursor'), 'Close')).toBeDefined();
+        expect(terminalDialog()?.textContent).toContain('The sign-in ended');
+        expect(button(terminalDialog()!, 'Close')).toBeDefined();
 
         await draw();
 
         // Drawn again, the page does not read twice.
         expect(refreshes()).toBe(before + 1);
 
-        await press(button(card('Cursor'), 'Close'));
+        await press(
+            [...terminalDialog()!.querySelectorAll('button')].find(item => item.textContent?.trim() === 'Close')
+        );
         await draw();
 
-        expect(terminalHost()).toBeNull();
+        await vi.waitFor(() => expect(terminalHost()).toBeNull());
 
         expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
     });
@@ -1047,7 +1050,7 @@ describe('signing in in a terminal', () => {
 
         const id = [...terminalsStoreOf(store.transport).signIns.values()][0]!.id;
 
-        await press(button(card('Cursor'), 'Cancel'));
+        await press(button(terminalDialog()!, 'Cancel'));
         await vi.waitFor(() => expect(close).toHaveBeenCalledWith(id));
         await draw();
 

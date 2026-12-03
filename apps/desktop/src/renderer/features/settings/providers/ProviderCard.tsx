@@ -247,7 +247,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     </Text>
                 )}
                 <SignInPanel agent={agent} commands={commands} className={styles.signIn} />
-                <SignInTerminalPanel agent={agent} commands={commands} className={styles.signIn} />
+                <SignInTerminalPanel agent={agent} commands={commands} />
             </SettingsLayout.Block>
             <Dialog
                 name={`provider-update-${agent.id}`}

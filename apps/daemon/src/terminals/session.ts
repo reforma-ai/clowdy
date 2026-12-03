@@ -45,6 +45,8 @@ export interface TerminalSpec {
     rows: number;
     /** Absolute path of the plain-text log. Absent when the daemon is not writing one. */
     logPath?: string;
+    /** Internal operation callback, invoked once the process exits. */
+    onExit?: (exitCode: number) => void;
 }
 
 export type ScreenMessage = Extract<TerminalServerMessage, { type: 'screen' }>;
@@ -351,6 +353,7 @@ export class TerminalSession {
         this.#exitCode = exitCode;
         this.#endedAt = Date.now();
         this.#pty = undefined;
+        this.spec.onExit?.(exitCode);
 
         for (const [listener, attachment] of this.#clients) {
             // A client still being given its screen gets the state with it.

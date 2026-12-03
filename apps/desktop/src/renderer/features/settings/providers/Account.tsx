@@ -219,17 +219,17 @@ export function AccountNotice({ agent, className }: { agent: AgentInfo; classNam
 }
 
 /**
- * The terminal of the agent's sign-in on the selected host, under the card's first row while there is one: the daemon typed the login command and ran it, so the person
+ * The terminal of the agent's sign-in on the selected host, in a dialog while there is one: the daemon typed the login command and ran it, so the person
  * stays on this page, and the card reads the sign-in again when the command ends. Closing it is the person's.
  */
-export function SignInTerminalPanel({ agent, commands, className }: AccountProps & { className?: string }) {
+export function SignInTerminalPanel({ agent, commands }: AccountProps) {
     const session = useTerminalsStore().signIns.get(agent.id);
 
     if (!session) return null;
 
     return (
         <Suspense fallback={null}>
-            <SignInTerminal agent={agent} session={session} commands={commands} className={className} />
+            <SignInTerminal agent={agent} session={session} commands={commands} />
         </Suspense>
     );
 }
