@@ -137,7 +137,7 @@ export function SelectionReply({ scope, onReply }: SelectionReplyProps) {
         >
             <Button
                 variant="filling"
-                size="sm"
+                size="xs"
                 preventFocusOnPress
                 onPress={() => {
                     // Clear before the caller moves focus, so clearing cannot take the composer's caret.
