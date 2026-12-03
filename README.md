@@ -7,7 +7,7 @@
   <p>Pronounced “cloudy” /ˈklaʊdi/</p>
   <p><strong>The best desktop workspace for building software with agents.</strong></p>
   <p>Clowdy is an open-source Agentic Development Environment (ADE) that brings your agents, code, Git, tasks and documents together.</p>
-  <p>Works with Claude Code, Codex, Cursor, Kimi Code, Qwen Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi.</p>
+  <p>This version works with Claude Code, Codex, Cursor, Kimi Code, Qwen Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi.</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
 </div>
 
@@ -47,10 +47,11 @@ Install and sign in to a supported coding agent, then open Clowdy. Add a Space w
 | Spaces | Group repositories, projects and working contexts into separate Spaces. | Available |
 | Developer Tools | Browse and edit files, use a terminal and search across your work. | Available |
 | Agent Orchestration | Delegate work to accessible child threads and let agents collaborate on complex tasks. | Available |
+| Agent Workflows | Coordinate repeatable multi-agent work with scripts run by an agent through the Clowdy CLI. | Available |
 | Task Management | Track work with integrated tasks, dependencies, checklists and a Kanban board. | Available |
 | Spec-driven Development | Browse specifications, research, plans and documentation alongside tasks. | Available |
 | Remote Execution | Run agents on your own remote server while your computer is offline. | Coming next |
-| Automations & Workflows | Automate repetitive development processes and define reusable agent workflows. | Planned |
+| Scheduled Automations | Schedule unattended development work. | Planned |
 | Software Factories | Pick up ready backlog tasks and turn them into working software automatically. | Planned |
 | Mobile App | Monitor and manage ongoing development from your phone. | Future |
 
@@ -62,11 +63,11 @@ Building software with agents should feel as good as the software you want to bu
 
 ### Your agents. Your choice.
 
-Bring the agents you already use and choose the right one for each task. Work with them in the same workspace, then hand a conversation to another agent when you want a different perspective. Your existing installations and subscriptions come with you.
+Bring the agents you already use and choose the right one for each task. Work with them in the same workspace, then hand context to another agent in a new chat when you want a different perspective. Your existing installations and subscriptions come with you.
 
 ### Give every agent room to work
 
-Run parallel work in separate worktrees, with each chat connected to its own place in your repository. See which changes belong to which conversation and bring them together when they're ready.
+Run parallel work in separate worktrees, with chats connected to the places they work in. See which changes belong to which worktree and bring them together when they're ready.
 
 Clowdy replaces your Git client: review diffs and commits, create branches, merge changes and work with pull requests without leaving the app.
 
@@ -81,6 +82,8 @@ For agent-first development, Clowdy replaces IDEs like VS Code and WebStorm: the
 Give an agent a goal and let it delegate independent work to child threads, each with its own agent, context and, when needed, worktree. One can build while another reviews. Each reports back to the parent, and you can open any thread to follow along or step in.
 
 Turn **Autopilot** off to weigh in on significant decisions, or on to let agents proceed independently and involve you when needed. Steer a running agent or queue a follow-up whenever you have something to add.
+
+For repeatable multi-agent work, agents can run scripted workflows that coordinate workers and record their results. Workflows can resume after a daemon restart; running calls may be retried. See the [workflow guide](./packages/system-skills/skills/workflows/SKILL.md).
 
 ### Know where the work stands
 
@@ -99,15 +102,15 @@ Clowdy is not tied to one framework. Briefback is particularly well integrated, 
 These features are not available yet:
 
 - **Remote execution — coming next:** Run the daemon on your own server so agents can continue working while your computer is offline.
-- **Automations and workflows — planned:** Automate repetitive development work and define reusable workflows for your agents.
+- **Scheduled automations — planned:** Schedule unattended development work.
 - **Software factories — planned:** Let agents pick up ready tasks from the backlog and turn them into working software automatically.
 - **Mobile app — future:** Follow progress and manage ongoing development from your phone.
 
 ## Supported agents
 
-Clowdy supports **Claude Code, Codex, Cursor, Kimi Code, Qwen Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi**. To request another agent, [open an issue](https://github.com/reforma-ai/clowdy/issues/new).
+This source tree supports **Claude Code, Codex, Cursor, Kimi Code, Qwen Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi**. Agent availability may differ in the latest release. To request another agent, [open an issue](https://github.com/reforma-ai/clowdy/issues/new).
 
-Clowdy connects to locally installed agents through the Agent Client Protocol (ACP), using adapters where needed. Bring your existing agent installation and account or subscription; provider capabilities vary. You can also register a custom ACP agent through the daemon.
+Clowdy connects to locally installed agents through the Agent Client Protocol (ACP), using adapters where needed. Bring your existing agent installation and account or subscription. Capabilities and permissions vary by agent; for example, Pi does not ask for approval before running commands or changing files. You can also register a custom ACP agent through the daemon.
 
 Agents run locally and can keep working after you close the desktop window. Your prompts and code still go to the provider of the agent you choose.
 
