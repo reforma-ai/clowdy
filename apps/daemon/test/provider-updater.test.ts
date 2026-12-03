@@ -11,7 +11,10 @@ import { Maintenance } from '../src/providers/maintenance';
 import { ReleaseChecks } from '../src/providers/releases';
 import { ProvidersService } from '../src/providers/service';
 import { outputLog, outputTail, readCheckJson, runCheck, updateCommand } from '../src/providers/updater';
+import { runTerminalOperation } from '../src/terminals/operation';
+import { TerminalService } from '../src/terminals/service';
 
+import type { Project } from '@clowdy/protocol';
 import type { Provider } from '../src/providers/types';
 
 const dirs: string[] = [];
@@ -78,6 +81,52 @@ function setup(id = 'claude', options: { now?: () => number; provider?: (origina
 }
 
 describe('update through the CLI`s own updater', () => {
+    test.skipIf(process.platform === 'win32')(
+        'the updater accepts a terminal confirmation and reports the verified version',
+        async () => {
+            const s = setup();
+            fakeCli(
+                s.bin,
+                'claude',
+                '2.1.0',
+                'printf "Continue? "; read answer; [ "$answer" = Y ] || exit 1; echo 2.2.0 > "$dir/version"'
+            );
+            const terminals = new TerminalService();
+            const project = { id: 'prj_1', folders: [{ id: 'fld_1', path: s.dir }] } as unknown as Project;
+            const maintenance = new Maintenance(
+                s.registry,
+                new Map([['claude', s.provider]]),
+                join(s.dir, 'data'),
+                () => {},
+                undefined,
+                undefined,
+                undefined,
+                (command, signal, onStart) => runTerminalOperation(terminals, project, command, signal, onStart)
+            );
+            try {
+                maintenance.start('claude', 'update');
+                let current;
+                for (let attempt = 0; attempt < 300; attempt++) {
+                    current = maintenance.decorate((await s.registry.list())[0]!);
+                    if (current.maintenance?.terminal) break;
+                    await new Promise(resolve => setTimeout(resolve, 10));
+                }
+                expect(current?.maintenance?.terminal).toBeDefined();
+                expect(current?.version).toBe('2.1.0');
+                terminals.require(current!.maintenance!.terminal!.id).write('Y\r');
+                for (let attempt = 0; attempt < 300; attempt++) {
+                    current = maintenance.decorate((await s.registry.list())[0]!);
+                    if (current.maintenance?.state !== 'running') break;
+                    await new Promise(resolve => setTimeout(resolve, 10));
+                }
+                expect(current).toMatchObject({ version: '2.2.0', maintenance: { state: 'done' } });
+            } finally {
+                maintenance.stop();
+                terminals.stop();
+            }
+        }
+    );
+
     test('offers an update of a copy the person installed and runs its updater, then reads the version again', async () => {
         const s = setup();
         fakeCli(s.bin, 'claude', '2.1.0', 'echo 2.2.0 > "$dir/version"; echo "Updated to version 2.2.0"');

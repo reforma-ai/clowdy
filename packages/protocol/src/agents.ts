@@ -1,4 +1,5 @@
 import type { EngineId } from './domain';
+import type { TerminalInfo } from './terminals';
 
 /**
  * Whether the daemon can start an agent now.
@@ -95,6 +96,7 @@ export interface AgentInfo {
 export type AgentMaintenance = {
     /** Recent update output, with terminal controls removed and bounded by the daemon. */
     log?: string;
+    terminal?: TerminalInfo;
 } /** `message`: what the program printed last, while it runs. */ & (
     | { state: 'running'; action: 'install' | 'update'; message?: string }
     /** `message`: what an installation or an update of the person's own copy came to: the version (`Installed 2.1.325`), its change (`Updated from 2.1.312 to 2.1.320`), or the CLI's own words. */

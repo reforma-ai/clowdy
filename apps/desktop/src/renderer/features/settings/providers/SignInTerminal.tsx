@@ -40,6 +40,7 @@ export default function SignInTerminal({
     return (
         <Dialog
             name={`provider-terminal-${agent.id}`}
+            width={720}
             isOpen
             onOpenChange={open => {
                 if (!open) void store.close(session);

@@ -5,7 +5,7 @@ import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
 import { installShimOrWarn } from './cli/shim';
 import { openDatabase } from './db/connection';
-import { listProjects } from './db/projects';
+import { getPersonalProject, listProjects } from './db/projects';
 import { ensurePersonalProject } from './domain/projects';
 import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
@@ -41,6 +41,7 @@ import { ThreadService } from './runs/threads';
 import { toolsFor } from './runs/tools';
 import { SkillsService } from './skills/service';
 import { Store } from './store';
+import { runTerminalOperation } from './terminals/operation';
 import { TerminalService } from './terminals/service';
 import { recoverWorkflows } from './workflows';
 import { validateValue } from './workflows/schema';
@@ -181,12 +182,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             { validate: validateValue }
         );
         const workflows = new WorkflowService({ store, host: workers, config, delay: options.workflowDelay });
+        const terminals = options.terminals ?? new TerminalService({ logsDir: join(config.dataDir, 'terminals') });
         const providers =
             options.providers ??
             new ProvidersService({
                 registry: agents,
                 providers: agents.providerDeclarations(),
                 dataDir: config.dataDir,
+                operationRunner: (command, signal, onStart) => {
+                    const project = getPersonalProject(store.db);
+                    if (!project) throw new Error('The personal space is not available on this machine');
+                    return runTerminalOperation(terminals, project, command, signal, onStart);
+                },
                 announce: () => announceAgentsChanged(store),
             });
         const files = new FilesService();
@@ -209,7 +216,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             agents,
             providers,
             models: options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() }),
-            terminals: options.terminals ?? new TerminalService({ logsDir: join(config.dataDir, 'terminals') }),
+            terminals,
             pullRequests: options.pullRequests ?? new PullRequests(),
             createPullRequests: new CreatePullRequests(
                 agents,
