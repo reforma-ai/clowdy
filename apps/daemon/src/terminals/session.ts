@@ -45,6 +45,12 @@ export interface TerminalSpec {
     rows: number;
     /** Absolute path of the plain-text log. Absent when the daemon is not writing one. */
     logPath?: string;
+    /** Internal operation callback, invoked once the process exits. */
+    onExit?: (exitCode: number) => void;
+    /** The running operation was explicitly closed. */
+    onCancel?: () => void;
+    /** A trusted operation may inspect output as well as displaying it. */
+    onOutput?: (data: Uint8Array) => void;
 }
 
 export type ScreenMessage = Extract<TerminalServerMessage, { type: 'screen' }>;
@@ -259,6 +265,8 @@ export class TerminalSession {
 
     /** Kills the shell, frees the mirror and tells the clients the terminal is gone. */
     dispose(): void {
+        if (this.#disposed) return;
+        if (this.isRunning) this.spec.onCancel?.();
         this.#disposed = true;
         this.#dropTyping();
         clearTimeout(this.#logTimer);
@@ -278,6 +286,11 @@ export class TerminalSession {
     }
 
     #receive(data: Uint8Array): void {
+        try {
+            this.spec.onOutput?.(data);
+        } catch {
+            // An operation's output observer must not interrupt the terminal stream.
+        }
         if (this.#typing) {
             clearTimeout(this.#typing.quiet);
             this.#typing.quiet = setTimeout(() => this.#typeNow(), PROMPT_QUIET_MS);
@@ -351,6 +364,7 @@ export class TerminalSession {
         this.#exitCode = exitCode;
         this.#endedAt = Date.now();
         this.#pty = undefined;
+        this.spec.onExit?.(exitCode);
 
         for (const [listener, attachment] of this.#clients) {
             // A client still being given its screen gets the state with it.

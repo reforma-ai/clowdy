@@ -24,10 +24,19 @@ import {
     nodeNeededMessage,
     withNodeFirst,
 } from './node-runtime';
-import { installCommand, outputTail, runInstaller, runUpdater, SECRET_NAMES, updateCommand } from './updater';
+import {
+    installCommand,
+    outputLog,
+    outputTail,
+    runInstaller,
+    runUpdater,
+    SECRET_NAMES,
+    updateCommand,
+} from './updater';
 
-import type { AgentInfo, AgentMaintenance, AgentNode, AgentNodeJob } from '@clowdy/protocol';
+import type { AgentInfo, AgentMaintenance, AgentNode, AgentNodeJob, TerminalInfo } from '@clowdy/protocol';
 import type { AgentRegistry } from '../engine/acp/registry';
+import type { RunOptions, RunResult } from '../process/run';
 import type { Provider } from './types';
 
 /** What an update of the person's own copy came to stays on its card this long, then the card is quiet again. */
@@ -90,8 +99,21 @@ export function managedProgram(dataDir: string | undefined, id: string, binary: 
     }
 }
 
+export type OperationRunner = (
+    command: {
+        program: string;
+        args: string[];
+        cwd: string;
+        env: Record<string, string>;
+        onOutput?: (text: string) => void;
+    },
+    signal: AbortSignal,
+    onStart: (terminal: TerminalInfo) => void
+) => Promise<number>;
+
 export class Maintenance {
     private jobs = new Map<string, AgentMaintenance>();
+    private terminals = new Map<string, TerminalInfo>();
     private completed = new Map<string, { path: string; version: string }>();
     /** When an update of the person's own copy ended well: the copy changes by itself afterwards (its own updater, the person), so no later version is held against the job. */
     private ownDone = new Map<string, number>();
@@ -104,7 +126,8 @@ export class Maintenance {
         private announce: () => void,
         private now: () => number = Date.now,
         private fetcher: typeof fetch = fetch,
-        private downloadTimeoutMs?: number
+        private downloadTimeoutMs?: number,
+        private operationRunner?: OperationRunner
     ) {}
 
     /** What a running job last printed, for the card; and when the card was last told, so a chatty installer does not flood the clients. */
@@ -180,8 +203,7 @@ export class Maintenance {
         this.output.set(id, kept);
         const job = this.jobs.get(id);
         const message = outputTail(kept.text);
-        if (job?.state !== 'running' || !message || message === job.message || Date.now() - kept.announcedAt < 1000)
-            return;
+        if (job?.state !== 'running' || !message || Date.now() - kept.announcedAt < 1000) return;
         kept.announcedAt = Date.now();
         this.jobs.set(id, { state: 'running', action, message });
         this.announce();
@@ -285,11 +307,17 @@ export class Maintenance {
                     canUpdate: true,
                 }),
             ...(ownUpdate && { canUpdate: true, updateCommand: updateCommand(provider, info.path) }),
-            ...(job && { maintenance: job }),
+            ...(job && {
+                maintenance: {
+                    ...job,
+                    ...(this.terminals.has(info.id) && { terminal: this.terminals.get(info.id) }),
+                    ...(this.output.get(info.id)?.text && { log: outputLog(this.output.get(info.id)!.text) }),
+                },
+            }),
             // Only a client that npm installs or updates needs Node.js to be put in place: a vendor's script brings its own.
             ...(info.node &&
                 (owned || (!info.path && this.installMode(provider) === 'managed')) && {
-                    node: this.nodeView(info, info.node),
+                    node: this.nodeView(info.node),
                 }),
         };
     }
@@ -301,16 +329,10 @@ export class Maintenance {
         );
     }
 
-    /** What the registry found of the Node.js, with the action for it: offered where it is needed, not while it runs or until the list looks again after it ran. */
-    private nodeView(info: AgentInfo, node: AgentNode): AgentNode {
-        const job = this.nodeJob;
-        const settling = job?.state === 'running' || (job?.state === 'done' && !this.registry.isCurrent(info));
-
-        return {
-            ...node,
-            ...(node.state !== 'ready' && !settling && this.nodeInstallable() && { canInstall: true }),
-            ...(job && { job }),
-        };
+    /** Report the selected environment without offering to install Node.js. */
+    private nodeView(node: AgentNode): AgentNode {
+        const { canInstall: _canInstall, ...view } = node;
+        return { ...view, ...(this.nodeJob && { job: this.nodeJob }) };
     }
 
     /**
@@ -385,6 +407,7 @@ export class Maintenance {
         this.completed.delete(id);
         this.ownDone.delete(id);
         this.output.delete(id);
+        this.terminals.delete(id);
         this.upToDate.delete(id);
         this.jobs.set(id, { state: 'running', action });
         this.announce();
@@ -465,20 +488,19 @@ export class Maintenance {
                 npm_config_globalconfig: globalConfig,
                 npm_config_cache: join(dir, '.cache'),
             });
-            const installed = await this.runProcess(
-                npm,
-                [
-                    'install',
-                    '--prefix',
-                    dir,
-                    '--no-audit',
-                    '--no-fund',
-                    '--ignore-scripts',
-                    `${spec.package}@${version}`,
-                ],
+            const npmArgs = [
+                'install',
+                '--prefix',
                 dir,
-                env,
-                5 * 60_000
+                '--no-audit',
+                '--no-fund',
+                '--ignore-scripts',
+                `${spec.package}@${version}`,
+            ];
+            // Managed installs keep pipes so an escaped descendant holding output prevents publication.
+            // npm skips lifecycle scripts here, so it has no interactive setup to answer.
+            const installed = await this.runProcess(npm, npmArgs, dir, env, 5 * 60_000, text =>
+                this.progress(id, action, text)
             );
             if (installed.code !== 0)
                 throw new Error('Installation failed. Check network access and npm, then try again');
@@ -522,6 +544,52 @@ export class Maintenance {
             throw error;
         }
     }
+    private terminalRunner(id: string) {
+        if (!this.operationRunner) return undefined;
+        const runner = this.operationRunner;
+        return async (program: string, args: string[], options: RunOptions): Promise<RunResult> => {
+            const timeout = AbortSignal.timeout(options.timeoutMs);
+            const signal = AbortSignal.any([options.signal ?? this.stopper.signal, timeout]);
+            let output = '';
+            try {
+                const code = await runner(
+                    {
+                        program,
+                        args,
+                        cwd: options.cwd,
+                        env: options.env,
+                        onOutput: text => {
+                            if (output.length < (options.maxChars ?? 65536))
+                                output += text.slice(0, (options.maxChars ?? 65536) - output.length);
+                            options.onStdout?.(text);
+                        },
+                    },
+                    signal,
+                    terminal => {
+                        this.terminals.set(id, terminal);
+                        this.announce();
+                    }
+                );
+                return { code, stdout: output, stderr: '', timedOut: false };
+            } catch (error) {
+                return {
+                    code: null,
+                    stdout: output,
+                    stderr: '',
+                    timedOut: timeout.aborted,
+                    ...(!timeout.aborted && {
+                        error:
+                            error instanceof Error && error.message === 'The operation was interrupted'
+                                ? 'stopped'
+                                : error instanceof Error
+                                  ? error.message
+                                  : String(error),
+                    }),
+                };
+            }
+        };
+    }
+
     /**
      * Updates a copy the person installed with the CLI's own updater, and reads the version again to say what changed. The registry looks afresh first, so a copy that updated itself
      * a moment ago is not reported as updated by this run.
@@ -532,7 +600,13 @@ export class Maintenance {
         const target = before && (await this.updaterTarget(id));
         if (!before || !target || target.program !== before.path)
             throw new Error('The selected client cannot be updated by Clowdy');
-        const run = await runUpdater(provider, target, this.stopper.signal, text => this.progress(id, 'update', text));
+        const run = await runUpdater(
+            provider,
+            target,
+            this.stopper.signal,
+            text => this.progress(id, 'update', text),
+            this.terminalRunner(id)
+        );
         if (this.stopped) throw new Error('The update was interrupted');
         this.registry.refresh();
         const after = (await this.registry.list()).find(info => info.id === id);
@@ -576,6 +650,7 @@ export class Maintenance {
             signal: this.stopper.signal,
             ...(this.downloadTimeoutMs !== undefined && { downloadTimeoutMs: this.downloadTimeoutMs }),
             onOutput: text => this.progress(id, 'install', text),
+            runner: this.terminalRunner(id),
         });
         if (this.stopped) throw new Error('The installation was interrupted');
         this.registry.refresh();
@@ -600,7 +675,8 @@ export class Maintenance {
         args: string[],
         cwd: string,
         env: Record<string, string>,
-        timeout: number
+        timeout: number,
+        onOutput?: (text: string) => void
     ): Promise<{ code: number | null; output: string }> {
         if (this.stopped) return Promise.reject(new Error('Installation interrupted'));
         return new Promise((resolve, reject) => {
@@ -622,7 +698,9 @@ export class Maintenance {
             signal.addEventListener('abort', cancel, { once: true });
             if (signal.aborted) cancel();
             const collect = (data: Buffer) => {
-                if (output.length < 4096) output += data.toString().slice(0, 4096 - output.length);
+                const text = data.toString();
+                onOutput?.(text);
+                if (output.length < 4096) output += text.slice(0, 4096 - output.length);
             };
             child.stdout?.on('data', collect);
             child.stderr?.on('data', collect);

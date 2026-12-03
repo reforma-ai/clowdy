@@ -690,7 +690,8 @@ function BranchMergeDialog({
                         wrapContent={content => (
                             <Card
                                 variant="filled"
-                                padding="xs"
+                                padding={preview.commitList?.length ? 'xxs' : 'xs'}
+                                paddingX={preview.commitList?.length ? '0' : undefined}
                                 className={preview.commitList?.length === 0 ? styles.previewStatus : undefined}
                             >
                                 {content}

@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
+import { Dialog } from '@clowdy/components/Modal';
+import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
-import { cn } from '@clowdy/lib';
 import { useEffect, useRef } from 'react';
 
 import { TerminalHost } from '../../terminal/TerminalHost';
@@ -12,7 +13,7 @@ import type { TerminalSession } from '../../terminal/TerminalsStore';
 import type { useAgentCommands } from './useAgentCommands';
 
 /**
- * The terminal a sign-in runs in, inside the agent's card (`TerminalHost`, the one the Terminal tab draws): the daemon opened it on the selected host and typed the login command, which
+ * The sign-in terminal in a dialog (`TerminalHost`, the one the Terminal tab draws): the daemon opened it on the selected host and typed the login command, which
  * replaced the shell, so the terminal ends when the login does and the card then reads the sign-in again. What is on the screen when it ends stays until the person closes it. Closing a
  * terminal that still runs ends the login, as Cancel does for one the card runs.
  */
@@ -20,12 +21,10 @@ export default function SignInTerminal({
     agent,
     session,
     commands,
-    className,
 }: {
     agent: AgentInfo;
     session: TerminalSession;
     commands: ReturnType<typeof useAgentCommands>;
-    className?: string;
 }) {
     const store = useTerminalsStore();
     const running = session.isRunning;
@@ -39,18 +38,30 @@ export default function SignInTerminal({
     }, [running, commands]);
 
     return (
-        <div className={cn(styles.plate, className)}>
-            <div className={styles.head}>
-                <Text variant="sm" weight="medium" role="status">
+        <Dialog
+            name={`provider-terminal-${agent.id}`}
+            width={720}
+            isOpen
+            onOpenChange={open => {
+                if (!open) void store.close(session);
+            }}
+            closeOnEscape
+        >
+            <DialogLayout
+                title={`Sign in to ${agent.name}`}
+                actions={
+                    <Button variant="bordered" size="sm" onPress={() => void store.close(session)}>
+                        {running ? 'Cancel' : 'Close'}
+                    </Button>
+                }
+            >
+                <Text variant="sm" color="secondary" role="status">
                     {running ? `Finish signing in to ${agent.name} in the terminal` : 'The sign-in ended'}
                 </Text>
-                <Button variant="bordered" size="sm" onPress={() => void store.close(session)}>
-                    {running ? 'Cancel' : 'Close'}
-                </Button>
-            </div>
-            <div className={styles.screen}>
-                <TerminalHost session={session} onGone={() => store.forget(session)} />
-            </div>
-        </div>
+                <div className={styles.screen}>
+                    <TerminalHost session={session} onGone={() => store.forget(session)} />
+                </div>
+            </DialogLayout>
+        </Dialog>
     );
 }

@@ -114,6 +114,51 @@ export class TerminalService {
         return session.info();
     }
 
+    /** Starts a trusted operation directly on a PTY, preserving its explicit environment and working directory. */
+    createOperation(
+        project: Project,
+        request: TerminalCreate,
+        operation: {
+            command: string;
+            args: string[];
+            cwd: string;
+            env: Record<string, string>;
+            onExit: (code: number) => void;
+            onCancel?: () => void;
+            onOutput?: (data: Uint8Array) => void;
+        }
+    ): TerminalInfo {
+        if (!isTerminalSize(request.cols, request.rows))
+            throw invalid('The size of the terminal is not one a terminal can have');
+        if (request.projectId !== project.id || request.workspaceId || request.path)
+            throw invalid('The operation terminal does not belong to this place');
+        const limit = this.#options.maxTerminals ?? MAX_TERMINALS;
+        if ([...this.#sessions.values()].filter(session => session.isRunning).length >= limit)
+            throw conflict(`This machine already runs ${limit} terminals`, { reason: 'limit' });
+        if (!project.folders.some(folder => folder.id === request.folderId)) throw notFound('Folder', request.folderId);
+        const id = newId('trm');
+        const session = new TerminalSession(id, {
+            projectId: project.id,
+            folderId: request.folderId,
+            cwd: operation.cwd,
+            shell: { file: operation.command, args: operation.args, name: 'operation' },
+            env: { ...operation.env, TERM: 'xterm-256color' },
+            cols: request.cols,
+            rows: request.rows,
+            onExit: operation.onExit,
+            onCancel: operation.onCancel,
+            onOutput: operation.onOutput,
+        });
+        try {
+            session.start(this.#options.spawn ?? spawnPty);
+        } catch (error) {
+            session.dispose();
+            throw unavailable(`The process could not be started: ${errorMessage(error)}`);
+        }
+        this.#sessions.set(id, session);
+        return session.info();
+    }
+
     /** Running terminals and recently exited ones, oldest first; those of one project when it is named. */
     list(projectId?: string): TerminalInfo[] {
         return [...this.#sessions.values()]

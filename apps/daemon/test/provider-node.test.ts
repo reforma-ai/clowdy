@@ -145,7 +145,7 @@ describe('the private Node.js', () => {
         const before = await s.info('pi');
 
         expect(before.canInstall).toBe(true);
-        expect(before.node).toEqual({ state: 'missing', required: '22.19.0', canInstall: true });
+        expect(before.node).toEqual({ state: 'missing', required: '22.19.0' });
 
         s.maintenance.start('pi', 'install');
         expect((await s.until('pi', installed)).maintenance).toMatchObject({
@@ -221,7 +221,6 @@ describe('the private Node.js', () => {
             state: 'old',
             required: '22.19.0',
             found: '18.19.1',
-            canInstall: true,
         });
         // Codex needs no particular version, so the person's Node.js 18 will do.
         expect((await s.info('codex')).node).toEqual({ state: 'ready' });
@@ -252,7 +251,7 @@ describe('the private Node.js', () => {
             state: 'failed',
             message: 'The download does not match its checksum, so it was not used',
         });
-        expect(failed.node?.canInstall).toBe(true);
+        expect(failed.node?.canInstall).toBeUndefined();
         expect(readdirSync(join(m.dataDir, 'node'))).toEqual([]);
         expect(privateNode(m.dataDir)).toBeUndefined();
         s.maintenance.stop();

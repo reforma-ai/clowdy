@@ -7,6 +7,7 @@ import { ReleaseChecks } from './releases';
 
 import type { AgentInfo, AgentSignIn, AgentUsage } from '@clowdy/protocol';
 import type { AgentRegistry } from '../engine/acp/registry';
+import type { OperationRunner } from './maintenance';
 import type { ProbeContext, Provider } from './types';
 
 /** A read is reused this long; usage moves slowly and each read starts the vendor's program. */
@@ -30,6 +31,7 @@ export interface ProvidersOptions {
     cwd?: string;
     loginTimeoutMs?: number;
     dataDir?: string;
+    operationRunner?: OperationRunner;
     /**
      * The daemon runs on a server, where the person's browser is on another machine: a login that redirects to this host's loopback cannot finish, so the agents sign in with
      * the vendor's device-code login where there is one (`Provider.login.headless`). Linux is a server here: the app runs on macOS and Windows only.
@@ -74,7 +76,9 @@ export class ProvidersService {
             options.dataDir,
             () => this.announce(),
             options.now,
-            options.fetch
+            options.fetch,
+            undefined,
+            options.operationRunner
         );
         this.releases = new ReleaseChecks(
             this.providers,

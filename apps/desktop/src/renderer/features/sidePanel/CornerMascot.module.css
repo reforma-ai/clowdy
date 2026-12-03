@@ -6,12 +6,12 @@
     pointer-events: none;
 }
 
-.host svg {
+.mascot {
     position: absolute;
     width: 69px;
     height: 69px;
-    right: -16.5px;
-    top: -16.5px;
+    right: -14.5px;
+    top: -18.5px;
     overflow: visible;
     transform-origin: 50% 50%;
     transition: transform 180ms ease-out;
@@ -19,6 +19,9 @@
 
 .cloud {
     fill: var(--color-primary-a40);
+}
+:global(.dark) .host[data-default-color] .cloud {
+    fill: var(--color-primary);
 }
 .face {
     fill: #231a36;
@@ -68,6 +71,9 @@
     opacity: 1;
     transform: scale(1);
 }
+.host[data-expression='sleeping'] .closedEyes {
+    stroke-width: 3px;
+}
 .host[data-expression='waiting'] .smallMouth,
 .host[data-expression='happy'] .smallMouth,
 .host[data-expression='starting'] .smallMouth {
@@ -75,79 +81,88 @@
     transform: scale(0.8);
 }
 .host[data-expression='working'] .openEyes {
-    animation: reading 8s ease-in-out infinite;
-    transform: scaleY(0.7);
-}
-.host[data-expression='curious'] .openEyes {
-    animation: none;
+    animation: reading 24s infinite;
 }
 .host[data-expression='working'] .brows {
-    animation: concentrate 11s ease-in-out infinite;
+    animation: concentrate 24s ease-in-out infinite;
 }
 .host[data-expression='working'] .workingSmile {
     transition: none;
-    animation: mascotSmileCycle 17s steps(1) infinite;
+    animation: mascotSmileCycle 24s steps(1) infinite;
 }
 .host[data-expression='working'] .smallMouth {
     transition: none;
-    animation: working-mouth 17s steps(1) infinite;
+    animation: working-mouth 24s steps(1) infinite;
 }
 @keyframes mascotSmileCycle {
     0%,
-    77%,
+    86%,
     96%,
     100% {
         opacity: 0;
         transform: scale(0.8);
     }
-    81%,
-    92% {
+    87%,
+    95% {
         opacity: 1;
         transform: scale(1);
     }
 }
 @keyframes working-mouth {
     0%,
-    77%,
+    86%,
     96%,
     100% {
         opacity: 1;
     }
-    81%,
-    92% {
+    87%,
+    95% {
         opacity: 0;
     }
 }
 @keyframes reading {
     0%,
+    23%,
+    46%,
+    69%,
     100% {
-        transform: translateX(0) scaleY(0.7);
+        transform: translate(-2px, 0) scaleY(0.7);
+        animation-timing-function: ease-in;
     }
-    20% {
-        transform: translateX(-2px) scaleY(0.7);
+    20%,
+    43%,
+    66% {
+        transform: translate(2px, 0) scaleY(0.7);
+        animation-timing-function: ease-out;
     }
-    45% {
-        transform: translateX(2px) scaleY(0.7);
+    74%,
+    81% {
+        transform: translate(0, -3px) scaleY(0.85);
+        animation-timing-function: ease-in-out;
     }
-    48% {
-        transform: translateX(2px) scaleY(0.08);
+    86%,
+    96% {
+        transform: translate(0, 0) scaleY(0.7);
     }
-    51% {
-        transform: translateX(2px) scaleY(0.7);
-    }
-    75% {
-        transform: translateX(-1px) scaleY(0.7);
+    87%,
+    95% {
+        transform: translate(0, 0) scaleY(0.08);
     }
 }
 @keyframes concentrate {
     0%,
-    75%,
+    69%,
     100% {
         opacity: 1;
         transform: translateY(2px);
     }
-    80%,
-    88% {
+    74%,
+    81% {
+        opacity: 0.35;
+        transform: translateY(0);
+    }
+    87%,
+    95% {
         opacity: 0;
         transform: translateY(0);
     }
@@ -164,7 +179,7 @@
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .host svg {
+    .mascot {
         transform: none !important;
         transition: none;
     }
@@ -208,16 +223,122 @@
     display: none;
 }
 .host[data-expression='starting'] .startMouth,
-.host[data-high-load] .waveMouth {
+.host[data-expression='working'][data-high-load] .waveMouth {
     display: block;
 }
-.host[data-high-load] .startMouth {
-    display: none;
-}
-.host[data-high-load] .smallMouth,
-.host[data-high-load] .openMouth,
-.host[data-high-load] .happyMouth,
-.host[data-high-load] .workingSmile {
+.host[data-expression='working'][data-high-load] .smallMouth,
+.host[data-expression='working'][data-high-load] .openMouth,
+.host[data-expression='working'][data-high-load] .happyMouth,
+.host[data-expression='working'][data-high-load] .workingSmile {
     opacity: 0;
     animation: none;
+}
+
+.pokeMotion {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+.poke {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    right: 0;
+    width: 34px;
+    height: 38px;
+    padding: 0;
+    border: 0;
+    border-radius: 45%;
+    background: transparent;
+    pointer-events: auto;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+}
+.poke:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -3px;
+}
+
+.loadLean {
+    position: absolute;
+    inset: 0;
+    transform-origin: 75% 50%;
+    transition: transform 500ms ease-in-out;
+}
+.host[data-expression='working'][data-high-load] .loadLean {
+    transform: rotate(-5deg);
+}
+.sparks {
+    position: absolute;
+    z-index: 1;
+    left: 4px;
+    top: 2px;
+    width: 28px;
+    height: 36px;
+    pointer-events: none;
+}
+.sparks > span {
+    position: absolute;
+    left: 18px;
+    bottom: 1px;
+    color: #231a36;
+    text-shadow:
+        -1px -1px 0 #fff,
+        1px -1px 0 #fff,
+        -1px 1px 0 #fff,
+        1px 1px 0 #fff;
+    font: 600 9px / 1 monospace;
+    opacity: 0;
+}
+.host[data-expression='working'] .sparks > span,
+.host[data-expression='sleeping'] .sparks > span {
+    animation: coding-symbol 3.6s ease-out infinite;
+}
+.host[data-expression] .sparks > span:nth-child(2) {
+    animation-delay: -1.2s;
+}
+.host[data-expression] .sparks > span:nth-child(3) {
+    animation-delay: -2.4s;
+}
+.sleepSymbol,
+.host[data-expression='sleeping'] .codingSymbol {
+    display: none;
+}
+.host[data-expression='sleeping'] .sleepSymbol {
+    display: inline;
+}
+@keyframes coding-symbol {
+    0% {
+        opacity: 0;
+        transform: translate(0, 0);
+    }
+    15% {
+        opacity: 0.85;
+    }
+    70% {
+        opacity: 0.65;
+    }
+    100% {
+        opacity: 0;
+        transform: translate(-14px, -26px);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .loadLean {
+        transition: none;
+    }
+    .host[data-expression='working'][data-high-load] .loadLean {
+        transform: none;
+    }
+    .host[data-expression='working'] .sparks > span,
+    .host[data-expression='sleeping'] .sparks > span {
+        animation: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .host[data-expression='sleeping'] .sparks > span:first-child {
+        opacity: 1;
+        transform: translate(-5px, -15px);
+    }
 }

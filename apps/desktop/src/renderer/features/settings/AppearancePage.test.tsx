@@ -38,6 +38,39 @@ afterEach(() => {
 });
 
 describe('AppearancePage', () => {
+    it('defaults to star and maps the removed cloud to flower', () => {
+        const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+        expect(button('Star').getAttribute('aria-pressed')).toBe('true');
+        act(() => {
+            localStorage.setItem('clowdy:mascot-appearance', JSON.stringify({ shape: 'Cloud', color: 'Pink' }));
+            window.dispatchEvent(new Event('storage'));
+        });
+        expect(button('Flower').getAttribute('aria-pressed')).toBe('true');
+        expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('offers the five requested shapes', () => {
+        const group = container.querySelector('[role="group"][aria-label="Mascot shape"]')!;
+        expect([...group.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
+            'Triangle',
+            'Circle',
+            'Tilted square',
+            'Star',
+            'Flower',
+        ]);
+    });
+
+    it.each(['Square', 'Diamond'])('maps the saved %s to the tilted square and retains its color', shape => {
+        act(() => {
+            localStorage.setItem('clowdy:mascot-appearance', JSON.stringify({ shape, color: 'Blue' }));
+            window.dispatchEvent(new Event('storage'));
+        });
+        expect(container.querySelector('button[aria-label="Tilted square"]')?.getAttribute('aria-pressed')).toBe(
+            'true'
+        );
+        expect(container.querySelector('button[aria-label="Blue"]')?.getAttribute('aria-pressed')).toBe('true');
+    });
+
     it('persists mascot choices and restores them when reopened', () => {
         const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
         act(() => {
@@ -51,6 +84,20 @@ describe('AppearancePage', () => {
         act(() => root.render(<AppearancePage />));
         expect(button('Star').getAttribute('aria-pressed')).toBe('true');
         expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it.each([
+        ['Orange', 'Bright primary'],
+        ['Yellow', 'Bright primary'],
+        ['Mint', 'Muted green'],
+        ['Purple', 'Muted accent'],
+        ['__proto__', 'Default'],
+    ])('restores the saved color %s as %s', (saved, expected) => {
+        act(() => {
+            localStorage.setItem('clowdy:mascot-appearance', JSON.stringify({ shape: 'Star', color: saved }));
+            window.dispatchEvent(new Event('storage'));
+        });
+        expect(container.querySelector(`button[aria-label="${expected}"]`)?.getAttribute('aria-pressed')).toBe('true');
     });
 
     it('offers light, dark and system, with the current one pressed', () => {

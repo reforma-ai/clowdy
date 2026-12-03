@@ -64,7 +64,7 @@ export function AppearancePage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Mascot">
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
                     <SettingsLayout.Row title="Shape">
                         <div className={styles.choices} role="group" aria-label="Mascot shape">
                             {(Object.keys(shapes) as Array<keyof typeof shapes>).map(shape => (
@@ -79,7 +79,7 @@ export function AppearancePage() {
                                     <svg viewBox="0 0 100 100" aria-hidden="true">
                                         <path
                                             d={shapes[shape]}
-                                            fill={colors[mascot.color] || 'var(--color-primary-a40)'}
+                                            fill={colors[mascot.color] || 'var(--mascot-default-fill)'}
                                         />
                                         <circle cx="40" cy="48" r="3" fill="#231a36" />
                                         <circle cx="60" cy="48" r="3" fill="#231a36" />
@@ -108,7 +108,7 @@ export function AppearancePage() {
                                 >
                                     <span
                                         className={styles.swatch}
-                                        style={{ background: colors[color] || 'var(--color-primary-a40)' }}
+                                        style={{ background: colors[color] || 'var(--mascot-default-fill)' }}
                                     />
                                 </button>
                             ))}

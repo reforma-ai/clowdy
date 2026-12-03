@@ -3,8 +3,7 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-xs);
-    min-width: 0;
-    overflow-x: auto;
+    flex-shrink: 0;
 }
 
 /* A provider with no reading is its mark alone, faded; the pointer brings it back so it still reads as a button. */
@@ -110,4 +109,14 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-lg);
+}
+
+.group[data-compact] .reset {
+    display: none;
+}
+
+@media (max-width: 1000px) {
+    .reset {
+        display: none;
+    }
 }

@@ -310,7 +310,7 @@ export class GitRemote {
                     place,
                     'update',
                     base.commit,
-                    ['--no-squash', '-m', `Merge ${base.name}`],
+                    ['--no-squash', '-m', `Merge branch '${base.name.replace(/^origin\//, '')}' into ${branch}`],
                     env
                 );
 

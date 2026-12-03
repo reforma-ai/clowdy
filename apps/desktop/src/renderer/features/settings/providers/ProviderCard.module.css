@@ -62,10 +62,11 @@
     opacity: 0.6;
 }
 
-.updating {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-sm);
+.updateLog {
+    display: block;
+    white-space: pre-wrap;
+    max-height: 50vh;
+    overflow: auto;
 }
 
 @container (max-width: 600px) {
@@ -76,4 +77,21 @@
     .actions {
         grid-column: 2 / -1;
     }
+}
+
+.operationTerminal {
+    display: flex;
+    height: 18rem;
+    overflow: hidden;
+    background: var(--color-surface);
+    /* The xterm's scrollbar is the last thing inside the box, so the plate's right padding is short: the bar reads as the plate's own and does not float in the padding. */
+    padding: var(--spacing-lg) var(--spacing-sm) var(--spacing-lg) var(--spacing-lg);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.operationStatus {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
 }

@@ -4,7 +4,10 @@ import { basename, join } from 'node:path';
 
 import { runProgram } from '../process/run';
 
-import type { RunResult } from '../process/run';
+import type { RunOptions, RunResult } from '../process/run';
+
+type ProgramRunner = (command: string, args: string[], options: RunOptions) => Promise<RunResult>;
+
 import type { Provider, UpdateCheck } from './types';
 
 type Env = Record<string, string>;
@@ -23,6 +26,17 @@ const TAIL_CHARS = 400;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences are the point
 const ESCAPES = /\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\u001B\[[0-9;?]*[ -/]*[@-~]|\u001B[@-Z\\-_]/g;
+
+/** Recent output for the update window, without terminal control sequences. */
+export function outputLog(output: string): string {
+    return (
+        output
+            .replace(ESCAPES, '')
+            // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal control characters from untrusted output
+            .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')
+            .slice(-4096)
+    );
+}
 
 /** A progress bar redraws one line with carriage returns: only what it ended on says anything. */
 const lastRedraw = (line: string): string =>
@@ -103,7 +117,8 @@ export async function runUpdater(
     provider: Provider,
     target: { program: string; env: Env },
     signal: AbortSignal,
-    onOutput?: (text: string) => void
+    onOutput?: (text: string) => void,
+    runner: ProgramRunner = runProgram
 ): Promise<UpdaterRun> {
     const updater = provider.updater;
 
@@ -111,7 +126,7 @@ export async function runUpdater(
         return { ok: false, message: `${provider.spec.name} has no updater of its own` };
     }
 
-    const run = await runProgram(target.program, [...updater.args], {
+    const run = await runner(target.program, [...updater.args], {
         env: target.env,
         cwd: tmpdir(),
         timeoutMs: UPDATE_TIMEOUT_MS,
@@ -224,6 +239,7 @@ export async function runInstaller(
         signal: AbortSignal;
         onOutput?: (text: string) => void;
         downloadTimeoutMs?: number;
+        runner?: ProgramRunner;
     }
 ): Promise<UpdaterRun> {
     const installer = provider.installer;
@@ -261,7 +277,7 @@ export async function runInstaller(
 
         writeFileSync(file, script, { mode: 0o600 });
 
-        const run = await runProgram(options.shell, [file, ...(installer.args ?? [])], {
+        const run = await (options.runner ?? runProgram)(options.shell, [file, ...(installer.args ?? [])], {
             env: options.env,
             cwd: dir,
             timeoutMs: INSTALL_TIMEOUT_MS,

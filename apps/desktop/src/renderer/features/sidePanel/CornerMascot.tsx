@@ -5,6 +5,9 @@ import { useRootStore } from '../../stores';
 import styles from './CornerMascot.module.css';
 import { colors, shapes, useMascotAppearance } from './mascotAppearance';
 
+const codingSymbols = ['<', '!', '/', '~', '$', '&', '*', '#', '(', ')', '>'];
+const randomSymbol = () => codingSymbols[Math.floor(Math.random() * codingSymbols.length)];
+
 export const CornerMascot = observer(function CornerMascot() {
     const appearance = useMascotAppearance();
     const root = useRootStore();
@@ -29,6 +32,8 @@ export const CornerMascot = observer(function CornerMascot() {
     const timer = useRef<number | undefined>(undefined);
     const startTimer = useRef<number | undefined>(undefined);
     const svg = useRef<SVGSVGElement>(null);
+    const pokeMotion = useRef<HTMLDivElement>(null);
+    const [symbols, setSymbols] = useState(() => Array.from({ length: 3 }, randomSymbol));
     const [near, setNear] = useState(false);
     const [watchingComposer, setWatchingComposer] = useState(false);
     const [highLoad, setHighLoad] = useState(false);
@@ -76,9 +81,6 @@ export const CornerMascot = observer(function CornerMascot() {
             previousActive.current && [...current].some(([chat, id]) => id && previousActive.current?.get(chat) !== id);
         previousActive.current = current;
         if (!started) return;
-        setStarting(true);
-        window.clearTimeout(startTimer.current);
-        startTimer.current = window.setTimeout(() => setStarting(false), 550);
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
         svg.current?.animate?.(
             [
@@ -90,6 +92,16 @@ export const CornerMascot = observer(function CornerMascot() {
             { duration: 350, easing: 'ease-in-out' }
         );
     }, [activeKey, loaded]);
+
+    useEffect(() => {
+        const onMessageSent = () => {
+            setStarting(true);
+            window.clearTimeout(startTimer.current);
+            startTimer.current = window.setTimeout(() => setStarting(false), 3000);
+        };
+        window.addEventListener('clowdy:message-sent', onMessageSent);
+        return () => window.removeEventListener('clowdy:message-sent', onMessageSent);
+    }, []);
 
     useEffect(
         () => () => {
@@ -275,6 +287,7 @@ export const CornerMascot = observer(function CornerMascot() {
             ref={host}
             className={styles.host}
             data-high-load={highLoad || undefined}
+            data-default-color={appearance.color === 'Default' || undefined}
             data-expression={
                 celebrating
                     ? 'happy'
@@ -288,78 +301,112 @@ export const CornerMascot = observer(function CornerMascot() {
                             ? 'working'
                             : 'sleeping'
             }
-            aria-hidden="true"
         >
-            <svg ref={svg} viewBox="0 0 100 100">
-                {/* Cloud shape adapted from DiceBear Shape Face, CC0 1.0. */}
-                <path
-                    className={styles.cloud}
-                    d={shapes[appearance.shape]}
-                    style={{ fill: colors[appearance.color] || undefined }}
-                />
-                <g transform="translate(-4 4)">
-                    <g ref={face} className={styles.face}>
-                        <g className={styles.openEyes}>
-                            <ellipse cx="40" cy="48" rx="3" ry="4" />
-                            <ellipse cx="60" cy="48" rx="3" ry="4" />
-                        </g>
-                        <g
-                            className={styles.closedEyes}
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="3"
-                            strokeLinecap="round"
-                        >
-                            <path d="M36 47q4 6 8 0 M56 47q4 6 8 0" />
-                        </g>
-                        <g
-                            className={styles.squint}
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="3"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                        >
-                            <path d="M35 44l7 4-7 4 M65 44l-7 4 7 4" />
-                        </g>
-                        <g
-                            className={styles.brows}
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                        >
-                            <path d="M36 42l8 1 M56 43l8-1" />
-                        </g>
+            <div className={styles.sparks} aria-hidden="true">
+                {symbols.map((symbol, index) => (
+                    <span
+                        key={index}
+                        onAnimationIteration={() =>
+                            setSymbols(previous => previous.map((value, i) => (i === index ? randomSymbol() : value)))
+                        }
+                    >
+                        <span className={styles.codingSymbol}>{symbol}</span>
+                        <span className={styles.sleepSymbol}>{index === 1 ? 'Z' : 'z'}</span>
+                    </span>
+                ))}
+            </div>
+            <div ref={pokeMotion} className={styles.pokeMotion} aria-hidden="true">
+                <div className={styles.loadLean}>
+                    <svg ref={svg} className={styles.mascot} viewBox="0 0 100 100">
                         <path
-                            className={styles.startMouth}
-                            d="M47 60h6"
-                            stroke="currentColor"
-                            strokeWidth="3"
-                            strokeLinecap="round"
+                            className={styles.cloud}
+                            d={shapes[appearance.shape]}
+                            style={{ fill: colors[appearance.color] || undefined }}
                         />
-                        <path
-                            className={styles.workingSmile}
-                            d="M46 59q4 4 8-1"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="3"
-                            strokeLinecap="round"
-                        />
-                        <path
-                            className={styles.waveMouth}
-                            d="M44 59q2-3 4 0t4 0 4 0"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.5"
-                            strokeLinecap="round"
-                        />
-                        <circle className={styles.smallMouth} cx="50" cy="59" r="2.5" />
-                        <ellipse className={styles.openMouth} cx="50" cy="59" rx="3" ry="4" />
-                        <path className={styles.happyMouth} d="M44 57h12a6 6 0 0 1-12 0" />
-                    </g>
-                </g>
-            </svg>
+                        <g transform="translate(-4 4)">
+                            <g ref={face} className={styles.face}>
+                                <g className={styles.openEyes}>
+                                    <ellipse cx="40" cy="48" rx="3" ry="4" />
+                                    <ellipse cx="60" cy="48" rx="3" ry="4" />
+                                </g>
+                                <g
+                                    className={styles.closedEyes}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="4.5"
+                                    strokeLinecap="round"
+                                >
+                                    <path d="M36 47q4 6 8 0 M56 47q4 6 8 0" />
+                                </g>
+                                <g
+                                    className={styles.squint}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="3"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                >
+                                    <path d="M35 44l7 4-7 4 M65 44l-7 4 7 4" />
+                                </g>
+                                <g
+                                    className={styles.brows}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                >
+                                    <path d="M36 42l8 1 M56 43l8-1" />
+                                </g>
+                                <path
+                                    className={styles.startMouth}
+                                    d="M47 60h6"
+                                    stroke="currentColor"
+                                    strokeWidth="3"
+                                    strokeLinecap="round"
+                                />
+                                <path
+                                    className={styles.workingSmile}
+                                    d="M46 59q4 4 8-1"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="3"
+                                    strokeLinecap="round"
+                                />
+                                <path
+                                    className={styles.waveMouth}
+                                    d="M44 59q2-3 4 0t4 0 4 0"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2.5"
+                                    strokeLinecap="round"
+                                />
+                                <circle className={styles.smallMouth} cx="50" cy="59" r="2.5" />
+                                <ellipse className={styles.openMouth} cx="50" cy="59" rx="3" ry="4" />
+                                <path className={styles.happyMouth} d="M44 57h12a6 6 0 0 1-12 0" />
+                            </g>
+                        </g>
+                    </svg>
+                </div>
+            </div>
+            <button
+                type="button"
+                className={styles.poke}
+                aria-label="Poke mascot"
+                onClick={() => {
+                    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+                    const target = pokeMotion.current;
+                    target?.getAnimations().forEach(animation => animation.cancel());
+                    target?.animate(
+                        [
+                            { transform: 'rotate(0deg) scale(1)' },
+                            { transform: 'rotate(-3deg) scale(0.96)' },
+                            { transform: 'rotate(1deg) scale(0.99)' },
+                            { transform: 'rotate(0deg) scale(1)' },
+                        ],
+                        { duration: 350, easing: 'ease-in-out' }
+                    );
+                }}
+            />
         </div>
     );
 });
