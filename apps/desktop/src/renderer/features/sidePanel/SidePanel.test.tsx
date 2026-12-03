@@ -159,12 +159,12 @@ describe('the corner at the top of the rail', () => {
         expect(sizeButton()).toBeNull();
     });
 
-    it('shows a decorative mascot at the top with and without a project', async () => {
+    it('shows an accessible mascot at the top with and without a project', async () => {
         await draw(<Rail />);
-        expect(container.querySelector('[data-expression][aria-hidden="true"] svg')).not.toBeNull();
+        expect(container.querySelector('[data-expression] button[aria-label="Poke mascot"]')).not.toBeNull();
         await withoutProjects();
         await draw(<Rail />);
-        expect(container.querySelector('[data-expression][aria-hidden="true"] svg')).not.toBeNull();
+        expect(container.querySelector('[data-expression] button[aria-label="Poke mascot"]')).not.toBeNull();
     });
 
     it('wobbles once when another chat starts a turn, but not for activity already present', async () => {
@@ -219,6 +219,8 @@ describe('the corner at the top of the rail', () => {
                 })
             );
             expect(animate).toHaveBeenCalledTimes(1);
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('working');
+            act(() => window.dispatchEvent(new Event('clowdy:message-sent')));
             expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('starting');
             await act(async () =>
                 runInAction(() => {
@@ -240,7 +242,9 @@ describe('the corner at the top of the rail', () => {
                 })
             );
             expect(animate).toHaveBeenCalledTimes(2);
-            await act(async () => vi.advanceTimersByTime(550));
+            await act(async () => vi.advanceTimersByTime(2999));
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('starting');
+            await act(async () => vi.advanceTimersByTime(1));
             expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('working');
             await act(async () =>
                 runInAction(() => {
@@ -253,6 +257,8 @@ describe('the corner at the top of the rail', () => {
                     });
                 })
             );
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('happy');
+            act(() => window.dispatchEvent(new Event('clowdy:message-sent')));
             expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('happy');
             await act(async () =>
                 runInAction(() => {
@@ -305,7 +311,7 @@ describe('the corner at the top of the rail', () => {
     it('leans further toward a more distant pointer on the chrome and returns over content', async () => {
         await draw(<Rail />);
         const rail = container.querySelector('[data-mascot-chrome]')!;
-        const mascot = container.querySelector<SVGSVGElement>('[data-expression] svg')!;
+        const mascot = container.querySelector<SVGSVGElement>('[data-expression] svg[viewBox="0 0 100 100"]')!;
         act(() => rail.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 45, clientY: 0 })));
         expect(mascot.style.transform).toBe('rotate(1deg)');
         act(() => rail.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 450, clientY: 0 })));
@@ -333,6 +339,15 @@ describe('the corner at the top of the rail', () => {
             editor.focus();
         });
         expect(mascot.dataset.expression).toBe('curious');
+        vi.useFakeTimers();
+        try {
+            act(() => window.dispatchEvent(new Event('clowdy:message-sent')));
+            expect(mascot.dataset.expression).toBe('starting');
+            await act(async () => vi.advanceTimersByTime(3000));
+            expect(mascot.dataset.expression).toBe('curious');
+        } finally {
+            vi.useRealTimers();
+        }
         act(() => other.focus());
         expect(mascot.dataset.expression).not.toBe('curious');
         act(() => editor.focus());

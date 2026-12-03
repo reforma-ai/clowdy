@@ -9,6 +9,9 @@ export async function perform(root: RootStore, input: CommandInput): Promise<Com
     const result = await root.command(input);
 
     if (!result.ok) toast.error({ message: result.error.message });
+    else if (input.type === 'chat.send' || input.type === 'chat.sendQueued') {
+        window.dispatchEvent(new Event('clowdy:message-sent'));
+    }
 
     return result;
 }

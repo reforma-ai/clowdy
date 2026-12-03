@@ -268,3 +268,27 @@
         transition: none;
     }
 }
+
+.pokeMotion {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+.poke {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 34px;
+    height: 38px;
+    padding: 0;
+    border: 0;
+    border-radius: 45%;
+    background: transparent;
+    pointer-events: auto;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+}
+.poke:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -3px;
+}
