@@ -1891,6 +1891,24 @@ describe('the Install button', () => {
             delete agent.usage;
         });
 
+    it('draws Install and its menu button as a secondary split button, with or without the global option', async () => {
+        for (const global of [false, true]) {
+            await start(
+                withAgent('codex', agent => {
+                    agent.status = 'missing';
+                    agent.canInstall = true;
+                    if (global) agent.canInstallGlobally = true;
+                    delete agent.path;
+                })
+            );
+            for (const name of ['Install', 'More installation actions']) {
+                const part = button(card('Codex'), name)!;
+                expect(part.getAttribute('data-variant')).toBe('filled');
+                expect(part.getAttribute('data-color')).toBe('secondary');
+            }
+        }
+    });
+
     it('starts the global installation from the menu when supported', async () => {
         await start(
             withAgent('codex', agent => {
