@@ -51,10 +51,7 @@ export function parseSignInOutput(output: string): { url?: string; code?: string
     };
 }
 
-/**
- * The arguments the login program is started with, or `undefined` when the daemon cannot run one for this agent here: it has none, or it is on a server and the only login
- * there needs a code pasted back (`headless: false`).
- */
+/** The arguments the login program is started with, or `undefined` when the agent has no login the daemon can run. */
 export function signInArgs(provider: Provider | undefined, headless: boolean): string[] | undefined {
     const login = provider?.login;
 
@@ -62,11 +59,41 @@ export function signInArgs(provider: Provider | undefined, headless: boolean): s
         return undefined;
     }
 
-    if (!headless || login.headless === undefined) {
-        return login.args;
+    return headless ? (login.headless ?? login.args) : login.args;
+}
+
+/** What stands in the program's output for a code the person pasted, if the program printed it back. */
+const REDACTED = '[code]';
+/** The shortest piece of a pasted address worth hiding on its own: `state=1` is not a secret and would punch holes in every other word. */
+const MIN_SECRET_PART = 8;
+
+/**
+ * Everything of a pasted code that must not appear in the program's output: the text itself and, when it is the address of the page the person landed on, the values in its query and
+ * fragment (the code is one of them), which a program may quote without the rest.
+ */
+function secretsOf(code: string): string[] {
+    const parts = new Set([code]);
+
+    try {
+        const url = new URL(code);
+
+        for (const value of [...url.searchParams.values(), ...new URLSearchParams(url.hash.slice(1)).values()]) {
+            if (value.length >= MIN_SECRET_PART) {
+                parts.add(value);
+            }
+        }
+    } catch {
+        // Not an address: the code alone.
     }
 
-    return login.headless || undefined;
+    return [...parts];
+}
+
+/** `output` with every secret in it replaced, longest first so a code inside a longer pasted address goes with it. */
+function redact(output: string, secrets: readonly string[]): string {
+    return [...secrets]
+        .sort((a, b) => b.length - a.length)
+        .reduce((text, secret) => text.replaceAll(secret, REDACTED), output);
 }
 
 /** The last line of output that says something, for the message of a failed sign-in. */
@@ -82,6 +109,30 @@ function lastLine(output: string): string | undefined {
 
 interface Session extends AgentSignInSession {
     endedAt?: number;
+}
+
+/** How much of what a program printed after a code is kept to find its reply in. */
+const REPLY_TAIL_CHARS = 2000;
+
+/** What the program said after a code was handed to it: its last line that is not the prompt asking again. */
+function replyOf(output: string, prompt: RegExp | undefined): string | undefined {
+    return output
+        .replace(ESCAPES, '')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line && !prompt?.test(line))
+        .at(-1)
+        ?.slice(0, 200);
+}
+
+/** One sign-in as the service holds it. `secrets` are what the person pasted: they live here only, are never part of `session`, and are dropped when the program ends. */
+interface Entry {
+    session: Session;
+    proc?: AgentProcess;
+    cancelled: boolean;
+    secrets: string[];
+    /** What the program printed since the last code was handed to it, cleaned of the code; absent before the first. */
+    since?: string;
 }
 
 export interface LoginOptions {
@@ -101,10 +152,11 @@ export interface LoginOptions {
 /**
  * Runs the vendor's own login program (`claude auth login`, `codex login`, `cursor-agent login`) for the person. The
  * program opens the browser and keeps the tokens in its own store; this only starts it, passes on the link and code it
- * prints, and notices how it ended. One sign-in per agent at a time. Nothing here sees a token.
+ * prints, hands it the code the person pastes when it waits for one (`Provider.login.pasteCode`), and notices how it ended. One sign-in per agent at a time. Nothing here sees a
+ * token, and a pasted code goes to the program's standard input and nowhere else.
  */
 export class LoginSessions {
-    private sessions = new Map<string, { session: Session; proc?: AgentProcess; cancelled: boolean }>();
+    private sessions = new Map<string, Entry>();
     private now: () => number;
     private timeoutMs: number;
     private headless: boolean;
@@ -139,12 +191,7 @@ export class LoginSessions {
         const provider = this.options.providers.get(id);
 
         if (!signInArgs(provider, this.headless)) {
-            throw new SignInError(
-                'invalid',
-                provider?.login
-                    ? `${this.options.registry.nameOf(id)} signs in with a code pasted back, which only a terminal on the server can take`
-                    : `Clowdy cannot sign in to ${this.options.registry.nameOf(id)} for you`
-            );
+            throw new SignInError('invalid', `Clowdy cannot sign in to ${this.options.registry.nameOf(id)} for you`);
         }
 
         const running = this.sessions.get(id);
@@ -153,7 +200,7 @@ export class LoginSessions {
             throw new SignInError('conflict', `A sign-in to ${this.options.registry.nameOf(id)} is already running`);
         }
 
-        const entry = { session: { step: 'starting', startedAt: this.now() } as Session, cancelled: false };
+        const entry: Entry = { session: { step: 'starting', startedAt: this.now() }, cancelled: false, secrets: [] };
 
         this.sessions.set(id, entry);
         void this.run(id, entry).catch(error =>
@@ -163,6 +210,33 @@ export class LoginSessions {
                 `The sign-in to ${this.options.registry.nameOf(id)} broke: ${error instanceof Error ? error.message : String(error)}`
             )
         );
+    }
+
+    /**
+     * Writes what the person pasted, and a newline, to the standard input of the program of the sign-in that waits for a code. The text is kept only to hide it should the program
+     * print it back (`redact`); it is in no message, no session and no log, and the errors here do not quote it. A program that has not printed what it waits for yet takes it
+     * from the pipe as soon as it reads.
+     */
+    submitCode(id: string, code: string): void {
+        const name = this.options.registry.nameOf(id);
+        const entry = this.sessions.get(id);
+        const stdin = entry?.proc?.child.stdin;
+
+        if (!entry || entry.session.endedAt !== undefined || !entry.session.pasteCode || !stdin?.writable) {
+            throw new SignInError('invalid', `${name} is not waiting for a code`);
+        }
+
+        if (/[\r\n\0]/.test(code.trim())) {
+            throw new SignInError('invalid', 'A code is one line of text');
+        }
+
+        const text = code.trim();
+
+        entry.secrets.push(...secretsOf(text));
+        entry.since = '';
+        stdin.write(`${text}\n`);
+        entry.session.pasteCode = { ...entry.session.pasteCode, sent: true };
+        this.options.announce();
     }
 
     /** Stops the sign-in in progress. */
@@ -190,13 +264,17 @@ export class LoginSessions {
         }
     }
 
-    private finish(entry: { session: Session }, step: Session['step'], message?: string): void {
+    private finish(entry: Pick<Entry, 'session' | 'secrets' | 'since'>, step: Session['step'], message?: string): void {
         if (entry.session.endedAt !== undefined) {
             return;
         }
 
         entry.session.step = step;
         entry.session.endedAt = this.now();
+        // Nothing waits for a code any more, and nothing is left that could print one.
+        delete entry.session.pasteCode;
+        entry.secrets = [];
+        delete entry.since;
 
         if (message) {
             entry.session.message = message;
@@ -205,8 +283,10 @@ export class LoginSessions {
         this.options.announce();
     }
 
-    private async run(id: string, entry: { session: Session; proc?: AgentProcess; cancelled: boolean }): Promise<void> {
-        const args = signInArgs(this.options.providers.get(id), this.headless)!;
+    private async run(id: string, entry: Entry): Promise<void> {
+        const provider = this.options.providers.get(id);
+        const args = signInArgs(provider, this.headless)!;
+        const pasteCode = provider?.login?.pasteCode;
         const name = this.options.registry.nameOf(id);
         let target: Awaited<ReturnType<AgentRegistry['probeTarget']>>;
 
@@ -253,10 +333,23 @@ export class LoginSessions {
             proc.stop();
         }, this.timeoutMs);
         const onData = (text: string) => {
-            output = (output + text).slice(-OUTPUT_TAIL_CHARS);
+            // What the person pasted is hidden before anything is read from the output: a program that prints it back (its error, the address it was given) must not hand it on.
+            output = redact((output + text).slice(-OUTPUT_TAIL_CHARS), entry.secrets);
 
             const found = parseSignInOutput(output);
-            const before = `${entry.session.url}|${entry.session.code}`;
+            const shown = () =>
+                `${entry.session.url}|${entry.session.code}|${entry.session.pasteCode?.hint}|${entry.session.pasteCode?.reply}`;
+            const before = shown();
+
+            if (entry.since !== undefined) {
+                entry.since = redact((entry.since + text).slice(-REPLY_TAIL_CHARS), entry.secrets);
+
+                const reply = replyOf(entry.since, pasteCode?.prompt);
+
+                if (reply && entry.session.pasteCode) {
+                    entry.session.pasteCode = { ...entry.session.pasteCode, reply };
+                }
+            }
 
             if (found.url) {
                 entry.session.url = found.url;
@@ -266,13 +359,22 @@ export class LoginSessions {
                 entry.session.code = found.code;
             }
 
+            // A box for the code once the program has printed what it waits for, or at least the link the code comes from.
+            if (
+                pasteCode &&
+                !entry.session.pasteCode &&
+                (found.url || pasteCode.prompt.test(output.replace(ESCAPES, '')))
+            ) {
+                entry.session.pasteCode = { hint: pasteCode.hint };
+            }
+
             if (found.denied) {
                 entry.session.message = 'The sign-in was refused';
                 stopped = true;
                 proc.stop();
             }
 
-            if (before !== `${entry.session.url}|${entry.session.code}`) {
+            if (before !== shown()) {
                 this.options.announce();
             }
         };

@@ -7,6 +7,7 @@ import { createFixtureData } from '../../../daemon/fixtureData';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { overrideTransport } from '../../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../../stores';
+import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 import { named } from '../accessibleName';
 import { ProvidersPage } from './ProvidersPage';
 
@@ -18,6 +19,18 @@ import type { Transport } from '../../../daemon/transport';
 const toasts = vi.hoisted(() => ({ error: vi.fn<(options: { message: string }) => void>() }));
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
+
+// xterm needs a layout engine: the card only mounts the view and tells it to go.
+vi.mock('../../terminal/TerminalView', () => ({
+    TerminalView: class {
+        mount() {}
+        unmount() {}
+        fit() {}
+        syncTheme() {}
+        setAddToChat() {}
+        dispose() {}
+    },
+}));
 
 /*
  * The Providers page on the fixture daemon. The test build has no MobX observer plugin, so the page is drawn again by hand
@@ -674,6 +687,217 @@ describe('signing in', () => {
         expect(button(card('Cursor'), 'Sign in')).toBeUndefined();
         expect(card('Cursor').textContent).toContain('Run cursor-agent login in a terminal');
         expect(card('Cursor').querySelector('code')?.textContent).toBe('cursor-agent login');
+    });
+});
+
+describe('signing in with a code pasted back', () => {
+    const SECRET = 'good-SECRET-0123456789';
+    const waitingForCode = () =>
+        withAgent('claude', agent => {
+            agent.signIn = { status: 'signed-out', checkedAt: 1 };
+            agent.signInSession = {
+                step: 'waiting',
+                startedAt: Date.now(),
+                url: 'https://claude.ai/oauth/authorize?id=abc',
+                pasteCode: { hint: 'the code the page shows' },
+            };
+        });
+    const field = () =>
+        card('Claude Code').querySelector<HTMLInputElement>('input[aria-label="Paste the code the page shows"]')!;
+    const type = (input: HTMLInputElement, value: string) =>
+        act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+    it('shows a box for the code beside the link, and no box for a sign-in that waits for none', async () => {
+        await start(waitingForCode());
+
+        expect(field()).not.toBeNull();
+        expect(card('Claude Code').textContent).toContain('Sign in on the page, then paste what it shows');
+        expect(button(card('Claude Code'), 'Open sign-in page')).toBeDefined();
+        expect(button(card('Claude Code'), 'Cancel')).toBeDefined();
+        // Nothing to submit until something is pasted.
+        expect((button(card('Claude Code'), 'Submit code') as HTMLButtonElement).disabled).toBe(true);
+
+        await start(
+            withAgent('codex', agent => {
+                agent.signInSession = {
+                    step: 'waiting',
+                    startedAt: Date.now(),
+                    url: 'https://auth.openai.com/x',
+                    code: 'ABCD-1234',
+                };
+            })
+        );
+
+        expect(card('Codex').querySelector('input[aria-label^="Paste"]')).toBeNull();
+        expect(button(card('Codex'), 'Submit code')).toBeUndefined();
+    });
+
+    it('sends what was pasted to the daemon as one command, and empties the box at once', async () => {
+        const base = waitingForCode();
+        const send = vi.spyOn(base, 'command');
+
+        await start(base);
+        await type(field(), `  ${SECRET}  `);
+
+        expect(field().value).toBe(`  ${SECRET}  `);
+        expect((button(card('Claude Code'), 'Submit code') as HTMLButtonElement).disabled).toBe(false);
+
+        await press(button(card('Claude Code'), 'Submit code'));
+
+        const sent = send.mock.calls.filter(([command]) => command.type === 'agent.submitSignInCode');
+
+        expect(sent).toHaveLength(1);
+        expect(sent[0]![0]).toMatchObject({ type: 'agent.submitSignInCode', id: 'claude', code: SECRET });
+        expect(field().value).toBe('');
+        expect(card('Claude Code').textContent).not.toContain(SECRET);
+    });
+
+    it('says the code was sent while the program goes on, and leaves the box for another one', async () => {
+        await start(waitingForCode());
+        await type(field(), SECRET);
+        await press(button(card('Claude Code'), 'Submit code'));
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'claude')?.signInSession?.pasteCode?.sent).toBe(true)
+        );
+        await draw();
+
+        expect(card('Claude Code').textContent).toContain('Code sent, waiting for Claude Code to finish');
+        expect(field()).not.toBeNull();
+        expect(card('Claude Code').textContent).not.toContain(SECRET);
+    });
+
+    it('shows what the program said about a code it did not take, under the box', async () => {
+        await start(
+            withAgent('claude', agent => {
+                agent.signIn = { status: 'signed-out', checkedAt: 1 };
+                agent.signInSession = {
+                    step: 'waiting',
+                    startedAt: Date.now(),
+                    url: 'https://claude.ai/oauth/authorize?id=abc',
+                    pasteCode: {
+                        hint: 'the code the page shows',
+                        sent: true,
+                        reply: "That doesn't look like the full code. Copy all of it, including the # in the middle.",
+                    },
+                };
+            })
+        );
+
+        expect(card('Claude Code').textContent).toContain('Code sent, waiting for Claude Code to finish');
+        expect(card('Claude Code').textContent).toContain("That doesn't look like the full code.");
+        expect(field()).not.toBeNull();
+    });
+
+    it('submits with Enter, and a refusal is a toast that does not repeat the code', async () => {
+        const base = waitingForCode();
+
+        vi.spyOn(base, 'command').mockImplementation(async command => ({
+            ok: false,
+            requestId: 'r1',
+            error: { code: 'invalid', message: `Claude Code is not waiting for a code (${command.type})` },
+        }));
+        await start(base);
+        await type(field(), SECRET);
+        await act(async () => {
+            field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            await new Promise(resolve => requestAnimationFrame(() => resolve(undefined)));
+        });
+
+        expect(toasts.error).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(toasts.error.mock.calls)).not.toContain(SECRET);
+        expect(field().value).toBe('');
+    });
+});
+
+describe('signing in in a terminal', () => {
+    const noLogin = () =>
+        withAgent('cursor', agent => {
+            agent.canSignIn = false;
+            agent.canSignInInTerminal = true;
+            agent.signIn = { status: 'signed-out', checkedAt: 1 };
+        });
+    const terminalHost = () => card('Cursor').querySelector('[data-terminal]');
+
+    it('offers Sign in in terminal in place of the command to run by hand', async () => {
+        await start(noLogin());
+
+        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
+        expect(button(card('Cursor'), 'Sign in')).toBeUndefined();
+        expect(card('Cursor').textContent).not.toContain('in a terminal');
+    });
+
+    it('opens the terminal of the daemon this page shows, inside the card, and reads the sign-in again when it ends', async () => {
+        const base = noLogin();
+        const open = vi.spyOn(base, 'createSignInTerminal');
+        const send = vi.spyOn(base, 'command');
+
+        await start(base);
+        await press(button(card('Cursor'), 'Sign in in terminal'));
+        await vi.waitFor(() => expect(terminalHost()).not.toBeNull());
+
+        expect(open).toHaveBeenCalledWith('cursor', { cols: 80, rows: 24 });
+        expect(card('Cursor').textContent).toContain('Finish signing in to Cursor in the terminal');
+        expect(button(card('Cursor'), 'Cancel')).toBeDefined();
+        // The terminal is the card's: no second button while it runs.
+        expect(button(card('Cursor'), 'Sign in in terminal')).toBeUndefined();
+
+        const refreshes = () => send.mock.calls.filter(([command]) => command.type === 'agents.refresh').length;
+        const before = refreshes();
+        const session = [...terminalsStoreOf(store.transport).signIns.values()][0]!;
+
+        // The command ended: the shell it replaced is gone.
+        act(() => session.update({ state: 'exited', exitCode: 0 }));
+        await draw();
+        await vi.waitFor(() => expect(refreshes()).toBe(before + 1));
+
+        expect(card('Cursor').textContent).toContain('The sign-in ended');
+        expect(button(card('Cursor'), 'Close')).toBeDefined();
+
+        await draw();
+
+        // Drawn again, the page does not read twice.
+        expect(refreshes()).toBe(before + 1);
+
+        await press(button(card('Cursor'), 'Close'));
+        await draw();
+
+        expect(terminalHost()).toBeNull();
+
+        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
+    });
+
+    it('ends the terminal, and the login with it, when Cancel is pressed', async () => {
+        const base = noLogin();
+        const close = vi.spyOn(base, 'closeTerminal');
+
+        await start(base);
+        await press(button(card('Cursor'), 'Sign in in terminal'));
+        await vi.waitFor(() => expect(terminalHost()).not.toBeNull());
+
+        const id = [...terminalsStoreOf(store.transport).signIns.values()][0]!.id;
+
+        await press(button(card('Cursor'), 'Cancel'));
+        await vi.waitFor(() => expect(close).toHaveBeenCalledWith(id));
+        await draw();
+
+        expect(terminalHost()).toBeNull();
+    });
+
+    it('says why when the terminal could not be started, and shows no panel', async () => {
+        const base = noLogin();
+
+        vi.spyOn(base, 'createSignInTerminal').mockRejectedValue(new Error('This machine already runs 16 terminals'));
+        await start(base);
+        await press(button(card('Cursor'), 'Sign in in terminal'));
+
+        expect(toasts.error).toHaveBeenCalledWith(
+            expect.objectContaining({ message: 'This machine already runs 16 terminals' })
+        );
+        expect(terminalHost()).toBeNull();
+        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
     });
 });
 

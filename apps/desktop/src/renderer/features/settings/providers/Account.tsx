@@ -1,17 +1,24 @@
 import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { CopyButton, copyWithFeedback, useCopyFeedback } from '@clowdy/components/CopyButton';
+import { Input } from '@clowdy/components/Input';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import { ArrowUpRight, AttentionCircle } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
+import { lazy, Suspense, useState } from 'react';
 
+import { useTerminalsStore } from '../../terminal/useTerminalsStore';
 import styles from './Account.module.css';
 import { InlineCode } from './InlineCode';
 import { accountLine, isSignInRunning } from './providerView';
 
 import type { AgentInfo } from '@clowdy/protocol';
 import type { useAgentCommands } from './useAgentCommands';
+
+// The terminal is drawn by xterm, which the Providers page has no use for until a sign-in opens one.
+const SignInTerminal = lazy(() => import('./SignInTerminal'));
 
 const TONE_COLOR = { default: undefined, muted: 'secondary', warning: 'warning' } as const;
 
@@ -32,6 +39,72 @@ function CopyLinkButton({ url }: { url: string }) {
 }
 
 /**
+ * The box for the code a sign-in waits for (`AgentSignInSession.pasteCode`: the page shows a code, and the program reads it from its standard input, which a server needs
+ * because its browser is on another machine). What is pasted is a secret: it is sent as it is submitted and the box is emptied at once, so nothing keeps it, and it is never
+ * shown again, not even in a refusal.
+ */
+function PasteCodeBox({
+    agent,
+    pasteCode,
+    commands,
+}: AccountProps & { pasteCode: NonNullable<NonNullable<AgentInfo['signInSession']>['pasteCode']> }) {
+    const [code, setCode] = useState('');
+    const pending = commands.pending.has('submitCode');
+    const submit = () => {
+        const text = code.trim();
+
+        if (!text || pending) return;
+
+        setCode('');
+        void commands.submitSignInCode(text);
+    };
+
+    return (
+        <div className={styles.paste}>
+            {pasteCode.sent && (
+                <div role="status">
+                    <Text variant="sm" color="secondary">
+                        {`Code sent, waiting for ${agent.name} to finish`}
+                    </Text>
+                    {/* What the program said about it, in its words: it goes on waiting when it does not like the code. */}
+                    {pasteCode.reply && (
+                        <Text variant="sm" color="warning">
+                            {pasteCode.reply}
+                        </Text>
+                    )}
+                </div>
+            )}
+            <div className={styles.pasteRow}>
+                <Input
+                    type="text"
+                    size="sm"
+                    aria-label={`Paste ${pasteCode.hint}`}
+                    placeholder={`Paste ${pasteCode.hint}`}
+                    value={code}
+                    onChange={setCode}
+                    onSubmit={submit}
+                    isDisabled={pending}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                />
+                <Button
+                    variant="filled"
+                    color="primary"
+                    size="sm"
+                    isDisabled={!code.trim()}
+                    isPending={pending}
+                    onPress={submit}
+                >
+                    Submit code
+                </Button>
+            </div>
+        </div>
+    );
+}
+
+/**
  * A sign-in the daemon runs, as a plate under the card's first row: where to finish it and what happens then, a one-time code when the
  * program printed one, then a link and a button. The link opens the page again (`https:` only: the app opens nothing else) or, for another
  * kind of link, copies it; the button cancels. Nothing when no sign-in runs.
@@ -41,7 +114,7 @@ export function SignInPanel({ agent, commands, className }: AccountProps & { cla
 
     if (!isSignInRunning(session)) return null;
 
-    const { url, code } = session;
+    const { url, code, pasteCode } = session;
     const starting = session.step === 'starting';
 
     return (
@@ -52,7 +125,9 @@ export function SignInPanel({ agent, commands, className }: AccountProps & { cla
                 </Text>
                 {!starting && (
                     <Text variant="sm" color="secondary">
-                        {"Once you sign in, you'll be connected automatically"}
+                        {pasteCode
+                            ? 'Sign in on the page, then paste what it shows'
+                            : "Once you sign in, you'll be connected automatically"}
                     </Text>
                 )}
                 {code && (
@@ -65,6 +140,7 @@ export function SignInPanel({ agent, commands, className }: AccountProps & { cla
                         </CopyButton>
                     </div>
                 )}
+                {pasteCode && <PasteCodeBox agent={agent} pasteCode={pasteCode} commands={commands} />}
             </div>
             <div className={styles.panelActions}>
                 {url &&
@@ -140,14 +216,49 @@ export function AccountNotice({ agent, className }: { agent: AgentInfo; classNam
 }
 
 /**
- * The button at the end of the card's first row: Sign in (or Sign in again), or the vendor's command when the daemon cannot run the
- * sign-in. Nothing while a sign-in runs (its plate has Cancel), and nothing for a program that is missing or a provider that is off,
- * which have nobody to sign in.
+ * The terminal of the agent's sign-in on the selected host, under the card's first row while there is one: the daemon typed the login command and ran it, so the person
+ * stays on this page, and the card reads the sign-in again when the command ends. Closing it is the person's.
+ */
+export function SignInTerminalPanel({ agent, commands, className }: AccountProps & { className?: string }) {
+    const session = useTerminalsStore().signIns.get(agent.id);
+
+    if (!session) return null;
+
+    return (
+        <Suspense fallback={null}>
+            <SignInTerminal agent={agent} session={session} commands={commands} className={className} />
+        </Suspense>
+    );
+}
+
+/**
+ * The button at the end of the card's first row: Sign in (or Sign in again); Sign in in terminal when the login is one only a terminal runs; or the vendor's command when the daemon
+ * can do neither. Nothing while a sign-in runs (its plate has Cancel) or its terminal is open, and nothing for a program that is missing or a provider that is off, which have nobody
+ * to sign in.
  */
 export function SignInAction({ agent, commands }: AccountProps) {
+    const terminals = useTerminalsStore();
     const signedIn = agent.signIn?.status === 'signed-in';
 
     if (agent.status !== 'ready' || !agent.enabled || isSignInRunning(agent.signInSession)) return null;
+
+    if (!agent.canSignIn && agent.canSignInInTerminal) {
+        if (terminals.signIns.get(agent.id)?.isRunning) return null;
+
+        return (
+            <Tooltip content="Opens a terminal on this machine with the sign-in command already run">
+                <Button
+                    variant={signedIn ? 'bordered' : 'filled'}
+                    color={signedIn ? 'secondary' : 'primary'}
+                    size="sm"
+                    isPending={commands.pending.has('signInTerminal')}
+                    onPress={() => void commands.signInInTerminal()}
+                >
+                    Sign in in terminal
+                </Button>
+            </Tooltip>
+        );
+    }
 
     if (!agent.canSignIn) {
         return agent.login ? (

@@ -22,6 +22,14 @@ const MAX_BATCH_BYTES = 64 * 1024;
 /** How long output waits before the log is rewritten with it: one rewrite a second at most however busy the shell (the log is for agents to read). */
 const LOG_DELAY_MS = 1000;
 
+/**
+ * A command typed for the person (`typeWhenReady`) waits until the shell has drawn its prompt: the first output, then this long with nothing more. Typed before that the shell would
+ * still run it, from the terminal's input queue, but the line would show twice, once as the terminal echoed it and once after the prompt.
+ */
+const PROMPT_QUIET_MS = 150;
+/** The most `typeWhenReady` waits for a shell that prints nothing, or never stops: it types then, and the terminal's own queue holds the line until the shell reads. */
+const PROMPT_MAX_WAIT_MS = 3000;
+
 /** DECSET mouse report encodings (UTF-8, SGR, urxvt, SGR pixels); setting one replaces the other. */
 const MOUSE_ENCODINGS = new Set([1005, 1006, 1015, 1016]);
 
@@ -102,6 +110,8 @@ export class TerminalSession {
     #logTimer: ReturnType<typeof setTimeout> | undefined;
     /** The rewrites of the log, one after the other: the last one that was started, done when all are. */
     #logWrites: Promise<void> = Promise.resolve();
+    /** A line waiting for the prompt (`typeWhenReady`), with the timers that decide when. */
+    #typing: { text: string; quiet?: ReturnType<typeof setTimeout>; limit: ReturnType<typeof setTimeout> } | undefined;
 
     constructor(
         readonly id: string,
@@ -178,6 +188,14 @@ export class TerminalSession {
         this.#pty?.write(data);
     }
 
+    /**
+     * Types `text` into the shell as the person would, once it shows its prompt (no output for `PROMPT_QUIET_MS` after the first, or `PROMPT_MAX_WAIT_MS` at the most), so the
+     * command a button opened the terminal for is already on the screen and already run. The caller ends `text` with the Enter. A shell that ended meanwhile gets nothing.
+     */
+    typeWhenReady(text: string): void {
+        this.#typing = { text, limit: setTimeout(() => this.#typeNow(), PROMPT_MAX_WAIT_MS) };
+    }
+
     /** Resizes the shell and the mirror. A size the PTY cannot take is ignored. */
     resize(cols: number, rows: number): boolean {
         if (!this.isRunning || !isTerminalSize(cols, rows)) {
@@ -242,6 +260,7 @@ export class TerminalSession {
     /** Kills the shell, frees the mirror and tells the clients the terminal is gone. */
     dispose(): void {
         this.#disposed = true;
+        this.#dropTyping();
         clearTimeout(this.#logTimer);
         this.#removeLog();
         // A rewrite that was under way when the terminal closed may land after the removal.
@@ -259,6 +278,11 @@ export class TerminalSession {
     }
 
     #receive(data: Uint8Array): void {
+        if (this.#typing) {
+            clearTimeout(this.#typing.quiet);
+            this.#typing.quiet = setTimeout(() => this.#typeNow(), PROMPT_QUIET_MS);
+        }
+
         // Bun reuses the buffer behind a chunk.
         this.#batch.push(data.slice());
         this.#batchBytes += data.length;
@@ -268,6 +292,28 @@ export class TerminalSession {
         } else if (!this.#flushScheduled) {
             this.#flushScheduled = true;
             setImmediate(() => this.#flush());
+        }
+    }
+
+    /** Forgets the line `typeWhenReady` was holding: the shell is gone. */
+    #dropTyping(): void {
+        if (this.#typing) {
+            clearTimeout(this.#typing.quiet);
+            clearTimeout(this.#typing.limit);
+            this.#typing = undefined;
+        }
+    }
+
+    /** Types the line `typeWhenReady` was holding. */
+    #typeNow(): void {
+        const typing = this.#typing;
+
+        this.#typing = undefined;
+
+        if (typing) {
+            clearTimeout(typing.quiet);
+            clearTimeout(typing.limit);
+            this.write(typing.text);
         }
     }
 
@@ -297,6 +343,7 @@ export class TerminalSession {
     }
 
     #ended(exitCode: number): void {
+        this.#dropTyping();
         this.#flush();
         // What the shell printed last is in the log at once, not a second later.
         this.#scheduleLog(0);

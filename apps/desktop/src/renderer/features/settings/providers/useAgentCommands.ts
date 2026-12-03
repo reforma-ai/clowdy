@@ -2,6 +2,7 @@ import { toast } from '@clowdy/components/Toast';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
+import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 
 import type { PermissionPresetId } from '@clowdy/protocol';
 import type { CommandInput } from '../../../daemon/transport';
@@ -88,6 +89,29 @@ export function useAgentCommands(agentId: string) {
         setEnv: (env: Record<string, string>) => send('env', { type: 'agent.update', id: agentId, env }),
         signIn: () => send('signIn', { type: 'agent.signIn', id: agentId }),
         cancelSignIn: () => send('cancelSignIn', { type: 'agent.cancelSignIn', id: agentId }),
+        /**
+         * Hands the sign-in's program the code the person pasted. A secret: it goes into the command and nowhere else, and the caller clears its box as it sends. The daemon's answer
+         * is the agent's id only; a refusal is a toast in the daemon's words, which never quote the code.
+         */
+        submitSignInCode: (code: string) => send('submitCode', { type: 'agent.submitSignInCode', id: agentId, code }),
+        /** Opens the terminal of the agent's sign-in on the selected host, with its command typed and run; the card shows it. */
+        signInInTerminal: async (): Promise<void> => {
+            const store = terminalsStoreOf(root.transport);
+
+            setPending(keys => new Set(keys).add('signInTerminal'));
+
+            const session = await store.startSignIn(agentId);
+
+            if (!session) toast.error({ title: 'Couldn’t start a terminal', message: store.error || undefined });
+
+            setPending(keys => {
+                const rest = new Set(keys);
+
+                rest.delete('signInTerminal');
+
+                return rest;
+            });
+        },
         rescan: () => send('rescan', { type: 'agents.refresh' }),
         maintain: (action: 'install' | 'update') =>
             send(`maintain:${action}`, { type: 'agent.maintain', id: agentId, action }),

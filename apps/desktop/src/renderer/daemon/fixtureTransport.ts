@@ -27,6 +27,7 @@ import {
     FIXTURE_LIVE_RUN_ID,
     FIXTURE_LIVE_TEXT_ID,
     FIXTURE_LIVE_TOOL_ID,
+    FIXTURE_PERSONAL_PROJECT_ID,
     FIXTURE_PULL_REQUEST_UNAVAILABLE,
     FIXTURE_WORKSPACES_ROOT,
     type FixtureData,
@@ -1849,6 +1850,20 @@ export class FixtureTransport implements Transport {
         }
     }
 
+    /** A shell in the personal space; the fixture runs nothing, so the sign-in command is not typed. */
+    async createSignInTerminal(agentId: string, size: { cols: number; rows: number }): Promise<TerminalInfo> {
+        const agent = this.#agent(agentId);
+
+        if (!agent) throw new TransportError(`There is no agent called "${agentId}"`, 404);
+
+        if (!agent.canSignInInTerminal)
+            throw new TransportError(`${agent.name} has no sign-in to run in a terminal`, 400);
+
+        const project = this.#project(FIXTURE_PERSONAL_PROJECT_ID);
+
+        return this.#terminals.create(project, { projectId: project.id, folderId: project.folders[0].id, ...size });
+    }
+
     async closeTerminal(terminalId: TerminalId): Promise<void> {
         this.#terminals.close(terminalId);
     }
@@ -2076,6 +2091,8 @@ export class FixtureTransport implements Transport {
                 step: 'waiting',
                 startedAt,
                 url: FIXTURE_SIGN_IN_LINKS[id] ?? 'https://example.com/sign-in',
+                // Claude Code's login waits for a code on a server; the scripted one still ends by itself.
+                ...(id === 'claude' && { pasteCode: { hint: 'the code the page shows' } }),
             };
             this.#agentsChanged();
         });
@@ -2083,6 +2100,35 @@ export class FixtureTransport implements Transport {
             if (!running()) return;
 
             agent.signInSession = { step: 'done', startedAt };
+            agent.signIn = {
+                status: 'signed-in',
+                account: {
+                    email: 'dev@example.com',
+                    method: 'subscription',
+                    plan: agent.signIn?.account?.plan ?? 'Pro',
+                },
+                checkedAt: Date.now(),
+            };
+            this.#agentsChanged();
+        });
+
+        return ok({ id });
+    }
+
+    /** The fixture takes any code for a sign-in that asked for one, and ends it signed in a moment later; it keeps nothing of what was pasted. */
+    #submitSignInCode(id: string): Outcome {
+        const agent = this.#agent(id);
+        const session = agent?.signInSession;
+
+        if (!agent || !session?.pasteCode || (session.step !== 'waiting' && session.step !== 'starting'))
+            return fail('invalid', `${agent?.name ?? id} is not waiting for a code`);
+
+        agent.signInSession = { ...session, pasteCode: { ...session.pasteCode, sent: true } };
+        this.#agentsChanged();
+        this.#later(SIGN_IN_LINK_MS, () => {
+            if (agent.signInSession?.startedAt !== session.startedAt || agent.signInSession.step !== 'waiting') return;
+
+            agent.signInSession = { step: 'done', startedAt: session.startedAt };
             agent.signIn = {
                 status: 'signed-in',
                 account: {
@@ -2917,6 +2963,8 @@ export class FixtureTransport implements Transport {
                 return this.#startSignIn(command.id);
             case 'agent.cancelSignIn':
                 return this.#cancelSignIn(command.id);
+            case 'agent.submitSignInCode':
+                return this.#submitSignInCode(command.id);
             case 'agents.refresh': {
                 const now = Date.now();
 
