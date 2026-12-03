@@ -10,6 +10,8 @@ import type { Provider } from '../types';
 export const codex: Provider = {
     installGuide: 'https://developers.openai.com/codex/cli/',
     updateGuide: 'https://developers.openai.com/codex/cli/',
+    // `codex update` (its `--help`: "Update Codex to the latest version"), for the copy the person installed.
+    updater: { args: ['update'] },
     managedNpm: { package: '@openai/codex', binary: 'codex' },
     async latestRelease(fetcher, signal) {
         const response = await fetcher('https://registry.npmjs.org/@openai%2fcodex/latest', { signal });

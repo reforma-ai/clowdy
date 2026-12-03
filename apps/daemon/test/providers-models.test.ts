@@ -9,7 +9,6 @@ import { claudeModelsError, parseClaudeModels } from '../src/providers/claude/mo
 import { codexModel } from '../src/providers/codex/models';
 import { cursorModels, parseCursorFamilies, parseCursorModels } from '../src/providers/cursor/models';
 import { ModelCatalog } from '../src/providers/models';
-import { ompModels } from '../src/providers/omp';
 import { openCodeModels } from '../src/providers/opencode';
 import { FAKE_AGENT } from './acp-helpers';
 import { cleanTempDirs, Harness, testAgents, testConfig, testSpec } from './helpers';
@@ -56,10 +55,37 @@ describe('Pi models', () => {
             state: 'ok',
             models: [
                 { id: 'local/org/model-two', name: 'local/org/model-two' },
-                { id: 'openai/model-one', name: 'openai/model-one' },
+                {
+                    id: 'openai/model-one',
+                    name: 'openai/model-one',
+                    efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+                    defaultEffort: 'medium',
+                },
             ],
             fetchedAt: 42,
         });
+    });
+
+    test('a model that reasons has the reasoning levels of Pi and one that does not has none, so the slider shows for the first only', async () => {
+        const pi = program(
+            'pi',
+            `
+            printf 'provider  model     context  max-out  thinking  images\nlocal     plain     8.2K     1.0K     no        no\nlocal     thinker   8.2K     1.0K     yes       no\n'
+        `
+        );
+        const catalog = new ModelCatalog({ registry: registryOf({ pi }), cwd: root, now: () => 7 });
+        const { models } = await catalog.get('pi');
+
+        expect(models.find(model => model.id === 'local/plain')).toEqual({ id: 'local/plain', name: 'local/plain' });
+        expect(models.find(model => model.id === 'local/thinker')?.efforts).toEqual([
+            'off',
+            'minimal',
+            'low',
+            'medium',
+            'high',
+            'xhigh',
+            'max',
+        ]);
     });
 
     test('does not turn empty or failed CLI output into a model', async () => {
@@ -70,47 +96,6 @@ describe('Pi models', () => {
         const failed = program('failed-pi', 'exit 2');
         const failedCatalog = new ModelCatalog({ registry: registryOf({ pi: failed }), cwd: root });
         expect(await failedCatalog.get('pi')).toMatchObject({ state: 'error', models: [] });
-    });
-});
-
-describe('omp models', () => {
-    test('reads account model selectors and reasoning levels and rejects failed or malformed output', async () => {
-        const executable = program(
-            'omp',
-            `
-            [ "$1 $2" = "models --json" ] || exit 2
-            [ "$FAIL" = yes ] && exit 3
-            [ "$BAD" = yes ] && { printf 'invalid'; exit 0; }
-            [ "$EMPTY" = yes ] && { printf '{"models":[]}'; exit 0; }
-            printf '{"models":[{"selector":"vendor/model","name":"Model","thinking":["low","high","low"]},{"selector":"other/model","name":"Other","thinking":[]},{"selector":"vendor/model"},{}]}'
-        `
-        );
-        const context = {
-            program: executable,
-            env: { PATH: process.env.PATH ?? '' },
-            cwd: root,
-            home: root,
-            platform: process.platform,
-            fetch,
-            now: () => 42,
-        };
-        expect(await ompModels(context)).toEqual({
-            state: 'ok',
-            models: [
-                { id: 'vendor/model', name: 'Model', efforts: ['low', 'high'] },
-                { id: 'other/model', name: 'Other' },
-            ],
-            fetchedAt: 42,
-        });
-        for (const flag of ['FAIL', 'BAD', 'EMPTY']) {
-            expect(await ompModels({ ...context, env: { ...context.env, [flag]: 'yes' } })).toMatchObject({
-                state: 'error',
-                models: [],
-            });
-        }
-        const stopped = new AbortController();
-        stopped.abort();
-        expect(await ompModels({ ...context, signal: stopped.signal })).toMatchObject({ state: 'error', models: [] });
     });
 });
 

@@ -107,6 +107,23 @@ describe('parseSignInOutput', () => {
         expect(parseSignInOutput('Starting local login server on http://127.0.0.1:1455.\n')).toEqual({});
         expect(parseSignInOutput(`${output}Enter this one-time code: WXYZ-5678`)).toMatchObject({ code: 'WXYZ-5678' });
     });
+
+    test('reads what GitHub Copilot CLI and Hermes Agent printed (run on 2026-12-02 and stopped)', () => {
+        expect(
+            parseSignInOutput(
+                'To authenticate, visit https://github.com/login/device and enter code F16B-AC76\nWaiting for authorization...\n'
+            )
+        ).toEqual({ url: 'https://github.com/login/device', code: 'F16B-AC76' });
+        // Hermes names the portal first and the page for the code after: the page with the code is the one to open.
+        expect(
+            parseSignInOutput(
+                'Starting Hermes login via Nous Portal...\nPortal: https://portal.nousresearch.com\n\nTo continue:\n  1. Open: https://portal.nousresearch.com/manage-subscription?user_code=2MKA-8TKY\n  2. If prompted, enter code: 2MKA-8TKY\nWaiting for approval (polling every 1s)...\n'
+            )
+        ).toEqual({
+            url: 'https://portal.nousresearch.com/manage-subscription?user_code=2MKA-8TKY',
+            code: '2MKA-8TKY',
+        });
+    });
 });
 
 describe('signing in', () => {

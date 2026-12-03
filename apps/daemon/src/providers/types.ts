@@ -57,6 +57,45 @@ export interface PermissionSupport {
 }
 
 /**
+ * The CLI's own updater, which the person starts with a button for a copy Clowdy did not install (Clowdy's own copies in `provider-clients/<id>` are replaced
+ * by a newer release instead, `managedNpm`). The CLI knows how it was installed: it updates itself, or says which package manager to ask.
+ */
+export interface ProviderUpdater {
+    /** The arguments after the program: `['update']`. Only listed once the CLI's `--help` or its vendor's documentation shows the command. */
+    args: readonly string[];
+    /**
+     * The CLI's own check for a newer version, when it has one that downloads and changes nothing (`grok update --check --json`). It decides whether the card offers
+     * the update for a copy the person installed, in place of `latestRelease`, because the CLI knows its own channel. Without it, `latestRelease` says (or nothing does:
+     * the card then offers the update without knowing).
+     */
+    check?: {
+        args: readonly string[];
+        /** What the program printed, as a check; `undefined` when it is not an answer. */
+        read(output: string): UpdateCheck | undefined;
+    };
+}
+
+/** What a CLI's own check found: the newest version it can install, and whether that one is newer than the installed copy. */
+export interface UpdateCheck {
+    latestVersion: string;
+    updateAvailable: boolean;
+}
+
+/**
+ * The vendor's documented one-line installer (`curl -fsSL <url> | bash`), run when the person presses Install and Clowdy cannot make its own copy from npm (no
+ * package, or one that needs install scripts, or a setting that forbids it). The daemon fetches the script itself, over https from this address only, and runs
+ * it with the shell named here; nothing the person typed is ever part of it. Only listed for an installer that asks nothing when its input is closed.
+ */
+export interface ProviderInstaller {
+    url: string;
+    shell: 'bash' | 'sh';
+    /** Given to the script, as `bash -s -- <args>` would: `--non-interactive` where the vendor documents it. */
+    args?: readonly string[];
+    /** Run this even where Clowdy could make its own copy from npm: the package needs a setup script, and the vendor's copy updates itself where Clowdy's cannot. */
+    preferred?: boolean;
+}
+
+/**
  * Everything the daemon knows about one agent and everything it asks of the agent's vendor, in one object in one module (`providers/<id>.ts`, or
  * `providers/<id>/index.ts` when it has parts), named in `PROVIDERS` (`builtin.ts`), the only registration. An agent whose vendor has nothing to
  * ask is just a `spec`; each method is optional, and the daemon does without the ones a provider does not have.
@@ -88,6 +127,10 @@ export interface Provider {
         managedEnv?: Record<string, string>;
         unavailable?(action: 'install' | 'update'): string | undefined;
     };
+    /** The vendor's own installer, run for a missing client that has no managed copy to make. */
+    installer?: ProviderInstaller;
+    /** The CLI's own updater, run for a copy the person installed. */
+    updater?: ProviderUpdater;
     /** Fetch the latest stable release; reject when its source cannot be read. */
     latestRelease?(fetcher: typeof fetch, signal: AbortSignal, installedVersion?: string): Promise<string>;
     commitMessage?:

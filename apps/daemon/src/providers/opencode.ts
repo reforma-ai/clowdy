@@ -1,11 +1,27 @@
-import { statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
-
+import { chatTitleSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 
 import type { AgentModels } from '@clowdy/protocol';
 import type { ProbeContext, Provider } from './types';
+
+/**
+ * What `ask` starts OpenCode with, as the content of `OPENCODE_CONFIG_CONTENT` (the person's own `opencode.json` is never written). Measured on 2.4.3 against
+ * a fake HOME with an `opencode.json` of the person's: the content layers over their global permission rules, in either spelling, a rule for one command
+ * included (`shell: allow`, `bash: allow`, `permission: allow` and `shell "echo *"` all gave way), and over `build` rules of their own. It does not reach
+ * another agent the person gave rules of its own: those win, for that agent only.
+ *
+ * Shell and web fetches are asked of every agent. A file edit is asked only of `build`: `plan` denies edits as it comes, and a global `edit: ask` would turn
+ * that into a request, which the person could allow, so the `plan` agent would stop being read only.
+ *
+ * The old `permission` object is the one spelling both lines read: 2.x names the shell action `shell` and 1.x names it `bash` (2.x ignores `bash` as a rule and
+ * 1.x does not mind `shell`), and the v2 `permissions` list is refused by 1.x outright ("V2 permissions are not supported by OpenCode V1": it does not
+ * start), which would break a 1.x program on the person's PATH. 2.x marks the object deprecated: measure again on a new minor release that `ask` still
+ * raises a card.
+ */
+export const OPENCODE_ASK_CONFIG = JSON.stringify({
+    permission: { bash: 'ask', shell: 'ask', webfetch: 'ask' },
+    agent: { build: { permission: { bash: 'ask', shell: 'ask', edit: 'ask', webfetch: 'ask' } } },
+});
 
 /** List the installed account's model IDs without creating a session or making a model call. */
 export async function openCodeModels(context: ProbeContext): Promise<AgentModels> {
@@ -33,48 +49,20 @@ export async function openCodeModels(context: ProbeContext): Promise<AgentModels
         : { state: 'error', models: [], detail: 'OpenCode listed no models' };
 }
 
-/** A missing executable can still have v2 state; installing v1 must not select an incompatible configuration. */
-function existingOpenCodeState(): boolean {
-    if (
-        Object.entries(process.env).some(
-            ([key, value]) => (key === 'OPENCODE_TUI_CONFIG' || key.startsWith('OPENCODE_CONFIG')) && value
-        )
-    )
-        return true;
-    const home = homedir();
-    const roots = [
-        process.env.XDG_CONFIG_HOME || join(home, '.config'),
-        process.env.XDG_DATA_HOME || join(home, '.local', 'share'),
-        process.env.XDG_STATE_HOME || join(home, '.local', 'state'),
-    ];
-    if (roots.some(root => !isAbsolute(root))) return true;
-    for (const path of [...roots.map(root => join(root, 'opencode')), join(home, '.opencode')]) {
-        try {
-            statSync(path);
-            return true;
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true;
-        }
-    }
-    return false;
-}
-
 export const opencode: Provider = {
     installGuide: 'https://opencode.ai/docs/',
     managedNpm: {
-        package: 'opencode-ai',
+        // The 2.x line. `opencode-ai` is the 1.x line: a copy of it on the person's PATH still runs as it is, but Clowdy installs 2.x.
+        package: '@opencode/cli',
         binary: 'opencode',
         postinstall: 'postinstall.mjs',
-        initialVersion: '1.0.0',
+        initialVersion: '2.0.0',
         managedEnv: { OPENCODE_DISABLE_AUTOUPDATE: 'true' },
-        installLabel: 'Install OpenCode 1',
-        unavailable: action =>
-            action === 'install' && existingOpenCodeState()
-                ? 'Existing OpenCode settings or data may require another version; use the installation guide'
-                : undefined,
+        installLabel: 'Install OpenCode',
     },
     updateGuide: 'https://opencode.ai/docs/',
     async latestRelease(fetcher, signal, installedVersion) {
+        // The line of the installed copy: a managed copy and a fresh install (`initialVersion`) are 2.x, a 1.x on the person's PATH is asked about 1.x.
         const major = installedVersion?.split('.')[0];
         if (major !== '1' && major !== '2') throw new Error('Unknown OpenCode release channel');
         const name = major === '1' ? 'opencode-ai' : '@opencode%2fcli';
@@ -97,6 +85,30 @@ export const opencode: Provider = {
         programs: ['opencode'],
         launch: { kind: 'binary', args: ['acp'] },
         login: 'opencode auth login',
+        // `/compact` is an OpenCode command. Seen working on 2026-12-02 on the free hosted `opencode/big-pickle` through a throwaway daemon: the `compact` call ended
+        // done and the next turn's context fell from 10941 to 6026 tokens with the earlier answer still known. A model that cannot write the summary template fails
+        // it in the open (`opencode-compaction.ts`). OpenCode sends no `usage_update` when it ends, so the ring keeps the old reading until the next message.
+        compact: '/compact',
+        // The `session_info_update.title` OpenCode sends while it answers the first message. It does not say in `initialize` that it takes a title from the client
+        // (`sessionCapabilities.title`), so with the setting off OpenCode still makes its title and the chat keeps the first words of its message.
+        settings: [chatTitleSetting('OpenCode')],
     },
     models: openCodeModels,
+    // OpenCode runs a shell command, an edit or a fetch without asking unless something tells it to ask: its own default (no rules) raised no request. `ask` tells it
+    // (`OPENCODE_ASK_CONFIG`) and Clowdy puts what it asks to the person. `full` starts it as the person set it up and answers what it still asks with allow, so a rule
+    // of theirs that asks is not a card either. No mode preset: OpenCode's `build` and `plan` are ways of working, not approvals.
+    permissions: {
+        presets: [
+            {
+                id: 'ask',
+                description: 'OpenCode asks you before it runs a shell command, changes a file or fetches a web page',
+            },
+            { id: 'full', description: 'OpenCode runs commands and changes files without asking you' },
+        ],
+        default: 'ask',
+        apply: preset =>
+            preset === 'full'
+                ? { answer: 'allow' }
+                : { answer: 'ask', effect: { env: { OPENCODE_CONFIG_CONTENT: OPENCODE_ASK_CONFIG } } },
+    },
 };

@@ -27,6 +27,8 @@ export const pi: Provider = {
             throw new Error('Invalid Pi release');
         return data.version;
     },
+    // `pi update --self` updates Pi alone, not its packages (the README of the coding agent; not run on a machine with Pi yet).
+    updater: { args: ['update', '--self'] },
     installGuide: 'https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md',
     updateGuide: 'https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md',
     spec: {
@@ -57,7 +59,14 @@ export const pi: Provider = {
     }),
     models: piModels,
     permissions: {
-        presets: [{ id: 'full', description: 'Pi can run tools without asking for approval' }],
+        // The one preset Pi has, in plain words: `pi-acp` 0.0.35 never raises a permission request (measured with a shell command on 2026-12-02), so there is nothing to approve.
+        presets: [
+            {
+                id: 'full',
+                description:
+                    'Pi does not ask before it runs a command or changes a file, so there is nothing to approve',
+            },
+        ],
         default: 'full',
         apply: () => ({ answer: 'ask' }),
     },

@@ -62,8 +62,21 @@ export class ProvidersService {
     constructor(private options: ProvidersOptions) {
         this.providers = new Map((options.providers ?? PROVIDERS).map(provider => [provider.spec.id, provider]));
         this.now = options.now ?? Date.now;
-        this.maintenance = new Maintenance(options.registry, this.providers, options.dataDir, () => this.announce());
-        this.releases = new ReleaseChecks(this.providers, () => this.announce(), options.fetch, this.now);
+        this.maintenance = new Maintenance(
+            options.registry,
+            this.providers,
+            options.dataDir,
+            () => this.announce(),
+            options.now,
+            options.fetch
+        );
+        this.releases = new ReleaseChecks(
+            this.providers,
+            () => this.announce(),
+            options.fetch,
+            this.now,
+            id => this.maintenance.updaterTarget(id)
+        );
         this.freshMs = options.freshMs ?? FRESH_MS;
         this.logins = new LoginSessions({
             registry: options.registry,
@@ -101,7 +114,7 @@ export class ProvidersService {
     /** The agents as `GET /v1/agents` answers: what the registry found, plus what is known of each account and its usage; stale reads start in the background. */
     decorate(infos: AgentInfo[]): AgentInfo[] {
         return infos.map(raw => {
-            const info = this.releases.decorate(this.maintenance.decorate(raw));
+            const info = this.maintenance.settle(this.releases.decorate(this.maintenance.decorate(raw)));
             const provider = this.providers.get(info.id);
 
             // A provider with no reader and no login has nothing to add to what the registry found.

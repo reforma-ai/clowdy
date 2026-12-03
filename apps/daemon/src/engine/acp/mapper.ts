@@ -1,5 +1,6 @@
 import { boundImageContent } from './images';
-import { Gauges, isRecord, Message, Thought, ToolLedger, usageEvent } from './mapper-core';
+import { COMPACT_TOOL, Gauges, isRecord, Message, Thought, ToolLedger, usageEvent } from './mapper-core';
+import { compactionFailureMessage, compactionMarkerOf } from './opencode-compaction';
 
 import type {
     PromptResponse,
@@ -98,6 +99,8 @@ export class UpdateMapper {
     private tools: ToolLedger;
     private children = new Map<string, Child>();
     private gauges: Gauges;
+    /** The compaction the person asked for failed: how the turn ends, since the prompt itself still answers `end_turn`. */
+    private compactionFailed?: EngineEvent;
 
     constructor(private options: MapperOptions) {
         this.tools = new ToolLedger(options.toolNames);
@@ -107,6 +110,11 @@ export class UpdateMapper {
     /** The session's cumulative cost in USD, as of the latest `usage_update`. */
     get cost(): number | undefined {
         return this.gauges.cost;
+    }
+
+    /** The failure the prompt ends with although the agent answered `end_turn`: a compaction asked for by the person that did not happen. */
+    get failure(): EngineEvent | undefined {
+        return this.compactionFailed;
     }
 
     /** The text of the session's last assistant message so far: what `done` reports. */
@@ -143,10 +151,44 @@ export class UpdateMapper {
                 return this.tool(update);
             case 'usage_update':
                 return this.gauges.update(update);
+            case 'session_info_update':
+                return this.compaction(update._meta);
             default:
                 // Plans, commands, modes, titles: nothing the runtime shows today.
                 return [];
         }
+    }
+
+    /**
+     * OpenCode's report of a compaction, which comes as a `session_info_update`: a `compact` call, so the stream draws it as every agent's compaction, and a
+     * failure of the one the person asked for also fails the turn (`failure`), because the line a failed call draws says only "Compaction failed" and the
+     * reason is on hover. A compaction OpenCode starts itself (`auto`, `overflow`) that fails leaves the turn to OpenCode, which goes on or stops with its own error.
+     */
+    private compaction(meta: Json | null | undefined): EngineEvent[] {
+        const marker = compactionMarkerOf(meta);
+
+        if (!marker) {
+            return [];
+        }
+
+        const id = `opencode-compaction-${marker.messageId ?? 'current'}`;
+        const fresh = !this.tools.has(id);
+        const failed = marker.status === 'failed' && !marker.stopped;
+        const event = this.tools.apply({
+            toolCallId: id,
+            name: COMPACT_TOOL,
+            title: 'Compact conversation',
+            status: marker.stopped
+                ? 'cancelled'
+                : { started: 'in_progress', completed: 'completed', failed: 'failed' }[marker.status],
+            ...(failed && { rawOutput: marker.error?.message ?? 'OpenCode gave no reason' }),
+        });
+
+        if (failed && marker.reason === 'manual') {
+            this.compactionFailed = { type: 'error', message: compactionFailureMessage(marker), code: 'unknown' };
+        }
+
+        return event ? [...(fresh ? this.close() : []), event] : [];
     }
 
     /** The prompt ended: closes the open message and reports what the prompt used. */

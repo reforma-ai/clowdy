@@ -1,4 +1,16 @@
-import { Antigravity, Claude, Copilot, Cursor, Grok, Hermes, Omp, Openai, Opencode, Pi } from '@clowdy/icons/logo';
+import {
+    Antigravity,
+    Claude,
+    Copilot,
+    Cursor,
+    Grok,
+    Hermes,
+    Kimi,
+    Openai,
+    Opencode,
+    Pi,
+    Qwen,
+} from '@clowdy/icons/logo';
 
 import type { SVGProps } from 'react';
 
@@ -13,9 +25,10 @@ const MARKS: Record<string, Mark> = {
     cursor: Cursor,
     grok: Grok,
     hermes: Hermes,
-    omp: Omp,
+    kimi: Kimi,
     opencode: Opencode,
     pi: Pi,
+    qwen: Qwen,
 };
 
 export interface ProviderIconProps extends Omit<SVGProps<SVGSVGElement>, 'children'> {

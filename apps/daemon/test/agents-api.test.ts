@@ -54,11 +54,12 @@ describe('GET /v1/agents', () => {
             'claude',
             'codex',
             'cursor',
+            'kimi',
+            'qwen',
             'opencode',
             'antigravity',
             'copilot',
             'grok',
-            'omp',
             'hermes',
             'pi',
         ]);
