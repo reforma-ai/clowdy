@@ -18,11 +18,13 @@ import { FixtureTransport, type FixtureTransportOptions } from '../../daemon/fix
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openEffects, refreshFolderGit } from '../openWith';
+import { openBranchMergeDialog } from './BranchMergeDialog';
 import { branchPullRequestsOf } from './branchPullRequests';
 import { ChangesSidebar } from './ChangesSidebar';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
 import { resetGitHubSetupAttempts } from './githubSetupAttempt';
 import { placeChangesOf } from './PlaceChanges';
+import { remoteActionsOf } from './RemoteActions';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type { GitPullRequestSummary, GitRemoteResult, GitSyncProgress, GitSyncResult } from '@clowdy/protocol';
@@ -232,21 +234,31 @@ describe('the sync button in the sidebar', () => {
         expect(switchBranch).not.toHaveBeenCalled();
     });
 
-    it('offers a searchable remote ref even when a local branch has the same name', async () => {
+    it('offers one local choice for a branch also on origin', async () => {
+        await start({ branches: ['remote'] });
+        const command = vi.spyOn(store, 'command');
+        await openMenu();
+        await press(item('Change base'));
+        await settle();
+        expect(document.querySelector('[role="option"][data-key="origin/dev"]')).toBeNull();
+        await press(document.querySelector('[role="option"][data-key="dev"]')!);
+        await settle();
+        expect(command).toHaveBeenCalledWith(
+            expect.objectContaining({ type: 'workspace.setComparisonBase', baseBranch: 'dev' })
+        );
+    });
+
+    it('offers remote-only branches as comparison bases', async () => {
         await start({ branches: ['remote'] });
         await openMenu();
         await press(item('Change base'));
         await settle();
-        const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
-        await act(async () => {
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'origin/main');
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-        const remote = document.querySelector<HTMLElement>('[role="option"][data-key="origin/main"]')!;
-        expect(remote).not.toBeNull();
-        await press(remote);
+        await press(document.querySelector('[role="option"][data-key="origin/feature/search"]')!);
         await settle();
-        expect(await read()).toMatchObject({ head: { kind: 'branch', name: branch }, base: { name: 'origin/main' } });
+        expect(await read()).toMatchObject({
+            head: { kind: 'branch', name: branch },
+            base: { name: 'origin/feature/search' },
+        });
     });
 
     it('keeps the picker open after a failed base update and can retry', async () => {
@@ -839,6 +851,26 @@ describe('merging branches from the sync menu', () => {
             expect(button, `Abort confirmation button: ${name}`).toBeDefined();
             return button!;
         });
+
+    it.each([
+        ['origin/dev', 'dev'],
+        ['origin/feature/search', 'origin/feature/search'],
+    ])('defaults to the visible choice for comparison base %s', async (comparisonBase, choice) => {
+        await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['remote'] });
+        act(() =>
+            openBranchMergeDialog({
+                transport,
+                remote: remoteActionsOf(model.facts, transport, () => {}),
+                placeKey: WORKTREE,
+                current: 'clowdy/ab12cd34',
+                direction: 'from',
+                hasOrigin: true,
+                comparisonBase,
+            })
+        );
+        await settle();
+        await vi.waitFor(() => expect(heading()).toBe(`Merge ${choice} into clowdy/ab12cd34`));
+    });
 
     it('lets the user preview a local branch while a fetch is pending and then adds remote branches', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['remote'] });

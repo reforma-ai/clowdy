@@ -125,10 +125,12 @@ function ComparisonList({
     selected?: string;
     onPick: (name: string) => void;
 }) {
+    const localName = selected?.startsWith('origin/') ? selected.slice('origin/'.length) : selected;
+    const selectedId = listing.local.some(branch => branch.name === localName) ? localName : selected;
     return (
         <PickerList
             options={branchOptions(listing, undefined, true)}
-            selectedIds={selected ? [selected] : []}
+            selectedIds={selectedId ? [selectedId] : []}
             highlightSelected
             aria-label="Branches"
             placeholder="Filter branches"
