@@ -50,7 +50,7 @@ Real answers (isolated `COPILOT_HOME`, the flags above):
 | The same with the strong agent text | `Fix Settings Login Redirect` | 8.1 s | 0 |
 
 - **Tools off, observed.** The probe's events had no tool event of any kind, the working folder stayed empty (`ls` of the folder after the run), and `session.info` printed `Disabled tools: bash, create, dynamic_workflows_manage, edit, fetch_copilot_cli_documentation, glob, grep, list_agents, list_bash, read_agent, read_bash, run_dynamic_workflow, semantic_code_search, session_store_sql, skill, sql, stop_bash, task, view, web_fetch, write_agent` (21). `subagent.selected` showed `oneshot` with `tools: []`.
-- **The request on the wire.** The stand-in (see below) logged the OpenAI-style request of the BYOK route, `COPILOT_PROVIDER_BASE_URL=http://127.0.0.1:<port>/v1`, a fake key and `COPILOT_MODEL=stand-in`, with an empty fake `HOME` and `COPILOT_HOME`. The real route to GitHub could not be logged; the "disabled tools" line above and the model's own answer are the evidence there.
+- **The request on the wire.** The stand-in (see below) logged the OpenAI-style request of the BYOK route, `COPILOT_PROVIDER_BASE_URL=http://127.0.0.1:<port>/v1`, a fake key and `COPILOT_MODEL=stand-in`, with an empty fake `HOME` and `COPILOT_HOME`. The stand-in is `probe/standin.ts` beside these pages (`probe/wire.ts` prints a logged request). The real route to GitHub could not be logged; the "disabled tools" line above and the model's own answer are the evidence there.
 
 | Stand-in run (flags added one at a time) | System chars | Tools sent | The person's config in the request |
 | --- | --- | --- | --- |

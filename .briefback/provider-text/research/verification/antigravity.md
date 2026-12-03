@@ -35,7 +35,7 @@ agy --add-dir <agentDir> --agent oneshot --output-format json --print-timeout 25
 
 ## What the stand-in showed (the request on the wire)
 
-The stand-in is a tiny Bun server (a copy of what the Copilot and Hermes pages use) that speaks the Gemini API and logs request bodies. `agy` was pointed at it with `GEMINI_API_KEY=<fake>`, `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:<port>`, `--settings '{"modelProvider":"gemini"}'` and a fake empty `HOME`, so no login, no quota and none of the owner's files were involved. This is the "direct Gemini API" route, not the hosted `cloudcode` route of the login; the CLI is the same but the request builder of the two routes was not compared (model `gemini-3.1-pro-preview` in the logs).
+The stand-in is a tiny Bun server (`probe/standin.ts` beside these pages, the same one the Copilot and Hermes pages use; `probe/run.ts` runs a command with stdin, a timeout and the exit code, `probe/wire.ts` prints a logged request) that speaks the Gemini API and logs request bodies. `agy` was pointed at it with `GEMINI_API_KEY=<fake>`, `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:<port>`, `--settings '{"modelProvider":"gemini"}'` and a fake empty `HOME`, so no login, no quota and none of the owner's files were involved. This is the "direct Gemini API" route, not the hosted `cloudcode` route of the login; the CLI is the same but the request builder of the two routes was not compared (model `gemini-3.1-pro-preview` in the logs).
 
 | Run | System prompt | Tools in the request |
 | --- | --- | --- |

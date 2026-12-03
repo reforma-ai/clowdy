@@ -37,7 +37,7 @@ Real runs (owner's login, the recipe above unless noted):
 
 The control shows the probe is real: the same question with Hermes' defaults runs the shell and writes the file. With the recipe the working folder stayed empty after every run. 895 input tokens against 28,620 also says the real request is small (no tool schemas, no memory or soul text).
 
-Stand-in (tiny OpenAI-compatible Bun server logging bodies; a fake `HOME` and `HERMES_HOME` with `config.yaml` pointing `model.provider: custom` at it, `OPENAI_API_KEY=fake`):
+Stand-in (`probe/standin.ts` beside these pages, a tiny OpenAI-compatible Bun server logging bodies; a fake `HOME` and `HERMES_HOME` with `config.yaml` pointing `model.provider: custom` at it, `OPENAI_API_KEY=fake`):
 
 | Run | System chars | Tools sent | Markers of the person's files in the request |
 | --- | --- | --- | --- |
