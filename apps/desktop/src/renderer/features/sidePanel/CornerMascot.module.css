@@ -67,11 +67,48 @@
     transform: scale(0.8);
 }
 .host[data-expression='working'] .openEyes {
-    animation: none;
+    animation: reading 8s ease-in-out infinite;
     transform: scaleY(0.7);
 }
 .host[data-expression='curious'] .openEyes {
     animation: none;
+}
+.host[data-expression='working'] .brows {
+    animation: concentrate 11s ease-in-out infinite;
+}
+@keyframes reading {
+    0%,
+    100% {
+        transform: translateX(0) scaleY(0.7);
+    }
+    20% {
+        transform: translateX(-2px) scaleY(0.7);
+    }
+    45% {
+        transform: translateX(2px) scaleY(0.7);
+    }
+    48% {
+        transform: translateX(2px) scaleY(0.08);
+    }
+    51% {
+        transform: translateX(2px) scaleY(0.7);
+    }
+    75% {
+        transform: translateX(-1px) scaleY(0.7);
+    }
+}
+@keyframes concentrate {
+    0%,
+    75%,
+    100% {
+        opacity: 0;
+        transform: translateY(0);
+    }
+    80%,
+    88% {
+        opacity: 1;
+        transform: translateY(2px);
+    }
 }
 @keyframes blink {
     0%,
@@ -85,8 +122,13 @@
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .openEyes {
+    .openEyes,
+    .host[data-expression='working'] .openEyes,
+    .host[data-expression='working'] .brows {
         animation: none;
+    }
+    .host[data-expression='working'] .brows {
+        opacity: 0;
     }
     .face {
         transform: none !important;
