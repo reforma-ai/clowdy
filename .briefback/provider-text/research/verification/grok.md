@@ -1,6 +1,6 @@
 # Grok
 
-Verdict: **pass**, with an isolated home. A recipe is possible on `grok` 1.0.98 with the owner's existing login. The login is passed as a file path, and everything else (home, session folder, config scans) is a throwaway folder. The earlier candidate (`--tools ''` or `--permission-mode plan` with the real home) is **not** a recipe: tools and the person's files stay on.
+Verdict: **pass**, with an isolated home. A recipe is possible on `grok` 1.0.98 with the owner's existing login. The login is passed as a file path, and everything else (home, session folder, config scans) is a throwaway folder. The earlier candidates are **not** a recipe: with `--tools ''` on the real home, the tools stayed on and the person's files reached the request (run 1 below); the earlier `--permission-mode plan` run on the real home left a session with tool definitions.
 
 Run on 2026-12-03, `grok` 1.0.98 (`11c359439e88`), macOS, in empty folders under `/tmp/ptv/work/`. Four real model calls in this pass (plus the one call of the earlier pass, below). Harmless text only.
 
@@ -17,7 +17,7 @@ grok -p --output-format json \
   --reasoning-effort low --max-turns 1
 ```
 
-- `HOME` and `GROK_HOME` are two empty folders (the same folder works too). `HOME` hides `~/.claude`, `~/.cursor`, `~/.agents`, `~/.claude.json`; `GROK_HOME` keeps sessions, memory, logs and caches out of `~/.grok`.
+- `HOME` and `GROK_HOME` are two empty folders (I used two; one shared folder was not tried). `HOME` hides `~/.claude`, `~/.cursor`, `~/.agents`, `~/.claude.json`; `GROK_HOME` keeps sessions, memory, logs and caches out of `~/.grok`.
 - `GROK_AUTH_PATH` points at the real `~/.grok/auth.json` and is the only link to the login. Seen: `grok models` with the two empty folders and no `GROK_AUTH_PATH` says `You are not authenticated` (default model `grok-4.6`); with it, `You are logged in with grok.com`. Nothing was copied, written or signed in. The real `auth.json` kept its size and date (1815 bytes, Dec 2 18:49). Like any `grok` run, a later token refresh would write that real file.
 - `--disallowed-tools` is the 24 tool names that `tool_definitions.json` of a plain run lists (read from a real session of this version). A tool a later version adds is not on the list: see What the page cannot promise.
 - Answer: stdout is one JSON object. Use `result` (same text as `text`). Treat the run as failed unless `is_error` is `false` and `subtype` is `"success"` (also seen: `stopReason: "end_turn"`). The exit code alone does not decide: an unfinished run (the probe below) exited 0 with `is_error: true`, `subtype: "error"`, `stopReason: "cancelled"`.
