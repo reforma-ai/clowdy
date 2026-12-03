@@ -229,7 +229,6 @@
     top: 3px;
     width: 21px;
     height: 18px;
-    color: var(--color-primary-a40);
     opacity: 0;
     transition: opacity 180ms ease;
 }
@@ -240,7 +239,7 @@
     overflow: visible;
 }
 .dream path:first-child {
-    fill: var(--color-primary-a40);
+    fill: var(--color-primary);
 }
 .dream path:last-child {
     fill: none;
