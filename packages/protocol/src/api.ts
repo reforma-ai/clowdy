@@ -362,6 +362,8 @@ export interface Health {
     startedAt: number;
     /** Runs that are queued, running, waiting or blocked, not counting sub-agents inside a session. A client asks before stopping a daemon where this is above 0. */
     activeRuns?: number;
+    /** Recent daemon host CPU utilization, from 0 to 1, when available. */
+    cpuLoad?: number;
 }
 
 /** What a client needs to find a running daemon; the daemon writes it to its data dir on start. */

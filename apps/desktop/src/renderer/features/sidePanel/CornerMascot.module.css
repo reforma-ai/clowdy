@@ -85,10 +85,12 @@
     animation: concentrate 11s ease-in-out infinite;
 }
 .host[data-expression='working'] .workingSmile {
-    animation: working-smile 17s ease-in-out infinite;
+    transition: none;
+    animation: working-smile 17s steps(1) infinite;
 }
 .host[data-expression='working'] .smallMouth {
-    animation: working-mouth 17s ease-in-out infinite;
+    transition: none;
+    animation: working-mouth 17s steps(1) infinite;
 }
 @keyframes working-smile {
     0%,
@@ -171,6 +173,7 @@
     .host[data-expression='working'] .brows,
     .host[data-expression='working'] .workingSmile,
     .host[data-expression='working'] .smallMouth {
+        transition: none;
         animation: none;
     }
     .host[data-expression='working'] .brows {
@@ -190,4 +193,23 @@
     .squint {
         transition: none;
     }
+}
+
+.startMouth,
+.waveMouth {
+    display: none;
+}
+.host[data-expression='starting'] .startMouth,
+.host[data-high-load] .waveMouth {
+    display: block;
+}
+.host[data-high-load] .startMouth {
+    display: none;
+}
+.host[data-high-load] .smallMouth,
+.host[data-high-load] .openMouth,
+.host[data-high-load] .happyMouth,
+.host[data-high-load] .workingSmile {
+    opacity: 0;
+    animation: none;
 }
