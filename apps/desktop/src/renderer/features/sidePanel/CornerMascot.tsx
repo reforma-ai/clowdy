@@ -290,10 +290,10 @@ export const CornerMascot = observer(function CornerMascot() {
                         />
                         <path
                             className={styles.workingSmile}
-                            d="M44 58q6 7 12 0"
+                            d="M46 59q4 4 8-1"
                             fill="none"
                             stroke="currentColor"
-                            strokeWidth="1.8"
+                            strokeWidth="3"
                             strokeLinecap="round"
                         />
                         <path
