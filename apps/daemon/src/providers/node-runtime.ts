@@ -572,6 +572,22 @@ export interface NodeInstallOptions {
     archiveLimit?: number;
 }
 
+/**
+ * What the person is told when the Node.js that was downloaded cannot start. The official Linux builds link `libatomic.so.1`, which a bare Debian or Ubuntu host (a container image)
+ * lacks and only an administrator can add (seen on Ubuntu 24.04 arm64, 2026-12-03); other loader errors are shown in the loader's own words.
+ */
+export function whyNodeDoesNotRun(error: string): string {
+    if (/libatomic/i.test(error))
+        return 'Node.js needs the libatomic1 package on this server: install it as an administrator (Debian and Ubuntu: `sudo apt install libatomic1`), then try again';
+
+    const said = error
+        .split('\n')
+        .map(line => line.trim())
+        .find(Boolean);
+
+    return `The Node.js that was downloaded does not run on this system${said ? `: ${said.slice(0, 160)}` : ''}`;
+}
+
 /** Makes `<dataDir>/node/current` point at `version`, in one step. */
 function point(root: string, version: string): void {
     const next = join(root, `current-${randomUUID()}`);
@@ -680,8 +696,7 @@ export async function installPrivateNode(options: NodeInstallOptions): Promise<{
             signal,
         });
 
-        if (shown.code !== 0 || shown.stdout.trim() !== `v${version}`)
-            throw new Error('The Node.js that was downloaded does not run on this system');
+        if (shown.code !== 0 || shown.stdout.trim() !== `v${version}`) throw new Error(whyNodeDoesNotRun(shown.stderr));
 
         rmSync(dest, { recursive: true, force: true });
         renameSync(unpacked, dest);

@@ -346,6 +346,39 @@ describe('the private Node.js', () => {
         s.maintenance.stop();
     });
 
+    test('says what is missing when the Node.js that was downloaded cannot start', async () => {
+        const m = machine();
+        const top = topOf('24.1.0');
+        const broken = (message: string) =>
+            fakeDist({
+                entries: nodeFiles(top, '24.1.0').map(entry =>
+                    entry.name.endsWith('/bin/node')
+                        ? { ...entry, data: `#!/bin/sh\necho '${message}' >&2\nexit 127\n` }
+                        : entry
+                ),
+            });
+        const run = (dist: ReturnType<typeof fakeDist>) =>
+            installPrivateNode({
+                dataDir: m.dataDir,
+                fetcher: dist.fetch,
+                signal: new AbortController().signal,
+                platform: process.platform,
+                arch: process.arch,
+                minimum: '22.19.0',
+                path: process.env.PATH ?? '',
+            });
+
+        await expect(
+            run(broken('./bin/node: error while loading shared libraries: libatomic.so.1: cannot open'))
+        ).rejects.toThrow(
+            'Node.js needs the libatomic1 package on this server: install it as an administrator (Debian and Ubuntu: `sudo apt install libatomic1`), then try again'
+        );
+        await expect(run(broken('Bad CPU type in executable'))).rejects.toThrow(
+            'The Node.js that was downloaded does not run on this system: Bad CPU type in executable'
+        );
+        expect(readdirSync(join(m.dataDir, 'node'))).toEqual([]);
+    });
+
     test("is not offered for a client the vendor's own script installs", async () => {
         const m = machine();
         const claude = PROVIDERS.find(provider => provider.spec.id === 'claude')!;
