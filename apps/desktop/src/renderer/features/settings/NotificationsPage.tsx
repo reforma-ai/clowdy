@@ -89,7 +89,25 @@ export const NotificationsPage = observer(function NotificationsPage({
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
                     </SettingsLayout.Row>
-                    
+
+                    <SettingsLayout.Row
+                        title="In the open chat"
+                        description="What happens when the chat is open and the window is focused"
+                    >
+                        <Select
+                            aria-label="In the open chat"
+                            size="sm"
+                            items={OPEN_CHAT_OPTIONS}
+                            selectedKey={preferences.openChat}
+                            onSelectionChange={(key: unknown) => {
+                                const choice = OPEN_CHAT_OPTIONS.find(option => option.id === key);
+                                if (choice) preferences.setOpenChat(choice.id);
+                            }}
+                        >
+                            {option => <ListBoxItem id={option.id} text={option.label} />}
+                        </Select>
+                    </SettingsLayout.Row>
+
                     <SettingsLayout.Row
                         title="Show notifications as"
                         description={
@@ -138,24 +156,6 @@ export const NotificationsPage = observer(function NotificationsPage({
                             </Select>
                         </Box>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row
-                        title="In the open chat"
-                        description="What happens when the chat is open and the window is focused"
-                    >
-                        <Select
-                            aria-label="In the open chat"
-                            size="sm"
-                            items={OPEN_CHAT_OPTIONS}
-                            selectedKey={preferences.openChat}
-                            onSelectionChange={(key: unknown) => {
-                                const choice = OPEN_CHAT_OPTIONS.find(option => option.id === key);
-                                if (choice) preferences.setOpenChat(choice.id);
-                            }}
-                        >
-                            {option => <ListBoxItem id={option.id} text={option.label} />}
-                        </Select>
-                    </SettingsLayout.Row>
-
                     <SettingsLayout.Row
                         title="Replies while agents work"
                         description="Notify when a chat replies while nested agents or threads are still working"
