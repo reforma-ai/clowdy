@@ -126,7 +126,9 @@ function noteOf(provider: PickerProvider): { busy: true } | { busy: false; text:
 
     if (list.status === 'failed') return { busy: false, text: `The models could not be read. ${list.error}`.trim() };
 
-    if (!answer) return { busy: true };
+    // An answer with no rows (the agent said why it cannot list, or listed nothing) does not stand in for a newer read under way: Retry on a slow agent must show it is working.
+    if (!answer || (list.status === 'loading' && !(answer.state === 'ok' && answer.models.length > 0)))
+        return { busy: true };
 
     if (answer.state !== 'ok') return { busy: false, text: answer.detail ?? `${name} cannot list its models` };
 
