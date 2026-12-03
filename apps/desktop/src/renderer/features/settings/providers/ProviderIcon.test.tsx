@@ -7,7 +7,19 @@ import { ProviderIcon } from './ProviderIcon';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const WITH_MARK = ['claude', 'codex', 'cursor', 'kimi', 'opencode', 'antigravity', 'copilot', 'grok', 'hermes', 'pi'];
+const WITH_MARK = [
+    'claude',
+    'codex',
+    'cursor',
+    'kimi',
+    'qwen',
+    'opencode',
+    'antigravity',
+    'copilot',
+    'grok',
+    'hermes',
+    'pi',
+];
 
 let container: HTMLDivElement;
 let reactRoot: Root;

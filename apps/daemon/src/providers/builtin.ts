@@ -8,6 +8,7 @@ import { hermes } from './hermes';
 import { kimi } from './kimi';
 import { opencode } from './opencode';
 import { pi } from './pi';
+import { qwen } from './qwen';
 
 import type { Provider } from './types';
 
@@ -24,6 +25,7 @@ export const PROVIDERS: readonly Provider[] = [
     codex,
     cursor,
     kimi,
+    qwen,
     opencode,
     antigravity,
     copilot,

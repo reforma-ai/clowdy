@@ -4,7 +4,7 @@
  * 0.29.2, installed in an empty folder and probed with no account: `.briefback/chinese-agents/research/`), cut down to what Clowdy reads. What the real programs print when
  * signed in, or when a newer version exists, was never seen (no account, and nothing newer was published), so those lines are shaped after the vendor's source, not recorded.
  *
- * Files in the state folder: `version` (what `--version` prints), `next-version` (what an update that installs changes it to), `start-mode` (the mode a session opens on: the person's own
+ * Files in the state folder: `version` (what `--version` prints), `next-version` (what an update that installs changes it to), `standalone` (a Qwen Code that installs its own updates), `start-mode` (the mode a session opens on: the person's own
  * configuration can change it), `signed-in` (its presence lets `session/new` succeed), `login-outcome` (`ok`, `fail`, or `hang` for a sign-in that waits), `log` (one line per start and per `session/set_config_option`).
  */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -241,6 +241,31 @@ function kimiUpdate() {
     process.exit(0);
 }
 
+/**
+ * `qwen update`: it never asks. With nothing newer it says so; a standalone install downloads the release and says it is done; any other prints the package manager's command
+ * and changes nothing, exit 0 (`update-*.js` of Qwen Code 0.29.2: "Run the following to update:" and the command; the line before it is shaped after the source).
+ */
+function qwenUpdate() {
+    const next = read('next-version');
+
+    if (!next || next === version) {
+        process.stdout.write(`Qwen Code ${version} is up to date!\n`);
+        process.exit(0);
+    }
+
+    process.stdout.write(`Qwen Code update available! ${version} -> ${next}\n`);
+
+    if (existsSync(join(state, 'standalone'))) {
+        process.stdout.write('Downloading update...\n');
+        writeFileSync(join(state, 'version'), next);
+        process.stdout.write('Update successful! The new version will be used on your next run.\n');
+    } else {
+        process.stdout.write(`Run the following to update:\n  npm install -g @qwen-code/qwen-code@${next}\n`);
+    }
+
+    process.exit(0);
+}
+
 const [first] = args;
 
 if (first === '--version' || first === '-V' || first === '-v') {
@@ -251,6 +276,10 @@ if (first === '--version' || first === '-V' || first === '-v') {
     await kimiLogin();
 } else if (kind === 'kimi' && (first === 'update' || first === 'upgrade')) {
     kimiUpdate();
+} else if (kind === 'qwen' && first === '--acp') {
+    serve();
+} else if (kind === 'qwen' && first === 'update') {
+    qwenUpdate();
 } else {
     process.stderr.write(`fake ${kind}: unexpected arguments ${args.join(' ')}\n`);
     process.exit(2);
