@@ -64,7 +64,7 @@ export function AppearancePage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Mascot">
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
                     <SettingsLayout.Row title="Shape">
                         <div className={styles.choices} role="group" aria-label="Mascot shape">
                             {(Object.keys(shapes) as Array<keyof typeof shapes>).map(shape => (
