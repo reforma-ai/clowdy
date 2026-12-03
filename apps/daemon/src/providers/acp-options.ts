@@ -62,11 +62,17 @@ export function parseOptions(answer: unknown): AcpOption[] {
 export const optionOf = (options: AcpOption[], category: string): AcpOption | undefined =>
     options.find(option => option.category === category);
 
+/** What opening a session with no prompt showed: its id, and its options. */
+export interface OpenedSession {
+    sessionId: string;
+    options: AcpOption[];
+}
+
 /**
- * The options an agent reports when a session opens, with no prompt and so no model call: `initialize`, then `session/new` in a neutral folder. For the agents whose
- * own list or sign-in state is only there. Rejects with what failed (`RpcError`, `RpcTimeout`, or the program ending).
+ * Opens a session with no prompt and so no model call (`initialize`, then `session/new` in a neutral folder), for the agents whose own list or sign-in state is only there, and ends it
+ * with the program. Rejects with what failed (`RpcError`, `RpcTimeout`, or the program ending). The id is for an agent that keeps what a session leaves (Antigravity), so a read can clear its own.
  */
-export async function openedOptions(context: ProbeContext, args: string[], timeoutMs = 30_000): Promise<AcpOption[]> {
+export async function openedSession(context: ProbeContext, args: string[], timeoutMs = 30_000): Promise<OpenedSession> {
     return await withAppServer(
         context,
         async rpc => {
@@ -76,11 +82,21 @@ export async function openedOptions(context: ProbeContext, args: string[], timeo
                 clientInfo: { name: 'clowdy', title: 'Clowdy', version: '0' },
             });
 
-            return parseOptions(await rpc.call('session/new', { cwd: context.cwd, mcpServers: [] }));
+            const answer = await rpc.call('session/new', { cwd: context.cwd, mcpServers: [] });
+
+            return {
+                sessionId: isRecord(answer) ? (text(answer.sessionId) ?? '') : '',
+                options: parseOptions(answer),
+            };
         },
         timeoutMs,
         args
     );
+}
+
+/** The options of `openedSession`, for the agents whose reads leave nothing behind. */
+export async function openedOptions(context: ProbeContext, args: string[], timeoutMs = 30_000): Promise<AcpOption[]> {
+    return (await openedSession(context, args, timeoutMs)).options;
 }
 
 /**
