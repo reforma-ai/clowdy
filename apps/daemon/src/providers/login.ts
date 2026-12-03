@@ -51,6 +51,24 @@ export function parseSignInOutput(output: string): { url?: string; code?: string
     };
 }
 
+/**
+ * The arguments the login program is started with, or `undefined` when the daemon cannot run one for this agent here: it has none, or it is on a server and the only login
+ * there needs a code pasted back (`headless: false`).
+ */
+export function signInArgs(provider: Provider | undefined, headless: boolean): string[] | undefined {
+    const login = provider?.login;
+
+    if (!login) {
+        return undefined;
+    }
+
+    if (!headless || login.headless === undefined) {
+        return login.args;
+    }
+
+    return login.headless || undefined;
+}
+
 /** The last line of output that says something, for the message of a failed sign-in. */
 function lastLine(output: string): string | undefined {
     return output
@@ -76,6 +94,8 @@ export interface LoginOptions {
     now?: () => number;
     cwd: string;
     timeoutMs?: number;
+    /** The daemon runs on a server: its agents sign in with the vendor's device-code login where there is one (`Provider.login.headless`). */
+    headless?: boolean;
 }
 
 /**
@@ -87,10 +107,12 @@ export class LoginSessions {
     private sessions = new Map<string, { session: Session; proc?: AgentProcess; cancelled: boolean }>();
     private now: () => number;
     private timeoutMs: number;
+    private headless: boolean;
 
     constructor(private options: LoginOptions) {
         this.now = options.now ?? Date.now;
         this.timeoutMs = options.timeoutMs ?? SIGN_IN_TIMEOUT_MS;
+        this.headless = options.headless ?? false;
     }
 
     /** The session to show for `id`: one in progress, or one that ended recently. */
@@ -112,10 +134,17 @@ export class LoginSessions {
         return session;
     }
 
-    /** Starts the login at once and answers; progress is read with `get`. Refused when the agent has no login to run or one is running. */
+    /** Starts the login at once and answers; progress is read with `get`. Refused when the agent has no login to run here, or one is running. */
     start(id: string): void {
-        if (!this.options.providers.get(id)?.login) {
-            throw new SignInError('invalid', `Clowdy cannot sign in to ${this.options.registry.nameOf(id)} for you`);
+        const provider = this.options.providers.get(id);
+
+        if (!signInArgs(provider, this.headless)) {
+            throw new SignInError(
+                'invalid',
+                provider?.login
+                    ? `${this.options.registry.nameOf(id)} signs in with a code pasted back, which only a terminal on the server can take`
+                    : `Clowdy cannot sign in to ${this.options.registry.nameOf(id)} for you`
+            );
         }
 
         const running = this.sessions.get(id);
@@ -177,7 +206,7 @@ export class LoginSessions {
     }
 
     private async run(id: string, entry: { session: Session; proc?: AgentProcess; cancelled: boolean }): Promise<void> {
-        const provider = this.options.providers.get(id)!;
+        const args = signInArgs(this.options.providers.get(id), this.headless)!;
         const name = this.options.registry.nameOf(id);
         let target: Awaited<ReturnType<AgentRegistry['probeTarget']>>;
 
@@ -200,7 +229,7 @@ export class LoginSessions {
 
             entry.proc = await spawnInOwnGroup({
                 command: target.program,
-                args: provider.login!.args,
+                args,
                 cwd: this.options.cwd,
                 env: { ...target.env, NO_COLOR: '1', TERM: 'dumb' },
             });

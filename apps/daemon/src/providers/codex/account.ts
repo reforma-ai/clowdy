@@ -153,7 +153,10 @@ export function codexWindows(response: {
 
 /** What the daemon reads of the account Codex is signed in with, and the vendor's own login. */
 export const codexAccount = {
-    login: { args: ['login'] },
+    // `codex login` opens the browser and waits for a redirect to its own listener (`127.0.0.1:1455`), which a browser on another machine cannot reach. `--device-auth` prints
+    // `https://auth.openai.com/codex/device` and a code (`Enter this one-time code (expires in 15 minutes)`), run in a container with no account on 0.173.0 and stopped; it
+    // needs the device-code sign-in switched on in the ChatGPT settings of the account or workspace.
+    login: { args: ['login'], headless: ['login', '--device-auth'] },
     async read(context): Promise<ProviderRead> {
         try {
             return await withAppServer(
