@@ -139,6 +139,45 @@ function transfer(): DataTransfer {
 }
 
 describe('Composer files', () => {
+    it('shows a loading tile until a restored picture is retrieved', async () => {
+        const picture = { id: 'picture', name: 'picture.png', mediaType: 'image/png', size: 1 };
+        let finish!: (blob: Blob) => void;
+        reads.mockImplementationOnce(() => new Promise<Blob>(resolve => (finish = resolve)));
+        setFiles(chat.id, [{ key: 'picture', ...picture, status: 'ready', attachment: picture }]);
+
+        await mount();
+        expect(container.querySelector('[data-slot="attachment"]')?.getAttribute('aria-busy')).toBe('true');
+
+        await act(async () => finish(new Blob(['a'], { type: 'image/png' })));
+        expect(container.querySelector('[data-slot="attachment"]')?.hasAttribute('aria-busy')).toBe(false);
+    });
+
+    it('allows a restored picture to be removed while its preview is still loading', async () => {
+        const picture = { id: 'picture', name: 'picture.png', mediaType: 'image/png', size: 1 };
+        let finish!: (blob: Blob) => void;
+        reads.mockImplementationOnce(() => new Promise<Blob>(resolve => (finish = resolve)));
+        setFiles(chat.id, [{ key: 'picture', ...picture, status: 'ready', attachment: picture }]);
+
+        await mount();
+        await act(async () => button('Remove picture.png')!.click());
+        await act(async () => finish(new Blob(['a'], { type: 'image/png' })));
+
+        expect([tiles().length, deletions.mock.calls.length]).toEqual([0, 1]);
+    });
+
+    it('keeps a restored picture removable if its preview cannot be retrieved', async () => {
+        const picture = { id: 'picture', name: 'picture.png', mediaType: 'image/png', size: 1 };
+        let fail!: (error: Error) => void;
+        reads.mockImplementationOnce(() => new Promise<Blob>((_resolve, reject) => (fail = reject)));
+        setFiles(chat.id, [{ key: 'picture', ...picture, status: 'ready', attachment: picture }]);
+
+        await mount();
+        await act(async () => fail(new Error('offline')));
+        expect(container.querySelector('[data-slot="attachment"]')?.hasAttribute('aria-busy')).toBe(false);
+        await act(async () => button('Remove picture.png')!.click());
+        expect(tiles().length).toBe(0);
+    });
+
     it('keeps the daemon file if its removal cannot be saved', async () => {
         await mount();
         await pick(new File(['a'], 'a.txt', { type: 'text/plain' }));

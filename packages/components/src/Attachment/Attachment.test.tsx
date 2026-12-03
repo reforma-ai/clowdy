@@ -100,10 +100,14 @@ describe('Attachment', () => {
         render(<Attachment data={photo} />);
 
         expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:http://localhost/preview-1');
+        expect(container.querySelector('img')?.hasAttribute('data-image-loading')).toBe(true);
+        act(() => container.querySelector('img')!.dispatchEvent(new Event('load')));
+        expect(container.querySelector('img')?.hasAttribute('data-image-loading')).toBe(false);
 
         render(<Attachment data={{ ...photo, preview: undefined }} />);
 
         expect(container.querySelector('img')?.getAttribute('src')).toBe('https://example.com/photo.png');
+        expect(container.querySelector('img')?.hasAttribute('data-image-loading')).toBe(true);
     });
 
     it('recognizes an image by its media type alone', () => {
@@ -213,15 +217,24 @@ describe('Attachment', () => {
         expect(button('Remove report.pdf')).not.toBeNull();
     });
 
-    it('shows a spinner while loading, without remove, retry or the image', () => {
+    it('shows a placeholder while loading, without remove, retry or the image', () => {
         render(<Attachment data={photo} loading onRemove={vi.fn()} onRetry={vi.fn()} error />);
 
         const tile = container.querySelector('[data-slot="attachment"]');
 
         expect(tile?.getAttribute('aria-busy')).toBe('true');
-        expect(container.querySelector('[role="status"]')).not.toBeNull();
+        expect(container.querySelector('[aria-hidden="true"]')).not.toBeNull();
         expect(container.querySelector('button')).toBeNull();
         expect(container.querySelector('img')).toBeNull();
+    });
+
+    it('allows removal while the preview is loading', () => {
+        const remove = vi.fn();
+        render(<Attachment data={photo} previewLoading onRemove={remove} />);
+
+        expect(container.querySelector('[data-slot="attachment"]')?.getAttribute('aria-busy')).toBe('true');
+        press(button('Remove photo.png'));
+        expect(remove).toHaveBeenCalledTimes(1);
     });
 
     it('presses through the whole tile when onPress is set, but not while loading or on error', () => {

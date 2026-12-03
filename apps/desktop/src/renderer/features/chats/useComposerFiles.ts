@@ -1,5 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { TransportError } from '../../daemon/transport';
 import { isPicture } from '../../shared/pictures';
@@ -21,6 +21,7 @@ export function useComposerFiles(
     const { transport } = useRootStore();
     const files = useDraftFiles(key);
     const checked = useRef(new Set<string>());
+    const [previewFailures, setPreviewFailures] = useState<ReadonlySet<string>>(new Set());
 
     useEffect(() => {
         if (!projectId) return;
@@ -37,6 +38,7 @@ export function useComposerFiles(
                     if (!patchFile(key, file.key, { preview })) URL.revokeObjectURL(preview);
                 })
                 .catch(error => {
+                    setPreviewFailures(current => new Set(current).add(checkKey));
                     if (error instanceof TransportError && error.status === 404) {
                         patchFile(key, file.key, {
                             status: 'error',
@@ -162,6 +164,16 @@ export function useComposerFiles(
         remove,
         retry,
         validate,
+        previewLoading: (file: (typeof files)[number]) =>
+            Boolean(
+                file.status === 'ready' &&
+                    file.attachment &&
+                    !file.source &&
+                    !file.preview &&
+                    isPicture(file.mediaType) &&
+                    projectId &&
+                    !previewFailures.has(`${key}:${file.key}`)
+            ),
         /** Something is still going up: the message waits for it. */
         uploading: files.some(file => file.status === 'uploading'),
         /** Something did not go up: the person takes it off or tries again before sending. */

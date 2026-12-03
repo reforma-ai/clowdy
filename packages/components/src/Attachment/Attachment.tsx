@@ -8,8 +8,8 @@ import { Button } from '../Button';
 import { FileIcon } from '../FileIcon';
 import { Image } from '../Image';
 import { Lightbox } from '../Lightbox';
+import { ShimmerBlock } from '../Shimmer';
 import { Show } from '../Show';
-import { Spinner } from '../Spinner';
 import { Text } from '../Text';
 import { Tooltip } from '../Tooltip';
 import styles from './Attachment.module.css';
@@ -83,8 +83,10 @@ export function Attachments({
 
 export type AttachmentProps = Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
     data: AttachmentData;
-    /** Spinner in place of the preview. Hides remove and sets `aria-busy`. */
+    /** Placeholder in place of the preview. Hides remove and sets `aria-busy`. */
     loading?: boolean;
+    /** A preview is being retrieved; keep removal available. */
+    previewLoading?: boolean;
     /** Red outline and dimmed preview. With `onRetry`, a retry button sits over the preview. */
     error?: boolean;
     /** Shows the retry button while `error`. */
@@ -93,7 +95,7 @@ export type AttachmentProps = Omit<HTMLAttributes<HTMLDivElement>, 'children'> &
     onRemove?: () => void;
     /**
      * Makes the whole card a button. Remove stays a sibling, so no `<button>` nests in another.
-     * Ignored while `loading` or `error`.
+     * Ignored while loading the attachment or its preview, or on error.
      */
     onPress?: ComponentProps<typeof Button>['onPress'];
 };
@@ -102,6 +104,7 @@ export type AttachmentProps = Omit<HTMLAttributes<HTMLDivElement>, 'children'> &
 export function Attachment({
     data,
     loading = false,
+    previewLoading = false,
     error = false,
     onRetry,
     onRemove,
@@ -112,19 +115,15 @@ export function Attachment({
     const label = attachmentLabel(data);
     const src = imageSource(data);
     const [failedSrc, setFailedSrc] = useState<string>();
-    const interactive = onPress !== undefined && !loading && !error && (!src || src !== failedSrc);
+    const interactive = onPress !== undefined && !loading && !previewLoading && !error && (!src || src !== failedSrc);
     const removable = onRemove !== undefined && !loading;
     const size = data.size === undefined ? undefined : formatFileSize(data.size);
 
     const content = (
         <>
             <Show
-                when={!loading}
-                fallback={
-                    <div className={cn(styles.preview, styles.previewLoading)}>
-                        <Spinner size="xs" />
-                    </div>
-                }
+                when={!loading && !previewLoading}
+                fallback={<ShimmerBlock className={cn(styles.preview, styles.previewLoading)} />}
             >
                 <Show
                     when={error}
@@ -169,12 +168,12 @@ export function Attachment({
                 )}
                 role="group"
                 aria-label={label}
-                aria-busy={loading || undefined}
+                aria-busy={loading || previewLoading || undefined}
                 data-slot="attachment"
                 data-attachment-id={data.id ?? data.filename}
                 data-interactive={interactive || undefined}
                 data-removable={removable || undefined}
-                data-loading={loading || undefined}
+                data-loading={loading || previewLoading || undefined}
                 data-error={error || undefined}
                 {...props}
             >
@@ -242,6 +241,7 @@ function AttachmentPreview({
     onError: (src: string | undefined) => void;
 }) {
     const src = imageSource(data);
+    const [loadedSrc, setLoadedSrc] = useState<string>();
 
     return (
         <Show
@@ -254,12 +254,19 @@ function AttachmentPreview({
                 </div>
             }
         >
-            <Image
-                className={cn(styles.preview, styles.previewImg)}
-                src={src}
-                alt={label}
-                onError={() => onError(src)}
-            />
+            <div className={cn(styles.preview, styles.previewImageContainer)}>
+                <Image
+                    className={cn(styles.preview, styles.previewImg)}
+                    src={src}
+                    alt={label}
+                    data-image-loading={loadedSrc !== src || undefined}
+                    onLoad={() => setLoadedSrc(src)}
+                    onError={() => onError(src)}
+                />
+                <Show when={loadedSrc !== src}>
+                    <ShimmerBlock className={cn(styles.preview, styles.previewImageLoading)} />
+                </Show>
+            </div>
         </Show>
     );
 }

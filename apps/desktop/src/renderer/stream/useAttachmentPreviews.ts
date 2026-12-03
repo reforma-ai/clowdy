@@ -7,11 +7,13 @@ import type { Attachment } from '@clowdy/protocol';
 
 /**
  * The pictures among a message's files as `blob:` URLs by attachment id, fetched when the message shows and let go of when it
- * goes. A file that cannot be fetched, or is not a picture, has no entry and shows as its icon.
+ * goes. A failed fetch has a null entry, so callers can distinguish it from a pending preview.
  */
-export function useAttachmentPreviews(attachments: readonly Attachment[] | undefined): ReadonlyMap<string, string> {
+export function useAttachmentPreviews(
+    attachments: readonly Attachment[] | undefined
+): ReadonlyMap<string, string | null> {
     const { attachmentBlob } = use(StreamLinksContext);
-    const [previews, setPreviews] = useState<ReadonlyMap<string, string>>(new Map());
+    const [previews, setPreviews] = useState<ReadonlyMap<string, string | null>>(new Map());
 
     useEffect(() => {
         const pictures = (attachments ?? []).filter(attachment => isPicture(attachment.mediaType));
@@ -32,7 +34,9 @@ export function useAttachmentPreviews(attachments: readonly Attachment[] | undef
                     urls.push(url);
                     setPreviews(current => new Map(current).set(attachment.id, url));
                 },
-                () => undefined
+                () => {
+                    if (!gone) setPreviews(current => new Map(current).set(attachment.id, null));
+                }
             );
         }
 

@@ -2,6 +2,7 @@ import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachmen
 import { Show } from '@clowdy/components/Show';
 import { use, useEffect, useState } from 'react';
 
+import { isPicture } from '../shared/pictures';
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
 import { MessageActions, type MessageActionsConfig } from './MessageActions';
@@ -43,7 +44,7 @@ export function UserBubble({ text, attachments, at, actions, turn, animateEntry 
     useEffect(() => {
         if (animateEntry) setEntering(true);
     }, [animateEntry]);
-    const { taskOfKey, skillOfName } = use(StreamLinksContext);
+    const { taskOfKey, skillOfName, attachmentBlob } = use(StreamLinksContext);
     const previews = useAttachmentPreviews(attachments);
     const body = <Markdown text={personMarkdown(text, { taskOfKey, skillOfName })} fromPerson />;
     // A swipe is the Reply button's other way in: it needs the same handler and words.
@@ -66,8 +67,11 @@ export function UserBubble({ text, attachments, at, actions, turn, animateEntry 
                                 filename: attachment.name,
                                 mediaType: attachment.mediaType,
                                 size: attachment.size,
-                                preview: previews.get(attachment.id),
+                                preview: previews.get(attachment.id) ?? undefined,
                             }}
+                            loading={Boolean(
+                                attachmentBlob && isPicture(attachment.mediaType) && !previews.has(attachment.id)
+                            )}
                         />
                     ))}
                 </Attachments>

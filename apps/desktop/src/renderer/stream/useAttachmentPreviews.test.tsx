@@ -16,7 +16,7 @@ const page: Attachment = { id: 'a-3', name: 'page.html', mediaType: 'text/html',
 
 let container: HTMLDivElement;
 let root: Root;
-let shown: ReadonlyMap<string, string>;
+let shown: ReadonlyMap<string, string | null>;
 const created: Blob[] = [];
 const revoked: string[] = [];
 
@@ -84,6 +84,6 @@ describe('useAttachmentPreviews', () => {
             )
         );
 
-        expect(shown.size).toBe(0);
+        expect(shown.get(picture.id)).toBeNull();
     });
 });

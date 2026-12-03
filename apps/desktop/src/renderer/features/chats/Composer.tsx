@@ -998,6 +998,7 @@ export function Composer({
                                             preview: file.preview,
                                         }}
                                         loading={file.status === 'uploading'}
+                                        previewLoading={attach.previewLoading(file)}
                                         error={file.status === 'error'}
                                         onRetry={draftLocked || !file.source ? undefined : () => attach.retry(file.key)}
                                         onRemove={
