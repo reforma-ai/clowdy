@@ -1,7 +1,7 @@
 import { homedir, tmpdir } from 'node:os';
 
 import { PROVIDERS } from './builtin';
-import { LoginSessions } from './login';
+import { LoginSessions, signInArgs } from './login';
 import { Maintenance } from './maintenance';
 import { ReleaseChecks } from './releases';
 
@@ -13,6 +13,8 @@ import type { ProbeContext, Provider } from './types';
 const FRESH_MS = 90_000;
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
+/** Shown under a signed-out agent whose only login asks for a code to be pasted back, on a server (`Provider.login.headless: false`). */
+const PASTE_CODE_NOTE = 'Signing in asks for a code to paste back, which only a terminal on the server can take';
 
 /** How long a read that failed `failures` times in a row waits before the next one: 30 s, 60 s, up to 5 min. */
 const retryDelay = (failures: number) => Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (failures - 1));
@@ -30,6 +32,11 @@ export interface ProvidersOptions {
     cwd?: string;
     loginTimeoutMs?: number;
     dataDir?: string;
+    /**
+     * The daemon runs on a server, where the person's browser is on another machine: a login that redirects to this host's loopback cannot finish, so the agents sign in with
+     * the vendor's device-code login where there is one (`Provider.login.headless`). Linux is a server here: the app runs on macOS and Windows only.
+     */
+    headless?: boolean;
 }
 
 interface Entry {
@@ -54,6 +61,7 @@ export class ProvidersService {
     private now: () => number;
     private freshMs: number;
     private logins: LoginSessions;
+    private headless: boolean;
     private releases: ReleaseChecks;
     private maintenance: Maintenance;
     /** Fires in `stop`: programs a read started end, and nothing starts or announces after it. */
@@ -78,6 +86,7 @@ export class ProvidersService {
             id => this.maintenance.updaterTarget(id)
         );
         this.freshMs = options.freshMs ?? FRESH_MS;
+        this.headless = options.headless ?? (options.platform ?? process.platform) === 'linux';
         this.logins = new LoginSessions({
             registry: options.registry,
             providers: this.providers,
@@ -87,6 +96,7 @@ export class ProvidersService {
             now: this.now,
             cwd: options.cwd ?? tmpdir(),
             timeoutMs: options.loginTimeoutMs,
+            headless: this.headless,
         });
     }
 
@@ -126,12 +136,18 @@ export class ProvidersService {
 
             const entry = this.entries.get(info.id);
             const signInSession = this.logins.get(info.id);
+            const canSignIn = signInArgs(provider, this.headless) !== undefined;
+            // A login the card cannot run here still has a place: a terminal. Say why, next to the command the card shows for it.
+            const signIn =
+                provider.login && !canSignIn && entry?.signIn?.status === 'signed-out'
+                    ? { ...entry.signIn, detail: PASTE_CODE_NOTE }
+                    : entry?.signIn;
 
             return {
                 ...info,
-                canSignIn: provider.login !== undefined,
+                canSignIn,
                 ...(signInSession && { signInSession }),
-                ...(entry?.signIn && { signIn: entry.signIn }),
+                ...(signIn && { signIn }),
                 ...(entry?.usage && { usage: entry.usage }),
             };
         });

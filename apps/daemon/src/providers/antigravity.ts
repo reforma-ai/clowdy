@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+
 import { chatTitleSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 import { failedRead, modelsOf, openedSession } from './acp-options';
@@ -128,6 +130,32 @@ async function antigravityModels(context: ProbeContext): Promise<AgentModels> {
 }
 
 /**
+ * The manifest of the release for this machine, named as the vendor's installer names it (`install.sh`: `darwin_arm64`, `windows_amd64`, `linux_arm64`, `linux_amd64_musl`). On Linux
+ * the installer takes the musl one when a musl loader is installed; the daemon's own Bun is glibc, but a server may carry both, so the same file decides here.
+ */
+export function antigravityPlatform(
+    platform: NodeJS.Platform,
+    arch: string,
+    exists: (path: string) => boolean
+): string | undefined {
+    const os =
+        platform === 'darwin'
+            ? 'darwin'
+            : platform === 'win32'
+              ? 'windows'
+              : platform === 'linux'
+                ? 'linux'
+                : undefined;
+    const cpu = arch === 'x64' ? 'amd64' : arch === 'arm64' ? 'arm64' : undefined;
+    if (!os || !cpu) return undefined;
+    if (os !== 'linux') return `${os}_${cpu}`;
+
+    return exists(`/lib/libc.musl-${arch === 'x64' ? 'x86_64' : 'aarch64'}.so.1`)
+        ? `linux_${cpu}_musl`
+        : `linux_${cpu}`;
+}
+
+/**
  * Antigravity keeps its own conversations and account, independently of Gemini CLI. Measured on 1.5.22 (macOS arm64, 2026-12-02; `.briefback/provider-trial/antigravity.md`), signed in on a
  * Starter Quota account, with real chats through a throwaway daemon and raw ACP runs:
  * - `session/new` reports `model` (one model, `gemini-4-hydrogen`), `thought_level` (low, medium, high, xhigh; high is the default) and `mode` (`default`, `accept-edits`, `auto`, `plan`),
@@ -152,11 +180,9 @@ export const antigravity: Provider = {
     installGuide: 'https://antigravity.google/docs/getting-started?tab=cli',
     updateGuide: 'https://antigravity.google/docs/getting-started?tab=cli',
     async latestRelease(fetcher, signal) {
-        const os = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'windows' : undefined;
-        const arch = process.arch === 'x64' ? 'amd64' : process.arch === 'arm64' ? 'arm64' : undefined;
-        // Linux has distinct musl and glibc manifests; an unverified libc stays unknown.
-        if (!os || !arch) throw new Error('The Antigravity release platform is unknown');
-        const url = `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${os}_${arch}.json`;
+        const platform = antigravityPlatform(process.platform, process.arch, existsSync);
+        if (!platform) throw new Error('The Antigravity release platform is unknown');
+        const url = `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${platform}.json`;
         const response = await fetcher(url, { signal });
         if (!response.ok) throw new Error('Cannot read the Antigravity release');
         const data: unknown = await response.json();
