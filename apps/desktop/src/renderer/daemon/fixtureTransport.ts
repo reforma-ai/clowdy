@@ -2933,7 +2933,14 @@ export class FixtureTransport implements Transport {
             }
             case 'agent.maintain': {
                 const agent = data.agents.find(candidate => candidate.id === command.id);
-                if (!agent || (command.action === 'install' ? !agent.canInstall : !agent.canUpdate))
+                if (command.mode === 'global' && !agent?.canInstallGlobally)
+                    return fail('invalid', 'Global installation is not available');
+                if (
+                    !agent ||
+                    (command.action === 'install'
+                        ? !(command.mode === 'global' ? agent.canInstallGlobally : agent.canInstall)
+                        : !agent.canUpdate)
+                )
                     return fail('invalid', 'Automatic installation is not available');
                 if (agent.maintenance?.state === 'running')
                     return fail('conflict', 'An installation is already running');
