@@ -8,8 +8,8 @@ import { Maintenance } from '../src/providers/maintenance';
 
 import type { Provider } from '../src/providers/types';
 
-/** The programs of Kimi Code and Qwen Code the tests fake (`fake-agent-cli.ts`). */
-export type FakeKind = 'kimi' | 'qwen';
+/** The programs the tests fake (`fake-agent-cli.ts`). */
+export type FakeKind = 'kimi';
 
 const FIXTURE = new URL('./fake-agent-cli.ts', import.meta.url).pathname;
 
