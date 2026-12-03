@@ -169,10 +169,26 @@ describe('chat notifications', () => {
         expect(show).not.toHaveBeenCalled();
         expect(playSound).not.toHaveBeenCalled();
     });
-    it('plays the sound without a notification for a thread when only chats are selected', () => {
+    it.each([
+        ['chats', false],
+        ['chats-and-threads', true],
+    ] as const)('filters thread completion alerts with scope %s', (scope, alerts) => {
+        notificationPreferences.setScope(scope);
+        notificationPreferences.setDelivery('toast');
         notifyActivity(completion('generation-1', true), root(true));
-        expect(show).not.toHaveBeenCalled();
-        expect(playSound).toHaveBeenCalledWith('notification-3');
+        expect([vi.mocked(showNotificationToast).mock.calls.length, vi.mocked(playSound).mock.calls.length]).toEqual(
+            alerts ? [1, 1] : [0, 0]
+        );
+    });
+    it.each([
+        ['chats', false],
+        ['chats-and-threads', true],
+        ['attention', true],
+        ['none', false],
+    ] as const)('filters thread attention alerts with scope %s', (scope, alerts) => {
+        notificationPreferences.setScope(scope);
+        notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, awaitingUser: true } }), root(true));
+        expect([show.mock.calls.length, vi.mocked(playSound).mock.calls.length]).toEqual(alerts ? [1, 1] : [0, 0]);
     });
     it('announces a newly opened question with the attention sound', () => {
         notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, awaitingUser: true } }), root());
@@ -214,11 +230,11 @@ describe('chat notifications', () => {
         if (sounds) expect(playSound).toHaveBeenCalledWith('notification-3');
         vi.restoreAllMocks();
     });
-    it('plays completion sounds without a notification in attention-only mode', () => {
+    it('suppresses completion sounds and notifications in attention-only mode', () => {
         notificationPreferences.setScope('attention');
         notifyActivity(completion(), root());
         expect(show).not.toHaveBeenCalled();
-        expect(playSound).toHaveBeenCalledWith('notification-3');
+        expect(playSound).not.toHaveBeenCalled();
     });
     it('shows an in-app notification instead of calling the system', () => {
         notificationPreferences.setDelivery('toast');
@@ -253,10 +269,10 @@ describe('chat notifications', () => {
         notifyActivity(completion(), root());
         expect(showNotificationToast).not.toHaveBeenCalled();
     });
-    it('plays sounds when notifications are disabled', () => {
+    it('suppresses sounds when notifications are disabled', () => {
         notificationPreferences.setScope('none');
         notifyActivity(completion(), root());
         expect(show).not.toHaveBeenCalled();
-        expect(playSound).toHaveBeenCalledWith('notification-3');
+        expect(playSound).not.toHaveBeenCalled();
     });
 });

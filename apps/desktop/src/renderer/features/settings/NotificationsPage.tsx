@@ -74,7 +74,7 @@ export const NotificationsPage = observer(function NotificationsPage({
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
                         title="Notify me about"
-                        description="Choose which chat events show a notification"
+                        description="Choose which chat events play sounds and show notifications"
                     >
                         <Select
                             aria-label="Notify me about"
@@ -171,7 +171,7 @@ export const NotificationsPage = observer(function NotificationsPage({
             </SettingsLayout.Section>
             <SettingsLayout.Section
                 title="Sounds"
-                description="Sounds play for chats and threads independently of notifications"
+                description="Sounds follow your choices in Notify me about and In the open chat"
             >
                 <SettingsLayout.Card divided>
                     <SoundRow

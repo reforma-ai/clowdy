@@ -69,12 +69,12 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
     const chat = data.type === 'chat.upserted' ? data.chat : root.activity.chats.get(chatId);
     if (!chat || chat.archivedAt !== undefined) return;
     const scope = notificationPreferences.scope;
-    const notify =
+    const eligible =
         scope !== 'none' &&
         (scope !== 'attention' || kind === 'attention') &&
         (scope !== 'chats' || !chat.parentChatId);
 
-    if (intermediate && !notify) return;
+    if (!eligible) return;
 
     const ui = root.selectedProjectUi;
     const project = root.selectedProject;
@@ -96,7 +96,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
             ui.draft
         ).chat?.id === chatId &&
         !ui.runId;
-    if ((!visible || notificationPreferences.notificationInOpenChat) && notify) {
+    if (!visible || notificationPreferences.notificationInOpenChat) {
         const notification = {
             kind: failed ? ('failure' as const) : kind,
             title: chat.title.slice(0, 512) || 'Chat',
