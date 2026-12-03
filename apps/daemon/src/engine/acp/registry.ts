@@ -5,6 +5,7 @@ import { COMMIT_MESSAGE_SETTING_ID, PERMISSION_PRESET_NAMES, PERMISSION_PRESETS 
 import { errorMessage } from '../../errors';
 import { PROVIDERS } from '../../providers/builtin';
 import { managedProgram } from '../../providers/maintenance';
+import { chooseNode, privateNode, privateNodeDirs, withNodeFirst } from '../../providers/node-runtime';
 import { clientPermissions } from '../../providers/permissions';
 import { AGENT_ID, commitMessageSetting } from './catalog';
 import { Discovery } from './discovery';
@@ -13,11 +14,13 @@ import { SecretBox } from './secretBox';
 
 import type {
     AgentInfo,
+    AgentNode,
     AgentPermissions,
     AgentSetting,
     CommitMessageProvider,
     PermissionPresetId,
 } from '@clowdy/protocol';
+import type { NodeChoice } from '../../providers/node-runtime';
 import type { PermissionSupport, Provider } from '../../providers/types';
 import type {
     AgentOverride,
@@ -130,7 +133,11 @@ export class AgentRegistry {
         });
         this.discovery =
             options.discovery ??
-            new Discovery({ providerInstallDirs: this.specs.flatMap(spec => spec.installDirs ?? []) });
+            new Discovery({
+                providerInstallDirs: this.specs.flatMap(spec => spec.installDirs ?? []),
+                // The private Node.js is the fallback: the person's own comes first on the path.
+                fallbackDirs: privateNodeDirs(options.dataDir),
+            });
         this.now = options.now ?? Date.now;
         this.platform = options.platform ?? process.platform;
         this.runtime =
@@ -145,9 +152,28 @@ export class AgentRegistry {
         }
     }
 
-    /** The search path agents get (the login shell's). */
+    /** The search path agents get: the login shell's, then the private Node.js of Clowdy (see `providers/node-runtime.ts`). */
     path(): Promise<string> {
         return this.discovery.path();
+    }
+
+    /**
+     * Which Node.js a program that needs at least `minNode` runs on: the person's own where it works, else Clowdy's private copy, else none (`needNpm`: an npm install also
+     * needs the person's npm). `fresh` reads the person's environment again.
+     */
+    async node(minNode: string | undefined, needNpm: boolean, fresh = false): Promise<NodeChoice> {
+        return chooseNode(await this.discovery.systemNode(fresh), privateNode(this.dataDir), minNode, needNpm);
+    }
+
+    /**
+     * The search path of one agent's process. The private Node.js is last, after the person's own, so theirs wins; but a client whose Node.js is older than it needs
+     * (`managedNpm.minNode`, Kimi Code) starts with `#!/usr/bin/env node`, so there the private one goes first, as it does for the install that made the client.
+     */
+    async pathFor(id: string): Promise<string> {
+        const minNode = this.providers.find(provider => provider.spec.id === id)?.managedNpm?.minNode;
+        const path = await this.path();
+
+        return minNode ? withNodeFirst(await this.node(minNode, false), path) : path;
     }
 
     /** Whether `id` names an agent, installed or not. Cheap and synchronous: a run on a missing agent fails with a message instead. */
@@ -274,7 +300,7 @@ export class AgentRegistry {
 
         return {
             program: agent.program,
-            env: buildAgentEnv({ daemonEnv, path: await this.path(), set: agent.env }),
+            env: buildAgentEnv({ daemonEnv, path: await this.pathFor(id), set: agent.env }),
         };
     }
 
@@ -661,6 +687,16 @@ export class AgentRegistry {
         };
     }
 
+    /** What the environment has of the Node.js and npm an npm install of a client needs (`AgentInfo.node`); `Maintenance.decorate` adds what can be done about it. */
+    private async nodeOf(minNode: string | undefined): Promise<AgentNode> {
+        const choice = await this.node(minNode, true);
+        const required = minNode && { required: minNode };
+
+        return choice.source === 'none'
+            ? { state: choice.state, ...required, ...(choice.found && { found: choice.found }) }
+            : { state: 'ready', ...required };
+    }
+
     private async describe(entry: Entry): Promise<AgentInfo> {
         const override = this.effectiveOverride(entry.id);
         const resolution = await this.build(entry, false);
@@ -683,7 +719,12 @@ export class AgentRegistry {
             ...(program && { path: program }),
             ...(!program && !override.path && installGuide && { installGuide }),
             ...(program && provider?.updateGuide && { updateGuide: provider.updateGuide }),
-            ...(program && { version: await this.discovery.version(program) }),
+            ...(provider?.managedNpm &&
+                this.dataDir &&
+                ['darwin', 'linux'].includes(this.platform) && {
+                    node: await this.nodeOf(provider.managedNpm.minNode),
+                }),
+            ...(program && { version: await this.discovery.version(program, await this.pathFor(entry.id)) }),
             launch,
             ...(fetches && { fetches }),
             ...(spec?.login && { login: spec.login }),

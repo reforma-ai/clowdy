@@ -1475,3 +1475,110 @@ describe('the advanced settings', () => {
         expect(command).not.toHaveBeenCalled();
     });
 });
+
+describe('Node.js for the clients npm installs', () => {
+    /** Codex and Cursor both wait for a Node.js: `Codex` needs none in particular, `Cursor` stands in for a client with a minimum. */
+    const waiting = (state: 'missing' | 'old' = 'missing') =>
+        new FixtureTransport({
+            data: (() => {
+                const data = createFixtureData();
+
+                for (const [id, node] of [
+                    ['codex', { state, canInstall: true }],
+                    [
+                        'cursor',
+                        { state, required: '22.19.0', canInstall: true, ...(state === 'old' && { found: '18.19.1' }) },
+                    ],
+                ] as const) {
+                    const agent = data.agents.find(candidate => candidate.id === id)!;
+
+                    agent.status = 'missing';
+                    agent.canInstall = true;
+                    agent.node = node;
+                    delete agent.path;
+                }
+
+                return data;
+            })(),
+        });
+
+    it('offers one Install Node.js for the environment, and holds the install buttons until it ran', async () => {
+        await start(waiting());
+
+        expect(container.textContent).toContain(
+            'Codex and Cursor need Node.js 22.19.0 or newer, and this environment has none'
+        );
+        expect(container.querySelectorAll('button, a')).toSatisfy(
+            (all: NodeListOf<Element>) => [...all].filter(item => item.textContent === 'Install Node.js').length === 1
+        );
+        expect(card('Codex').textContent).toContain('Needs Node.js, and this environment has none');
+        expect(card('Cursor').textContent).toContain('Needs Node.js 22.19.0 or newer, and this environment has none');
+        expect(button(card('Codex'), 'Install')!.hasAttribute('disabled')).toBe(true);
+        expect(button(card('Cursor'), 'Install')!.hasAttribute('disabled')).toBe(true);
+
+        const command = vi.spyOn(store, 'command');
+
+        await press(button(container, 'Install Node.js'));
+        expect(command).toHaveBeenCalledWith({ type: 'agents.installNode' });
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.node?.state).toBe('ready'));
+        await draw();
+
+        expect(container.textContent).toContain('Installed Node.js 24.12.0');
+        expect(container.textContent).not.toContain('need Node.js');
+        expect(button(container, 'Install Node.js')).toBeUndefined();
+        expect(button(card('Codex'), 'Install')!.hasAttribute('disabled')).toBe(false);
+        expect(card('Codex').textContent).not.toContain('Needs Node.js');
+    });
+
+    it('says what the environment has when its Node.js is too old', async () => {
+        await start(waiting('old'));
+
+        expect(container.textContent).toContain('need Node.js 22.19.0 or newer, and this environment has 18.19.1');
+        expect(card('Cursor').textContent).toContain(
+            'Needs Node.js 22.19.0 or newer, and this environment has 18.19.1'
+        );
+    });
+
+    it('shows the install while it runs without a second button, and why it failed', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.node = { state: 'missing', job: { state: 'running', message: 'Downloading Node.js 24.12.0' } };
+                delete agent.path;
+            })
+        );
+
+        expect(container.textContent).toContain('Downloading Node.js 24.12.0');
+        expect(button(container, 'Install Node.js')).toBeUndefined();
+        expect(button(card('Codex'), 'Install')!.hasAttribute('disabled')).toBe(true);
+
+        await act(async () => reactRoot.unmount());
+        reactRoot = createRoot(container);
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.node = {
+                    state: 'missing',
+                    canInstall: true,
+                    job: { state: 'failed', message: 'The download does not match its checksum, so it was not used' },
+                };
+                delete agent.path;
+            })
+        );
+
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+            'The download does not match its checksum, so it was not used'
+        );
+        // The same press tries again.
+        expect(button(container, 'Install Node.js')).toBeDefined();
+    });
+
+    it('has no notice where no client waits for a Node.js', async () => {
+        await start();
+
+        expect(button(container, 'Install Node.js')).toBeUndefined();
+        expect(container.textContent).not.toContain('Node.js');
+    });
+});

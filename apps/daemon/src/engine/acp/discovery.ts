@@ -4,6 +4,8 @@ import { delimiter, join } from 'node:path';
 
 import { buildAgentEnv } from './env';
 
+import type { SystemNode } from '../../providers/node-runtime';
+
 type Env = Record<string, string | undefined>;
 
 const SHELL_TIMEOUT_MS = 4000;
@@ -26,6 +28,8 @@ export interface DiscoveryOptions {
     installDirs?: string[];
     /** Provider-declared paths relative to the home directory. */
     providerInstallDirs?: readonly string[];
+    /** Folders put after every other in `path()`, asked each time: the program of the person with the same name wins (the private Node.js of Clowdy, `providers/node-runtime.ts`). */
+    fallbackDirs?: () => readonly string[];
 }
 
 /** Folders where agents get installed that a GUI app's `PATH` does not have. */
@@ -104,7 +108,9 @@ export class Discovery {
     private home: string;
     private readLogin: () => Promise<string | undefined>;
     private extraDirs: string[];
+    private fallbackDirs: () => readonly string[];
     private dirsPromise?: Promise<string[]>;
+    private nodePromise?: Promise<SystemNode>;
 
     constructor(options: DiscoveryOptions = {}) {
         this.env = options.env ?? process.env;
@@ -112,6 +118,7 @@ export class Discovery {
         this.home = options.home ?? homedir();
         this.readLogin = options.loginPath ?? (() => readLoginPath(this.env));
         this.extraDirs = options.installDirs ?? installDirs(this.home, options.providerInstallDirs ?? []);
+        this.fallbackDirs = options.fallbackDirs ?? (() => []);
     }
 
     /** The folders searched, in order, without repeats. */
@@ -128,9 +135,42 @@ export class Discovery {
         return this.dirsPromise;
     }
 
-    /** The search path as a string, for the environment of an agent. */
-    async path(): Promise<string> {
+    /** The search path of the person's own environment, without what Clowdy adds after it. */
+    async systemPath(): Promise<string> {
         return (await this.dirs()).join(delimiter);
+    }
+
+    /** The search path as a string, for the environment of an agent: the person's own, then the fallback folders. */
+    async path(): Promise<string> {
+        return [...new Set([...(await this.dirs()), ...this.fallbackDirs()])].join(delimiter);
+    }
+
+    /** The person's own `node` and `npm` and the version of that `node`; read once, until `refresh` or `fresh`. */
+    systemNode(fresh = false): Promise<SystemNode> {
+        if (fresh) {
+            this.nodePromise = undefined;
+        }
+
+        this.nodePromise ??= (async () => {
+            const PATH = await this.systemPath();
+            const node = Bun.which('node', { PATH });
+            const npm = Bun.which('npm', { PATH });
+            const out = node
+                ? await capture(node, ['--version'], {
+                      env: buildAgentEnv({ daemonEnv: this.env, path: PATH }),
+                      timeoutMs: VERSION_TIMEOUT_MS,
+                  })
+                : undefined;
+            const version = out ? parseVersion(out) : undefined;
+
+            return {
+                ...(node && { node }),
+                ...(npm && { npm }),
+                ...(version && /^\d+\.\d+\.\d+$/.test(version) && { version }),
+            };
+        })();
+
+        return this.nodePromise;
     }
 
     /** The first of `names` that exists as a program. A name with a path separator is checked as it is. */
@@ -151,13 +191,14 @@ export class Discovery {
     /** Forgets the cached search path, for when the user installed something and asks to look again. */
     refresh(): void {
         this.dirsPromise = undefined;
+        this.nodePromise = undefined;
     }
 
-    /** What `<program> --version` prints as a version, or `undefined` when it prints nothing usable in time. */
-    async version(program: string): Promise<string | undefined> {
+    /** What `<program> --version` prints as a version, or `undefined` when it prints nothing usable in time. `path` is the search path it runs with (an agent's own, see `AgentRegistry.pathFor`). */
+    async version(program: string, path?: string): Promise<string | undefined> {
         // The program is the user's, possibly one they pointed us at by hand: it gets what an agent gets, not the daemon's secrets.
         const out = await capture(program, ['--version'], {
-            env: buildAgentEnv({ daemonEnv: this.env, path: await this.path() }),
+            env: buildAgentEnv({ daemonEnv: this.env, path: path ?? (await this.path()) }),
             timeoutMs: VERSION_TIMEOUT_MS,
             stderr: true,
         });

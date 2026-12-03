@@ -44,6 +44,8 @@ export interface AgentInfo {
      */
     installCommand?: string;
     maintenance?: AgentMaintenance;
+    /** The Node.js an npm install of this client needs, as the selected environment has it. Present for the clients Clowdy installs with npm. */
+    node?: AgentNode;
     /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.8.0`. */
     launch: string;
     /** The package fetched on first start (an adapter), when there is one. Needs network once. */
@@ -93,6 +95,30 @@ export type AgentMaintenance =
     /** `message`: what an installation or an update of the person's own copy came to: the version (`Installed 2.1.325`), its change (`Updated from 2.1.312 to 2.1.320`), or the CLI's own words. */
     | { state: 'done'; action: 'install' | 'update'; message?: string }
     | { state: 'failed'; action: 'install' | 'update'; message: string };
+
+/**
+ * The Node.js a Clowdy-made copy of a client is installed with (npm runs on it, and the client starts with `node`), as the selected environment has it. The person's own wins where it
+ * works; where it does not, `agents.installNode` puts one of Clowdy's own into the daemon's data folder. The same answer for every client of the environment, but for `required`.
+ */
+export interface AgentNode {
+    /** `ready`: a Node.js and npm that do (the person's own, or the private copy); `missing`: none; `old`: the one there is older than `required`. */
+    state: 'ready' | 'missing' | 'old';
+    /** The lowest Node.js version the client needs, when it names one. */
+    required?: string;
+    /** The version of the person's own Node.js, for `old`. */
+    found?: string;
+    /** Whether `agents.installNode` can run here. Absent where it cannot (Windows installs nothing for the client either). */
+    canInstall?: boolean;
+    /** The install of the private Node.js, one for the environment: the last or the running one. */
+    job?: AgentNodeJob;
+}
+
+export type AgentNodeJob =
+    /** `message`: what the install is doing (`Downloading Node.js 24.12.0`). */
+    | { state: 'running'; message?: string }
+    /** `message`: what was installed (`Installed Node.js 24.12.0`). */
+    | { state: 'done'; message?: string }
+    | { state: 'failed'; message: string };
 
 export type AgentRelease =
     | { state: 'checking' | 'unknown' }

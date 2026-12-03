@@ -432,7 +432,7 @@ export class AcpSession implements EngineSession {
      * which can take a while the first time. Each start has an access of its own, so the process of a start that is over keeps none.
      */
     private async launch(agent: ResolvedAgent): Promise<AgentProcess | undefined> {
-        const path = await this.deps.registry.path();
+        const path = await this.deps.registry.pathFor(agent.id);
 
         if (this.signal.aborted) {
             return undefined;
