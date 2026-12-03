@@ -2,6 +2,7 @@ import { Chip } from '@clowdy/components/Chip';
 
 import { StatusIcon, statusTone } from '../features/tasks/status';
 import { useProjectState, useProjectUi } from '../stores';
+import { TaskPreview } from './TaskPreview';
 
 import type { Task, TaskStatus } from '@clowdy/protocol';
 import type { PressEvent } from 'react-aria-components';
@@ -22,21 +23,26 @@ export function taskChipIcon(status: TaskStatus | undefined) {
 /** A task key with the current status's icon and tone, opening the task when pressed. Its name carries the status, which the icon shows. */
 export function TaskChipButton({ task, onPress, onPressStart, className }: TaskChipProps) {
     const project = useProjectState();
-    const statusId = project.taskById(task.id)?.statusId ?? task.statusId;
+    const current = project.taskById(task.id);
+    const statusId = current?.statusId ?? task.statusId;
     const status = project.statuses.find(candidate => candidate.id === statusId);
 
     return (
-        <Chip
-            className={className}
-            tone={statusTone(status?.category)}
-            icon={taskChipIcon(status)}
-            tooltip={task.title}
-            aria-label={status ? `${task.key}, ${status.name}` : undefined}
-            onPress={onPress}
-            onPressStart={onPressStart}
-        >
-            {task.key}
-        </Chip>
+        <TaskPreview title={current?.title ?? task.title} description={current?.description}>
+            {previewId => (
+                <Chip
+                    className={className}
+                    tone={statusTone(status?.category)}
+                    icon={taskChipIcon(status)}
+                    aria-describedby={previewId}
+                    aria-label={status ? `${task.key}, ${status.name}` : undefined}
+                    onPress={onPress}
+                    onPressStart={onPressStart}
+                >
+                    {task.key}
+                </Chip>
+            )}
+        </TaskPreview>
     );
 }
 
