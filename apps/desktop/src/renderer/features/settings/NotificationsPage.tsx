@@ -3,6 +3,7 @@ import { Button } from '@clowdy/components/Button';
 import { ListBoxItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Switch } from '@clowdy/components/Switch';
 import { Play, Stop } from '@clowdy/icons/12';
 import { observer } from 'mobx-react-lite';
 
@@ -87,6 +88,17 @@ export const NotificationsPage = observer(function NotificationsPage({
                         >
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Replies while agents work"
+                        description="Notify when a chat replies while nested agents or threads are still working"
+                    >
+                        <Switch
+                            size="sm"
+                            aria-label="Replies while agents work"
+                            isSelected={preferences.intermediateReply}
+                            onChange={value => preferences.setIntermediateReply(value)}
+                        />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         title="Show notifications as"

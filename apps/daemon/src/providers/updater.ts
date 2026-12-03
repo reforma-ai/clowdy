@@ -61,7 +61,13 @@ export interface UpdaterRun {
 }
 
 /** What a program that ended came to, in its own words when it printed any. */
-function outcome(run: RunResult, command: string, timeoutMs: number, what: string): UpdaterRun {
+function outcome(
+    run: RunResult,
+    command: string,
+    timeoutMs: number,
+    what: string,
+    explain?: (output: string) => string | undefined
+): UpdaterRun {
     if (run.error === 'stopped') {
         return { ok: false, message: `The ${what} was interrupted` };
     }
@@ -77,7 +83,13 @@ function outcome(run: RunResult, command: string, timeoutMs: number, what: strin
     const said = outputTail(`${run.stdout}\n${run.stderr}`);
 
     if (run.code !== 0) {
-        return { ok: false, message: said || `\`${command}\` ended with exit code ${run.code ?? 'unknown'}` };
+        return {
+            ok: false,
+            message:
+                explain?.(`${run.stdout}\n${run.stderr}`) ||
+                said ||
+                `\`${command}\` ended with exit code ${run.code ?? 'unknown'}`,
+        };
     }
 
     return { ok: true, message: said };
@@ -258,7 +270,7 @@ export async function runInstaller(
             ...(options.onOutput && { onStdout: options.onOutput, onStderr: options.onOutput }),
         });
 
-        return outcome(run, installCommand(provider)!, INSTALL_TIMEOUT_MS, 'installation');
+        return outcome(run, installCommand(provider)!, INSTALL_TIMEOUT_MS, 'installation', installer.explainFailure);
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

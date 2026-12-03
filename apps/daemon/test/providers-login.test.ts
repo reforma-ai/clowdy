@@ -3,7 +3,8 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { parseSignInOutput } from '../src/providers/login';
+import { PROVIDERS } from '../src/providers/builtin';
+import { parseSignInOutput, signInArgs } from '../src/providers/login';
 import { ProvidersService } from '../src/providers/service';
 import { testSpec } from './helpers';
 
@@ -40,7 +41,13 @@ const info = (): AgentInfo => ({
 });
 
 /** A service whose agent `claude` is the script `body`, with a reader that says "signed in" once the marker file exists. */
-function rig(body: string, options: { loginTimeoutMs?: number; announce?: () => void } = {}) {
+function rig(
+    body: string,
+    {
+        login = { args: ['auth', 'login'] },
+        ...options
+    }: { loginTimeoutMs?: number; announce?: () => void; headless?: boolean; login?: Provider['login'] } = {}
+) {
     const marker = join(root, 'signed-in');
     const announced: number[] = [];
     const registry = {
@@ -53,7 +60,7 @@ function rig(body: string, options: { loginTimeoutMs?: number; announce?: () => 
     } as unknown as AgentRegistry;
     const provider: Provider = {
         ...testSpec('claude'),
-        login: { args: ['auth', 'login'] },
+        login,
         read: async () => ({
             signIn: { status: (await Bun.file(marker).exists()) ? 'signed-in' : 'signed-out' },
             usage: { state: 'unavailable', windows: [] },
@@ -123,6 +130,55 @@ describe('parseSignInOutput', () => {
             url: 'https://portal.nousresearch.com/manage-subscription?user_code=2MKA-8TKY',
             code: '2MKA-8TKY',
         });
+    });
+});
+
+describe('the sign-in of each provider on a server (run in a container with no account and stopped)', () => {
+    test('reads the device-code logins and the one that polls', () => {
+        // `codex login --device-auth` 0.173.0
+        expect(
+            parseSignInOutput(
+                'Follow these steps to sign in with ChatGPT using device code authorization:\n\n1. Open this link in your browser and sign in to your account\n   https://auth.openai.com/codex/device\n\n2. Enter this one-time code (expires in 15 minutes)\n   WXYZ-ABCDE\n\nContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\n'
+            )
+        ).toEqual({ url: 'https://auth.openai.com/codex/device', code: 'WXYZ-ABCDE' });
+        // `kimi login` 2.8.1
+        expect(
+            parseSignInOutput(
+                'Opening browser for Kimi device login: https://www.kimi.com/code/authorize_device?user_code=ABCD-EFGH\nIf the browser did not open, paste the URL above and enter code: ABCD-EFGH\nCode expires in 1800s.\nWaiting for authorization to complete…\n'
+            )
+        ).toEqual({ url: 'https://www.kimi.com/code/authorize_device?user_code=ABCD-EFGH', code: 'ABCD-EFGH' });
+        // `grok login --device-auth` 1.0.100
+        expect(
+            parseSignInOutput(
+                'To sign in, open this URL in your browser:\n\n  https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH\n\n  (Could not open browser automatically — open the URL above manually.)\n\nConfirm this code in your browser:\n\n  ABCD-EFGH\n'
+            )
+        ).toEqual({ url: 'https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH', code: 'ABCD-EFGH' });
+        // `cursor-agent login` 2026.12.02: a link with its own challenge, and the program polls for the answer, so there is no code.
+        expect(
+            parseSignInOutput(
+                'Starting login process...\nAuthenticating with Cursor...\nWaiting for browser authentication...\nOpen a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=abc&uuid=def&mode=login&redirectTarget=cli&supportsSelectedTeamLogin=true\n'
+            )
+        ).toEqual({
+            url: 'https://cursor.com/loginDeepControl?challenge=abc&uuid=def&mode=login&redirectTarget=cli&supportsSelectedTeamLogin=true',
+        });
+    });
+
+    test('Codex signs in with its device-code flow there and Claude Code only from a terminal', () => {
+        const provider = (id: string) => PROVIDERS.find(candidate => candidate.spec.id === id);
+
+        expect(signInArgs(provider('codex'), false)).toEqual(['login']);
+        expect(signInArgs(provider('codex'), true)).toEqual(['login', '--device-auth']);
+        expect(signInArgs(provider('claude'), false)).toEqual(['auth', 'login', '--claudeai']);
+        expect(signInArgs(provider('claude'), true)).toBeUndefined();
+        // Logins that print a code or poll are the same everywhere.
+        for (const id of ['cursor', 'kimi', 'copilot', 'grok', 'hermes']) {
+            expect(signInArgs(provider(id), true)).toEqual(signInArgs(provider(id), false));
+            expect(signInArgs(provider(id), true)).toBeDefined();
+        }
+        // The others have no login to run on any machine.
+        for (const id of ['qwen', 'opencode', 'antigravity', 'pi']) {
+            expect(signInArgs(provider(id), true)).toBeUndefined();
+        }
     });
 });
 
@@ -228,6 +284,43 @@ describe('signing in', () => {
         } finally {
             logged.mockRestore();
         }
+    });
+
+    test('a server runs the device-code arguments, this machine the plain ones', async () => {
+        const login = { args: ['login'], headless: ['login', '--device-auth'] };
+        const args = async (headless: boolean) => {
+            const { service, session, until } = rig('echo "ran with $*" >&2; exit 1', { login, headless });
+
+            service.signIn('claude');
+            await until(() => session()?.step === 'failed');
+
+            return session()?.message;
+        };
+
+        expect(await args(true)).toBe('ran with login --device-auth');
+        expect(await args(false)).toBe('ran with login');
+    });
+
+    test('a login that needs a pasted code is refused on a server, and the card says why', async () => {
+        const login = { args: ['auth', 'login'], headless: false as const };
+        const server = rig('exit 0', { login, headless: true });
+
+        server.service.decorate([info()]);
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        expect(() => server.service.signIn('claude')).toThrow('terminal on the server');
+        expect(server.service.decorate([info()])[0]).toMatchObject({
+            canSignIn: false,
+            signIn: { status: 'signed-out', detail: expect.stringContaining('only a terminal on the server') },
+        });
+
+        const mac = rig('exit 0', { login, headless: false });
+
+        mac.service.decorate([info()]);
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        expect(mac.service.decorate([info()])[0]).toMatchObject({ canSignIn: true, signIn: { status: 'signed-out' } });
+        expect(mac.service.decorate([info()])[0]!.signIn?.detail).toBeUndefined();
     });
 
     test('says so when the agent has no login to run or is not installed', async () => {

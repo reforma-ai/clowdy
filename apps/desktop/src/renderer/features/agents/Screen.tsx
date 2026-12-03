@@ -37,8 +37,15 @@ export function Screen() {
         if (expanded || settingsOpen || run || !chat) return;
 
         const markSeen = () => {
-            if (document.visibilityState === 'visible' && document.hasFocus())
+            if (document.visibilityState === 'visible' && document.hasFocus()) {
                 ui.markChatCompletionSeen(chat, chatRun, root.activity.chatCompletions);
+                if (chat.intermediateReply)
+                    ui.markChatCompletionSeen(
+                        { id: `reply:${chat.id}`, completion: chat.intermediateReply },
+                        undefined,
+                        true
+                    );
+            }
         };
 
         markSeen();

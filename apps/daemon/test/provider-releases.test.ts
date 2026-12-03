@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { antigravityPlatform } from '../src/providers/antigravity';
 import { PROVIDERS } from '../src/providers/builtin';
 import { ReleaseChecks } from '../src/providers/releases';
 
@@ -191,17 +192,34 @@ describe('Antigravity public release source', () => {
         }
     );
 
-    test.skipIf(process.platform !== 'linux')('keeps Linux unknown when libc is not established', async () => {
-        let fetched = false;
-        const { service, changed } = checks((async () => {
-            fetched = true;
-            return Response.json({ version: '1.5.22' });
-        }) as unknown as typeof fetch);
-        const agent = { ...installed, id: 'antigravity', version: '1.5.21' };
-        service.decorate(agent);
-        await changed;
-        expect(service.decorate(agent).release).toEqual({ state: 'unknown' });
-        expect(fetched).toBe(false);
-        service.stop();
+    test('names the manifest as the vendor`s installer does, a musl one only where a musl loader is installed', () => {
+        const none = () => false;
+        const musl = (path: string) => path === '/lib/libc.musl-aarch64.so.1';
+
+        expect(antigravityPlatform('darwin', 'arm64', none)).toBe('darwin_arm64');
+        expect(antigravityPlatform('win32', 'x64', none)).toBe('windows_amd64');
+        expect(antigravityPlatform('linux', 'arm64', none)).toBe('linux_arm64');
+        expect(antigravityPlatform('linux', 'x64', none)).toBe('linux_amd64');
+        expect(antigravityPlatform('linux', 'arm64', musl)).toBe('linux_arm64_musl');
+        expect(antigravityPlatform('linux', 'x64', musl)).toBe('linux_amd64');
+        expect(antigravityPlatform('freebsd', 'x64', none)).toBeUndefined();
+        expect(antigravityPlatform('linux', 'ia32', none)).toBeUndefined();
     });
+
+    test.skipIf(process.platform !== 'linux' || !['x64', 'arm64'].includes(process.arch))(
+        'reports the newer release on a server too',
+        async () => {
+            let fetched = '';
+            const { service, changed } = checks((async (input: RequestInfo | URL) => {
+                fetched = String(input);
+                return Response.json({ version: '1.5.22' });
+            }) as unknown as typeof fetch);
+            const agent = { ...installed, id: 'antigravity', version: '1.5.21' };
+            service.decorate(agent);
+            await changed;
+            expect(fetched).toMatch(/\/manifests\/linux_(amd64|arm64)(_musl)?\.json$/);
+            expect(service.decorate(agent).release).toEqual({ state: 'available', latestVersion: '1.5.22' });
+            service.stop();
+        }
+    );
 });

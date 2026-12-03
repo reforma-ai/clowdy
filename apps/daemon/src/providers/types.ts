@@ -93,6 +93,8 @@ export interface ProviderInstaller {
     args?: readonly string[];
     /** Run this even where Clowdy could make its own copy from npm: the package needs a setup script, and the vendor's copy updates itself where Clowdy's cannot. */
     preferred?: boolean;
+    /** What a failed run needs from the person, when its last lines do not say so (a package the host lacks): gets all the installer printed; the card shows the answer in their place. */
+    explainFailure?(output: string): string | undefined;
 }
 
 /**
@@ -163,8 +165,19 @@ export interface Provider {
           };
     /** Who is signed in and how much of the plan is used. Never throws: a failure is a status and a detail. */
     read?(context: ProbeContext): Promise<ProviderRead>;
-    /** The vendor's login, run for the person; the program is the agent's own. */
-    login?: { args: string[] };
+    /**
+     * The vendor's login, run for the person; the program is the agent's own. On a server (`ProvidersOptions.headless`) the person's browser is on another machine, so a login that
+     * ends in a redirect to this host's loopback cannot finish there.
+     */
+    login?: {
+        args: string[];
+        /**
+         * What a daemon on a server runs instead: the vendor's device-code login (`codex login --device-auth`), which prints a link and a code that any browser can finish. `false` for a
+         * login that only works with a code pasted back into the program, which the card has no field for: the card then offers no button and the person signs in from a terminal.
+         * Absent when `args` already work there (the login prints a code to enter, or the program polls for the answer).
+         */
+        headless?: string[] | false;
+    };
     /** How long a read is reused when it did not fail; the service's own default when absent. */
     freshMs?: number;
     /** The models the agent offers on this machine and account. An agent without it has no list Clowdy can read. */

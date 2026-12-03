@@ -111,7 +111,17 @@ export const hermes: Provider = {
     // the two stages that need a terminal (`setup`, `gateway`). It clones the release into `~/.hermes/hermes-agent`, puts its own uv, Python, Node, pnpm, ripgrep, ffmpeg, Chromium
     // and the computer-use driver in `~/.hermes/tools` (3.4 GB in all), publishes `hermes`, `hermes-acp` and `hermes-agent` in `~/.local/bin`, and adds `~/.local/bin` to the
     // PATH of the login shell's rc files only where they have no such line already.
-    installer: { url: 'https://hermes-agent.nousresearch.com/install.sh', shell: 'bash', args: ['--non-interactive'] },
+    installer: {
+        url: 'https://hermes-agent.nousresearch.com/install.sh',
+        shell: 'bash',
+        args: ['--non-interactive'],
+        // On a bare Ubuntu 24.04 host the script stops at its Node.js step (`Node needs libatomic.so.1; trying non-interactive sudo -n apt-get install -y libatomic1`, then `sudo: a password is
+        // required` and `pm install failed`, run in a container on 2026-12-03): the library is the one thing the person has to add as an administrator.
+        explainFailure: output =>
+            /libatomic/i.test(output)
+                ? 'Hermes needs the libatomic1 package on this server: install it as an administrator (Debian and Ubuntu: `sudo apt install libatomic1`), then try again'
+                : undefined,
+    },
     // `hermes update --yes`: no prompt on a standard input that is closed (config migration, stash restore). `--check` prints one line and changes nothing.
     updater: { args: ['update', '--yes'], check: { args: ['update', '--check'], read: readHermesUpdateCheck } },
     async latestRelease(fetcher, signal) {

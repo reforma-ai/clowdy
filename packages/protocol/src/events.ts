@@ -114,7 +114,16 @@ export interface RootSnapshot {
 
 export type ActivityChat = Pick<
     Chat,
-    'id' | 'projectId' | 'title' | 'engine' | 'orchestratorRunId' | 'parentChatId' | 'archivedAt' | 'completion'
+    | 'id'
+    | 'projectId'
+    | 'title'
+    | 'engine'
+    | 'orchestratorRunId'
+    | 'parentChatId'
+    | 'archivedAt'
+    | 'completion'
+    | 'intermediateReply'
+    | 'intermediateReply'
 >;
 export type ActivityRun = Pick<
     Run,

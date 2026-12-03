@@ -32,6 +32,7 @@ function setup(
         /** The vendor's server accepts the request and says nothing; the request ends only when it is aborted, as a real one does. */
         hang?: boolean;
         downloadTimeoutMs?: number;
+        explainFailure?: (output: string) => string | undefined;
     } = {}
 ) {
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-installer-'));
@@ -41,7 +42,12 @@ function setup(
     const original = PROVIDERS.find(provider => provider.spec.id === id)!;
     const provider: Provider = {
         ...original,
-        installer: { url: URL, shell: options.shell ?? 'sh', ...(options.args && { args: options.args }) },
+        installer: {
+            url: URL,
+            shell: options.shell ?? 'sh',
+            ...(options.args && { args: options.args }),
+            ...(options.explainFailure && { explainFailure: options.explainFailure }),
+        },
     };
     const requested: string[] = [];
     const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -153,6 +159,30 @@ exit 3
         });
         expect(failed.path).toBeUndefined();
         expect(failed.canInstall).toBe(true);
+        s.maintenance.stop();
+    });
+
+    test('says what the host lacks when the installer left it only in its output: Hermes on a bare Ubuntu', async () => {
+        // What the script printed in a container with no libatomic1 (2026-12-03), shortened; its last lines say nothing the person can act on.
+        const s = setup(
+            'hermes',
+            () => `#!/bin/sh
+echo "→ Node needs libatomic.so.1; trying non-interactive sudo -n apt-get install -y libatomic1"
+echo "sudo: a password is required" >&2
+echo "sudo: a password is required" >&2
+echo "✗ pm install failed" >&2
+exit 1
+`,
+            { explainFailure: PROVIDERS.find(provider => provider.spec.id === 'hermes')!.installer!.explainFailure }
+        );
+        s.maintenance.start('hermes', 'install');
+        const failed = await s.settle();
+        expect(failed.maintenance).toEqual({
+            state: 'failed',
+            action: 'install',
+            message:
+                'Hermes needs the libatomic1 package on this server: install it as an administrator (Debian and Ubuntu: `sudo apt install libatomic1`), then try again',
+        });
         s.maintenance.stop();
     });
 

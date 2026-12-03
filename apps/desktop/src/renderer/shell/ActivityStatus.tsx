@@ -32,9 +32,16 @@ function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
         return { label: RUN_STATUS_VIEW[status].label, tone: RUN_STATUS_VIEW[status].tone, ring: false };
     if (entry.attention || (entry.kind === 'chat' && entry.askingInside))
         return { label: 'Waiting for you', tone: 'accent' as const, ring: false };
+    if (entry.unread && entry.intermediateReply)
+        return { label: 'Unread reply', tone: 'warning' as const, ring: false };
     if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running'))
         return { label: 'Agents work inside', tone: 'success' as const, ring: true };
-    if (entry.unread) return { label: 'Unread completion', tone: 'warning' as const, ring: false };
+    if (entry.unread)
+        return {
+            label: entry.intermediateReply ? 'Unread reply' : 'Unread completion',
+            tone: 'warning' as const,
+            ring: false,
+        };
     return { label: 'Working', tone: 'success' as const, ring: false };
 }
 
@@ -121,7 +128,7 @@ function ActivityPopover() {
                                                                     <RowActionButton
                                                                         icon={<Broom />}
                                                                         data-show={listBoxItemDataShow.itemHover}
-                                                                        label={`Mark ${entry.title} completion seen`}
+                                                                        label={`Mark ${entry.title} ${entry.intermediateReply ? 'reply' : 'completion'} seen`}
                                                                         onPress={() => {
                                                                             // Keep the row mounted until the pointer click finishes.
                                                                             setTimeout(() => {
