@@ -164,6 +164,8 @@ export interface Provider {
      */
     chatTitle?: TextCapability;
     gitTextPriority?: number;
+    /** The agent writes text with the model the person set up in it, not one its vendor picks (OpenCode, Pi): the person's words go wherever that model is (`AgentInfo.chatTitles.ownModel`). */
+    ownModel?: true;
     pullRequest?:
         | {
               kind: 'repository';

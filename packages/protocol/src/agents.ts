@@ -80,9 +80,10 @@ export interface AgentInfo {
     gitTextPriority?: number;
     /**
      * Present when the agent's provider can write the title of a chat: `selected` is whether the person chose it to name the chats whose own agent gives no title
-     * (`agents.setChatTitleProvider`). Absent for an agent that cannot.
+     * (`agents.setChatTitleProvider`). Absent for an agent that cannot. `ownModel`: the agent has no model of its own to write with (OpenCode, Pi): it uses the one the person set up in it, which may run
+     * on this machine or may not, and the app says so where it says what is sent.
      */
-    chatTitles?: { selected: boolean };
+    chatTitles?: { selected: boolean; ownModel?: true };
     /** The permission presets the agent's provider offers and the person's choice among them. Every agent has them (an agent with no declaration of its own offers `ask` and `full`). */
     permissions?: AgentPermissions;
     /** What the person changed about how the agent starts: a program they chose, variables they added. Absent when nothing was changed. */

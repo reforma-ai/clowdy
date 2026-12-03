@@ -1,7 +1,10 @@
+import { commitMessageSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
+import { openCodeCommitRecipe, openCodeMajor, openCodeTitleRecipe, ownOpenCodeSetup } from './opencode-text';
+import { pullRequestFrom } from './pullRequestRecipe';
 
-import type { AgentModels } from '@clowdy/protocol';
-import type { ProbeContext, Provider } from './types';
+import type { AgentModels, AgentUsage } from '@clowdy/protocol';
+import type { ProbeContext, Provider, ProviderRead } from './types';
 
 /**
  * What `ask` starts OpenCode with, as the content of `OPENCODE_CONFIG_CONTENT` (the person's own `opencode.json` is never written). Measured on 2.4.3 against
@@ -86,6 +89,35 @@ export async function openCodeModels(context: ProbeContext): Promise<AgentModels
         : { state: 'error', models: [], detail: 'OpenCode listed no models' };
 }
 
+const NOT_CONNECTED = 'Connect a provider with opencode auth login, or add a local model to the OpenCode configuration';
+
+/**
+ * Whether OpenCode has something to answer with: a provider connected (`opencode auth list`, which says `No authenticated integrations` when there is none) or a model or provider the
+ * person's own configuration names (a local model). That is all `signed-in` means here, and what `Commit messages` and the pull request and chat title writers need; anything else is `unknown`
+ * and never `signed-out`, because OpenCode's own free models work with no login and a chat of it must not be held back for one.
+ */
+async function openCodeRead(context: ProbeContext): Promise<ProviderRead> {
+    const usage: AgentUsage = { state: 'unavailable', windows: [] };
+    const own = await ownOpenCodeSetup(context.env);
+
+    if (own.model || Object.keys(own.providers).length > 0)
+        return { signIn: { status: 'signed-in', detail: 'Uses the model set in the OpenCode configuration' }, usage };
+
+    // `--standalone` is the 2.x flag that runs the command against a private server, not the background service every command would otherwise start and leave running.
+    const major = await openCodeMajor(context.program, context.env, context.cwd, context.signal);
+    const listed = await runProgram(context.program, ['auth', 'list', ...(major === 2 ? ['--standalone'] : [])], {
+        env: context.env,
+        cwd: context.cwd,
+        timeoutMs: 30_000,
+        signal: context.signal,
+    });
+    const said = listed.stdout.trim();
+
+    return listed.code === 0 && said !== '' && !/no authenticated|\b0 credentials/i.test(said)
+        ? { signIn: { status: 'signed-in', detail: 'A provider is connected in OpenCode' }, usage }
+        : { signIn: { status: 'unknown', detail: NOT_CONNECTED }, usage };
+}
+
 export const opencode: Provider = {
     installGuide: 'https://opencode.ai/docs/',
     managedNpm: {
@@ -130,11 +162,19 @@ export const opencode: Provider = {
         compact: '/compact',
         // OpenCode has no system prompt field in ACP; its `instructions` take the prompt from a file, in the content of the same variable (above).
         systemPromptEnv: openCodeInstructionsEnv,
+        settings: [commitMessageSetting('OpenCode', true)],
     },
     // `opencode auth login` asks which integration and method in a menu (`opencode auth login <integration> --method <id>` skips the menu; the wizard needs a terminal), so the
     // card opens a terminal on the host with it typed.
     terminalLogin: { args: ['auth', 'login'] },
+    read: openCodeRead,
     models: openCodeModels,
+    // Writes commit messages, pull request descriptions and chat titles with the model the person has in OpenCode (`opencode-text.ts`): 2.x only, since the agent it runs for text is the 2.x configuration.
+    gitTextPriority: 3,
+    ownModel: true,
+    commitMessage: { kind: 'process', recipe: openCodeCommitRecipe },
+    chatTitle: { kind: 'process', recipe: openCodeTitleRecipe },
+    pullRequest: pullRequestFrom(openCodeCommitRecipe),
     // OpenCode runs a shell command, an edit or a fetch without asking unless something tells it to ask: its own default (no rules) raised no request. `ask` tells it
     // (`OPENCODE_ASK_CONFIG`) and Clowdy puts what it asks to the person. `full` starts it as the person set it up and answers what it still asks with allow, so a rule
     // of theirs that asks is not a card either. No mode preset: OpenCode's `build` and `plan` are ways of working, not approvals.

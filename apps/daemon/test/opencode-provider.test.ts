@@ -108,12 +108,12 @@ describe('compacting an OpenCode chat', () => {
 });
 
 describe('what OpenCode names a chat', () => {
-    test('OpenCode has no switch for its chat titles, and is not a provider that writes them', async () => {
+    test('OpenCode has no switch for its own chat titles, and can be chosen to write the titles of other agents', async () => {
         const info = (await registry().list()).find(agent => agent.id === 'opencode');
 
         // It sends its title as `session_info_update` during the first turn, which the chat takes like any agent's.
         expect(info?.settings?.map(setting => setting.id)).not.toContain('chatTitle');
-        expect(info?.chatTitles).toBeUndefined();
+        expect(info?.chatTitles).toEqual({ selected: false, ownModel: true });
     });
 });
 

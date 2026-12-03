@@ -738,7 +738,12 @@ export class AgentRegistry {
             ...(this.gitTextProviders().includes(entry.id) && {
                 gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
             }),
-            ...(provider?.chatTitle && { chatTitles: { selected: this.chatTitleProvider() === entry.id } }),
+            ...(provider?.chatTitle && {
+                chatTitles: {
+                    selected: this.chatTitleProvider() === entry.id,
+                    ...(provider.ownModel && { ownModel: true as const }),
+                },
+            }),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override),
             ...((override.path || override.env) && {
                 overrides: {

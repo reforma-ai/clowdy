@@ -183,6 +183,8 @@ export class CreatePullRequests {
             } catch (error) {
                 signal.throwIfAborted();
                 if (error instanceof PullRequestDescriptionError) {
+                    // The agent knew why before it started anything (no key, no model, a program too old): the person is told that.
+                    if (error.hint) throw unavailable(error.hint);
                     if (error.reason === 'unsupported')
                         throw invalid('The selected agent cannot describe pull requests');
                     if (error.reason === 'configuration')
@@ -192,7 +194,7 @@ export class CreatePullRequests {
                     if (error.reason === 'unavailable')
                         throw unavailable('Install and enable the selected agent, then try again');
                     if (error.reason === 'too_large')
-                        throw invalid('The branch comparison is too large for Cursor to describe');
+                        throw invalid('The branch comparison is too large for the selected agent to describe');
                     if (error.reason === 'timed_out')
                         throw unavailable('The agent took too long to describe the pull request; try again');
                 }
