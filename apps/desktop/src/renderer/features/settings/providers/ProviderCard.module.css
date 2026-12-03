@@ -78,3 +78,10 @@
         grid-column: 2 / -1;
     }
 }
+
+.operationTerminal {
+    display: flex;
+    height: 18rem;
+    overflow: hidden;
+    background: var(--color-surface);
+}

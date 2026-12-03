@@ -124,6 +124,8 @@ export class TerminalService {
             cwd: string;
             env: Record<string, string>;
             onExit: (code: number) => void;
+            onCancel?: () => void;
+            onOutput?: (data: Uint8Array) => void;
         }
     ): TerminalInfo {
         if (!isTerminalSize(request.cols, request.rows))
@@ -144,6 +146,8 @@ export class TerminalService {
             cols: request.cols,
             rows: request.rows,
             onExit: operation.onExit,
+            onCancel: operation.onCancel,
+            onOutput: operation.onOutput,
         });
         try {
             session.start(this.#options.spawn ?? spawnPty);

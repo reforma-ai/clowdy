@@ -8,8 +8,11 @@ import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
+import { TerminalHost } from '../../terminal/TerminalHost';
+import { TerminalSession } from '../../terminal/TerminalsStore';
+import { useTerminalsStore } from '../../terminal/useTerminalsStore';
 import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
 import styles from './ProviderCard.module.css';
 import { ProviderIcon } from './ProviderIcon';
@@ -33,6 +36,16 @@ function updateHint(agent: AgentInfo, version: string): string {
 export function ProviderCard({ agent }: { agent: AgentInfo }) {
     const commands = useAgentCommands(agent.id);
     const [showUpdate, setShowUpdate] = useState(false);
+    const terminals = useTerminalsStore();
+    const terminalInfo = agent.maintenance?.terminal;
+    const terminal = useMemo(() => (terminalInfo ? new TerminalSession(terminalInfo) : undefined), [terminalInfo?.id]);
+    useEffect(
+        () => () => {
+            terminal?.view?.dispose();
+            if (terminal) terminal.view = undefined;
+        },
+        [terminal]
+    );
     const update = async () => {
         setShowUpdate(true);
         if (!(await commands.maintain('update'))) setShowUpdate(false);
@@ -151,7 +164,10 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                                 color="primary"
                                 size="sm"
                                 isPending={commands.pending.has('maintain:install')}
-                                onPress={() => void commands.maintain('install')}
+                                onPress={async () => {
+                                    setShowUpdate(true);
+                                    if (!(await commands.maintain('install'))) setShowUpdate(false);
+                                }}
                             >
                                 {agent.installLabel ?? 'Install'}
                             </Button>
@@ -207,9 +223,11 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     </Text>
                 )}
                 {agent.maintenance?.state === 'running' && agent.maintenance.action === 'install' && (
-                    <Text variant="xs" color="secondary" className={styles.signIn} role="status">
-                        Installing in the selected environment…
-                    </Text>
+                    <div className={styles.signIn} role="status">
+                        <Button variant="inline" onPress={() => setShowUpdate(true)}>
+                            Installing
+                        </Button>
+                    </div>
                 )}
                 {agent.maintenance?.state === 'running' &&
                     agent.maintenance.action === 'install' &&
@@ -251,17 +269,40 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
             </SettingsLayout.Block>
             <Dialog
                 name={`provider-update-${agent.id}`}
+                width={720}
                 isOpen={showUpdate}
                 onOpenChange={setShowUpdate}
                 closeButton
                 closeOnEscape
                 clickOut
             >
-                <DialogLayout title={`${updating ? 'Updating' : 'Update'} ${agent.name}`}>
-                    <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
-                        {agent.maintenance?.log || agent.maintenance?.message || 'Starting update'}
-                    </Text>
-                    {agent.maintenance?.state !== 'running' && agent.maintenance?.log && agent.maintenance?.message && (
+                <DialogLayout
+                    title={`${agent.maintenance?.action === 'install' ? 'Install' : 'Update'} ${agent.name}`}
+                    actions={
+                        terminal?.isRunning && agent.maintenance?.state === 'running' ? (
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                onPress={() => {
+                                    setShowUpdate(false);
+                                    void terminals.close(terminal);
+                                }}
+                            >
+                                Cancel
+                            </Button>
+                        ) : undefined
+                    }
+                >
+                    {terminal ? (
+                        <div className={styles.operationTerminal}>
+                            <TerminalHost session={terminal} onGone={() => terminals.forget(terminal)} />
+                        </div>
+                    ) : (
+                        <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
+                            {agent.maintenance?.log || agent.maintenance?.message || 'Starting operation'}
+                        </Text>
+                    )}
+                    {agent.maintenance?.state !== 'running' && agent.maintenance?.message && (
                         <Text variant="sm" color={agent.maintenance.state === 'failed' ? 'danger' : 'secondary'}>
                             {agent.maintenance.message}
                         </Text>

@@ -4,7 +4,10 @@ import { basename, join } from 'node:path';
 
 import { runProgram } from '../process/run';
 
-import type { RunResult } from '../process/run';
+import type { RunOptions, RunResult } from '../process/run';
+
+type ProgramRunner = (command: string, args: string[], options: RunOptions) => Promise<RunResult>;
+
 import type { Provider, UpdateCheck } from './types';
 
 type Env = Record<string, string>;
@@ -114,7 +117,8 @@ export async function runUpdater(
     provider: Provider,
     target: { program: string; env: Env },
     signal: AbortSignal,
-    onOutput?: (text: string) => void
+    onOutput?: (text: string) => void,
+    runner: ProgramRunner = runProgram
 ): Promise<UpdaterRun> {
     const updater = provider.updater;
 
@@ -122,7 +126,7 @@ export async function runUpdater(
         return { ok: false, message: `${provider.spec.name} has no updater of its own` };
     }
 
-    const run = await runProgram(target.program, [...updater.args], {
+    const run = await runner(target.program, [...updater.args], {
         env: target.env,
         cwd: tmpdir(),
         timeoutMs: UPDATE_TIMEOUT_MS,
@@ -235,6 +239,7 @@ export async function runInstaller(
         signal: AbortSignal;
         onOutput?: (text: string) => void;
         downloadTimeoutMs?: number;
+        runner?: ProgramRunner;
     }
 ): Promise<UpdaterRun> {
     const installer = provider.installer;
@@ -272,7 +277,7 @@ export async function runInstaller(
 
         writeFileSync(file, script, { mode: 0o600 });
 
-        const run = await runProgram(options.shell, [file, ...(installer.args ?? [])], {
+        const run = await (options.runner ?? runProgram)(options.shell, [file, ...(installer.args ?? [])], {
             env: options.env,
             cwd: dir,
             timeoutMs: INSTALL_TIMEOUT_MS,

@@ -344,7 +344,7 @@ describe('the cards', () => {
         await press(button(card('Cursor'), 'Install'));
         expect(command).toHaveBeenCalledTimes(1);
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'install' });
-        expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'cursor')?.status).toBe('ready'));
         await draw();
         expect(card('Cursor').textContent).toContain('Installed');
@@ -359,7 +359,7 @@ describe('the cards', () => {
                 delete agent.path;
             })
         );
-        expect(card('Cursor').textContent).toContain('Installing in the selected environment');
+        expect(button(card('Cursor'), 'Installing')).toBeDefined();
         expect(card('Cursor').textContent).toContain('Unpacking the binary');
         expect(button(card('Cursor'), 'Install')).toBeUndefined();
     });
@@ -495,6 +495,48 @@ describe('the cards', () => {
         );
         expect(button(card('Codex'), 'Update available')).toBeUndefined();
         expect(card('Codex').querySelector('[role="status"]')?.textContent).toContain('Updating');
+    });
+
+    it('shows managed installation output without presenting it as an interactive terminal', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.maintenance = { state: 'running', action: 'install', log: 'Downloading package' };
+            })
+        );
+        await press(button(card('Codex'), 'Installing'));
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Downloading package')
+        );
+        expect(document.querySelector('[role="dialog"] [data-terminal]')).toBeNull();
+        expect(button(document, 'Cancel')).toBeUndefined();
+    });
+
+    it('opens an interactive update terminal and cancels its process', async () => {
+        const base = withAgent('codex', agent => {
+            agent.canUpdate = true;
+            agent.maintenance = {
+                state: 'running',
+                action: 'update',
+                terminal: {
+                    id: 'terminal-update',
+                    projectId: 'p1',
+                    folderId: 'f1',
+                    cwd: '/tmp',
+                    shell: 'operation',
+                    cols: 80,
+                    rows: 24,
+                    state: 'running',
+                    createdAt: 1,
+                },
+            };
+        });
+        const close = vi.spyOn(base, 'closeTerminal').mockResolvedValue();
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        await vi.waitFor(() => expect(document.querySelector('[role="dialog"] [data-terminal]')).not.toBeNull());
+        await press(button(document, 'Cancel'));
+        expect(close).toHaveBeenCalledWith('terminal-update');
     });
 
     it('opens recent update output without expanding the provider card', async () => {

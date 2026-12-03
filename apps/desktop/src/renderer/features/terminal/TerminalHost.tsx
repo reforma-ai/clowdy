@@ -43,7 +43,16 @@ export function TerminalHost({
         session.view = view;
         view.mount(host);
 
-        const resize = new ResizeObserver(() => view.fit());
+        // Fitting xterm changes its dimensions. Defer that write out of ResizeObserver delivery so
+        // its own layout does not cause a ResizeObserver loop error.
+        let fitFrame: number | undefined;
+        const resize = new ResizeObserver(() => {
+            if (fitFrame !== undefined) return;
+            fitFrame = requestAnimationFrame(() => {
+                fitFrame = undefined;
+                view.fit();
+            });
+        });
         // The xterm paints its own colors: the theme is a class on <html>.
         const theme = new MutationObserver(() => view.syncTheme());
 
@@ -52,6 +61,7 @@ export function TerminalHost({
 
         return () => {
             resize.disconnect();
+            if (fitFrame !== undefined) cancelAnimationFrame(fitFrame);
             theme.disconnect();
             view.unmount();
         };

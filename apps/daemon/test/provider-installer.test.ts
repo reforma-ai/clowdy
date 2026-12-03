@@ -8,7 +8,11 @@ import { AgentRegistry } from '../src/engine/acp/registry';
 import { PROVIDERS } from '../src/providers/builtin';
 import { Maintenance } from '../src/providers/maintenance';
 import { installCommand } from '../src/providers/updater';
+import { runTerminalOperation } from '../src/terminals/operation';
+import { TerminalService } from '../src/terminals/service';
 
+import type { Project } from '@clowdy/protocol';
+import type { OperationRunner } from '../src/providers/maintenance';
 import type { Provider } from '../src/providers/types';
 
 const dirs: string[] = [];
@@ -32,6 +36,7 @@ function setup(
         /** The vendor's server accepts the request and says nothing; the request ends only when it is aborted, as a real one does. */
         hang?: boolean;
         downloadTimeoutMs?: number;
+        operationRunner?: (dir: string) => OperationRunner;
         explainFailure?: (output: string) => string | undefined;
     } = {}
 ) {
@@ -72,7 +77,8 @@ function setup(
         () => announced.push(1),
         undefined,
         fetcher,
-        options.downloadTimeoutMs
+        options.downloadTimeoutMs,
+        options.operationRunner?.(dir)
     );
     const info = async () => maintenance.decorate((await registry.list())[0]!);
     const settle = async () => {
@@ -97,6 +103,73 @@ echo "Installed ${name} to ${bin}"
 `;
 
 describe('install with the vendor`s own installer', () => {
+    test.skipIf(process.platform === 'win32')('vendor installer accepts a confirmation in its terminal', async () => {
+        const terminals = new TerminalService();
+        const s = setup(
+            'antigravity',
+            bin => `#!/bin/sh
+printf "Continue? "
+read answer
+[ "$answer" = Y ] || exit 1
+printf '#!/bin/sh\\necho "1.2.3"\\n' > "${bin}/agy"
+chmod +x "${bin}/agy"
+`,
+            {
+                operationRunner: dir => {
+                    const project = { id: 'prj_1', folders: [{ id: 'fld_1', path: dir }] } as unknown as Project;
+                    return (command, signal, onStart) =>
+                        runTerminalOperation(terminals, project, command, signal, onStart);
+                },
+            }
+        );
+        try {
+            s.maintenance.start('antigravity', 'install');
+            let current;
+            for (let attempt = 0; attempt < 300; attempt++) {
+                current = await s.info();
+                if (current.maintenance?.terminal) break;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            expect(current?.maintenance?.terminal).toBeDefined();
+            expect(current?.path).toBeUndefined();
+            terminals.require(current!.maintenance!.terminal!.id).write('Y\r');
+            expect(await s.settle()).toMatchObject({ version: '1.2.3', maintenance: { state: 'done' } });
+        } finally {
+            s.maintenance.stop();
+            terminals.stop();
+        }
+    });
+
+    test.skipIf(process.platform === 'win32')(
+        'a terminal installer keeps output needed to explain a failure',
+        async () => {
+            const terminals = new TerminalService();
+            const s = setup(
+                'hermes',
+                () => '#!/bin/sh\necho "sudo: a password is required"\necho "libatomic.so.1 missing"\nexit 3\n',
+                {
+                    explainFailure: PROVIDERS.find(provider => provider.spec.id === 'hermes')!.installer!
+                        .explainFailure,
+                    operationRunner: dir => {
+                        const project = { id: 'prj_1', folders: [{ id: 'fld_1', path: dir }] } as unknown as Project;
+                        return (command, signal, onStart) =>
+                            runTerminalOperation(terminals, project, command, signal, onStart);
+                    },
+                }
+            );
+            try {
+                s.maintenance.start('hermes', 'install');
+                expect((await s.settle()).maintenance).toMatchObject({
+                    state: 'failed',
+                    message: expect.stringContaining('libatomic1'),
+                });
+            } finally {
+                s.maintenance.stop();
+                terminals.stop();
+            }
+        }
+    );
+
     test('installs a missing client by one press, shows the command, and reads the version afterwards', async () => {
         const s = setup('antigravity', makes('agy', '1.2.3'));
         const before = await s.info();
@@ -109,7 +182,7 @@ describe('install with the vendor`s own installer', () => {
         expect((await s.info()).maintenance).toMatchObject({ state: 'running', action: 'install' });
         const done = await s.settle();
         expect(s.requested).toEqual([URL]);
-        expect(done.maintenance).toEqual({ state: 'done', action: 'install', message: 'Installed 1.2.3' });
+        expect(done.maintenance).toMatchObject({ state: 'done', action: 'install', message: 'Installed 1.2.3' });
         expect(done).toMatchObject({ status: 'ready', version: '1.2.3', path: join(s.bin, 'agy') });
         // Once it is there the CLI's own updater is what updates it.
         expect(done.canInstall).toBeUndefined();
@@ -152,7 +225,7 @@ exit 3
         );
         s.maintenance.start('antigravity', 'install');
         const failed = await s.settle();
-        expect(failed.maintenance).toEqual({
+        expect(failed.maintenance).toMatchObject({
             state: 'failed',
             action: 'install',
             message: 'Downloading Fatal: Unsupported architecture: riscv',
@@ -177,7 +250,7 @@ exit 1
         );
         s.maintenance.start('hermes', 'install');
         const failed = await s.settle();
-        expect(failed.maintenance).toEqual({
+        expect(failed.maintenance).toMatchObject({
             state: 'failed',
             action: 'install',
             message:
