@@ -140,6 +140,8 @@ export class PlaceFacts {
     switching = false;
     /** A pull request is being described and created for this place. */
     creatingPullRequest = false;
+    /** A comparison base change is awaiting the daemon. */
+    changingBase = false;
 
     constructor(
         readonly key: GitPlaceKey,

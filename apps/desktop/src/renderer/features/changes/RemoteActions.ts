@@ -84,7 +84,12 @@ export class RemoteActions {
 
     /** A write is pending or the checkout is switching branches. */
     get busy(): boolean {
-        return this.running !== undefined || this.facts.switching || this.facts.creatingPullRequest;
+        return (
+            this.running !== undefined ||
+            this.facts.switching ||
+            this.facts.creatingPullRequest ||
+            this.facts.changingBase
+        );
     }
 
     /** Sends a direct action to the daemon's write queue. */

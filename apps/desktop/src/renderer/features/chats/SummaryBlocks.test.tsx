@@ -1050,7 +1050,7 @@ describe('the rows of the environment', () => {
         expect(dialog()).not.toBeNull();
     });
 
-    it('keeps comparison selection open and the base unchanged after a refusal', async () => {
+    it('reports a refused comparison change and leaves the base unchanged', async () => {
         await start();
         const command = store.transport.command.bind(store.transport);
         vi.spyOn(store.transport, 'command').mockImplementation(input =>
@@ -1064,13 +1064,14 @@ describe('the rows of the environment', () => {
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await settle();
 
-        expect(document.querySelector('[role="alert"]')?.textContent).toContain('Refused');
-        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
+        expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Refused');
+        expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
         const result = await store.transport.getGitStatus(FIXTURE_PROJECT_ID, {
             folderId: 'fld_car_rental',
             workspaceId: 'wks_ab12cd34',
         });
         expect(result).toMatchObject({ base: { name: 'origin/main' } });
+        await press([...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Close')!);
     });
 
     it('closes the comparison picker when the selected chat changes within a shared worktree', async () => {

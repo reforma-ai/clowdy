@@ -261,7 +261,28 @@ describe('the sync button in the sidebar', () => {
         });
     });
 
-    it('keeps the picker open after a failed base update and can retry', async () => {
+    it('shows base change progress on the main button while the picker is closed', async () => {
+        await start({ branches: ['held'] });
+        const original = store.command.bind(store);
+        const gate = Promise.withResolvers<void>();
+        vi.spyOn(store, 'command').mockImplementationOnce(async input => {
+            await gate.promise;
+            return original(input);
+        });
+        await openMenu();
+        await press(item('Change base'));
+        await settle();
+        await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
+        expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
+        expect(buttonOf('Changing base')).toBeDefined();
+        expect(dropdown().disabled).toBe(true);
+        await act(async () => gate.resolve());
+        await settle();
+        expect(await read()).toMatchObject({ base: { name: 'feature/payments' } });
+        expect(buttonOf('Changing base')).toBeUndefined();
+    });
+
+    it('reports a failed base update and allows retrying', async () => {
         await start({ branches: ['held'] });
         const command = vi.spyOn(store, 'command');
         command.mockResolvedValueOnce({
@@ -272,12 +293,14 @@ describe('the sync button in the sidebar', () => {
         await openMenu();
         await press(item('Change base'));
         await settle();
-        const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
-        expect(document.activeElement).toBe(input);
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         await settle();
-        expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not save');
+        expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Could not save');
         expect(await read()).toMatchObject({ base: { name: 'origin/main' } });
+        await press([...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Close')!);
+        await openMenu();
+        await press(item('Change base'));
+        await settle();
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         await settle();
         expect(await read()).toMatchObject({ base: { name: 'feature/payments' } });
