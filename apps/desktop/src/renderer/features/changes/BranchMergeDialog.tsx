@@ -283,9 +283,12 @@ function BranchMergeDialog({
                     if (!selectionMade.current) {
                         const candidates = choicesOf(branches, current, originAvailable);
                         const preferred = mainBranch && mainBranch !== current ? mainBranch : comparisonBase;
-                        const picked =
-                            candidates.find(candidate => candidate.label === preferred) ??
-                            candidates.find(candidate => candidate.label === comparisonBase);
+                        const findChoice = (name: string | undefined) =>
+                            candidates.find(candidate => candidate.label === name) ??
+                            (name?.startsWith('origin/')
+                                ? candidates.find(candidate => !candidate.remote && candidate.label === name.slice(7))
+                                : undefined);
+                        const picked = findChoice(preferred) ?? findChoice(comparisonBase);
                         if (picked) {
                             selectionMade.current = true;
                             setSelected(picked.id);

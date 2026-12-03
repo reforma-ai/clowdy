@@ -51,7 +51,7 @@ export function branchOptions(listing: BranchListing, home?: string, comparison 
 
         const local = localByName.get(name);
 
-        if ((!local && !remoteNames.has(name)) || (comparison && !local)) return;
+        if (!local && !remoteNames.has(name)) return;
 
         taken.add(name);
 
@@ -81,14 +81,7 @@ export function branchOptions(listing: BranchListing, home?: string, comparison 
 
     for (const name of localByName.keys()) add(name, otherGroup);
 
-    if (comparison) {
-        // A comparison can target either ref, even when a local branch tracks it.
-        for (const { name } of listing.origin ?? listing.remote) {
-            options.push({ id: `origin/${name}`, label: `origin/${name}`, group: otherGroup });
-        }
-    } else {
-        for (const name of remoteNames) add(name, otherGroup);
-    }
+    for (const name of remoteNames) add(name, otherGroup);
 
     return [...options, ...unavailable];
 }
