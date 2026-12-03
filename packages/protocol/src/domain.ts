@@ -263,6 +263,8 @@ export interface Chat {
     lastRun?: ChatLastRun;
     /** The durable generation produced when this chat and its descendant work become ready. */
     completion?: ChatCompletion;
+    /** The latest reply made while descendant agents or threads were still working. */
+    intermediateReply?: ChatCompletion;
     createdAt: number;
     updatedAt: number;
 }

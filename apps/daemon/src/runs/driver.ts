@@ -1750,6 +1750,44 @@ export class RunDriver {
 
         const open = run.status === 'waiting_background' && (run.background?.length ?? 0) > 0;
         const text = result?.trim() || lastTurnText(store.db, run.id, live.told?.seq);
+        // A completed assistant message, not a streamed update or the empty closure of a lingering session.
+        const answer = lastTurnText(store.db, run.id, live.told?.seq);
+        const lastItem = store.db
+            .query(`
+            SELECT json_extract(body, '$.kind') AS kind, seq FROM stream_items
+            WHERE run_id = ? AND json_extract(body, '$.kind') NOT IN ('note', 'reasoning')
+            ORDER BY seq DESC LIMIT 1
+        `)
+            .get(run.id) as { kind: string; seq: number } | null;
+        if (
+            run.chatId &&
+            answer &&
+            run.role === 'orchestrator' &&
+            lastItem?.kind === 'assistant' &&
+            lastItem.seq > (live.told?.seq ?? 0)
+        ) {
+            const descendants = store.db
+                .query(`
+                WITH RECURSIVE tree(id) AS (
+                    SELECT id FROM chats WHERE parent_chat_id = ? AND archived_at IS NULL
+                    UNION ALL
+                    SELECT c.id FROM chats c JOIN tree ON c.parent_chat_id = tree.id WHERE c.archived_at IS NULL
+                )
+                SELECT 1 FROM runs WHERE archived_at IS NULL
+                  AND status NOT IN ('succeeded', 'failed', 'cancelled', 'interrupted')
+                  AND (parent_run_id IS NOT NULL AND root_run_id = ? OR chat_id IN (SELECT id FROM tree))
+                LIMIT 1
+            `)
+                .get(run.chatId, run.id);
+            if (descendants) {
+                const reply = { id: crypto.randomUUID(), at: Date.now(), runId: run.id };
+                store.db
+                    .query('UPDATE chats SET intermediate_reply = ? WHERE id = ?')
+                    .run(JSON.stringify(reply), run.chatId);
+                const chat = getChat(store.db, run.chatId);
+                if (chat) store.emit(chat.projectId, { type: 'chat.upserted', chat });
+            }
+        }
         const tells = text !== undefined || open || live.told?.open === true;
 
         const told = { open, seq: nextSeq(store.db, run.id) - 1 };

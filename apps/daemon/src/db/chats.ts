@@ -29,6 +29,7 @@ interface ChatRow extends EmbeddedWorkspaceRow {
     queue_paused: Chat['queuePaused'] | null;
     last_run: string | null;
     completion: string | null;
+    intermediate_reply: string | null;
     created_at: number;
     updated_at: number;
 }
@@ -57,6 +58,7 @@ const toChat = (row: ChatRow): Chat =>
         queuePaused: row.queue_paused,
         lastRun: parseJson<ChatLastRun>(row.last_run),
         completion: parseJson<Chat['completion']>(row.completion),
+        intermediateReply: parseJson<Chat['intermediateReply']>(row.intermediate_reply),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
     }) as Chat;

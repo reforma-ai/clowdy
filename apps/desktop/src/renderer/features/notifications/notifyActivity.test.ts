@@ -48,9 +48,38 @@ describe('chat notifications', () => {
         show.mockReset().mockResolvedValue(undefined);
         vi.mocked(playSound).mockClear();
         vi.mocked(showNotificationToast).mockClear();
+        notificationPreferences.setIntermediateReply(false);
         notificationPreferences.setScope('chats');
         notificationPreferences.setDelivery('system');
         notificationPreferences.setOpenChat('off');
+    });
+    it('announces enabled intermediate replies once and leaves final completion separate', () => {
+        const state = root();
+        const reply = event({
+            type: 'chat.upserted',
+            chat: { ...chat, intermediateReply: { id: 'reply-1', at: 1, runId: 'r1' } },
+        });
+        notifyActivity(reply, state);
+        expect([show.mock.calls.length, vi.mocked(playSound).mock.calls.length]).toEqual([0, 0]);
+        notificationPreferences.setIntermediateReply(true);
+        const next = event({
+            type: 'chat.upserted',
+            chat: { ...chat, intermediateReply: { id: 'reply-2', at: 2, runId: 'r1' } },
+        });
+        notifyActivity(next, state);
+        notifyActivity(next, state);
+        notifyActivity(completion('final'), state);
+        expect(show.mock.calls.map(call => call[0].body)).toEqual(['Chat replied', 'Chat finished']);
+        expect(playSound).toHaveBeenCalledTimes(2);
+    });
+    it('does not sound for an intermediate reply outside notification scope', () => {
+        notificationPreferences.setIntermediateReply(true);
+        notificationPreferences.setScope('attention');
+        notifyActivity(
+            event({ type: 'chat.upserted', chat: { ...chat, intermediateReply: { id: 'reply', at: 1, runId: 'r1' } } }),
+            root()
+        );
+        expect([show.mock.calls.length, vi.mocked(playSound).mock.calls.length]).toEqual([0, 0]);
     });
     it('does not play or notify for a historical generation restored on the feed', () => {
         const state = root();

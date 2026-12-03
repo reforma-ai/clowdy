@@ -14,6 +14,7 @@ function flush(): void {
     document.removeEventListener('visibilitychange', flush);
     for (const { notification, root } of pending.splice(0)) {
         if (notificationPreferences.scope === 'none') continue;
+        if (notification.body === 'Chat replied' && !notificationPreferences.intermediateReply) continue;
         const project = root.projects.find(candidate => candidate.id === notification.projectId);
         // Older shells can report a failure without the event kind.
         const kind =

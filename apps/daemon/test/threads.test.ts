@@ -350,6 +350,19 @@ describe('chat.promote', () => {
 });
 
 describe('thread_spawn', () => {
+    test('records a parent reply while a thread still works', async () => {
+        const { root, spawn, chatOf } = await setup();
+        const parentGate = latch();
+        const childGate = latch();
+        const parent = await root('Reply while nested', parentGate);
+        await spawn(parent.run, 'Nested work', held(childGate));
+        parentGate.release();
+        await waitFor(() => !!chatOf(parent.chat.id).intermediateReply, 'the parent reply');
+        expect(chatOf(parent.chat.id).intermediateReply).toMatchObject({ runId: parent.run.id });
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        childGate.release();
+    });
+
     test('uses role and default settings and explicit inheritance', async () => {
         const { h, root, spawn } = await setup();
         const parent = await root('Delegation parent', latch(), { model: 'big', effort: 'high' });
