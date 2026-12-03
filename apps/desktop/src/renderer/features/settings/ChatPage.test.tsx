@@ -55,10 +55,13 @@ const press = (target: HTMLElement) =>
 const finished = () => named<HTMLInputElement>(container, 'input', 'Show completed threads')!;
 const expanding = () => named<HTMLInputElement>(container, 'input', 'Expand working threads')!;
 const unusedWorktrees = () => named<HTMLInputElement>(container, 'input', 'Show unused worktrees')!;
-const labels = (group: string) =>
-    [...named(container, '[aria-labelledby]', group)!.querySelectorAll<HTMLElement>('[role="radio"]')].map(
-        item => item.textContent
+const select = (group: string) => named<HTMLElement>(container, 'button', group)!;
+const choose = async (group: string, label: string) => {
+    await press(select(group));
+    await press(
+        [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === label)!
     );
+};
 
 function reset() {
     busyEnter.setMode('steer');
@@ -208,23 +211,40 @@ describe('ChatPage', () => {
         expect(localStorage.getItem('clowdy:swipe-to-reply')).toBe('true');
     });
 
-    it("offers the app's agent and Autopilot of new chats, with no Default, Last used at first", () => {
-        expect(labels('Agent')).toEqual(['Last used', 'Claude Code', 'Codex', 'Cursor']);
-        expect(labels('Autopilot')).toEqual(['Last used', 'On', 'Off']);
-        expect([checked('Agent'), checked('Autopilot')]).toEqual(['Last used', 'Last used']);
+    it('saves new chat choices and clears them with Last used', async () => {
+        expect([select('Agent').textContent, select('Autopilot').textContent]).toEqual(['Last used', 'Last used']);
+        await choose('Agent', 'Codex');
+        await choose('Autopilot', 'Off');
+        expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual(['codex', 'default']);
+        await choose('Agent', 'Last used');
+        await choose('Autopilot', 'Last used');
+        expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual([undefined, undefined]);
     });
 
-    it("keeps the app's agent and Autopilot of new chats on this computer, and Last used clears each", () => {
-        act(() => radio('Agent', 'Codex').click());
-        act(() => radio('Autopilot', 'Off').click());
+    it('keeps a missing saved agent visible', () => {
+        act(() => newChatDefaults.setEngine('removed-agent'));
+        expect(select('Agent').textContent).toBe('removed-agent');
+    });
 
-        expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual(['codex', 'default']);
-        expect([checked('Agent'), checked('Autopilot')]).toEqual(['Codex', 'Off']);
+    it('keeps an unavailable saved agent but disables it after choosing another', async () => {
+        act(() => {
+            store.agents.find(agent => agent.id === 'codex')!.status = 'missing';
+            newChatDefaults.setEngine('codex');
+        });
+        expect(select('Agent').textContent).toBe('Codex');
+        await choose('Agent', 'Last used');
+        await press(select('Agent'));
+        const unavailable = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+            item => item.textContent === 'Codex'
+        )!;
+        expect(unavailable.getAttribute('aria-disabled')).toBe('true');
+        await press(unavailable);
+        expect(newChatDefaults.engine).toBeUndefined();
+    });
 
-        act(() => radio('Agent', 'Last used').click());
-        act(() => radio('Autopilot', 'Last used').click());
-
-        expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual([undefined, undefined]);
+    it('places sleep after all other sections', () => {
+        const sections = [...container.querySelectorAll('section h2')].map(heading => heading.textContent);
+        expect(sections.at(-1)).toBe('Sleep');
     });
 
     it('keeps the finished threads filter and removes the automatic chat sort setting', () => {

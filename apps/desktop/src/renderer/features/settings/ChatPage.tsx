@@ -4,8 +4,10 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import { LAST_USED, type QueuedMessageMode } from '@clowdy/protocol';
+import { useEffect } from 'react';
 
 import { hotkeys } from '../../hotkeys/registry';
+import { useAgents, useRootStore } from '../../stores';
 import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
 import {
@@ -17,6 +19,9 @@ import {
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { modeOf, NewChatChoices } from './NewChatChoices';
+import { ChatTitlesRow } from './providers/ChatTitlesRow';
+import { providerAgents } from './providers/providerView';
+import { ReadFailed } from './ReadFailed';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 import { SleepSettings } from './SleepSettings';
 
@@ -50,6 +55,11 @@ const VISIBILITY: { id: BannerVisibility; label: string }[] = [
  * how sleep behaves during agent work, which status blocks of a chat stand above the message box (the summary holds them all), and how the Agents list looks, on this computer.
  */
 export function ChatPage() {
+    const { agents, status, error, refresh } = useAgents();
+    const root = useRootStore();
+    useEffect(() => {
+        void root.refreshAgents();
+    }, [root]);
     return (
         <SettingsLayout.Page description="Choose how chats look and behave">
             <SettingsLayout.Section title="Messages">
@@ -113,9 +123,25 @@ export function ChatPage() {
                         {option => <ListBoxItem id={option.id} text={option.label} />}
                     </Select>
                 </SettingsLayout.Row>
+                {agents.length > 0 ? (
+                    <ChatTitlesRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
+                ) : status === 'failed' ? (
+                    <SettingsLayout.Row
+                        title="Title provider"
+                        footer={
+                            <ReadFailed
+                                message={`The agents could not be loaded. ${error}`}
+                                onRetry={() => void refresh()}
+                            />
+                        }
+                    />
+                ) : (
+                    <SettingsLayout.Row
+                        title="Title provider"
+                        description={status === 'loading' ? 'Looking for agents…' : 'The daemon lists no agents'}
+                    />
+                )}
             </NewChatChoices>
-
-            <SleepSettings />
 
             <SettingsLayout.Section title="Above the composer">
                 <SettingsLayout.Card>
@@ -151,6 +177,7 @@ export function ChatPage() {
                     ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+            <SleepSettings />
         </SettingsLayout.Page>
     );
 }
