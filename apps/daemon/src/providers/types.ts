@@ -1,7 +1,7 @@
 import type { AgentAccount, AgentModels, AgentUsage, PermissionPresetId, SignInStatus } from '@clowdy/protocol';
 import type { AgentSpec, SettingEffect } from '../engine/acp/catalog';
-import type { GenerateTarget, Recipe } from './generate';
 import type { ComparisonInput } from './prDescription';
+import type { GenerateTarget, Recipe } from './recipe';
 
 /** What a probe needs to look at one agent: the user's program and the environment a run of it would get. */
 export interface ProbeContext {
@@ -164,8 +164,10 @@ export interface Provider {
      */
     chatTitle?: TextCapability;
     gitTextPriority?: number;
-    /** The agent writes text with the model the person set up in it, not one its vendor picks (OpenCode, Pi): the person's words go wherever that model is (`AgentInfo.chatTitles.ownModel`). */
+    /** The agent writes text with the model the person set up in it, not one its vendor picks (OpenCode, Pi, Hermes): the person's words go wherever that model is (`AgentInfo.chatTitles.ownModel`). */
     ownModel?: true;
+    /** What each run of the agent for text costs the person, in a phrase (`AgentInfo.textNote`): Copilot counts each as a premium request. Shown where they choose the agent. */
+    textNote?: string;
     pullRequest?:
         | {
               kind: 'repository';

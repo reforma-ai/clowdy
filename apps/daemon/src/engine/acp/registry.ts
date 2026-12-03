@@ -744,6 +744,7 @@ export class AgentRegistry {
                     ...(provider.ownModel && { ownModel: true as const }),
                 },
             }),
+            ...(provider?.textNote && { textNote: provider.textNote }),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override),
             ...((override.path || override.env) && {
                 overrides: {

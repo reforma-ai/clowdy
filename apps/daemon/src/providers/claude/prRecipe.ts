@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { runProgram } from '../../process/run';
-import { PullRequestDescriptionError } from '../prDescription';
+import { PullRequestDescriptionError } from '../descriptionError';
 
-import type { GenerateTarget } from '../generate';
+import type { GenerateTarget } from '../recipe';
 
 export async function claudePullRequest(
     prompt: string,

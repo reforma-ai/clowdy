@@ -84,6 +84,8 @@ export interface AgentInfo {
      * on this machine or may not, and the app says so where it says what is sent.
      */
     chatTitles?: { selected: boolean; ownModel?: true };
+    /** What each run of this agent for text (a commit message, a pull request description, a chat title) costs the person, in a phrase, when the agent bills it: shown where they choose the agent. */
+    textNote?: string;
     /** The permission presets the agent's provider offers and the person's choice among them. Every agent has them (an agent with no declaration of its own offers `ask` and `full`). */
     permissions?: AgentPermissions;
     /** What the person changed about how the agent starts: a program they chose, variables they added. Absent when nothing was changed. */

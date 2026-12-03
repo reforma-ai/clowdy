@@ -99,8 +99,8 @@ describe('Hermes Agent provider', () => {
             login: 'hermes model',
             compact: '/compress',
         });
-        // Hermes gives two titles, the start of the message and then a model-written one a second later: both go to the chat's checks, and it has no switch for them.
-        expect(hermes.spec.settings).toBeUndefined();
+        // Hermes gives two titles, the start of the message and then a model-written one a second later: both go to the chat's checks, and its one switch is the commit message provider choice.
+        expect(hermes.spec.settings?.map(setting => setting.id)).toEqual(['commitMessage']);
         expect(hermes.login).toEqual({ args: ['auth', 'add', 'nous', '--type', 'oauth', '--no-browser'] });
         expect(hermes.updater).toMatchObject({ args: ['update', '--yes'], check: { args: ['update', '--check'] } });
     });

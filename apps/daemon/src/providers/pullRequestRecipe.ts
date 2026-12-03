@@ -1,7 +1,7 @@
-import { GenerateFailure, runRecipe } from './generate';
-import { PullRequestDescriptionError } from './prDescription';
+import { PullRequestDescriptionError } from './descriptionError';
+import { GenerateFailure, runRecipe } from './recipe';
 
-import type { Recipe } from './generate';
+import type { Recipe } from './recipe';
 import type { Provider } from './types';
 
 /** The instructions of a run that writes a pull request description, the same as Claude's: the comparison is data. */
