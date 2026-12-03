@@ -65,7 +65,8 @@ describe('GitHub Copilot CLI provider', () => {
             compact: '/compact',
             clientMeta: { 'github.com/copilot': { interactive: true } },
         });
-        expect(copilot.spec.settings?.map(setting => setting.id)).toContain('chatTitle');
+        // Copilot titles a chat from the start of the first message, which carries Clowdy's prompt, so the switch is there and off.
+        expect(copilot.spec.settings).toEqual([expect.objectContaining({ id: 'chatTitle', default: false })]);
         expect(copilot.login).toEqual({ args: ['login', '--device-code'] });
         // A session leaves a folder in the person's Copilot home, so neither the account nor the models are read from one.
         expect(copilot.read).toBeUndefined();
