@@ -24,7 +24,8 @@ function probe(extra: Record<string, string> = {}) {
     });
 }
 
-describe('installation probe', () => {
+// The probe runs on the Linux server; the macOS release job executes this shell fixture.
+describe.skipIf(process.platform === 'win32')('installation probe', () => {
     it('identifies an empty Linux account and its architecture', () => {
         const result = probe();
         expect([result.status, result.stdout]).toEqual([0, 'x64']);
