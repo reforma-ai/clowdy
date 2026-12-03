@@ -571,6 +571,7 @@ describe('which providers update themselves', () => {
         copilot: 'copilot update',
         pi: 'pi update --self',
         hermes: 'hermes update --yes',
+        antigravity: 'agy update',
     };
 
     test.each(Object.entries(commands))('%s runs `%s`', (id, command) => {
@@ -605,9 +606,8 @@ describe('which providers update themselves', () => {
         service.stop();
     });
 
-    test('OpenCode and Antigravity have no updater: their vendors document none', () => {
-        for (const id of ['opencode', 'antigravity'])
-            expect(PROVIDERS.find(provider => provider.spec.id === id)?.updater).toBeUndefined();
+    test('OpenCode has no updater: its vendor documents none', () => {
+        expect(PROVIDERS.find(provider => provider.spec.id === 'opencode')?.updater).toBeUndefined();
     });
 
     test('the program found under another name is the one named on the card', () => {
