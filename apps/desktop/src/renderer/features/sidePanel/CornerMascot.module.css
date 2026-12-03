@@ -20,6 +20,9 @@
 .cloud {
     fill: var(--color-primary-a40);
 }
+:global(.dark) .host[data-default-color] .cloud {
+    fill: var(--color-primary);
+}
 .face {
     fill: #231a36;
     color: #231a36;
@@ -238,6 +241,7 @@
 }
 .poke {
     position: absolute;
+    z-index: 2;
     top: 0;
     right: 0;
     width: 34px;
@@ -290,10 +294,10 @@
 .host[data-expression='sleeping'] .sparks > span {
     animation: coding-symbol 3.6s ease-out infinite;
 }
-.sparks > span:nth-child(2) {
+.host[data-expression] .sparks > span:nth-child(2) {
     animation-delay: -1.2s;
 }
-.sparks > span:nth-child(3) {
+.host[data-expression] .sparks > span:nth-child(3) {
     animation-delay: -2.4s;
 }
 .sleepSymbol,
