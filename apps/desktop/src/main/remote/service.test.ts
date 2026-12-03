@@ -2,6 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PROTOCOL_VERSION } from '@clowdy/protocol';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { sha256 } from '../bundleManifest';
@@ -147,7 +148,7 @@ async function setup(
                       status: 200,
                       body: JSON.stringify({
                           ok: true,
-                          protocol: 1,
+                          protocol: PROTOCOL_VERSION,
                           version: '1',
                           pid: 12,
                           startedAt: 1,

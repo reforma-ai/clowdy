@@ -11,7 +11,8 @@ import type { SshRunner } from './ssh';
 const dir = mkdtempSync(path.join(tmpdir(), 'clowdy-update-'));
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-it.each([
+// The probe runs on the Linux server; the macOS release job executes this shell fixture.
+it.skipIf(process.platform === 'win32').each([
     ['41', { version: 41, available: true }],
     ['42', { version: 42, available: false }],
 ])('checks the installed release %s', async (version, expected) => {

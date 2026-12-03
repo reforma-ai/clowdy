@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DirectConnection } from './directConnection';
@@ -23,7 +24,7 @@ describe('direct connection', () => {
         const get = vi.fn<ConnectionDeps['get']>(async () => ({
             kind: 'answer' as const,
             status: 200,
-            body: JSON.stringify({ ok: true, protocol: 1, version: '1', pid: 1, startedAt: 1 }),
+            body: JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION, version: '1', pid: 1, startedAt: 1 }),
         }));
         const events = listener();
         const close = vi.fn(async () => undefined);
@@ -49,6 +50,24 @@ describe('direct connection', () => {
         );
         expect(await connection.start()).toMatchObject({ state: 'failed', failure: 'auth' });
         expect(connection.address).toBeUndefined();
+        await connection.stop();
+    });
+    it('does not publish an address for an incompatible protocol', async () => {
+        const disable = vi.fn();
+        const connection = new DirectConnection(
+            environment,
+            token,
+            deps(async () => ({
+                kind: 'answer',
+                status: 200,
+                body: JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION + 1, version: '1', pid: 1, startedAt: 1 }),
+            })),
+            listener(),
+            async () => ({ port: 12345, disable, close: async () => undefined })
+        );
+        expect(await connection.start()).toMatchObject({ state: 'failed', failure: 'protocol-mismatch' });
+        expect(connection.address).toBeUndefined();
+        expect(disable).toHaveBeenCalledOnce();
         await connection.stop();
     });
     it('closes a listener that opens after cancellation', async () => {
@@ -81,7 +100,7 @@ describe('direct connection', () => {
             .mockResolvedValueOnce({
                 kind: 'answer',
                 status: 200,
-                body: JSON.stringify({ ok: true, protocol: 1, version: '1', pid: 1, startedAt: 1 }),
+                body: JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION, version: '1', pid: 1, startedAt: 1 }),
             })
             .mockResolvedValueOnce({ kind: 'answer', status: 401, body: '' });
         const connection = new DirectConnection(environment, token, deps(get), listener(), async () => ({
