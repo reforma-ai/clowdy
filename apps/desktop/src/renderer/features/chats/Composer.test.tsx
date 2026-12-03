@@ -172,6 +172,62 @@ afterEach(() => {
 });
 
 describe('Composer', () => {
+    it('collapses a long draft and restores it without changing the text', async () => {
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{} as DOMRect] as unknown as DOMRectList);
+        vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(120);
+        await mount(accepted);
+        type('A long draft');
+        await act(async () => {});
+
+        expect(button('Collapse composer')).not.toBeNull();
+        await act(async () => button('Collapse composer')!.click());
+        expect(button('Expand composer')?.getAttribute('aria-expanded')).toBe('false');
+        expect(text()).toBe('A long draft');
+        await act(async () => button('Expand composer')!.click());
+        expect(button('Collapse composer')?.getAttribute('aria-expanded')).toBe('true');
+        expect(text()).toBe('A long draft');
+        vi.restoreAllMocks();
+    });
+
+    it('removes the collapse control after a collapsed draft becomes short', async () => {
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{} as DOMRect] as unknown as DOMRectList);
+        const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(120);
+        await mount(accepted);
+        type('A long draft');
+        await act(async () => {});
+        await act(async () => button('Collapse composer')!.click());
+
+        height.mockReturnValue(20);
+        await act(async () => {
+            editor().commands.clearContent();
+        });
+
+        expect(button('Expand composer')).toBeNull();
+        expect(button('Collapse composer')).toBeNull();
+        expect(text()).toBe('');
+        vi.restoreAllMocks();
+    });
+
+    it('measures the draft without counting the editor minimum height', async () => {
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{} as DOMRect] as unknown as DOMRectList);
+        vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+            return this.style.minHeight === '0px' ? (this.textContent ? 120 : 20) : 200;
+        });
+        await mount(accepted);
+        field().style.minHeight = '200px';
+        type('A long draft');
+        await act(async () => {});
+        await act(async () => button('Collapse composer')!.click());
+        await act(async () => {
+            editor().commands.clearContent();
+        });
+
+        expect(button('Collapse composer')).toBeNull();
+        expect(button('Expand composer')).toBeNull();
+        expect(field().style.minHeight).toBe('200px');
+        vi.restoreAllMocks();
+    });
+
     it('focuses the composer when an existing chat opens', async () => {
         chat.orchestratorRunId = 'r-1';
         await mount(accepted, runWith('succeeded'));

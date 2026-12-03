@@ -36,12 +36,13 @@
 }
 
 /* The text stands one step further in than the plates (the card's inset and this margin), and one step down from the card's edge when nothing is above it. */
-.field {
+.fieldBox {
+    position: relative;
     width: auto;
     margin-inline: var(--spacing-sm);
 }
 
-.field:first-child {
+.fieldBox:first-child {
     margin-top: var(--spacing-sm);
 }
 
@@ -49,6 +50,22 @@
 .field :global([contenteditable='true']) {
     max-height: 40vh;
     overflow-y: auto;
+}
+
+.fieldBox[data-collapsed] .field :global([contenteditable='true']) {
+    /* RichInput sets its minimum inline when the editor is created. */
+    min-height: 0 !important;
+    max-height: calc(4 * var(--spacing-20));
+}
+
+.fieldBox[data-has-toggle] .field :global([contenteditable='true']) {
+    padding-inline-end: var(--spacing-32);
+}
+
+.collapse {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
 }
 
 .row {
