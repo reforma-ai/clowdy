@@ -8,6 +8,9 @@ import { z } from 'zod';
 
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
+import { invalid, notFound } from '../errors';
+import { SignInError } from '../providers/login';
+import { startSignInTerminal } from '../terminals/signIn';
 import { readJson } from './body';
 import { tokenMatches } from './guard';
 import { failure, json, unauthorized } from './responses';
@@ -38,9 +41,11 @@ const createBody = z.object({
     rows: z.number(),
 });
 
+const signInBody = z.object({ cols: z.number(), rows: z.number() });
+
 /** The routes under `/v1/terminals`, described in `packages/protocol/src/terminals.ts`; the stream is a WebSocket and is opened by `openTerminalStream`. */
 export function terminalRoutes(context: RouteContext): Route[] {
-    const { store, terminals } = context.services;
+    const { store, terminals, providers, agents } = context.services;
 
     return [
         {
@@ -59,6 +64,28 @@ export function terminalRoutes(context: RouteContext): Route[] {
                 return json(
                     terminals.create(project, body, resolvePlace(store, project, body.folderId, body.workspaceId))
                 );
+            },
+        },
+        {
+            // The sign-in of an agent the card cannot run, in a terminal of the personal space with the command typed (`startSignInTerminal`).
+            method: 'POST',
+            pattern: /^\/v1\/agents\/([^/]+)\/sign-in-terminal$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, signInBody);
+
+                if (!agents.has(id!)) {
+                    throw notFound('Agent', id!);
+                }
+
+                try {
+                    return json(await startSignInTerminal({ store, providers, terminals }, id!, body));
+                } catch (error) {
+                    if (error instanceof SignInError) {
+                        throw invalid(error.message);
+                    }
+
+                    throw error;
+                }
             },
         },
         {

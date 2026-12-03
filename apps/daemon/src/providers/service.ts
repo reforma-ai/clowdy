@@ -1,7 +1,7 @@
 import { homedir, tmpdir } from 'node:os';
 
 import { PROVIDERS } from './builtin';
-import { LoginSessions, signInArgs } from './login';
+import { LoginSessions, SignInError, signInArgs } from './login';
 import { Maintenance } from './maintenance';
 import { ReleaseChecks } from './releases';
 
@@ -114,6 +114,27 @@ export class ProvidersService {
     /** Hands the code the person pasted to the program of the agent's sign-in (`LoginSessions.submitCode`); the code goes nowhere else. */
     submitSignInCode(id: string, code: string): void {
         this.logins.submitCode(id, code);
+    }
+
+    /**
+     * The program and arguments of the login a terminal runs for the agent (`Provider.terminalLogin`): the agent's own program as the daemon resolved it (a copy Clowdy made is not on any
+     * `PATH`, so the terminal is typed its whole path), and what a person would type after it. Refused (`SignInError`) for an agent with no such login, or one that is not installed or is off.
+     */
+    async terminalLogin(id: string): Promise<{ program: string; args: readonly string[] }> {
+        const name = this.options.registry.nameOf(id);
+        const terminalLogin = this.providers.get(id)?.terminalLogin;
+
+        if (!terminalLogin) {
+            throw new SignInError('invalid', `${name} has no sign-in to run in a terminal`);
+        }
+
+        const target = await this.options.registry.probeTarget(id);
+
+        if (!target) {
+            throw new SignInError('invalid', `${name} is not installed or is switched off in Clowdy`);
+        }
+
+        return { program: target.program, args: terminalLogin.args };
     }
 
     /** Ends what runs for the agents (logins and reads), for when the daemon stops. */

@@ -14,6 +14,12 @@ import type { FolderId, ProjectId, WorkspaceId } from './domain';
  *                                         `MAX_TERMINALS` running ones.
  * DELETE /v1/terminals/:id             -> { ok: true }. Ends the shell (hang-up, then kill) and forgets the terminal; one that is not there is `not_found`.
  *                                         The streams still open on it are closed with code 1001: a client that connects again finds the terminal `not_found`.
+ * POST   /v1/agents/:id/sign-in-terminal
+ *                                      -> TerminalInfo. Body `{ cols, rows }`. A terminal in the daemon's personal space with the agent's sign-in command already typed and
+ *                                         run (`AgentInfo.canSignInInTerminal`): the daemon builds the line from the agent's own program and the provider's login arguments,
+ *                                         so it works for a copy Clowdy installed, which is on no `PATH`. The shell is replaced by the program, so the terminal exits when
+ *                                         the login does. `not_found` for an agent that is not there, `invalid` for one with no such login or that is not installed,
+ *                                         `unavailable` as `POST /v1/terminals` says, and when the machine has no personal space.
  * GET    /v1/terminals/:id/stream      -> a WebSocket (see `TerminalServerMessage`), for as long as the client keeps it. Closing it leaves the shell running.
  *
  * The stream. A browser cannot set headers on a WebSocket, so the token travels as a subprotocol: the client offers `TERMINAL_SUBPROTOCOL` and
