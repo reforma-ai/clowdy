@@ -86,6 +86,20 @@ describe('AppearancePage', () => {
         expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
     });
 
+    it.each([
+        ['Orange', 'Bright primary'],
+        ['Yellow', 'Bright primary'],
+        ['Mint', 'Muted green'],
+        ['Purple', 'Muted accent'],
+        ['__proto__', 'Default'],
+    ])('restores the saved color %s as %s', (saved, expected) => {
+        act(() => {
+            localStorage.setItem('clowdy:mascot-appearance', JSON.stringify({ shape: 'Star', color: saved }));
+            window.dispatchEvent(new Event('storage'));
+        });
+        expect(container.querySelector(`button[aria-label="${expected}"]`)?.getAttribute('aria-pressed')).toBe('true');
+    });
+
     it('offers light, dark and system, with the current one pressed', () => {
         expect(['Light', 'Dark', 'System'].map(label => card(label).getAttribute('aria-pressed'))).toEqual([
             'false',
