@@ -69,8 +69,9 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         return Array.from(this.list);
     }
 
+    /** The modals on screen that a new one stacks on. One that is closing is on its way out: a window made now must not be anchored to it, or it closes with it. */
     static get visible() {
-        return this.opened.filter(m => !m.hidden && m.type !== 'sidebar');
+        return this.opened.filter(m => !m.hidden && !m.isClosing && m.type !== 'sidebar');
     }
 
     /** Top visible modal, excluding `child`. Used to nest window-type dialogs. */
@@ -1110,6 +1111,11 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             this.initResizeObserver();
             this.syncTargetWatcher();
             this.updatePosition();
+        }
+
+        // The layout can close the modal on the spot (its anchor is gone or hidden). An opening animation that starts now replaces the closing one, and `close` never ends.
+        if (this.#closing) {
+            return;
         }
 
         if (shouldAnimate && win) {
