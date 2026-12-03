@@ -4,6 +4,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { observable, runInAction } from 'mobx';
@@ -239,6 +240,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                                 : 'Opening GitLab'
                             : 'Create merge request'}
                     </Text>
+                    {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
                 </Button>
             </>
         );
@@ -273,6 +275,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                         : 'Opening GitHub'
                     : 'Create PR on GitHub'}
             </Text>
+            {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
         </Button>
     );
 

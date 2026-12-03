@@ -2403,6 +2403,36 @@ describe('Create PR in the sidebar', () => {
         await start({ tweak: noPullRequest, key: CHECKOUT });
 
         expect(createPRButton()).toBeUndefined();
+        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+    });
+
+    it('hides GitHub and GitLab creation when no commits are ahead of the base', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const status = model.facts.status.value;
+                const info = model.facts.pullRequest.value;
+                if (!status?.isRepository || status.base.state !== 'ready' || !info?.isRepository)
+                    throw new Error('Expected a repository and comparison');
+                model.facts.status.value = { ...status, base: { ...status.base, ahead: 0 } };
+                model.facts.pullRequest.value = { ...info, gitHubCreate: true };
+            })
+        );
+        expect(createPRButton()).toBeUndefined();
+        expect(buttonOf('Create pull request on GitHub')).toBeUndefined();
+        act(() =>
+            runInAction(() => {
+                const info = model.facts.pullRequest.value;
+                if (!info?.isRepository || !info.repo) throw new Error('Expected a repository');
+                model.facts.pullRequest.value = {
+                    ...info,
+                    access: 'unsupported',
+                    repo: { ...info.repo, host: 'gitlab.com' },
+                    gitLabCreate: true,
+                };
+            })
+        );
+        expect(buttonOf('Create merge request')).toBeUndefined();
     });
 
     it('supports an authenticated enterprise host and reports missing authentication', async () => {

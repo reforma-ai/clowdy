@@ -368,7 +368,7 @@ export function gitLabMergeRequestLink(
     if (repo?.host !== 'gitlab.com' || status?.isRepository !== true || !status.origin || status.head.kind !== 'branch')
         return undefined;
 
-    if (!pullRequestPushState(status)) return undefined;
+    if (!canCreatePullRequest(status)) return undefined;
 
     const project = [...repo.owner.split('/'), repo.name].map(encodeURIComponent).join('/');
     const query = new URLSearchParams({ 'merge_request[source_branch]': status.head.name });
@@ -383,7 +383,7 @@ export function gitHubPullRequestLink(status: GitStatus | undefined, repo: GitHu
     if (repo?.host !== 'github.com' || status?.isRepository !== true || !status.origin || status.head.kind !== 'branch')
         return undefined;
 
-    if (!pullRequestPushState(status)) return undefined;
+    if (!canCreatePullRequest(status)) return undefined;
 
     const base = githubBaseName(status.base);
     if ('name' in status.base && status.base.name && !base) return undefined;
