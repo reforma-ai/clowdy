@@ -3,6 +3,7 @@ import { makeAutoObservable, runInAction } from 'mobx';
 
 import { draftOf, messageOf, subscribeDrafts } from '../features/chats/composerDrafts';
 import { filesOf, subscribeDraftFiles } from '../features/chats/composerFiles';
+import { notificationPreferences } from '../features/notifications/notificationPreferences';
 
 import type { ActivityChat, ActivityRun, ActivitySnapshot, ClowdyEvent, Project, ProjectId } from '@clowdy/protocol';
 import type { ProjectState } from './ProjectState';
@@ -16,6 +17,7 @@ export interface ActivityEntry {
     kind: 'chat' | 'subagent';
     engine?: string;
     unread?: boolean;
+    intermediateReply?: boolean;
     attention?: boolean;
     askingInside?: boolean;
     workingInside?: boolean;
@@ -88,6 +90,11 @@ export class ActivityStore {
                 this.context.projectUi(chat.projectId).observeChatCompletion(chat);
             }
             if (chat.completion) this.#announcedCompletions.add(chat.completion.id);
+            if (chat.intermediateReply) this.#announcedCompletions.add(chat.intermediateReply.id);
+            const reply = { id: `reply:${chat.id}`, completion: chat.intermediateReply };
+            const ui = this.context.projectUi(chat.projectId);
+            ui.observeChatCompletion(reply);
+            if (!notificationPreferences.intermediateReply) ui.markChatCompletionSeen(reply, undefined, true);
         }
         for (const run of snapshot.runs) this.runs.set(run.id, run);
     }
@@ -122,6 +129,13 @@ export class ActivityStore {
                     else if (!before || before.archivedAt !== undefined) {
                         this.context.projectUi(event.projectId).observeChatCompletion(data.chat);
                     }
+                }
+                if (data.chat.intermediateReply && before?.intermediateReply?.id !== data.chat.intermediateReply.id) {
+                    const reply = { id: `reply:${data.chat.id}`, completion: data.chat.intermediateReply };
+                    const ui = this.context.projectUi(event.projectId);
+                    if (before && before.archivedAt === undefined) ui.noteChatCompletion(reply.id, reply.completion.id);
+                    else ui.observeChatCompletion(reply);
+                    if (!notificationPreferences.intermediateReply) ui.markChatCompletionSeen(reply, undefined, true);
                 }
                 this.chats.set(data.chat.id, data.chat);
                 break;
@@ -241,8 +255,52 @@ export class ActivityStore {
                 });
             }
         }
+        for (const chat of chats) {
+            const run = chat.orchestratorRunId && this.runs.get(chat.orchestratorRunId);
+            const space = byProject.get(chat.projectId);
+            const reply = chat.intermediateReply;
+            if (
+                !run ||
+                !space ||
+                !reply ||
+                !notificationPreferences.intermediateReply ||
+                notificationPreferences.scope === 'none' ||
+                notificationPreferences.scope === 'attention' ||
+                (notificationPreferences.scope === 'chats' && !!chat.parentChatId) ||
+                !!chat.completion ||
+                !this.context
+                    .projectUi(chat.projectId)
+                    .hasUnreadChatCompletion({ id: `reply:${chat.id}`, completion: reply }, undefined, true)
+            )
+                continue;
+            space.unread = true;
+            const entry = space.entries.find(entry => entry.id === run.id);
+            if (entry)
+                Object.assign(entry, {
+                    unread: true,
+                    intermediateReply: true,
+                    finishedAt: reply.at,
+                    completionId: reply.id,
+                });
+            else
+                space.entries.push({
+                    id: run.id,
+                    chatId: chat.id,
+                    title: chat.title,
+                    kind: 'chat',
+                    unread: true,
+                    intermediateReply: true,
+                    finishedAt: reply.at,
+                    completionId: reply.id,
+                });
+        }
         for (const space of spaces) {
-            space.working = space.entries.some(entry => !entry.unread && !entry.attention);
+            space.working = space.entries.some(
+                entry =>
+                    (!entry.unread ||
+                        (entry.intermediateReply && !!this.runs.get(entry.id) && working(this.runs.get(entry.id)!))) &&
+                    !entry.attention
+            );
             space.attention = space.entries.some(entry => entry.attention);
             const selected = new Map(space.entries.map(entry => [entry.id, entry]));
             const nodes = new Map<string, { entry: ActivityEntry; parent?: string }>();
@@ -301,7 +359,11 @@ export class ActivityStore {
                     included.add(current);
                     current = nodes.get(current)?.parent;
                     if (current && node.entry.attention && node.entry.kind === 'chat') askingInside.add(current);
-                    if (current && !node.entry.unread && (!node.entry.attention || node.entry.kind === 'subagent'))
+                    if (
+                        current &&
+                        (!node.entry.unread || node.entry.intermediateReply) &&
+                        (!node.entry.attention || node.entry.kind === 'subagent')
+                    )
                         workingInside.add(current);
                 }
             }
@@ -334,7 +396,16 @@ export class ActivityStore {
     get total(): number {
         return this.spaces.reduce(
             (total, space) =>
-                total + space.entries.filter(entry => !entry.unread && !entry.context && !entry.attention).length,
+                total +
+                space.entries.filter(
+                    entry =>
+                        (!entry.unread ||
+                            (entry.intermediateReply &&
+                                !!this.runs.get(entry.id) &&
+                                !isTerminalRunStatus(this.runs.get(entry.id)!.status))) &&
+                        !entry.context &&
+                        !entry.attention
+                ).length,
             0
         );
     }
@@ -352,6 +423,21 @@ export class ActivityStore {
         const chat = [...this.chats.values()].find(
             chat => chat.projectId === projectId && chat.orchestratorRunId === runId
         );
+        if (
+            chat &&
+            chat.intermediateReply &&
+            chat.intermediateReply.id === completionId &&
+            finishedAt === chat.intermediateReply.at
+        ) {
+            this.context
+                .projectUi(projectId)
+                .markChatCompletionSeen(
+                    { id: `reply:${chat.id}`, completion: chat.intermediateReply },
+                    undefined,
+                    true
+                );
+            return;
+        }
         if (
             chat &&
             finishedAt !== undefined &&

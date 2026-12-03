@@ -6,6 +6,7 @@ import { turnScope } from '@clowdy/protocol';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
+import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { ChangesList, type ChangesListHandle } from './ChangesList';
 import { ChangesSidebar } from './ChangesSidebar';
 import { ChangesToolbar } from './ChangesToolbar';
@@ -162,7 +163,15 @@ export function ChangesView({
                     }}
                 >
                     <ResizablePanel id={`${id}-reading`} className={styles.reading} minSize={CHANGES_READING_MIN_WIDTH}>
-                        <ChangesToolbar model={model} end={!open && <SidebarToggle open={false} onPress={toggle} />} />
+                        <ChangesToolbar
+                            model={model}
+                            end={
+                                <>
+                                    <SidebarToggle open={open} onPress={toggle} />
+                                    {!open && <ClosePanelButton />}
+                                </>
+                            }
+                        />
                         <ChangesList ref={list} model={model} place={place} />
                     </ResizablePanel>
 
@@ -172,7 +181,7 @@ export function ChangesView({
                                 model={model}
                                 place={place}
                                 projectId={projectId}
-                                toggle={<SidebarToggle open onPress={toggle} />}
+                                toggle={<ClosePanelButton />}
                             />
                         </Sidebar>
                     </Show>

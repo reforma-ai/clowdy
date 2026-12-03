@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { runProgram } from '../../process/run';
 
-import type { GenerateTarget } from '../generate';
+import type { GenerateTarget } from '../recipe';
 
 /** A ceiling on the entire prompt, never an excerpt of a comparison. */
 export const CURSOR_PROMPT_LIMIT = 450 * 1024;

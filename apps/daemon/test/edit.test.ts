@@ -313,7 +313,9 @@ describe('chat.edit', () => {
 
         // Nothing is behind the new session: it has to be told the entry skill and the mode, as the first message of a chat is.
         expect(engine.turns[3].resumeSessionId).toBeUndefined();
-        expect(engine.turns[3].prompt).toStartWith('Follow clowdy:orchestrate.');
+        expect(engine.turns[3].prompt).toStartWith(
+            '<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>'
+        );
         expect(engine.turns[3].prompt).toEndWith(withAttribution('\n\nuno'));
         expect(engine.turns[3].history).toBeUndefined();
         expect(h.run(runId).sessionId).toBe('s4');
@@ -351,7 +353,9 @@ describe('chat.edit', () => {
         expect((await edit(h, chat.id, first.id, 'Complete task REP-1, quickly')).ok).toBe(true);
         await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'succeeded', 'the new turn to end');
         expect(engine.turns[1].resumeSessionId).toBeUndefined();
-        expect(engine.turns[1].prompt).toStartWith('Follow clowdy:orchestrate.');
+        expect(engine.turns[1].prompt).toStartWith(
+            '<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>'
+        );
         expect(engine.turns[1].prompt).toEndWith(withAttribution(`Complete task REP-1, quickly\n\n${bound}`));
     });
 

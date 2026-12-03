@@ -1,11 +1,22 @@
-import { Claude, Cursor, Openai } from '@clowdy/icons/logo';
+import { Antigravity, Claude, Copilot, Cursor, Grok, Hermes, Kimi, Openai, Opencode, Pi } from '@clowdy/icons/logo';
 
 import type { SVGProps } from 'react';
 
 type Mark = typeof Claude;
 
 /** Each provider's own mark: Claude's starburst keeps its brand colour, the others follow the text colour. Codex wears OpenAI's. */
-const MARKS: Record<string, Mark> = { claude: Claude, codex: Openai, cursor: Cursor };
+const MARKS: Record<string, Mark> = {
+    antigravity: Antigravity,
+    claude: Claude,
+    codex: Openai,
+    copilot: Copilot,
+    cursor: Cursor,
+    grok: Grok,
+    hermes: Hermes,
+    kimi: Kimi,
+    opencode: Opencode,
+    pi: Pi,
+};
 
 export interface ProviderIconProps extends Omit<SVGProps<SVGSVGElement>, 'children'> {
     /** The agent's id; an agent without a mark of its own gets a plain ring. */

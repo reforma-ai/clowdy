@@ -181,7 +181,7 @@ function contents(store: Store, task: Task, statuses: readonly TaskStatus[]) {
 }
 
 /**
- * A task as the models read it: keys everywhere, the status spelled out, what it waits for and what waits for it (each as key, title and status), the task
+ * A task as the models read it: keys everywhere, the status spelled out, its dependencies and dependents (each as key, title and status), the task
  * it is inside and the tasks inside it, whether it is archived, and who is working on it. The description is whole; a listing leaves it out (`TaskRow`).
  */
 export function describeTask({ store, runs }: ToolDeps, task: Task) {
@@ -227,7 +227,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
     return [
         defineTool(
             'task_get',
-            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the labels it carries (names), the files and folders it points at (references), its declared work locations, the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks waiting for it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
+            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the labels it carries (names), the files and folders it points at (references), its declared work locations, the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks that depend on it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
             z.strictObject({ taskId: taskRef }),
             input => {
                 const task = resolveTask(store, run.projectId, input.taskId);
@@ -239,7 +239,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
 
         defineTool(
             'task_list',
-            `Lists the space's tasks, one short row each (key, title, status, the task it is inside, dependencies, what blocks it, its labels, how many tasks are inside it by category, its checklist count, whether a run works on it); task_get has the description. parent, under and roots each list one part of the tree (give only one of them), and the counts then describe that part. By default it shows the work in flight (todo, active and review), not the backlog and not closed (done, canceled) work: the counts of every category come with the answer, so ask for the rest when you need it. A text query searches every task, closed ones too: use it to find tasks about one thing before you create duplicates. Archived tasks are in none of these: archived lists only them, whatever their status (query, status and the tree filters narrow that listing), and the answer's archived is how many the space has in its archive. Pages hold ${DEFAULT_LIMIT} rows unless limit says otherwise (at most ${MAX_LIMIT}); the answer carries nextCursor while more are left. Newest change first. The first page also lists the space's statuses with their ids and the names of its labels.`,
+            `Lists the space's tasks, one short row each (key, title, status, the task it is inside, dependencies, unfinished dependencies, its labels, how many tasks are inside it by category, its checklist count, whether a run works on it); task_get has the description. parent, under and roots each list one part of the tree (give only one of them), and the counts then describe that part. By default it shows the work in flight (todo, active and review), not the backlog and not closed (done, canceled) work: the counts of every category come with the answer, so ask for the rest when you need it. A text query searches every task, closed ones too: use it to find tasks about one thing before you create duplicates. Archived tasks are in none of these: archived lists only them, whatever their status (query, status and the tree filters narrow that listing), and the answer's archived is how many the space has in its archive. Pages hold ${DEFAULT_LIMIT} rows unless limit says otherwise (at most ${MAX_LIMIT}); the answer carries nextCursor while more are left. Newest change first. The first page also lists the space's statuses with their ids and the names of its labels.`,
             z.strictObject({
                 query: z
                     .string()
@@ -276,12 +276,14 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                 ready: z
                     .boolean()
                     .optional()
-                    .describe('Only tasks that can start now: not closed, every dependency closed (done or canceled)'),
+                    .describe(
+                        'Only open tasks whose dependencies are all closed (done or canceled); other tasks can also be started'
+                    ),
                 blocked: z
                     .boolean()
                     .optional()
                     .describe(
-                        `Only tasks that wait for another task: not closed, a dependency not closed (a task that waits for the user carries the ${BLOCKED_LABEL} label: use label)`
+                        `Only open tasks with an unfinished dependency; the dependency does not block startup (a task waiting for the user carries the ${BLOCKED_LABEL} label: use label)`
                     ),
                 running: z.boolean().optional().describe('Only tasks a run is working on now'),
                 label: z
@@ -536,7 +538,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_create',
-            'Creates a task in the space, linked to this chat. Create the tasks it depends on first. It can also make existing tasks wait for the new one, put the new task inside another one, point it at the files and folders it works from, and label it. Without a status the task starts in To do.',
+            'Creates a task in the space, linked to this chat. Create the tasks it depends on first. It can also make existing tasks depend on the new one, put the new task inside another one, point it at the files and folders it works from, and label it. Without a status the task starts in To do.',
             z.strictObject({
                 title: z.string().min(1).describe('The outcome in a few words'),
                 description: z.string().optional().describe('Outcome, Owns, Needs, Check, Out of scope'),
@@ -547,9 +549,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                 blocks: z
                     .array(taskRef)
                     .optional()
-                    .describe(
-                        'Existing tasks that depend on the new one: each one waits until it is closed (Done or Canceled)'
-                    ),
+                    .describe('Existing tasks that depend on the new one; the relation does not block startup'),
                 parent: taskRef
                     .optional()
                     .describe(
@@ -593,7 +593,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_update',
-            'Changes a task: its title, its description (replaced whole), the tasks it depends on (replaced, or added to and taken from), the files and folders it points at (replaced, or added to and taken from), its labels (added to and taken from), its status, or the task it is inside. A note goes in a comment (task_comment), not in the description. Set Done only after the work is verified; a run waiting for this task starts by itself once it is Done or Canceled.',
+            'Changes a task: its title, its description (replaced whole), the tasks it depends on (replaced, or added to and taken from), the files and folders it points at (replaced, or added to and taken from), its labels (added to and taken from), its status, or the task it is inside. A note goes in a comment (task_comment), not in the description. Set Done only after the work is verified. Dependencies provide context and do not prevent a run from starting.',
             z.strictObject({
                 taskId: taskRef,
                 title: z.string().min(1).optional(),
@@ -720,7 +720,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_archive',
-            'Archives closed tasks, each with every task inside it: the batch leaves the board and every listing (task_list archived lists it, task_get still reads it by key) and task_unarchive brings it back. Only closed tasks (Done, Canceled) are archived: a task that is open, or has an open task inside it, is refused, unless cancel is set, which first moves the open ones to Canceled (the tasks that waited for them are released, as when you cancel by hand) and archives them with the rest. A task a run is working on, or one inside it, is refused whatever cancel says: stop that run first (your own run does not count). Several tasks go in one call, all of them or none. Returns the keys archived (the tasks inside included) and, when cancel closed some, the keys it canceled.',
+            'Archives closed tasks, each with every task inside it: the batch leaves the board and every listing (task_list archived lists it, task_get still reads it by key) and task_unarchive brings it back. Only closed tasks (Done, Canceled) are archived: a task that is open, or has an open task inside it, is refused, unless cancel is set, which first moves the open ones to Canceled (their dependent tasks keep the links) and archives them with the rest. A task a run is working on, or one inside it, is refused whatever cancel says: stop that run first (your own run does not count). Several tasks go in one call, all of them or none. Returns the keys archived (the tasks inside included) and, when cancel closed some, the keys it canceled.',
             z.strictObject({
                 taskId: z
                     .array(taskRef)

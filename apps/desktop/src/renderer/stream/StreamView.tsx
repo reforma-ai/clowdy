@@ -1,5 +1,6 @@
 import { Alert, AlertAction, AlertDescription } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { useStickToBottom } from '@clowdy/components/hooks';
 import { Show } from '@clowdy/components/Show';
@@ -383,7 +384,9 @@ function WaitingNotice({ message, until }: { message: string; until?: number }) 
         <Alert color="warning" role="status" className={styles.waitingNotice}>
             <AlertDescription>{elapsed ? 'Usage limit reached, waiting to continue' : message}</AlertDescription>
             {remaining && (
-                <AlertAction className={styles.countdown} aria-live="off">{`Continue in ${remaining}`}</AlertAction>
+                <AlertAction className={styles.countdown} aria-live="off">
+                    <Chip shape="pill" size="sm">{`Retry in ${remaining}`}</Chip>
+                </AlertAction>
             )}
         </Alert>
     );

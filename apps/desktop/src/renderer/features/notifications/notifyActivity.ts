@@ -14,18 +14,27 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
     let kind: 'completion' | 'attention';
     let chatId: string | undefined;
     let failed = false;
+    let intermediate = false;
     if (data.type === 'chat.upserted') {
         const completion = data.chat.completion;
         const before = root.activity.chats.get(data.chat.id);
-        if (!root.activity.chatCompletions || !completion || completion.legacyFinishedAt !== undefined) return;
-        // Restores and ordinary saves can carry an already completed generation. Remember it so a later update cannot announce it.
-        if (!before || before.archivedAt !== undefined || before.completion?.id === completion.id) {
-            root.activity.claimCompletion(completion.id);
-            return;
+        const reply = data.chat.intermediateReply;
+        if (reply && before && before.archivedAt === undefined && before.intermediateReply?.id !== reply.id) {
+            if (!root.activity.claimCompletion(reply.id) || !notificationPreferences.intermediateReply) return;
+            intermediate = true;
+            kind = 'completion';
+            chatId = data.chat.id;
+        } else {
+            if (!root.activity.chatCompletions || !completion || completion.legacyFinishedAt !== undefined) return;
+            // Restores and ordinary saves can carry an already completed generation. Remember it so a later update cannot announce it.
+            if (!before || before.archivedAt !== undefined || before.completion?.id === completion.id) {
+                root.activity.claimCompletion(completion.id);
+                return;
+            }
+            if (!root.activity.claimCompletion(completion.id)) return;
+            kind = 'completion';
+            chatId = data.chat.id;
         }
-        if (!root.activity.claimCompletion(completion.id)) return;
-        kind = 'completion';
-        chatId = data.chat.id;
     } else if (data.type === 'run.upserted') {
         const run = data.run;
         const before = root.activity.runs.get(run.id);
@@ -65,6 +74,8 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
         (scope !== 'attention' || kind === 'attention') &&
         (scope !== 'chats' || !chat.parentChatId);
 
+    if (intermediate && !notify) return;
+
     const ui = root.selectedProjectUi;
     const project = root.selectedProject;
     const visible =
@@ -89,7 +100,13 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore): void {
         const notification = {
             kind: failed ? ('failure' as const) : kind,
             title: chat.title.slice(0, 512) || 'Chat',
-            body: failed ? 'Chat failed' : kind === 'attention' ? 'Chat needs your attention' : 'Chat finished',
+            body: failed
+                ? 'Chat failed'
+                : kind === 'attention'
+                  ? 'Chat needs your attention'
+                  : intermediate
+                    ? 'Chat replied'
+                    : 'Chat finished',
             projectId: event.projectId,
             chatId,
         };

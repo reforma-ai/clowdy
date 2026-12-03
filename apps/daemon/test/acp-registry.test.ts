@@ -76,16 +76,26 @@ describe('shared agent settings', () => {
         const dataDir = join(root, 'additional-provider');
         const additional = {
             spec: { id: 'other', name: 'Other', programs: ['other'], launch: { kind: 'binary' as const, args: [] } },
-            gitTextPriority: 3,
+            gitTextPriority: 20,
             commitMessage: { kind: 'custom' as const, run: async () => 'fix: example' },
             pullRequest: { kind: 'repository' as const, run: async () => '{"title":"Example","body":"Details"}' },
         };
         const providers = [...PROVIDERS, additional];
         const reg = new AgentRegistry({ discovery: discovery(), dataDir, providers });
         reg.setCommitMessageProvider('other');
-        expect(() => reg.setCommitMessageProvider('opencode')).toThrow(AgentRegistryError);
+        expect(() => reg.setCommitMessageProvider('kimi')).toThrow(AgentRegistryError);
         const reloaded = new AgentRegistry({ discovery: discovery(), dataDir, providers });
-        expect(reloaded.gitTextProviders()).toEqual(['codex', 'claude', 'cursor', 'other']);
+        expect(reloaded.gitTextProviders()).toEqual([
+            'codex',
+            'claude',
+            'cursor',
+            'opencode',
+            'pi',
+            'grok',
+            'copilot',
+            'hermes',
+            'other',
+        ]);
         expect(reloaded.setting('other', 'commitMessage')).toBe(true);
         expect(reloaded.setting('codex', 'commitMessage')).toBe(false);
     });
@@ -126,7 +136,11 @@ describe('Antigravity', () => {
         expect((await reg.list()).some(agent => agent.id === 'gemini')).toBe(false);
         expect((await reg.resolve('gemini')).ok).toBe(false);
         reg.update('claude', { enabled: false });
-        expect(JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8')).overrides.gemini).toEqual(oldSettings);
+        // The file is rewritten, and a value that was plain in it is sealed now.
+        expect(JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8')).overrides.gemini).toEqual({
+            ...oldSettings,
+            env: { EXAMPLE: expect.stringMatching(/^enc:v1:/) },
+        });
         expect((await reg.resolve('antigravity')).ok).toBe(false);
         const agy = program('agy', '1.5.22');
         reg.refresh();
@@ -169,7 +183,7 @@ describe('the catalog', () => {
 });
 
 describe('buildAgentEnv', () => {
-    test("passes the user's environment, drops the daemon's secrets and the agent's provider keys, and sets the path", () => {
+    test("passes the user's environment, drops the daemon's secrets and the names it is told to scrub, and sets the path", () => {
         const env = buildAgentEnv({
             daemonEnv: {
                 HOME: '/h',
@@ -350,6 +364,7 @@ describe('AgentRegistry', () => {
             id: 'cursor',
             name: 'Cursor',
             gitTextPriority: 2,
+            chatTitles: { selected: false },
             custom: false,
             enabled: true,
             status: 'ready',
@@ -582,6 +597,37 @@ describe('AgentRegistry', () => {
         expect((await reg.probeTarget('cursor', { HOME: '/h' }))?.env).toMatchObject({ CURSOR_CONFIG_DIR: '/mine' });
     });
 
+    test('no provider key of the environment the daemon started with is taken away, and what the person saved for the agent comes after it', async () => {
+        program('claude', '2.1.325 (Claude Code)');
+        program('codex', 'codex-cli 0.1.0');
+
+        const reg = registry();
+        const daemonEnv = {
+            HOME: '/h',
+            ANTHROPIC_API_KEY: 'sk-a',
+            CLAUDE_CODE_OAUTH_TOKEN: 't',
+            OPENAI_API_KEY: 'sk-o',
+            CODEX_API_KEY: 'sk-c',
+        };
+
+        expect((await reg.probeTarget('claude', daemonEnv))?.env).toMatchObject({
+            ANTHROPIC_API_KEY: 'sk-a',
+            CLAUDE_CODE_OAUTH_TOKEN: 't',
+        });
+        expect((await reg.probeTarget('codex', daemonEnv))?.env).toMatchObject({
+            OPENAI_API_KEY: 'sk-o',
+            CODEX_API_KEY: 'sk-c',
+        });
+
+        reg.update('claude', {
+            env: { ANTHROPIC_API_KEY: 'sk-plan', ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic' },
+        });
+        expect((await reg.probeTarget('claude', daemonEnv))?.env).toMatchObject({
+            ANTHROPIC_API_KEY: 'sk-plan',
+            ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic',
+        });
+    });
+
     test('a folder that cannot be made fails the run with a message instead of throwing, and breaks neither the listing nor a read', async () => {
         const cursor = program('cursor-agent', 'cursor 2026.09.01');
         const dataDir = join(root, 'data');
@@ -610,6 +656,7 @@ describe('AgentRegistry', () => {
             id: 'claude',
             name: 'Claude Code',
             gitTextPriority: 1,
+            chatTitles: { selected: false },
             custom: false,
             enabled: true,
             status: 'ready',
@@ -635,7 +682,6 @@ describe('AgentRegistry', () => {
             ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
             CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
         });
-        expect(resolved.ok && resolved.agent.scrub.some(pattern => pattern.test('ANTHROPIC_API_KEY'))).toBe(true);
         // Its provider's default preset (Approve for me) asks, so Clowdy's own command is let through.
         expect(resolved.ok && resolved.agent.sessionMeta).toEqual({
             claudeCode: {
@@ -696,7 +742,6 @@ describe('AgentRegistry', () => {
                 subagents: true,
                 longContext: true,
                 artifacts: false,
-                chatTitle: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -776,7 +821,6 @@ describe('AgentRegistry', () => {
                 subagents: false,
                 longContext: false,
                 artifacts: true,
-                chatTitle: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -808,7 +852,6 @@ describe('AgentRegistry', () => {
                 subagents: false,
                 longContext: false,
                 artifacts: true,
-                chatTitle: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -824,7 +867,7 @@ describe('AgentRegistry', () => {
             });
         });
 
-        test('Codex lists memory and sub-agents next to its chat titles and commit messages, and turns the first two into config keys in one CODEX_CONFIG', async () => {
+        test('Codex lists memory and sub-agents next to its commit messages, and turns the first two into config keys in one CODEX_CONFIG', async () => {
             program('codex', 'codex-cli 0.166.0');
 
             const reg = registry();
@@ -832,7 +875,6 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg, 'codex')).toEqual({
                 memory: false,
                 subagents: true,
-                chatTitle: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -849,7 +891,6 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg, 'codex')).toEqual({
                 memory: true,
                 subagents: false,
-                chatTitle: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -867,31 +908,119 @@ describe('AgentRegistry', () => {
             expect((await start(reg, 'codex')).env.CODEX_CONFIG).toBe('{"model":"x"}');
         });
 
-        test('the chat titles of Claude Code and Codex are on, are read by the daemon alone, and an agent without them has none to read', async () => {
+        test('no provider has a switch for chat titles, and an old stored one is ignored without a word', async () => {
             program('claude', '2.1.325 (Claude Code)');
             program('codex', 'codex-cli 0.166.0');
 
-            const reg = registry();
+            const dataDir = join(root, 'old-chat-titles');
+            const warn = console.warn;
+            const warned: unknown[][] = [];
 
-            expect(reg.setting('claude', 'chatTitle')).toBe(true);
-            expect(reg.setting('codex', 'chatTitle')).toBe(true);
-            expect(reg.setting('cursor', 'chatTitle')).toBeUndefined();
-            expect(reg.setting('nobody', 'chatTitle')).toBeUndefined();
-            expect((await byId(reg, 'codex'))?.settings?.find(setting => setting.id === 'chatTitle')).toEqual({
-                id: 'chatTitle',
-                label: 'Chat titles',
-                description: 'Let Codex name a new chat from its first message',
-                value: true,
-                default: true,
+            mkdirSync(dataDir);
+            writeFileSync(
+                join(dataDir, 'agents.json'),
+                JSON.stringify({
+                    agents: [],
+                    overrides: {
+                        claude: { settings: { chatTitle: false, memory: true } },
+                        codex: { settings: { chatTitle: true } },
+                        opencode: { settings: { chatTitle: false } },
+                        hermes: { settings: { chatTitle: true } },
+                    },
+                })
+            );
+            console.warn = (...args) => void warned.push(args);
+
+            try {
+                const reg = registry(dataDir);
+
+                for (const info of await reg.list()) {
+                    expect(info.settings?.map(setting => setting.id)).not.toContain('chatTitle');
+                }
+
+                for (const id of ['claude', 'codex', 'cursor', 'opencode', 'hermes', 'nobody'])
+                    expect(reg.setting(id, 'chatTitle')).toBeUndefined();
+
+                // The other values of the same agent are kept, and the old key cannot be set again.
+                expect(reg.setting('claude', 'memory')).toBe(true);
+                expect(() => reg.update('claude', { settings: { chatTitle: true } })).toThrow(AgentRegistryError);
+                expect(warned).toEqual([]);
+            } finally {
+                console.warn = warn;
+            }
+        });
+
+        test('the chat title provider is one global choice that a restart keeps, offered to the providers that have a title recipe only', async () => {
+            const dataDir = join(root, 'chat-title-provider');
+            const reg = registry(dataDir);
+            const choice = async (reload = reg) =>
+                (await reload.list()).filter(info => info.chatTitles?.selected).map(info => info.id);
+
+            // The first words are the default: nothing leaves the chat's own provider.
+            expect(reg.chatTitleProvider()).toBeUndefined();
+            expect(reg.chatTitleProviders()).toEqual([
+                'claude',
+                'codex',
+                'cursor',
+                'opencode',
+                'copilot',
+                'grok',
+                'hermes',
+                'pi',
+            ]);
+            expect(
+                Object.fromEntries(
+                    (await reg.list()).map(info => [info.id, info.chatTitles]).filter(([, value]) => value)
+                )
+            ).toEqual({
+                claude: { selected: false },
+                codex: { selected: false },
+                cursor: { selected: false },
+                opencode: { selected: false, ownModel: true },
+                copilot: { selected: false },
+                grok: { selected: false },
+                hermes: { selected: false, ownModel: true },
+                pi: { selected: false, ownModel: true },
             });
 
-            const before = await start(reg);
+            reg.setChatTitleProvider('cursor');
+            expect(await choice()).toEqual(['cursor']);
+            // Nobody else can be chosen, and a refused choice changes nothing.
+            expect(() => reg.setChatTitleProvider('antigravity')).toThrow(AgentRegistryError);
+            expect(() => reg.setChatTitleProvider('nobody')).toThrow(AgentRegistryError);
+            expect(reg.chatTitleProvider()).toBe('cursor');
 
-            reg.update('claude', { settings: { chatTitle: false } });
-            expect(reg.setting('claude', 'chatTitle')).toBe(false);
-            expect(reg.setting('codex', 'chatTitle')).toBe(true);
-            // Nothing about it reaches the agent: it starts as it did.
-            expect(await start(reg)).toEqual(before);
+            const restarted = registry(dataDir);
+
+            expect(restarted.chatTitleProvider()).toBe('cursor');
+            expect(await choice(restarted)).toEqual(['cursor']);
+            // It is not a switch of any card, and the commit message provider is a choice of its own.
+            expect(restarted.setting('cursor', 'commitMessage')).toBe(false);
+
+            restarted.setChatTitleProvider('claude');
+            expect(await choice(restarted)).toEqual(['claude']);
+            restarted.setChatTitleProvider(null);
+            expect(registry(dataDir).chatTitleProvider()).toBeUndefined();
+        });
+
+        test('a stored chat title provider that cannot write titles any more is the first words, without an error', () => {
+            const dataDir = join(root, 'stale-chat-title-provider');
+            const warn = console.warn;
+            const warned: unknown[][] = [];
+
+            mkdirSync(dataDir);
+            writeFileSync(
+                join(dataDir, 'agents.json'),
+                JSON.stringify({ agents: [], overrides: {}, chatTitleProvider: 'antigravity' })
+            );
+            console.warn = (...args) => void warned.push(args);
+
+            try {
+                expect(registry(dataDir).chatTitleProvider()).toBeUndefined();
+                expect(warned).toEqual([]);
+            } finally {
+                console.warn = warn;
+            }
         });
 
         test('Git generation for the built-in providers is off and read by the daemon alone', async () => {
@@ -1258,7 +1387,6 @@ describe('AgentRegistry', () => {
             agent: { command: process.execPath, args: ['x', '--bun', pinned('codex')] },
         });
         expect(resolved.ok && resolved.agent.env).toMatchObject({ CODEX_PATH: codex, npm_config_omit: 'optional' });
-        expect(resolved.ok && resolved.agent.scrub.some(pattern => pattern.test('OPENAI_API_KEY'))).toBe(true);
     });
 
     test('Pi uses the discovered executable and offers no unsupported approval preset', async () => {
@@ -1457,9 +1585,77 @@ describe('AgentRegistry', () => {
         expect(saved.overrides).toEqual({
             cursor: {},
             good: {},
-            opencode: { enabled: false, path: '/x/opencode', env: { K: 'v' } },
+            opencode: { enabled: false, path: '/x/opencode', env: { K: expect.stringMatching(/^enc:v1:/) } },
         });
         expect(statSync(join(dataDir, 'agents.json')).mode & 0o777).toBe(0o600);
+        expect(statSync(join(dataDir, 'agents.key')).mode & 0o777).toBe(0o600);
+    });
+
+    test("the values of an agent's environment are sealed in the file, open in memory, and survive a restart", async () => {
+        program('claude', '2.1.325 (Claude Code)');
+
+        const dataDir = join(root, 'data');
+        const reg = registry(dataDir);
+
+        reg.update('claude', { env: { ANTHROPIC_AUTH_TOKEN: 'sk-secret-123', ANTHROPIC_BASE_URL: 'https://x.test' } });
+
+        const file = readFileSync(join(dataDir, 'agents.json'), 'utf8');
+
+        expect(file).not.toContain('sk-secret-123');
+        expect(file).not.toContain('https://x.test');
+        expect(JSON.parse(file).overrides.claude.env.ANTHROPIC_AUTH_TOKEN).toMatch(/^enc:v1:/);
+        expect(readFileSync(join(dataDir, 'agents.key')).length).toBe(32);
+
+        // A second save of the same value is another text (a new nonce), and both open.
+        reg.update('claude', { env: { ANTHROPIC_AUTH_TOKEN: 'sk-secret-123', ANTHROPIC_BASE_URL: 'https://x.test' } });
+        expect(readFileSync(join(dataDir, 'agents.json'), 'utf8')).not.toBe(file);
+
+        const again = registry(dataDir);
+
+        expect((await byId(again, 'claude'))?.overrides?.env).toEqual({
+            ANTHROPIC_AUTH_TOKEN: 'sk-secret-123',
+            ANTHROPIC_BASE_URL: 'https://x.test',
+        });
+        expect((await again.probeTarget('claude', {}))?.env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: 'sk-secret-123' });
+    });
+
+    test('a sealed value that cannot be opened is left out with a warning that does not name the value, and the rest still opens', async () => {
+        const dataDir = join(root, 'data');
+        const first = registry(dataDir);
+
+        first.update('claude', { env: { A_KEY: 'one', B_KEY: 'two' } });
+
+        const saved = JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8'));
+
+        saved.overrides.claude.env.A_KEY = `${saved.overrides.claude.env.A_KEY.slice(0, -4)}AAAA`;
+        writeFileSync(join(dataDir, 'agents.json'), JSON.stringify(saved));
+
+        const warnings: string[] = [];
+        const warn = console.warn;
+
+        console.warn = (message: string) => warnings.push(message);
+
+        try {
+            const reg = registry(dataDir);
+
+            expect((await byId(reg, 'claude'))?.overrides?.env).toEqual({ B_KEY: 'two' });
+        } finally {
+            console.warn = warn;
+        }
+
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain('A_KEY of claude');
+        expect(warnings[0]).not.toContain('one');
+
+        // The key file gone: nothing sealed can be opened, and the daemon still starts.
+        rmSync(join(dataDir, 'agents.key'));
+        console.warn = () => {};
+
+        try {
+            expect((await byId(registry(dataDir), 'claude'))?.overrides?.env).toBeUndefined();
+        } finally {
+            console.warn = warn;
+        }
     });
 
     test('a change that cannot be written is not kept either', async () => {

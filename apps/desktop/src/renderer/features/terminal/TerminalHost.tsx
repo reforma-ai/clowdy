@@ -1,0 +1,61 @@
+import { cn } from '@clowdy/lib';
+import { useEffect, useRef } from 'react';
+
+import { useRootStore } from '../../stores';
+import styles from './TerminalHost.module.css';
+import { TerminalView } from './TerminalView';
+
+import '@xterm/xterm/css/xterm.css';
+
+import type { TerminalSession } from './TerminalsStore';
+
+/**
+ * The box a session's terminal is drawn in. The xterm lives in the session's view and only moves between hosts, so what was on the screen and the scrollback are there when
+ * the host comes back; the view is made on first use and opens the session's stream. The box fills its parent, which has a height of its own. `onGone` is told when the
+ * daemon takes the shell away.
+ */
+export function TerminalHost({
+    session,
+    onGone,
+    className,
+}: {
+    session: TerminalSession;
+    onGone: () => void;
+    className?: string;
+}) {
+    const { transport } = useRootStore();
+    const hostRef = useRef<HTMLDivElement>(null);
+    // The latest one, so a caller that makes a new function each time does not make the view start over.
+    const gone = useRef(onGone);
+
+    gone.current = onGone;
+
+    useEffect(() => {
+        const host = hostRef.current;
+
+        if (!host) return;
+
+        const view =
+            session.view instanceof TerminalView
+                ? session.view
+                : new TerminalView(session, { transport, onGone: () => gone.current() });
+
+        session.view = view;
+        view.mount(host);
+
+        const resize = new ResizeObserver(() => view.fit());
+        // The xterm paints its own colors: the theme is a class on <html>.
+        const theme = new MutationObserver(() => view.syncTheme());
+
+        resize.observe(host);
+        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+
+        return () => {
+            resize.disconnect();
+            theme.disconnect();
+            view.unmount();
+        };
+    }, [session, transport]);
+
+    return <div ref={hostRef} className={cn(styles.host, className)} data-terminal="" />;
+}

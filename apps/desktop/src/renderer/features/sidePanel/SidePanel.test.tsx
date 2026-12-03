@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { ArrowDown, ArrowUp, Commit, Merge } from '@clowdy/icons/14';
+import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -104,7 +105,6 @@ const tab = (name: string) =>
         button => button.lastElementChild?.textContent === name
     );
 const ui = () => store.ui.forProject(store.selectedProjectId!);
-const expandButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Side panel"]');
 const settingsItem = () =>
     [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Settings');
 
@@ -141,26 +141,6 @@ afterEach(() => {
 });
 
 describe('the corner at the top of the rail', () => {
-    it('toggles visibility and keeps the chosen width', async () => {
-        await draw(<Frame />);
-        const corner = () => expandButton()!;
-        expect(corner().getAttribute('aria-pressed')).toBe('false');
-        await press(corner());
-        expect(panel()).not.toBeNull();
-        expect(corner().getAttribute('aria-pressed')).toBe('true');
-        expect(document.querySelector('[aria-label="Side panel size"]')).toBeNull();
-
-        const edgeButton = container.querySelector<HTMLButtonElement>('button[aria-label="Expand side panel"]')!;
-        await press(edgeButton);
-        expect(panel()?.hasAttribute('data-expanded')).toBe(true);
-        await press(corner());
-        expect(panel()).toBeNull();
-        await press(corner());
-        expect(panel()?.hasAttribute('data-expanded')).toBe(true);
-        await press(container.querySelector<HTMLButtonElement>('button[aria-label="Use half width"]')!);
-        expect(panel()?.hasAttribute('data-expanded')).toBe(false);
-    });
-
     it('offers width changes only when both sizes are available', async () => {
         await draw(<Frame />);
         await press(tab('Files')!);
@@ -179,17 +159,268 @@ describe('the corner at the top of the rail', () => {
         expect(sizeButton()).toBeNull();
     });
 
-    it('is the first item of the rail, and the rail keeps its top empty when there is no project, with no button there', async () => {
+    it('shows a decorative mascot at the top with and without a project', async () => {
         await draw(<Rail />);
-
-        expect(container.firstElementChild?.firstElementChild?.className).toMatch(/corner/);
-        expect(container.firstElementChild?.firstElementChild?.contains(expandButton())).toBe(true);
-
+        expect(container.querySelector('[data-expression][aria-hidden="true"] svg')).not.toBeNull();
         await withoutProjects();
         await draw(<Rail />);
+        expect(container.querySelector('[data-expression][aria-hidden="true"] svg')).not.toBeNull();
+    });
 
-        expect(container.firstElementChild?.firstElementChild?.className).toMatch(/corner/);
-        expect(expandButton()).toBeNull();
+    it('wobbles once when another chat starts a turn, but not for activity already present', async () => {
+        act(() =>
+            runInAction(() => {
+                store.activity.chats.clear();
+                store.activity.runs.clear();
+                store.activity.chats.set('start-a', {
+                    id: 'start-a',
+                    projectId: FIXTURE_PROJECT_ID,
+                    title: 'A',
+                    orchestratorRunId: 'start-run-a',
+                });
+                store.activity.chats.set('start-b', {
+                    id: 'start-b',
+                    projectId: FIXTURE_PROJECT_ID,
+                    title: 'B',
+                    orchestratorRunId: 'start-run-b',
+                });
+                store.activity.runs.set('start-run-a', {
+                    id: 'start-run-a',
+                    projectId: FIXTURE_PROJECT_ID,
+                    rootRunId: 'start-run-a',
+                    chatId: 'start-a',
+                    name: 'A',
+                    summary: 'A',
+                    status: 'running',
+                });
+                store.activity.runs.set('start-run-b', {
+                    id: 'start-run-b',
+                    projectId: FIXTURE_PROJECT_ID,
+                    rootRunId: 'start-run-b',
+                    chatId: 'start-b',
+                    name: 'B',
+                    summary: 'B',
+                    status: 'succeeded',
+                });
+            })
+        );
+        const previous = Object.getOwnPropertyDescriptor(SVGElement.prototype, 'animate');
+        const animate = vi.fn();
+        const media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
+        Object.defineProperty(SVGElement.prototype, 'animate', { configurable: true, value: animate });
+        try {
+            await draw(<Rail />);
+            expect(animate).not.toHaveBeenCalled();
+            vi.useFakeTimers();
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'queued' });
+                })
+            );
+            expect(animate).toHaveBeenCalledTimes(1);
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('starting');
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'running' });
+                })
+            );
+            expect(animate).toHaveBeenCalledTimes(1);
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'succeeded' });
+                })
+            );
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'queued' });
+                })
+            );
+            expect(animate).toHaveBeenCalledTimes(2);
+            await act(async () => vi.advanceTimersByTime(550));
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('working');
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    const chat = store.activity.chats.get('start-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'succeeded' });
+                    store.activity.chats.set(chat.id, {
+                        ...chat,
+                        completion: { id: 'start-b-finished', at: 42, runId: run.id },
+                    });
+                })
+            );
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('happy');
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'queued' });
+                })
+            );
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('happy');
+            await act(async () => vi.advanceTimersByTime(550));
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('happy');
+            await act(async () => vi.advanceTimersByTime(3450));
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('working');
+        } finally {
+            vi.useRealTimers();
+            media.mockRestore();
+            if (previous) Object.defineProperty(SVGElement.prototype, 'animate', previous);
+            else Reflect.deleteProperty(SVGElement.prototype, 'animate');
+        }
+    });
+
+    it('shows sustained host load and clears it when the daemon no longer reports load', async () => {
+        const original = await store.transport.getHealth();
+        const getHealth = vi.spyOn(store.transport, 'getHealth').mockResolvedValue({ ...original, cpuLoad: 0.95 });
+        vi.useFakeTimers();
+        try {
+            await act(async () => {
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <Rail />
+                    </RootStoreProvider>
+                );
+            });
+            const mascot = container.querySelector<HTMLElement>('[data-expression]')!;
+            expect(mascot.hasAttribute('data-high-load')).toBe(false);
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(10_000);
+            });
+            expect(mascot.hasAttribute('data-high-load')).toBe(true);
+            getHealth.mockResolvedValue(original);
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(5000);
+            });
+            expect(mascot.hasAttribute('data-high-load')).toBe(false);
+        } finally {
+            vi.useRealTimers();
+            getHealth.mockRestore();
+        }
+    });
+
+    it('leans further toward a more distant pointer on the chrome and returns over content', async () => {
+        await draw(<Rail />);
+        const rail = container.querySelector('[data-mascot-chrome]')!;
+        const mascot = container.querySelector<SVGSVGElement>('[data-expression] svg')!;
+        act(() => rail.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 45, clientY: 0 })));
+        expect(mascot.style.transform).toBe('rotate(1deg)');
+        act(() => rail.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 450, clientY: 0 })));
+        expect(mascot.style.transform).toBe('rotate(10deg)');
+        act(() =>
+            container.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 450, clientY: 0 }))
+        );
+        expect(mascot.style.transform).toBe('rotate(0deg)');
+    });
+
+    it('watches the focused message editor and resumes normal behavior on blur', async () => {
+        await draw(<Rail />);
+        const mascot = container.querySelector<HTMLElement>('[data-expression]')!;
+        const composer = document.createElement('div');
+        composer.setAttribute('data-message-composer', 'true');
+        const editor = document.createElement('div');
+        editor.contentEditable = 'true';
+        editor.setAttribute('contenteditable', 'true');
+        editor.tabIndex = 0;
+        composer.append(editor);
+        const other = document.createElement('input');
+        container.append(composer, other);
+        act(() => {
+            window.dispatchEvent(new Event('focus'));
+            editor.focus();
+        });
+        expect(mascot.dataset.expression).toBe('curious');
+        act(() => other.focus());
+        expect(mascot.dataset.expression).not.toBe('curious');
+        act(() => editor.focus());
+        expect(mascot.dataset.expression).toBe('curious');
+        act(() => window.dispatchEvent(new Event('blur')));
+        expect(mascot.dataset.expression).not.toBe('curious');
+    });
+
+    it('reacts to activity across chats, pointer proximity and a completion', async () => {
+        act(() => {
+            store.activity.chats.clear();
+            store.activity.runs.clear();
+            store.activity.chats.set('mascot-a', {
+                id: 'mascot-a',
+                projectId: FIXTURE_PROJECT_ID,
+                title: 'A',
+                orchestratorRunId: 'mascot-run-a',
+            });
+            store.activity.chats.set('mascot-b', {
+                id: 'mascot-b',
+                projectId: FIXTURE_PROJECT_ID,
+                title: 'B',
+                orchestratorRunId: 'mascot-run-b',
+            });
+            store.activity.runs.set('mascot-run-a', {
+                id: 'mascot-run-a',
+                projectId: FIXTURE_PROJECT_ID,
+                rootRunId: 'mascot-run-a',
+                chatId: 'mascot-a',
+                name: 'A',
+                summary: 'A',
+                status: 'running',
+            });
+            store.activity.runs.set('mascot-run-b', {
+                id: 'mascot-run-b',
+                projectId: FIXTURE_PROJECT_ID,
+                rootRunId: 'mascot-run-b',
+                chatId: 'mascot-b',
+                name: 'B',
+                summary: 'B',
+                status: 'waiting_user',
+            });
+        });
+        await draw(<Rail />);
+        const mascot = container.querySelector<HTMLElement>('[data-expression]')!;
+        expect(mascot.dataset.expression).toBe('waiting');
+        act(() => {
+            const waiting = store.activity.runs.get('mascot-run-b')!;
+            store.activity.runs.set(waiting.id, { ...waiting, status: 'succeeded' });
+            const chat = store.activity.chats.get('mascot-b')!;
+            store.activity.chats.set(chat.id, { ...chat, completion: { id: 'finished-b', at: 42, runId: waiting.id } });
+        });
+        expect(mascot.dataset.expression).toBe('happy');
+        act(() =>
+            container
+                .querySelector('[data-mascot-chrome]')!
+                .dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 0, clientY: 0 }))
+        );
+        expect(mascot.dataset.expression).toBe('happy');
+        act(() => window.dispatchEvent(new PointerEvent('pointerout', { relatedTarget: null })));
+        expect(mascot.dataset.expression).toBe('happy');
+        const titleBand = document.createElement('header');
+        titleBand.setAttribute('data-mascot-chrome', '');
+        const titleButton = document.createElement('button');
+        titleBand.append(titleButton);
+        container.append(titleBand);
+        act(() => titleButton.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })));
+        expect(mascot.dataset.expression).toBe('happy');
+        act(() => container.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 0, clientY: 0 })));
+        expect(mascot.dataset.expression).toBe('happy');
+        act(() => {
+            const chat = store.activity.chats.get('mascot-b')!;
+            store.activity.chats.set(chat.id, { ...chat, completion: undefined });
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 4050));
+        });
+        expect(mascot.dataset.expression).toBe('working');
+        act(() =>
+            container
+                .querySelector('[data-mascot-chrome]')!
+                .dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 0, clientY: 0 }))
+        );
+        expect(mascot.dataset.expression).toBe('curious');
+        act(() => container.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 0, clientY: 0 })));
+        expect(mascot.dataset.expression).toBe('working');
+        act(() => store.activity.runs.clear());
+        expect(mascot.dataset.expression).toBe('sleeping');
     });
 });
 
@@ -490,13 +721,12 @@ describe('the rail of the side panel', () => {
         expect(ui().sidePanelOpen).toBe(true);
     });
 
-    it("has the panel's button first and Settings at the bottom", async () => {
+    it('has the panel tabs first and Settings at the bottom', async () => {
         await draw(<Frame />);
 
         const items = [...container.querySelectorAll<HTMLButtonElement>('button')];
 
-        expect(items[0]).toBe(expandButton());
-        expect(items.slice(1).map(button => button.textContent)).toEqual([
+        expect(items.map(button => button.textContent)).toEqual([
             'Info',
             'Files',
             'Changes',

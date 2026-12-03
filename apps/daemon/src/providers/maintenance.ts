@@ -14,11 +14,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { parseVersion } from '../engine/acp/discovery';
+import { buildAgentEnv } from '../engine/acp/env';
 import { killTree } from '../process/kill';
+import {
+    highestMinNode,
+    installNodeYourself,
+    installPrivateNode,
+    NEEDS_NODE_AND_NPM,
+    nodeNeededMessage,
+    withNodeFirst,
+} from './node-runtime';
+import { installCommand, outputTail, runInstaller, runUpdater, SECRET_NAMES, updateCommand } from './updater';
 
-import type { AgentInfo, AgentMaintenance } from '@clowdy/protocol';
+import type { AgentInfo, AgentMaintenance, AgentNode, AgentNodeJob } from '@clowdy/protocol';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Provider } from './types';
+
+/** What an update of the person's own copy came to stays on its card this long, then the card is quiet again. */
+const KEEP_DONE_MS = 10 * 60_000;
 
 /** Compare only stable versions; unknown channels must never be silently replaced. */
 function stableParts(value: string | undefined): number[] | undefined {
@@ -80,14 +93,113 @@ export function managedProgram(dataDir: string | undefined, id: string, binary: 
 export class Maintenance {
     private jobs = new Map<string, AgentMaintenance>();
     private completed = new Map<string, { path: string; version: string }>();
+    /** When an update of the person's own copy ended well: the copy changes by itself afterwards (its own updater, the person), so no later version is held against the job. */
+    private ownDone = new Map<string, number>();
     private stopper = new AbortController();
     private stopped = false;
     constructor(
         private registry: AgentRegistry,
         private providers: ReadonlyMap<string, Provider>,
         private dataDir: string | undefined,
-        private announce: () => void
+        private announce: () => void,
+        private now: () => number = Date.now,
+        private fetcher: typeof fetch = fetch,
+        private downloadTimeoutMs?: number
     ) {}
+
+    /** What a running job last printed, for the card; and when the card was last told, so a chatty installer does not flood the clients. */
+    private output = new Map<string, { text: string; announcedAt: number }>();
+
+    /** The copy (`path` and version) an update left as it was, because its CLI said there was nothing newer for it. */
+    private upToDate = new Map<string, string>();
+
+    /** The install of the private Node.js: one job for the whole environment, not one per client (`startNode`). */
+    private nodeJob?: AgentNodeJob;
+    private nodeDoneAt?: number;
+
+    /**
+     * How a missing client is installed: Clowdy's own copy from npm where the package allows it, else the vendor's own installer. `undefined` where neither can run
+     * (a platform Clowdy does not install on, a setting that forbids the managed copy and no vendor installer).
+     */
+    private installMode(provider: Provider | undefined): 'managed' | 'vendor' | undefined {
+        const spec = provider?.managedNpm;
+        const onPlatform = process.platform === 'darwin' || process.platform === 'linux';
+        if (!provider || !onPlatform) return undefined;
+        if (provider.installer?.preferred) return 'vendor';
+        if (
+            spec &&
+            provider.latestRelease &&
+            this.dataDir &&
+            ['x64', 'arm64'].includes(process.arch) &&
+            !spec.unavailable?.('install')
+        )
+            return 'managed';
+        return provider.installer ? 'vendor' : undefined;
+    }
+
+    /**
+     * What a CLI's own updater or check runs: the person's copy the registry found, and the environment of the person (minus the daemon's own and the keys of the provider
+     * itself) with the variables they saved for the agent, but not the ones a run of the agent starts with: an adapter's package runner leaves optional packages out
+     * (`npm_config_omit`), which would give an npm-installed client no binary. `undefined` where Clowdy does not update the copy (see `updatesItself`).
+     */
+    async updaterTarget(id: string): Promise<{ program: string; env: Record<string, string> } | undefined> {
+        const provider = this.providers.get(id);
+        const info = (await this.registry.list()).find(candidate => candidate.id === id);
+        if (!info?.path || !this.updatesItself(info, provider)) return undefined;
+        return {
+            program: info.path,
+            env: buildAgentEnv({
+                daemonEnv: process.env,
+                path: await this.registry.pathFor(id),
+                set: info.overrides?.env,
+            }),
+        };
+    }
+
+    /**
+     * Where the CLI said it has nothing newer for the copy as it is (its own channel can be behind the vendor's release list), the card does not go on offering an update
+     * to the version it just declined: that holds until the program or its version changes.
+     */
+    settle(info: AgentInfo): AgentInfo {
+        const kept = this.upToDate.get(info.id);
+        if (kept === undefined) return info;
+        if (kept !== `${info.path}\0${info.version ?? ''}`) {
+            this.upToDate.delete(info.id);
+            return info;
+        }
+        return info.release?.state === 'available'
+            ? { ...info, release: { state: 'current', latestVersion: info.version ?? '' } }
+            : info;
+    }
+
+    /** Keeps the last of what a job's program printed, and tells the clients at most once a second. */
+    private progress(id: string, action: 'install' | 'update', text: string): void {
+        if (this.stopped) return;
+        const kept = this.output.get(id) ?? { text: '', announcedAt: 0 };
+        kept.text = `${kept.text}${text}`.slice(-4096);
+        this.output.set(id, kept);
+        const job = this.jobs.get(id);
+        const message = outputTail(kept.text);
+        if (job?.state !== 'running' || !message || message === job.message || Date.now() - kept.announcedAt < 1000)
+            return;
+        kept.announcedAt = Date.now();
+        this.jobs.set(id, { state: 'running', action, message });
+        this.announce();
+    }
+
+    /** A copy the person put on this machine, which the CLI's own updater can update: found by the registry (not chosen by hand), ready to run, and not Clowdy's own. */
+    private updatesItself(info: AgentInfo, provider: Provider | undefined): provider is Provider {
+        const managed = provider?.managedNpm;
+
+        return (
+            !!provider?.updater &&
+            (process.platform === 'darwin' || process.platform === 'linux') &&
+            info.status === 'ready' &&
+            !!info.path &&
+            !info.overrides?.path &&
+            !(managed && info.path === managedProgram(this.dataDir, info.id, managed.binary))
+        );
+    }
 
     decorate(info: AgentInfo): AgentInfo {
         const provider = this.providers.get(info.id);
@@ -98,14 +210,32 @@ export class Maintenance {
             (process.platform === 'darwin' || process.platform === 'linux') &&
             ['x64', 'arm64'].includes(process.arch);
         const installUnavailable = supported ? spec.unavailable?.('install') : undefined;
+        const vendorInstall =
+            !info.path && !info.overrides?.path && this.installMode(provider) === 'vendor' ? provider : undefined;
         const updateUnavailable = supported ? spec.unavailable?.('update') : undefined;
         const owned =
             supported &&
             !!info.path &&
             !info.overrides?.path &&
             info.path === managedProgram(this.dataDir, info.id, spec.binary);
+        const ownUpdate = this.updatesItself(info, provider);
         let job = this.jobs.get(info.id);
         const completed = this.completed.get(info.id);
+        const finished = this.ownDone.get(info.id);
+
+        if (job?.state === 'done' && finished !== undefined && this.now() - finished > KEEP_DONE_MS) {
+            job = undefined;
+            this.jobs.delete(info.id);
+            this.ownDone.delete(info.id);
+        }
+
+        if (
+            this.nodeJob?.state === 'done' &&
+            this.nodeDoneAt !== undefined &&
+            this.now() - this.nodeDoneAt > KEEP_DONE_MS
+        )
+            this.nodeJob = undefined;
+
         // A list obtained before publication must never be paired with the completed job.
         if (
             job?.state === 'done' &&
@@ -129,8 +259,11 @@ export class Maintenance {
                 this.completed.delete(info.id);
             }
         }
+        // What the registry found of the Node.js is kept only for a client that npm installs or updates (below).
+        const { node: _found, ...plain } = info;
+
         return {
-            ...info,
+            ...plain,
             ...(supported &&
                 !installUnavailable &&
                 !info.path &&
@@ -138,34 +271,121 @@ export class Maintenance {
                     canInstall: true,
                     ...(spec.installLabel && { installLabel: spec.installLabel }),
                 }),
+            ...(vendorInstall && { canInstall: true, installCommand: installCommand(vendorInstall) }),
             ...(supported &&
                 spec.note &&
                 (owned || (!info.path && !info.overrides?.path && !installUnavailable)) && {
                     maintenanceNote: spec.note,
                 }),
-            ...(!info.path && installUnavailable && { maintenanceUnavailable: installUnavailable }),
+            ...(!info.path && installUnavailable && !vendorInstall && { maintenanceUnavailable: installUnavailable }),
             ...(owned && updateUnavailable && { maintenanceUnavailable: updateUnavailable }),
             ...(owned &&
                 !updateUnavailable &&
                 (!spec.initialVersion || info.version?.split('.')[0] === spec.initialVersion.split('.')[0]) && {
                     canUpdate: true,
                 }),
+            ...(ownUpdate && { canUpdate: true, updateCommand: updateCommand(provider, info.path) }),
             ...(job && { maintenance: job }),
+            // Only a client that npm installs or updates needs Node.js to be put in place: a vendor's script brings its own.
+            ...(info.node &&
+                (owned || (!info.path && this.installMode(provider) === 'managed')) && {
+                    node: this.nodeView(info, info.node),
+                }),
         };
+    }
+
+    /** Whether Clowdy can put a Node.js of its own on this machine: where it installs the clients' npm copies at all, with a data folder to keep it in. */
+    private nodeInstallable(): boolean {
+        return (
+            !!this.dataDir && ['darwin', 'linux'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch)
+        );
+    }
+
+    /** What the registry found of the Node.js, with the action for it: offered where it is needed, not while it runs or until the list looks again after it ran. */
+    private nodeView(info: AgentInfo, node: AgentNode): AgentNode {
+        const job = this.nodeJob;
+        const settling = job?.state === 'running' || (job?.state === 'done' && !this.registry.isCurrent(info));
+
+        return {
+            ...node,
+            ...(node.state !== 'ready' && !settling && this.nodeInstallable() && { canInstall: true }),
+            ...(job && { job }),
+        };
+    }
+
+    /**
+     * Installs a Node.js of Clowdy's own (`providers/node-runtime.ts`) for the whole environment: one job, whichever card's page asked, answered at once; its state is `AgentInfo.node.job`
+     * on every client that needs a Node.js. It is the fallback: where the person has a Node.js that works for a client, theirs is the one used.
+     */
+    startNode(): void {
+        const minimum = highestMinNode([...this.providers.values()].map(provider => provider.managedNpm?.minNode));
+
+        if (process.platform === 'win32') throw new Error(installNodeYourself(minimum));
+
+        if (!this.nodeInstallable()) throw new Error('Automatic installation is not supported in this environment');
+
+        if (this.nodeJob?.state === 'running') throw new Error('Node.js is already being installed');
+
+        this.nodeDoneAt = undefined;
+        this.nodeJob = { state: 'running' };
+        this.announce();
+        void this.runNode(minimum).catch(error => {
+            if (this.stopped) return;
+
+            this.nodeJob = { state: 'failed', message: error instanceof Error ? error.message : String(error) };
+            this.announce();
+        });
+    }
+
+    private async runNode(minimum: string): Promise<void> {
+        const { version } = await installPrivateNode({
+            dataDir: this.dataDir!,
+            fetcher: this.fetcher,
+            signal: this.stopper.signal,
+            platform: process.platform,
+            arch: process.arch,
+            minimum,
+            path: await this.registry.path(),
+            onProgress: message => {
+                if (this.stopped) return;
+
+                this.nodeJob = { state: 'running', message };
+                this.announce();
+            },
+        });
+
+        if (this.stopped) throw new Error('The installation was interrupted');
+
+        // Every client that starts with `node` is read again: it may run now.
+        this.registry.refresh();
+        this.nodeJob = { state: 'done', message: `Installed Node.js ${version}` };
+        this.nodeDoneAt = this.now();
+        this.announce();
     }
 
     start(id: string, action: 'install' | 'update'): void {
         const provider = this.providers.get(id);
+        const onPlatform = ['darwin', 'linux'].includes(process.platform);
+        const managedCopy =
+            !!provider?.managedNpm &&
+            !!provider.latestRelease &&
+            !!this.dataDir &&
+            ['x64', 'arm64'].includes(process.arch);
         if (
-            !provider?.managedNpm ||
-            !provider.latestRelease ||
-            !this.dataDir ||
-            !['darwin', 'linux'].includes(process.platform) ||
-            !['x64', 'arm64'].includes(process.arch)
+            !provider ||
+            !onPlatform ||
+            !(
+                managedCopy ||
+                (action === 'update' && provider.updater) ||
+                (action === 'install' && this.installMode(provider) === 'vendor')
+            )
         )
             throw new Error('Automatic installation is not supported in this environment');
         if (this.jobs.get(id)?.state === 'running') throw new Error('An installation is already running');
         this.completed.delete(id);
+        this.ownDone.delete(id);
+        this.output.delete(id);
+        this.upToDate.delete(id);
         this.jobs.set(id, { state: 'running', action });
         this.announce();
         void this.run(id, action, provider).catch(error => {
@@ -185,7 +405,13 @@ export class Maintenance {
     }
 
     private async run(id: string, action: 'install' | 'update', provider: Provider): Promise<void> {
-        const spec = provider.managedNpm!;
+        const current = (await this.registry.list()).find(info => info.id === id);
+        if (action === 'update' && current && this.updatesItself(current, provider))
+            return this.runOwnUpdate(id, provider);
+        if (action === 'install' && this.installMode(provider) === 'vendor') return this.runVendorInstall(id, provider);
+        if (!provider.managedNpm || !provider.latestRelease || !this.dataDir)
+            throw new Error('The selected client cannot be updated by Clowdy');
+        const spec = provider.managedNpm;
         const reason = spec.unavailable?.(action);
         if (reason) throw new Error(reason);
         const before = (await this.registry.list()).find(info => info.id === id);
@@ -208,24 +434,13 @@ export class Maintenance {
             const order = newest[0]! - installed[0]! || newest[1]! - installed[1]! || newest[2]! - installed[2]!;
             if (order <= 0) throw new Error('No newer stable release is available');
         }
-        const path = await this.registry.path();
+        // The person's own Node.js and npm where they work for this client, else Clowdy's own (`startNode`) goes in front of them.
+        const choice = await this.registry.node(spec.minNode, true, true);
+        if (choice.source === 'none') throw new Error(nodeNeededMessage(choice, spec.minNode));
+        const path = withNodeFirst(choice, await this.registry.path());
         if (this.stopped) throw new Error('Installation interrupted');
         const npm = Bun.which('npm', { PATH: path });
-        if (!npm) throw new Error('Install Node.js and npm in the selected environment, then try again');
-        if (spec.minNode) {
-            const node = Bun.which('node', { PATH: path });
-            if (!node) throw new Error(`Install Node.js ${spec.minNode} or newer in the selected environment`);
-            const result = await this.runProcess(node, ['--version'], tmpdir(), { PATH: path, HOME: tmpdir() }, 10_000);
-            const installed = stableParts(parseVersion(result.output));
-            const minimum = stableParts(spec.minNode);
-            if (
-                result.code !== 0 ||
-                !installed ||
-                !minimum ||
-                (installed[0]! - minimum[0]! || installed[1]! - minimum[1]! || installed[2]! - minimum[2]!) < 0
-            )
-                throw new Error(`Install Node.js ${spec.minNode} or newer in the selected environment`);
-        }
+        if (!npm) throw new Error(NEEDS_NODE_AND_NPM);
         const root = join(this.dataDir!, 'provider-clients', id);
         const name = randomUUID();
         const dir = join(root, name);
@@ -307,6 +522,78 @@ export class Maintenance {
             throw error;
         }
     }
+    /**
+     * Updates a copy the person installed with the CLI's own updater, and reads the version again to say what changed. The registry looks afresh first, so a copy that updated itself
+     * a moment ago is not reported as updated by this run.
+     */
+    private async runOwnUpdate(id: string, provider: Provider): Promise<void> {
+        this.registry.refresh();
+        const before = (await this.registry.list()).find(info => info.id === id);
+        const target = before && (await this.updaterTarget(id));
+        if (!before || !target || target.program !== before.path)
+            throw new Error('The selected client cannot be updated by Clowdy');
+        const run = await runUpdater(provider, target, this.stopper.signal, text => this.progress(id, 'update', text));
+        if (this.stopped) throw new Error('The update was interrupted');
+        this.registry.refresh();
+        const after = (await this.registry.list()).find(info => info.id === id);
+        if (!run.ok) throw new Error(run.message);
+        if (!after?.path || !after.version) throw new Error('The client could not be read after the update');
+        const unchanged = after.version === before.version;
+        if (unchanged) this.upToDate.set(id, `${after.path}\0${after.version ?? ''}`);
+        const message = unchanged
+            ? run.message || 'Already up to date'
+            : before.version
+              ? `Updated from ${before.version} to ${after.version}`
+              : `Updated to ${after.version}`;
+        this.jobs.set(id, { state: 'done', action: 'update', message });
+        this.ownDone.set(id, this.now());
+        this.announce();
+    }
+
+    /**
+     * Installs a missing client with the vendor's own installer. The button is the consent, so nothing is asked first; the person sees what runs on the card
+     * (`installCommand`), the installer's last line while it runs, and its own words if it fails. The registry looks again afterwards: a client that was not found
+     * where the installer says it put it is a failure, whatever the exit code was.
+     */
+    private async runVendorInstall(id: string, provider: Provider): Promise<void> {
+        const installer = provider.installer!;
+        this.registry.refresh();
+        const before = (await this.registry.list()).find(info => info.id === id);
+        if (!before || before.path || before.overrides?.path) throw new Error('The client is already installed');
+        const path = await this.registry.path();
+        const shell = Bun.which(installer.shell, { PATH: path });
+        if (!shell) throw new Error(`Install ${installer.shell} in the selected environment, then try again`);
+        // A script from the internet gets the home folder, the search path and the proxy, and no key or token of the person's, whichever provider's.
+        const env = buildAgentEnv({
+            daemonEnv: process.env,
+            path,
+            scrub: [SECRET_NAMES],
+        });
+        const run = await runInstaller(provider, {
+            shell,
+            env,
+            fetcher: this.fetcher,
+            signal: this.stopper.signal,
+            ...(this.downloadTimeoutMs !== undefined && { downloadTimeoutMs: this.downloadTimeoutMs }),
+            onOutput: text => this.progress(id, 'install', text),
+        });
+        if (this.stopped) throw new Error('The installation was interrupted');
+        this.registry.refresh();
+        const after = (await this.registry.list()).find(info => info.id === id);
+        if (!run.ok) throw new Error(run.message);
+        if (!after?.path)
+            throw new Error(
+                `The installer finished, but ${provider.spec.programs[0]} was not found${run.message ? `: ${run.message}` : ''}`
+            );
+        this.jobs.set(id, {
+            state: 'done',
+            action: 'install',
+            message: after.version ? `Installed ${after.version}` : 'Installed',
+        });
+        this.ownDone.set(id, this.now());
+        this.announce();
+    }
+
     /** Starts no shell, bounds execution and kills the process group if stopped or timed out. */
     private runProcess(
         command: string,

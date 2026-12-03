@@ -4,15 +4,13 @@ import { GridListItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
 import { Text } from '@clowdy/components/Text';
 import { ChevronDown } from '@clowdy/icons/14';
-import { cn } from '@clowdy/lib';
 import { commitScope } from '@clowdy/protocol';
 import { useState } from 'react';
 
-import { formatElapsed } from '../../shared/time';
-import { useNow } from '../../shared/useNow';
 import { useProjectState, useRootStore } from '../../stores';
 import { ChangeKindGlyph } from '../changes/ChangeKindGlyph';
 import { placeChangesOf } from '../changes/PlaceChanges';
+import { CommitList } from './CommitList';
 import { ComposerBannerList } from './ComposerBanner';
 import styles from './SummaryBranchLists.module.css';
 import motionStyles from './SummaryListMotion.module.css';
@@ -36,14 +34,10 @@ export function SummaryBranchLists({
     const root = useRootStore();
     const project = useProjectState();
     const close = useCloseSummary();
-    const now = useNow();
-    const [allCommits, setAllCommits] = useState(false);
     const [allFiles, setAllFiles] = useState(false);
     const state = summaryGitState(git);
     const base = state.kind === 'repository' ? state.status.base : undefined;
-    const commits = base?.state === 'ready' ? (allCommits ? base.commits : base.commits.slice(0, 5)) : [];
     const files = changes ? (allFiles ? changes.files : changes.files.slice(0, 5)) : [];
-    const commitMotion = useSummaryListMotion(commits, commit => commit.sha);
     const fileMotion = useSummaryListMotion(files, file => file.path);
     if (!base || base.state !== 'ready') return null;
     const openChanges = (scope: string, path?: string) => {
@@ -57,75 +51,7 @@ export function SummaryBranchLists({
     return (
         <>
             <div ref={commitsRef}>
-                <SummaryGroup title="Commits" summary={`${base.ahead}`}>
-                    {commitMotion.rows.length ? (
-                        <Collapsible as="Fragment" defaultOpen>
-                            <ComposerBannerList
-                                label="Branch commits"
-                                listRef={commitMotion.listRef}
-                                onAction={id => {
-                                    if (id === 'show-all') setAllCommits(value => !value);
-                                    else openChanges(id);
-                                }}
-                            >
-                                {commitMotion.rows.map(({ item: commit, phase }, index) => (
-                                    <GridListItem
-                                        key={commit.sha}
-                                        id={commit.sha}
-                                        textValue={commit.subject}
-                                        aria-label={`Open commit ${commit.subject} in Changes`}
-                                        className={cn(styles.commit, phase !== 'stable' && motionStyles[phase])}
-                                        data-summary-row-key={commit.sha}
-                                        isDisabled={phase === 'exit'}
-                                        data-first={index === 0 || undefined}
-                                        data-last={index === commitMotion.rows.length - 1 || undefined}
-                                        icon={<span className={styles.dot} aria-hidden />}
-                                        endAffix={
-                                            <Text variant="xs" color="secondary">
-                                                {now - commit.committedAt < 60_000
-                                                    ? 'now'
-                                                    : `${formatElapsed(now - commit.committedAt)} ago`}
-                                            </Text>
-                                        }
-                                    >
-                                        <Text slot="label" variant="xs" truncate title={commit.subject}>
-                                            {commit.subject}
-                                        </Text>
-                                    </GridListItem>
-                                ))}
-                                {base.commits.length > 5 && (
-                                    <GridListItem
-                                        id="show-all"
-                                        plateless="always"
-                                        className={styles.reveal}
-                                        aria-expanded={allCommits}
-                                        textValue="Show commits"
-                                        icon={
-                                            <ChevronDown
-                                                className={styles.chevron}
-                                                data-expanded={allCommits || undefined}
-                                            />
-                                        }
-                                    >
-                                        <Text
-                                            slot="label"
-                                            variant="xs"
-                                            color="secondary"
-                                            className={styles.revealLabel}
-                                        >
-                                            {allCommits
-                                                ? 'Show fewer commits'
-                                                : `Show all ${base.commits.length} commits`}
-                                        </Text>
-                                    </GridListItem>
-                                )}
-                            </ComposerBannerList>
-                        </Collapsible>
-                    ) : (
-                        <SummaryNote>No branch commits</SummaryNote>
-                    )}
-                    {base.commits.length < base.ahead && <SummaryNote>Showing the most recent commits</SummaryNote>}
-                </SummaryGroup>
+                <CommitList commits={base.commits} total={base.ahead} onCommit={openChanges} />
             </div>
             <div>
                 <SummaryGroup title="Changed files" summary={changes ? `${changes.fileCount}` : undefined}>

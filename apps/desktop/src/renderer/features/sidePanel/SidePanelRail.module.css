@@ -1,8 +1,4 @@
-/*
- * A column as tall as the window, at its right edge: the panel's button first, as tall as the title band is (`SidePanelCorner`), then the items, beside the plates. Where the
- * Windows caption buttons are over its top, it starts under them (`--titlebar-trailing-height`, 0 elsewhere). As in Reforma's editor rail, the bottom has 4px more than the
- * gap above the first item: the last item ends in a label, and a glyph tile has the icon's own room inside it, so the two look as far from the edges.
- */
+/* The mascot takes the title band's height above the tabs. */
 .rail {
     display: flex;
     flex-shrink: 0;

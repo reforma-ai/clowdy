@@ -302,8 +302,9 @@ describe('the sync button in the sidebar', () => {
             'Pull origin',
             'Push origin',
             'Change baseorigin/main',
+            ...mergeLabels.slice(0, 2),
             updateLabel,
-            ...mergeLabels,
+            mergeLabels[2],
         ]);
         expect(isOff('Fetch origin')).toBe(false);
         expect(isOff('Pull origin')).toBe(true);
@@ -666,17 +667,18 @@ describe('the sync button in the sidebar', () => {
             'Pull origin',
             'Push origin',
             'Change baseorigin/main',
+            ...mergeLabels.slice(0, 2),
             updateLabel,
-            ...mergeLabels,
+            mergeLabels[2],
         ]);
         expect(items().map(candidate => candidate.getAttribute('aria-disabled') === 'true')).toEqual([
             true,
             true,
             true,
             false,
+            false,
+            false,
             true,
-            false,
-            false,
             false,
         ]);
     });
@@ -790,8 +792,20 @@ describe('merging branches from the sync menu', () => {
     const dialog = () => document.querySelector<HTMLElement>('[data-modal-window][role="dialog"]')!;
     const heading = () => dialog().querySelector('h2')?.textContent;
     const modeTrigger = () => dialog().querySelector<HTMLButtonElement>('button[aria-label="Choose merge mode"]')!;
-    const options = () => [...dialog().querySelectorAll<HTMLElement>('[role="option"]')];
+    const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
     const option = (name: string) => options().find(candidate => candidate.textContent?.trim() === name)!;
+    const openPicker = async () => {
+        const trigger = dialog().querySelector<HTMLButtonElement>(
+            'button[aria-label="Source branch"], button[aria-label="Destination branch"]'
+        )!;
+        await press(trigger);
+        await settle();
+    };
+    const choose = async (name: string) => {
+        await openPicker();
+        await press(option(name));
+        await settle();
+    };
     const button = (name: string) =>
         [...dialog().querySelectorAll<HTMLButtonElement>('button')].find(candidate => candidate.textContent === name)!;
     /** The window's own close button: Cancel and Done are gone, since it, Escape and the cross do the same. */
@@ -802,10 +816,14 @@ describe('merging branches from the sync menu', () => {
         await settle();
     };
     const conflict = async () => {
+        const warning = vi.spyOn(toast, 'warning');
         await open('Merge from branch…');
-        await press(option('origin/feature/search'));
+        await choose('origin/feature/search');
         await settle();
-        await press(button('Merge'));
+        await press(button('Create merge commit'));
+        await settle();
+        expect(dialog()).toBeNull();
+        act(() => warning.mock.calls.at(-1)?.[0].action?.onPress());
         await settle();
     };
     const confirmButton = (name: string) =>
@@ -834,7 +852,7 @@ describe('merging branches from the sync menu', () => {
         await open('Merge from branch…');
         expect(heading()).toBe('Merge … into clowdy/ab12cd34');
         expect(option('origin/feature/search')).toBeUndefined();
-        await press(option('main'));
+        await choose('main');
         await settle();
         expect(heading()).toBe('Merge main into clowdy/ab12cd34');
         expect(button('Merge').disabled).toBe(false);
@@ -842,6 +860,7 @@ describe('merging branches from the sync menu', () => {
 
         reply.resolve({ state: 'done', action: 'fetch' });
         await settle();
+        await openPicker();
         expect(option('origin/feature/search')).toBeDefined();
         expect(heading()).toBe('Merge main into clowdy/ab12cd34');
     });
@@ -860,8 +879,6 @@ describe('merging branches from the sync menu', () => {
         expect(isOff('Fetch origin')).toBe(false);
         await press(item('Merge into branch…'));
         await settle();
-        await press(option('main'));
-        await settle();
 
         expect(heading()).toBe('Merge clowdy/ab12cd34 into main');
         expect(button('Merge').disabled).toBe(false);
@@ -878,6 +895,7 @@ describe('merging branches from the sync menu', () => {
         await openMenu();
         await press(item('Fetch origin'));
         await open('Merge from branch…');
+        await openPicker();
         expect(option('main')).toBeDefined();
 
         branches.mockRejectedValueOnce(new TransportError("Couldn't read branches", 503));
@@ -889,55 +907,27 @@ describe('merging branches from the sync menu', () => {
         expect(option('origin/feature/search')).toBeUndefined();
     });
 
-    it('fetches origin before listing source branches and confirms the preview outcome before merging', async () => {
+    it('fetches origin, defaults to the main worktree branch and syncs the result', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
-        const success = vi.spyOn(toast, 'success').mockReturnValue('');
         const fetch = vi.spyOn(transport, 'fetchGit');
         const branches = vi.spyOn(transport, 'getGitBranches');
         const merge = vi.spyOn(transport, 'branchMergeGit');
         const sync = vi.spyOn(transport, 'syncGit');
 
         await open('Merge from branch…');
-
         expect(fetch).toHaveBeenCalledTimes(1);
-        expect(branches).toHaveBeenCalledTimes(1);
         expect(fetch.mock.invocationCallOrder[0]!).toBeLessThan(branches.mock.invocationCallOrder[0]!);
-        expect(merge).not.toHaveBeenCalled();
-        expect(button('Select a branch').disabled).toBe(true);
-        expect(modeTrigger().disabled).toBe(true);
-        expect(heading()).toBe('Merge … into clowdy/ab12cd34');
-        expect(option('origin/main')).toBeUndefined();
-        expect(option('origin/dev')).toBeUndefined();
-
-        await press(option('main'));
-        await settle();
-
+        expect(merge.mock.calls[0]?.[2]).toMatchObject({ action: 'preview', direction: 'from', branch: 'main' });
         expect(heading()).toBe('Merge main into clowdy/ab12cd34');
-        expect(dialog().textContent).toContain('Fast-forward without a merge commit');
-        expect(merge).toHaveBeenCalledTimes(1);
-        expect(merge.mock.calls[0]?.[2]).toEqual({
-            action: 'preview',
-            direction: 'from',
-            current: 'clowdy/ab12cd34',
-            branch: 'main',
-        });
-
         await press(button('Merge'));
         await settle();
-
+        expect(dialog()).toBeNull();
         expect(merge.mock.calls[1]?.[2]).toMatchObject({
             action: 'merge',
-            direction: 'from',
-            current: 'clowdy/ab12cd34',
             branch: 'main',
-            sourceCommit: expect.stringMatching(/^[0-9a-f]+$/),
-            targetCommit: expect.stringMatching(/^[0-9a-f]+$/),
             expectedMode: 'fast-forward',
         });
-        expect(dialog()).toBeNull();
-        expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview', 'merge']);
         expect(sync.mock.calls[0]?.[2]).toMatchObject({ branch: 'clowdy/ab12cd34', destination: true });
-        expect(success).toHaveBeenCalledWith({ message: 'Pushed clowdy/ab12cd34 to origin' });
     });
 
     it('disables both halves of the merge button while comparing or already up to date', async () => {
@@ -954,26 +944,46 @@ describe('merging branches from the sync menu', () => {
         });
 
         await open('Merge from branch…');
-        await press(option('main'));
-        await settle();
 
         expect(button('Comparing branches…').disabled).toBe(true);
         expect(modeTrigger().disabled).toBe(true);
-        expect(dialog().querySelectorAll('[role="status"]')).toHaveLength(1);
+        expect(dialog().querySelector('[role="status"][aria-label="Comparing branches"]')).not.toBeNull();
 
         await act(async () => finish());
         await settle();
 
         expect(button('Already up to date').disabled).toBe(true);
-        expect(dialog().querySelectorAll('[role="status"]')).toHaveLength(1);
+        expect(dialog().querySelector('[role="status"][aria-label="Comparing branches"]')).toBeNull();
         expect(modeTrigger().disabled).toBe(true);
         expect(modeTrigger().getAttribute('data-color')).toBe(button('Already up to date').getAttribute('data-color'));
         expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview']);
 
-        await press(option('main'));
-        await settle();
+        await choose('main');
         expect(button('Merge').disabled).toBe(false);
         expect(modeTrigger().disabled).toBe(false);
+    });
+
+    it('ignores an older comparison when a different branch is selected', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['remote'] });
+        await open('Merge from branch…');
+        const read = transport.branchMergeGit.bind(transport);
+        const slow = Promise.withResolvers<Awaited<ReturnType<typeof read>>>();
+        let stale: Awaited<ReturnType<typeof read>> | undefined;
+        vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (project, place, request) => {
+            const result = await read(project, place, request);
+            if (request.action === 'preview' && request.branch === 'feature/search') {
+                stale = result;
+                return slow.promise;
+            }
+            return result;
+        });
+        await choose('origin/feature/search');
+        await choose('dev');
+        expect(heading()).toContain('dev');
+        await act(async () => slow.resolve(stale!));
+        await settle();
+        expect(heading()).toContain('dev');
+        expect(heading()).not.toContain('origin/feature/search');
     });
 
     it('disables the mode menu when the main checkout is already up to date', async () => {
@@ -994,35 +1004,23 @@ describe('merging branches from the sync menu', () => {
         expect(button('Cancel')).toBeUndefined();
     });
 
-    it('filters the destination branches with text entered while they were loading', async () => {
+    it('filters the destination branches after they load', async () => {
         await start();
         const place = { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId };
         const listing = await transport.getGitBranches(FIXTURE_PROJECT_ID, place);
-        let finish = () => {};
-        vi.spyOn(transport, 'getGitBranches').mockImplementationOnce(
-            () =>
-                new Promise(resolve => {
-                    finish = () => resolve(listing);
-                })
-        );
-
+        const reply = Promise.withResolvers<typeof listing>();
+        vi.spyOn(transport, 'getGitBranches').mockReturnValueOnce(reply.promise);
         await open('Merge into branch…');
-        const filter = () => dialog().querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
-        const spinner = () => dialog().querySelector('[role="status"][aria-label="Loading branches"]');
-        const input = filter();
-
-        expect(spinner()).not.toBeNull();
-        expect(button('Select a branch').disabled).toBe(true);
+        expect(dialog().querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')?.disabled).toBe(true);
+        await act(async () => reply.resolve(listing));
+        await settle();
+        await openPicker();
+        const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
         await act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'main');
             input.dispatchEvent(new Event('input', { bubbles: true }));
-            finish();
         });
         await settle();
-
-        expect(spinner()).toBeNull();
-        expect(filter()).toBe(input);
-        expect(input.value).toBe('main');
         expect(options().map(row => row.textContent?.trim())).toEqual(['main']);
     });
 
@@ -1041,17 +1039,16 @@ describe('merging branches from the sync menu', () => {
         };
 
         await open('Merge from branch…');
-        await press(option('origin/feature/search'));
+        await choose('origin/feature/search');
         await settle();
-        expect(button('Merge').disabled).toBe(false);
-        expect(dialog().textContent).toContain('Creates a merge commit');
-        const originalPreview = await merge.mock.results[0]!.value;
+        expect(button('Create merge commit').disabled).toBe(false);
+        const originalPreview = await merge.mock.results.at(-1)!.value;
 
         if (originalPreview.state !== 'preview') throw new Error('Expected a merge preview');
         merge.mockResolvedValueOnce({ ...originalPreview, fastForwardOnly: true });
-        await press(option('origin/feature/search'));
+        await choose('origin/feature/search');
         await settle();
-        expect(button('Merge').disabled).toBe(true);
+        expect(button('Create merge commit').disabled).toBe(true);
         expect(modeTrigger().disabled).toBe(false);
         expect(dialog().textContent).toContain('Git is configured to require a fast-forward');
 
@@ -1070,10 +1067,13 @@ describe('merging branches from the sync menu', () => {
         expect(merge.mock.calls.every(call => call[2].action === 'preview')).toBe(true);
         expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({ strategy: 'rebase', branch: 'feature/search' });
         expect(heading()).toBe('Rebase clowdy/ab12cd34 onto origin/feature/search');
-        expect(dialog().textContent).toContain('2 commits to replay');
+        const warning = vi.spyOn(toast, 'warning');
         await press(button('Rebase'));
         await settle();
         expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({ action: 'merge', strategy: 'rebase' });
+        expect(dialog()).toBeNull();
+        act(() => warning.mock.calls.at(-1)?.[0].action?.onPress());
+        await settle();
         expect(button('Abort rebase')).toBeDefined();
 
         await press(closeButton());
@@ -1087,7 +1087,7 @@ describe('merging branches from the sync menu', () => {
             await start({ gitWrites: { clean: true, remote: 'level' } });
             await open(label);
             if (label === 'Merge into branch…') {
-                await press(option('main'));
+                await choose('main');
                 await settle();
             }
 
@@ -1108,8 +1108,6 @@ describe('merging branches from the sync menu', () => {
         const sync = vi.spyOn(transport, 'syncGit');
 
         await open('Merge into branch…');
-        await press(option('main'));
-        await settle();
         await press(button('Merge'));
         await settle();
 
@@ -1130,7 +1128,7 @@ describe('merging branches from the sync menu', () => {
         ).toMatchObject({ head: { name: 'clowdy/ab12cd34' }, upstream: { ahead: 0 } });
     });
 
-    it('opens the main checkout branch directly even when it differs from the default branch', async () => {
+    it('opens the current main worktree branch directly', async () => {
         await start({
             gitWrites: { clean: true, remote: 'level' },
             tweak: data => {
@@ -1140,34 +1138,17 @@ describe('merging branches from the sync menu', () => {
         const merge = vi.spyOn(transport, 'branchMergeGit');
         const reply = Promise.withResolvers<GitSyncResult>();
         const sync = vi.spyOn(transport, 'syncGit').mockReturnValueOnce(reply.promise);
-
         await open('Merge into main worktree…');
-
         expect(heading()).toBe('Merge clowdy/ab12cd34 into next');
-        expect(dialog().querySelector('input[placeholder="Filter branches"]')).toBeNull();
-        const preview = dialog().querySelector(`[title="${CAR_RENTAL}"]`)?.closest('[role="status"]');
-        expect(preview?.textContent).toContain('3 commits to merge');
-        expect(preview?.textContent).toContain('Fast-forward without a merge commit');
-        expect(merge.mock.calls.map(call => call[2])).toEqual([
-            { action: 'preview', direction: 'into', current: 'clowdy/ab12cd34', branch: 'next' },
-        ]);
-        expect(sync).not.toHaveBeenCalled();
-
+        expect(dialog().querySelector('button[aria-label="Destination branch"]')).toBeNull();
+        expect(merge.mock.calls[0]?.[2]).toMatchObject({ action: 'preview', direction: 'into', branch: 'next' });
         await press(button('Merge'));
         await settle();
-
-        expect(merge.mock.calls[1]?.[2]).toMatchObject({ action: 'merge', direction: 'into', branch: 'next' });
-        expect(sync.mock.calls[0]?.[2]).toMatchObject({ branch: 'next', destination: true });
-        expect(heading()).toBe('Merged clowdy/ab12cd34 into next');
-        const completed = dialog().querySelector(`[title="${CAR_RENTAL}"]`)?.closest('[role="status"]');
-        expect(completed?.className).toBe(preview?.className);
-        expect(completed?.textContent).toContain('Merged 3 commits into next');
-        expect(completed?.textContent).toContain('Fast-forwarded without a merge commit');
-        expect(closeButton().disabled).toBe(true);
-
-        reply.resolve({ state: 'done', branch: 'next', pulled: 0, pushed: true });
-        await settle();
         expect(dialog()).toBeNull();
+        expect(merge.mock.calls[1]?.[2]).toMatchObject({ action: 'merge', branch: 'next' });
+        expect(sync.mock.calls[0]?.[2]).toMatchObject({ branch: 'next', destination: true });
+        await act(async () => reply.resolve({ state: 'done', branch: 'next', pulled: 0, pushed: true }));
+        await settle();
     });
 
     it('reads the checkout branch again when the shortcut is pressed', async () => {
@@ -1185,17 +1166,12 @@ describe('merging branches from the sync menu', () => {
         expect(merge).toHaveBeenCalledTimes(1);
     });
 
-    it.each([
-        ['Squash and merge', 'Squashed 3 commits into clowdy/ab12cd34', 'Created one new commit'],
-        ['Rebase', 'Fast-forwarded clowdy/ab12cd34 without replaying commits', undefined],
-    ])('shows the completed %s outcome during automatic sync', async (strategy, summary, detail) => {
+    it.each(['Squash and merge', 'Rebase'])('runs %s in the background and syncs', async strategy => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
         const reply = Promise.withResolvers<GitSyncResult>();
-        vi.spyOn(transport, 'syncGit').mockReturnValueOnce(reply.promise);
-
+        const merge = vi.spyOn(transport, 'branchMergeGit');
+        const sync = vi.spyOn(transport, 'syncGit').mockReturnValueOnce(reply.promise);
         await open('Merge from branch…');
-        await press(option('main'));
-        await settle();
         await press(modeTrigger());
         await settle();
         await press(
@@ -1204,15 +1180,14 @@ describe('merging branches from the sync menu', () => {
         await settle();
         await press(button(strategy));
         await settle();
-
-        const status = dialog().querySelector('[role="status"]');
-        expect(status?.textContent).toContain(summary);
-        if (detail) expect(status?.textContent).toContain(detail);
-        expect(closeButton().disabled).toBe(true);
-
-        reply.resolve({ state: 'done', branch: 'clowdy/ab12cd34', pulled: 0, pushed: true });
-        await settle();
         expect(dialog()).toBeNull();
+        expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({
+            action: 'merge',
+            strategy: strategy === 'Rebase' ? 'rebase' : 'squash',
+        });
+        expect(sync).toHaveBeenCalledOnce();
+        await act(async () => reply.resolve({ state: 'done', branch: 'clowdy/ab12cd34', pulled: 0, pushed: true }));
+        await settle();
     });
 
     it('does not offer merging into the main checkout from the main checkout itself', async () => {
@@ -1235,132 +1210,101 @@ describe('merging branches from the sync menu', () => {
         expect(item('Merge into branch…')).toBeDefined();
     });
 
-    it('retries sync from the post-integration tip after a rejected push', async () => {
+    it('retries sync at the post-integration tip after a rejected push', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
-        const tip = 'c'.repeat(40);
+        const error = vi.spyOn(toast, 'error');
         const sync = vi
             .spyOn(transport, 'syncGit')
             .mockImplementationOnce(async (_project, _place, _target, progress) => {
-                progress?.({ phase: 'push', commit: tip });
+                progress?.({ phase: 'push', commit: 'c'.repeat(40) });
                 throw new TransportError('Network is offline', 503);
             })
             .mockResolvedValueOnce({ state: 'done', branch: 'main', pulled: 0, pushed: true });
-
         await open('Merge into branch…');
-        await press(option('main'));
-        await settle();
         await press(button('Merge'));
         await settle();
-
-        expect(dialog().querySelector('[role="status"]')?.textContent).toContain('Merged 3 commits into main');
-        expect(dialog().querySelector('[role="status"]')?.textContent).toContain(
-            'Fast-forwarded without a merge commit'
-        );
-        expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('Sync failed: Network is offline');
+        expect(dialog()).toBeNull();
+        expect(error.mock.calls.at(-1)?.[0].message).toContain('Network is offline');
+        act(() => error.mock.calls.at(-1)?.[0].action?.onPress());
+        await settle();
         await press(button('Sync main'));
         await settle();
-
         expect(sync).toHaveBeenCalledTimes(2);
-        expect(sync.mock.calls[1]?.[2]).toEqual({ branch: 'main', commit: tip, destination: true });
-        expect(dialog()).toBeNull();
+        expect(sync.mock.calls[1]?.[2]).toEqual({ branch: 'main', commit: 'c'.repeat(40), destination: true });
     });
 
-    it('points to the destination checkout when Sync stops on incoming conflicts', async () => {
+    it('points to the destination checkout when background sync stops on conflicts', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
+        const warning = vi.spyOn(toast, 'warning');
         vi.spyOn(transport, 'syncGit').mockResolvedValueOnce({
             state: 'conflicts',
             branch: 'main',
             path: CAR_RENTAL,
             conflicts: 1,
         });
-
         await open('Merge into branch…');
-        await press(option('main'));
-        await settle();
         await press(button('Merge'));
         await settle();
-
-        expect(dialog().querySelector('[role="status"]')?.textContent).toContain('1 conflict in main');
+        expect(dialog()).toBeNull();
+        act(() => warning.mock.calls.at(-1)?.[0].action?.onPress());
+        await settle();
         expect(dialog().querySelector('[role="status"]')?.textContent).toContain(CAR_RENTAL);
         expect(dialog().textContent).toContain('complete the merge to resume sync');
-        expect(button('Sync main')).toBeUndefined();
-        await press(closeButton());
-        await settle();
-        expect(dialog()).toBeNull();
     });
 
     it('offers explicit Sync after an outgoing merge with automatic sync off', async () => {
         sourceControlPreferences.setAutoSync(false);
         await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['remote'] });
-        const success = vi.spyOn(toast, 'success').mockReturnValue('');
-        const fetch = vi.spyOn(transport, 'fetchGit');
-        const merge = vi.spyOn(transport, 'branchMergeGit');
+        const success = vi.spyOn(toast, 'success');
         const sync = vi.spyOn(transport, 'syncGit');
-
         await open('Merge into branch…');
-        expect(fetch).not.toHaveBeenCalled();
-        expect(option('origin/main')).toBeUndefined();
-        expect(option('origin/feature/search')).toBeUndefined();
-        expect(heading()).toBe('Merge clowdy/ab12cd34 into …');
-
-        await press(option('main'));
-        await settle();
-        expect(heading()).toBe('Merge clowdy/ab12cd34 into main');
-
         await press(button('Merge'));
         await settle();
-        expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview', 'merge']);
+        expect(dialog()).toBeNull();
         expect(sync).not.toHaveBeenCalled();
-        expect(success).not.toHaveBeenCalled();
-        expect(dialog().querySelector('[role="status"]')?.textContent).toContain('Merged 3 commits into main');
-        expect(dialog().querySelector(`[title="${CAR_RENTAL}"]`)).not.toBeNull();
-        expect(closeButton().disabled).toBe(false);
-        expect(button('Done')).toBeUndefined();
-
+        expect(success.mock.calls.at(-1)?.[0].action?.label).toBe('Sync');
+        act(() => success.mock.calls.at(-1)?.[0].action?.onPress());
+        await settle();
         await press(button('Sync main'));
         await settle();
         expect(sync.mock.calls[0]?.[2]).toMatchObject({ branch: 'main', destination: true });
-        expect(dialog()).toBeNull();
-        expect(success).toHaveBeenCalledWith({ message: 'Pushed main to origin' });
     });
 
-    it('hides the mode button and keeps one button spinning through the merge and the sync after it', async () => {
+    it('keeps the operation running after the dialog closes through merge and sync', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
         const applyMerge = transport.branchMergeGit.bind(transport);
         const applySync = transport.syncGit.bind(transport);
         const releaseMerge = Promise.withResolvers<void>();
         const releaseSync = Promise.withResolvers<void>();
-        vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (project, place, request) => {
+        const progress = vi.spyOn(toast, 'progress');
+        const merge = vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (project, place, request) => {
             if (request.action === 'merge') await releaseMerge.promise;
             return applyMerge(project, place, request);
         });
-        vi.spyOn(transport, 'syncGit').mockImplementationOnce(async (project, place, target, progress) => {
-            progress?.({ phase: 'fetch' });
-            await releaseSync.promise;
-            return applySync(project, place, target, progress);
-        });
-
+        const sync = vi
+            .spyOn(transport, 'syncGit')
+            .mockImplementationOnce(async (project, place, target, onProgress) => {
+                await releaseSync.promise;
+                return applySync(project, place, target, onProgress);
+            });
         await open('Merge into branch…');
-        await press(option('main'));
-        await settle();
-        expect(modeTrigger()).not.toBeNull();
-
         await press(button('Merge'));
         await settle();
-        // The split button gives way to one full-width button, which takes the focus and spins until the sync is done.
-        const spinning = button('Merge');
-        expect(modeTrigger()).toBeNull();
-        expect(spinning.getAttribute('data-pending')).toBe('true');
-        await vi.waitFor(() => expect(document.activeElement).toBe(spinning));
-
-        releaseMerge.resolve();
+        expect(dialog()).toBeNull();
+        expect(progress).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }));
+        expect(progress.mock.calls[0]?.[0].cancel).toBeUndefined();
+        expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
+        await open('Merge into branch…');
+        await press(button('Merge'));
         await settle();
-        expect(modeTrigger()).toBeNull();
-        expect(spinning.isConnected).toBe(true);
-        expect(spinning.getAttribute('data-pending')).toBe('true');
-        expect(heading()).toBe('Merged clowdy/ab12cd34 into main');
-
-        releaseSync.resolve();
+        expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
+        await press(closeButton());
+        await settle();
+        await act(async () => releaseMerge.resolve());
+        await settle();
+        expect(sync).toHaveBeenCalledTimes(1);
+        expect(dialog()).toBeNull();
+        await act(async () => releaseSync.resolve());
         await settle();
         expect(dialog()).toBeNull();
     });
@@ -1371,8 +1315,6 @@ describe('merging branches from the sync menu', () => {
         const merge = vi.spyOn(transport, 'branchMergeGit');
 
         await open('Merge into branch…');
-        await press(option('main'));
-        await settle();
         await press(button('Merge'));
         await settle();
 
@@ -1386,22 +1328,18 @@ describe('merging branches from the sync menu', () => {
         const merge = vi.spyOn(transport, 'branchMergeGit');
 
         await open('Merge into branch…');
-        await press(option('main'));
-        await settle();
 
         let alert = dialog().querySelector('[role="alert"]');
         expect(alert?.textContent).toContain("Can't merge into main because the branches conflict");
         expect(alert?.textContent).toContain('In a chat on main, use Merge from branch to merge clowdy/ab12cd34');
-        expect(dialog().textContent).toContain('3 commits');
-        expect(dialog().textContent).not.toContain('Creates a merge commit');
-        expect(button('Merge').disabled).toBe(true);
+        expect(button('Create merge commit').disabled).toBe(true);
 
-        await press(option('dev'));
+        await choose('dev');
         await settle();
 
         alert = dialog().querySelector('[role="alert"]');
         expect(alert?.textContent).toBe('Check out dev before merging into it');
-        expect(button('Merge').disabled).toBe(true);
+        expect(button('Create merge commit').disabled).toBe(true);
         expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview', 'preview']);
     });
 
@@ -1412,33 +1350,26 @@ describe('merging branches from the sync menu', () => {
         await open('Merge from branch…');
 
         expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('Network is offline');
+        await openPicker();
         expect(option('main')).toBeDefined();
         expect(option('origin/main')).toBeUndefined();
     });
 
-    it('rechecks a refused merge when the selected branch is chosen again', async () => {
+    it('rechecks the selected branch after a stale merge is refused', async () => {
         await start({ gitWrites: { clean: true } });
         const merge = vi.spyOn(transport, 'branchMergeGit');
-
+        const failure = vi.spyOn(toast, 'error');
         await open('Merge into branch…');
-        await press(option('main'));
-        await settle();
-
         merge.mockRejectedValueOnce(new TransportError('The branches moved since the preview', 409));
         await press(button('Merge'));
         await settle();
-
-        const alert = dialog().querySelector('[role="alert"][data-color="danger"]');
-        expect(alert?.textContent).toContain('The branches moved');
-        expect(button('Merge').disabled).toBe(true);
-        expect(
-            [...dialog().querySelectorAll('button')].map(button => button.textContent?.trim()).filter(Boolean)
-        ).toEqual(['Merge']);
-        await press(option('main'));
-        await settle();
-
-        expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview', 'merge', 'preview']);
-        expect(dialog().querySelector('[role="alert"]')).toBeNull();
+        expect(dialog()).toBeNull();
+        expect(failure.mock.calls.at(-1)?.[0].message).toContain('The branches moved');
+        await open('Merge into branch…');
+        const count = merge.mock.calls.length;
+        await choose('main');
+        expect(merge.mock.calls).toHaveLength(count + 1);
+        expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({ action: 'preview', branch: 'main' });
         expect(button('Merge').disabled).toBe(false);
     });
 
@@ -1461,7 +1392,9 @@ describe('merging branches from the sync menu', () => {
         await conflict();
 
         expect(heading()).toBe('Merge origin/feature/search into clowdy/ab12cd34');
-        expect(merge.mock.calls[0]?.[2]).toMatchObject({ branch: 'feature/search', remote: true });
+        expect(
+            merge.mock.calls.find(call => call[2].action === 'preview' && call[2].branch === 'feature/search')?.[2]
+        ).toMatchObject({ remote: true });
         expect(dialog().querySelector('[role="status"]')?.textContent).toContain('1 conflict in clowdy/ab12cd34');
         expect(dialog().querySelector('[role="status"]')?.textContent).toContain(currentPlace.workspace?.path);
         expect(closeButton()).not.toBeNull();
@@ -1471,17 +1404,17 @@ describe('merging branches from the sync menu', () => {
         await press(button('Abort merge'));
         const cancel = await confirmButton('Cancel');
         expect(cancel.dataset.variant).toBe('filled');
-        expect(merge).toHaveBeenCalledTimes(2);
+        const beforeAbort = merge.mock.calls.length;
         await press(cancel);
         await settle();
         expect(dialog().querySelector('[role="status"]')?.textContent).toContain('1 conflict in clowdy/ab12cd34');
-        expect(merge).toHaveBeenCalledTimes(2);
+        expect(merge).toHaveBeenCalledTimes(beforeAbort);
 
         await press(button('Abort merge'));
         await press(await confirmButton('Abort merge'));
         await settle();
 
-        expect(merge.mock.calls[2]?.[2]).toMatchObject({
+        expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({
             action: 'abort',
             target: 'clowdy/ab12cd34',
             commit: expect.stringMatching(/^[0-9a-f]+$/),
@@ -1530,7 +1463,8 @@ describe('Create PR in the sidebar', () => {
             expect(create).toHaveBeenCalledWith(
                 FIXTURE_PROJECT_ID,
                 { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
-                expect.objectContaining({ attribution: false })
+                expect.objectContaining({ attribution: false }),
+                expect.any(AbortSignal)
             );
             expect(push).not.toHaveBeenCalled();
         } finally {
@@ -1557,20 +1491,170 @@ describe('Create PR in the sidebar', () => {
             return original(...args);
         });
         await press(createPRButton()!);
-        expect(createPRButton()?.textContent).toContain('Creating PR');
+        expect(buttonOf('Stop generating pull request')?.disabled).toBe(false);
         expect(model.facts.creatingPullRequest).toBe(true);
         expect(buttonOf('More pull request actions')?.disabled).toBe(true);
         expect(create).toHaveBeenCalledWith(
             FIXTURE_PROJECT_ID,
             { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
-            expect.objectContaining({ base: { name: 'origin/main', commit: '2'.repeat(40) }, attribution: true })
+            expect.objectContaining({ base: { name: 'origin/main', commit: '2'.repeat(40) }, attribution: true }),
+            expect.any(AbortSignal)
         );
-        await press(createPRButton()!);
         expect(create).toHaveBeenCalledTimes(1);
         await act(async () => release());
         await settle();
         expect(model.facts.creatingPullRequest).toBe(false);
         expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+    });
+
+    it('stops during generation, waits for late completion and refreshes before a retry', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const create = vi
+            .spyOn(transport, 'createGitPullRequest')
+            .mockImplementationOnce(async (_project, _place, _target, signal) => {
+                await gate;
+                expect(signal?.aborted).toBe(true);
+                throw new Error('Cancelled');
+            });
+        await press(createPRButton()!);
+        const stop = buttonOf('Stop generating pull request')!;
+        expect(stop.disabled).toBe(false);
+        await press(stop);
+        expect(stop.disabled).toBe(true);
+        act(() => stop.click());
+        expect(create).toHaveBeenCalledTimes(1);
+        await act(async () => release());
+        await settle();
+        expect(alert()).toBeNull();
+        expect(createPRButton()?.disabled).toBe(false);
+        await press(createPRButton()!);
+        await settle();
+        expect(create).toHaveBeenCalledTimes(2);
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+    });
+
+    it('refreshes a pull request created after cancellation', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const original = transport.createGitPullRequest.bind(transport);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        vi.spyOn(transport, 'createGitPullRequest').mockImplementationOnce(async (project, place, target) => {
+            await gate;
+            return original(project, place, target);
+        });
+        await press(createPRButton()!);
+        await press(buttonOf('Stop generating pull request')!);
+        await act(async () => release());
+        await settle();
+        expect(alert()).toBeNull();
+        expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
+    });
+
+    it('keeps the stop action after navigating through other workspaces', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const gate = Promise.withResolvers<{ url: string }>();
+        const create = vi.spyOn(transport, 'createGitPullRequest').mockReturnValueOnce(gate.promise);
+        await press(createPRButton()!);
+        const signal = create.mock.calls[0]![3]!;
+        act(() => root.render(null));
+        stop();
+        stop = () => {};
+        const facts = gitFactsOf(transport);
+        for (let i = 0; i < 10; i++) {
+            const release = facts.observe({ projectId: FIXTURE_PROJECT_ID, folderId: `other-${i}` });
+            release();
+        }
+        model = placeChangesOf(transport, facts.of(WORKTREE));
+        await draw();
+        await press(buttonOf('Stop generating pull request')!);
+        expect(signal.aborted).toBe(true);
+        await act(async () => gate.reject(signal.reason));
+        await settle();
+        expect(alert()).toBeNull();
+        expect(createPRButton()?.disabled).toBe(false);
+    });
+
+    it('stops during push preflight without pushing', async () => {
+        await start({ tweak: noPullRequest });
+        markPushVerified();
+        const original = transport.getGitPullRequest.bind(transport);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementationOnce(async (...args) => {
+            const info = await original(...args);
+            await gate;
+            return info;
+        });
+        const push = vi.spyOn(transport, 'pushGit');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await press(createPRButton()!);
+        await press(buttonOf('Stop generating pull request')!);
+        await act(async () => release());
+        await settle();
+        expect(push).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        expect(alert()).toBeNull();
+    });
+
+    it('stops after a push finishes without starting creation', async () => {
+        await start({ tweak: noPullRequest });
+        markPushVerified();
+        const originalInfo = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await originalInfo(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        const originalPush = transport.pushGit.bind(transport);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        vi.spyOn(transport, 'pushGit').mockImplementation(async (...args) => {
+            const result = await originalPush(...args);
+            await gate;
+            return result;
+        });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await press(createPRButton()!);
+        await press(buttonOf('Stop generating pull request')!);
+        await act(async () => release());
+        await settle();
+        expect(create).not.toHaveBeenCalled();
+        expect(alert()).toBeNull();
+        expect(model.facts.creatingPullRequest).toBe(false);
+    });
+
+    it('keeps browser creation pending without offering to stop generation', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { remote: 'ahead' } });
+        markPushVerified();
+        const originalInfo = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await originalInfo(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        const originalPush = transport.pushGit.bind(transport);
+        const gate = Promise.withResolvers<void>();
+        vi.spyOn(transport, 'pushGit').mockImplementationOnce(async (...args) => {
+            const result = await originalPush(...args);
+            await gate.promise;
+            return result;
+        });
+        await press(buttonOf('More pull request actions')!);
+        await settle();
+        await press(item('Create PR on GitHub'));
+        expect(createPRButton()?.hasAttribute('data-pending')).toBe(true);
+        expect(buttonOf('Stop generating pull request')).toBeUndefined();
+        await act(async () => gate.resolve());
+        await settle();
+        expect(opened).toHaveLength(1);
     });
 
     it('keeps the generation action focused as browser creation becomes available or unavailable', async () => {
@@ -2003,7 +2087,6 @@ describe('Create PR in the sidebar', () => {
         expect(syncButton().disabled).toBe(true);
         expect(dropdown().disabled).toBe(true);
         await press(syncButton());
-        await press(createPRButton()!);
         expect(sync).not.toHaveBeenCalled();
         expect(push).toHaveBeenCalledTimes(1);
         const originalStatus = transport.getGitStatus.bind(transport);

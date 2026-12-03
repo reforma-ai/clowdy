@@ -43,7 +43,7 @@ export function ComposerBannerList({
     listRef,
 }: {
     label: string;
-    onAction: (id: string) => void;
+    onAction?: (id: string) => void;
     children: ReactNode;
     onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
     listRef?: React.RefObject<HTMLDivElement | null>;
@@ -51,7 +51,12 @@ export function ComposerBannerList({
     const variant = use(ComposerBannerVariantContext);
     const list = (
         <div ref={listRef} onDragStartCapture={onDragStart}>
-            <GridList aria-label={label} size="sm" className={styles.list} onAction={key => onAction(String(key))}>
+            <GridList
+                aria-label={label}
+                size="sm"
+                className={styles.list}
+                onAction={onAction ? key => onAction(String(key)) : undefined}
+            >
                 {children}
             </GridList>
         </div>

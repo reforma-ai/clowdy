@@ -1,0 +1,317 @@
+{
+  "program": "/Users/bionic/.local/bin/hermes",
+  "args": [
+    "acp"
+  ],
+  "cwd": "/tmp/clowdy-provider-trial/empty",
+  "steps": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "clowdy",
+          "title": "Clowdy",
+          "version": "0"
+        }
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "agentCapabilities": {
+            "loadSession": true,
+            "promptCapabilities": {
+              "image": true
+            },
+            "sessionCapabilities": {
+              "fork": {},
+              "list": {},
+              "resume": {}
+            }
+          },
+          "agentInfo": {
+            "name": "hermes-agent",
+            "version": "0.23.6"
+          },
+          "authMethods": [
+            {
+              "args": [
+                "--setup"
+              ],
+              "description": "Open Hermes' interactive model/provider setup in a terminal. Use this when Hermes has not been configured on this machine yet.",
+              "id": "hermes-setup",
+              "name": "Configure Hermes provider",
+              "type": "terminal"
+            }
+          ],
+          "protocolVersion": 1
+        }
+      },
+      "notifications": []
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "/tmp/clowdy-provider-trial/empty",
+        "mcpServers": []
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "_meta": {
+            "hermes": {
+              "sessionProvenance": {
+                "acpSessionId": "local-250c5427c3aec363a2feaf241e04834d40aef406fdad08444690bbd8966a5828",
+                "currentHermesSessionId": "local-250c5427c3aec363a2feaf241e04834d40aef406fdad08444690bbd8966a5828",
+                "rootHermesSessionId": "local-250c5427c3aec363a2feaf241e04834d40aef406fdad08444690bbd8966a5828",
+                "parentHermesSessionId": null,
+                "sessionKind": "root",
+                "compressionDepth": 0
+              }
+            }
+          },
+          "configOptions": [
+            {
+              "currentValue": "ask",
+              "options": [
+                {
+                  "name": "Default",
+                  "value": "ask"
+                },
+                {
+                  "name": "Accept Edits",
+                  "value": "workspace_session"
+                },
+                {
+                  "name": "Don't Ask",
+                  "value": "session"
+                }
+              ],
+              "category": "mode",
+              "id": "edit_approval_policy",
+              "name": "Edits",
+              "type": "select"
+            },
+            {
+              "currentValue": "default",
+              "options": [
+                {
+                  "name": "default",
+                  "value": "default"
+                },
+                {
+                  "name": "none",
+                  "value": "none"
+                },
+                {
+                  "name": "minimal",
+                  "value": "minimal"
+                },
+                {
+                  "name": "low",
+                  "value": "low"
+                },
+                {
+                  "name": "medium",
+                  "value": "medium"
+                },
+                {
+                  "name": "high",
+                  "value": "high"
+                },
+                {
+                  "name": "xhigh",
+                  "value": "xhigh"
+                },
+                {
+                  "name": "max",
+                  "value": "max"
+                },
+                {
+                  "name": "ultra",
+                  "value": "ultra"
+                }
+              ],
+              "category": "thought_level",
+              "id": "reasoning_effort",
+              "name": "Reasoning effort",
+              "type": "select"
+            }
+          ],
+          "modes": {
+            "availableModes": [
+              {
+                "description": "Ask before edits.",
+                "id": "default",
+                "name": "Default"
+              },
+              {
+                "description": "Auto-allow workspace and temp-dir edits; still asks for sensitive paths.",
+                "id": "accept_edits",
+                "name": "Accept Edits"
+              },
+              {
+                "description": "Auto-allow file edits for this session except sensitive paths.",
+                "id": "dont_ask",
+                "name": "Don't Ask"
+              }
+            ],
+            "currentModeId": "default"
+          },
+          "sessionId": "local-250c5427c3aec363a2feaf241e04834d40aef406fdad08444690bbd8966a5828"
+        }
+      },
+      "notifications": []
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "local-250c5427c3aec363a2feaf241e04834d40aef406fdad08444690bbd8966a5828",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Say hello"
+          }
+        ]
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "error": {
+          "code": -32603,
+          "message": "Internal error",
+          "data": {
+            "details": "admitted_turn_failed"
+          }
+        }
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "local-250c5427c3aec363a2feaf241e04834d40aef406fdad08444690bbd8966a5828",
+            "update": {
+              "content": {
+                "text": "⚠️ Hermes is not connected to any AI provider yet. Run `hermes model` to pick one, type `/login` in chat, or add a key with `hermes auth add <provider>`. (Advanced: put an API key such as OPENROUTER_API_KEY in /private/tmp/clowdy-provider-trial/hermes-empty/.env.)\n\nYour request was not processed. Send it again if you still want me to carry it out.",
+                "type": "text"
+              },
+              "messageId": "6ca6ea05-2d47-45d7-a329-00b375b73bb5",
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "notifications": [
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "local-250c5427c3aec363a2feaf241e04834d40aef406fdad08444690bbd8966a5828",
+        "update": {
+          "availableCommands": [
+            {
+              "description": "List available commands",
+              "name": "help"
+            },
+            {
+              "description": "Show current model and provider, or switch models",
+              "input": {
+                "hint": "model name to switch to"
+              },
+              "name": "model"
+            },
+            {
+              "description": "List available tools",
+              "name": "tools"
+            },
+            {
+              "description": "Show conversation context usage",
+              "name": "context"
+            },
+            {
+              "description": "Clear conversation history",
+              "name": "reset"
+            },
+            {
+              "description": "Compress conversation context",
+              "name": "compress"
+            },
+            {
+              "description": "Inject guidance into the currently running agent turn",
+              "input": {
+                "hint": "guidance for the active turn"
+              },
+              "name": "steer"
+            },
+            {
+              "description": "Queue a prompt to run after the current turn finishes",
+              "input": {
+                "hint": "prompt to run next"
+              },
+              "name": "queue"
+            },
+            {
+              "description": "Show token usage and rate limits",
+              "name": "usage"
+            },
+            {
+              "description": "Show session, model, token, and context info",
+              "name": "status"
+            },
+            {
+              "description": "Show Hermes version",
+              "name": "version"
+            },
+            {
+              "description": "Show or set the session title",
+              "input": {
+                "hint": "new title"
+              },
+              "name": "title"
+            },
+            {
+              "description": "Remove the last N user turns and their replies",
+              "input": {
+                "hint": "number of turns"
+              },
+              "name": "undo"
+            },
+            {
+              "description": "Resend the last user message",
+              "name": "retry"
+            }
+          ],
+          "sessionUpdate": "available_commands_update"
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "local-250c5427c3aec363a2feaf241e04834d40aef406fdad08444690bbd8966a5828",
+        "update": {
+          "content": {
+            "text": "⚠️ Hermes is not connected to any AI provider yet. Run `hermes model` to pick one, type `/login` in chat, or add a key with `hermes auth add <provider>`. (Advanced: put an API key such as OPENROUTER_API_KEY in /private/tmp/clowdy-provider-trial/hermes-empty/.env.)\n\nYour request was not processed. Send it again if you still want me to carry it out.",
+            "type": "text"
+          },
+          "messageId": "6ca6ea05-2d47-45d7-a329-00b375b73bb5",
+          "sessionUpdate": "agent_message_chunk"
+        }
+      }
+    }
+  ],
+  "stderr": "hermes: preparing dependencies for this data root (the checkout's updates belong to /Users/bionic/.hermes)...\nPreparing the isolated Hermes runtime…\n  → Installing Python dependencies…\n  ✓ Installing Python dependencies\n  → Installing Python dependencies…\n  ✓ Installing Python dependencies\n2026-12-02 21:02:33 [INFO] acp_adapter.entry: No .env found at /tmp/clowdy-provider-trial/hermes-empty/.env, using system env\n2026-12-02 21:02:33 [INFO] acp_adapter.entry: Starting hermes-agent ACP adapter\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'browser-browser-use' registered browser provider: browser-use\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'browser-browserbase' registered browser provider: browserbase\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'browser-firecrawl' registered browser provider: firecrawl\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'default' registered delegation provider: default\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'deepinfra' registered image_gen provider: deepinfra\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'fal' registered image_gen provider: fal\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'krea' registered image_gen provider: krea\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'meta-ai-image-gen' registered image_gen provider: meta-ai\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'openai' registered image_gen provider: openai\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'openai-codex' registered image_gen provider: openai-codex\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'openrouter' registered image_gen provider: openrouter\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'openrouter' registered image_gen provider: nous\n2026-12-02 21:02:33 [INFO] hermes_cli.plugins: Plugin 'xai' registered image_gen provider: xai\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'deepinfra' registered video_gen provider: deepinfra\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'fal' registered video_gen provider: fal\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'openrouter' registered video_gen provider: openrouter\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'xai' registered video_gen provider: xai\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-brave-free' registered web provider: brave-free\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-ddgs' registered web provider: ddgs\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-exa' registered web provider: exa\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-firecrawl' registered web provider: firecrawl\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-keenable' registered web provider: keenable\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-openai-native' registered web provider: openai-native\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-parallel' registered web provider: parallel\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-perplexity' registered web provider: perplexity\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-searxng' registered web provider: searxng\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-tavily' registered web provider: tavily\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin 'web-xai' registered web provider: xai\n2026-12-02 21:02:34 [INFO] hermes_cli.plugins: Plugin discovery complete: 55 found, 53 enabled\n"
+}

@@ -380,7 +380,7 @@ export interface Transport {
     checkBriefbackUpdate: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackUpdateStatus>;
     installBriefback: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackStatus>;
     /** What the daemon says about itself: the bundle version it runs, its protocol and since when it has been running. The request carries no token and no protocol header, so a daemon of another major answers too. */
-    getHealth: () => Promise<Health>;
+    getHealth: (signal?: AbortSignal) => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
@@ -393,6 +393,11 @@ export interface Transport {
     listTerminals: (projectId?: ProjectId) => Promise<TerminalInfo[]>;
     /** Starts a shell in a folder of a project, at the given size. Rejects with a `TransportError` that carries the daemon's reason when it refuses. */
     createTerminal: (request: TerminalCreate) => Promise<TerminalInfo>;
+    /**
+     * Starts a terminal on the daemon's machine, in its personal space, with the sign-in command of an agent typed and run (`AgentInfo.canSignInInTerminal`), at the given size. The
+     * daemon builds the command line, so the client never has to find the agent's program. Rejects with a `TransportError` that carries the daemon's reason when it refuses.
+     */
+    createSignInTerminal: (agentId: string, size: { cols: number; rows: number }) => Promise<TerminalInfo>;
     /** Ends the shell and forgets the terminal. */
     closeTerminal: (terminalId: TerminalId) => Promise<void>;
     /** Follows one terminal: its screen, its output and its end, and types into it. Reconnects by itself until the terminal is gone or the stream is closed. */

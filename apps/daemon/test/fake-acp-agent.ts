@@ -24,6 +24,8 @@ import { agent, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@a
  *   fail <code> <message>       fails the prompt with a JSON-RPC error
  *   sleep <ms>                  waits; a cancel ends the prompt with `cancelled`
  *   crash                       writes to stderr and exits with code 3
+ *   compaction <status> <reason> <messageId> [<error type> <error message...>]
+ *                               OpenCode's report of a compaction: a `session_info_update` with `_meta["opencode/compaction"]` (status `started`, `completed` or `failed`)
  *   title <text>                a `session_info_update` that names the session (FAKE_ACP_TITLES=1 gives the agent `sessionCapabilities.title` and `session/set_title`)
  *   echo                        at the end of the prompt, a title that is the whole text of the prompt, as Codex gives until its own is ready
  *   late <ms> <text>            a title <ms> after the prompt is answered, as Codex names a session when its turn is over
@@ -129,7 +131,7 @@ const LEVEL_NAMES: Record<string, string> = { xhigh: 'Extra high' };
  * The options an agent reports: the model, and with `FAKE_ACP_EFFORT=1` a reasoning level that follows the model (as Claude's and Codex's do).
  * `FAKE_ACP_EFFORT=thinking` puts another `thought_level` option, with values of its own, in front of it (as Cursor's `thinking` is).
  */
-const modelOptions = (model: string, effort = 'high', mode = 'default') => [
+const allOptions = (model: string, effort: string, mode: string) => [
     {
         id: 'model',
         name: 'Model',
@@ -169,33 +171,66 @@ const modelOptions = (model: string, effort = 'high', mode = 'default') => [
           ]
         : []),
     // `FAKE_ACP_MODES=1`: the permission modes Claude's adapter offers, as one option of category `mode`.
-    ...(process.env.FAKE_ACP_HERMES_MODES === '1'
+    // `FAKE_ACP_COPILOT=1`: what Copilot 1.0.119 reports: its working mode under category `mode`, and its permission policy `allow_all` under category `permissions`.
+    ...(process.env.FAKE_ACP_COPILOT === '1'
         ? [
               {
-                  id: 'edit_approval_policy',
-                  name: 'Edits',
+                  id: 'mode',
+                  name: 'Mode',
                   category: 'mode',
                   type: 'select' as const,
-                  currentValue: mode === 'default' ? 'session' : mode,
-                  options: ['ask', 'workspace_session', 'session'].map(value => ({ value, name: value })),
+                  currentValue: 'https://agentclientprotocol.com/protocol/session-modes#agent',
+                  options: ['agent', 'plan', 'autopilot'].map(value => ({
+                      value: `https://agentclientprotocol.com/protocol/session-modes#${value}`,
+                      name: value[0]!.toUpperCase() + value.slice(1),
+                  })),
+              },
+              {
+                  id: 'allow_all',
+                  name: 'Permissions',
+                  category: 'permissions',
+                  type: 'select' as const,
+                  currentValue: mode === 'default' ? 'off' : mode,
+                  options: [
+                      { value: 'off', name: 'Manual' },
+                      { value: 'auto', name: 'Assisted' },
+                      { value: 'on', name: 'Allow All' },
+                  ],
               },
           ]
-        : process.env.FAKE_ACP_MODES === '1'
+        : process.env.FAKE_ACP_HERMES_MODES === '1'
           ? [
                 {
-                    id: 'mode',
-                    name: 'Mode',
+                    id: 'edit_approval_policy',
+                    name: 'Edits',
                     category: 'mode',
                     type: 'select' as const,
-                    currentValue: mode,
-                    options: ['default', 'acceptEdits', 'auto', 'bypassPermissions'].map(value => ({
-                        value,
-                        name: value,
-                    })),
+                    currentValue: mode === 'default' ? 'session' : mode,
+                    options: ['ask', 'workspace_session', 'session'].map(value => ({ value, name: value })),
                 },
             ]
-          : []),
+          : process.env.FAKE_ACP_MODES === '1'
+            ? [
+                  {
+                      id: 'mode',
+                      name: 'Mode',
+                      category: 'mode',
+                      type: 'select' as const,
+                      currentValue: mode,
+                      options: ['default', 'acceptEdits', 'auto', 'bypassPermissions'].map(value => ({
+                          value,
+                          name: value,
+                      })),
+                  },
+              ]
+            : []),
 ];
+
+/** `FAKE_ACP_NO_MODEL=1`: an agent that has no provider yet, which reports every option but the model (Hermes with nothing to run on). */
+const modelOptions = (model: string, effort = 'high', mode = 'default') =>
+    allOptions(model, effort, mode).filter(
+        option => process.env.FAKE_ACP_NO_MODEL !== '1' || option.category !== 'model'
+    );
 
 const sessionOptions = () =>
     process.env.FAKE_ACP_LEGACY_MODELS === '1'
@@ -342,7 +377,11 @@ const app = agent({ name: 'fake-acp-agent' })
                 session.effort = (LEVELS[session.model] ?? LEVELS.fast).includes(session.effort)
                     ? session.effort
                     : 'high';
-            } else if (params.configId === 'mode' || params.configId === 'edit_approval_policy') {
+            } else if (
+                params.configId === 'mode' ||
+                params.configId === 'edit_approval_policy' ||
+                params.configId === 'allow_all'
+            ) {
                 session.mode = params.value;
             }
         }
@@ -758,6 +797,22 @@ const app = agent({ name: 'fake-acp-agent' })
                         });
                         break;
                     }
+                    case 'compaction': {
+                        const [status, reason, messageId, type, ...message] = rest;
+
+                        await send({
+                            sessionUpdate: 'session_info_update',
+                            _meta: {
+                                'opencode/compaction': {
+                                    status,
+                                    reason,
+                                    messageId,
+                                    ...(type && { error: { type, message: message.join(' ') } }),
+                                },
+                            },
+                        });
+                        break;
+                    }
                     case 'title':
                         // An agent names a session only when the client has not.
                         if (session.title === undefined) {
@@ -780,6 +835,7 @@ const app = agent({ name: 'fake-acp-agent' })
                                 servers: session.mcpServers.map(server => server.name),
                                 systemPrompt: session.systemPrompt,
                                 meta: session.meta,
+                                promptFile: process.env.FAKE_ACP_PROMPT_FILE,
                                 model: session.model,
                                 prompts: session.count,
                             })

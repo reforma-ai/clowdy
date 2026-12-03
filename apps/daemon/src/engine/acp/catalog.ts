@@ -30,28 +30,20 @@ export interface AgentSettingSpec {
 }
 
 /**
- * The switch of an agent that names a chat after its first message by itself (Claude Code and Codex send the name as `session_info_update`). An agent without it
- * is not known to name a chat well, and a chat of it keeps the first words of its first message. Off, the first words are the name the agent is told to keep.
- */
-export const CHAT_TITLE_SETTING = 'chatTitle';
-
-export const chatTitleSetting = (agent: string): AgentSettingSpec => ({
-    id: CHAT_TITLE_SETTING,
-    label: 'Chat titles',
-    description: `Let ${agent} name a new chat from its first message`,
-    default: true,
-});
-
-/**
  * The switch of an agent that may write the commit message the Changes tab's Generate button asks for (`src/providers/generate.ts` runs it, with no tools). Off by default: nothing
  * of the person's changes goes to a model unless they turned it on for an agent. Only the daemon reads it (it does nothing to the agent's own runs).
  */
 export const COMMIT_MESSAGE_SETTING = COMMIT_MESSAGE_SETTING_ID;
 
-export const commitMessageSetting = (agent: string): AgentSettingSpec => ({
+export const commitMessageSetting = (agent: string, ownModel = false, note?: string): AgentSettingSpec => ({
     id: COMMIT_MESSAGE_SETTING,
     label: 'Commit messages',
-    description: `Send the changed files to ${agent} to write commit messages`,
+    // An agent that has no model of its own (OpenCode, Pi, Hermes) sends it to whichever model the person set it up with: where that is, is theirs to know. `note` is what a run costs, when the agent bills it.
+    description: `${
+        ownModel
+            ? `Send the changed files to the model ${agent} is set up with to write commit messages`
+            : `Send the changed files to ${agent} to write commit messages`
+    }${note ? `. ${note}` : ''}`,
     default: false,
 });
 
@@ -81,12 +73,24 @@ export interface AgentSpec {
     launch: Launch;
     /** Variables the agent is always started with. */
     env?: Record<string, string>;
-    /** Variables it must not inherit: its provider's keys, so billing does not silently leave the user's login. */
-    scrub?: RegExp[];
     /** What a person runs in a terminal to sign in. */
     login?: string;
     /** Sent as the `_meta` of `session/new`: options the agent's adapter reads (Claude's adapter takes SDK options under `claudeCode.options`). */
     sessionMeta?: Record<string, unknown>;
+    /**
+     * For an agent that takes the system prompt in the `_meta` of its session requests and not in the `systemPrompt` field (Antigravity's `_meta.antigravity.systemPrompt.append`): the
+     * `_meta` that carries `text`, merged into `sessionMeta` on `session/new`, `session/resume` and `session/load` (the agent forgets it between processes, so every request needs it).
+     * Its session then has the prompt, and the first message is not put behind it. ACP v1 only.
+     */
+    systemPromptMeta?: (text: string) => Record<string, unknown>;
+    /**
+     * For an agent that reads its standing instructions from its own configuration, which it takes from its environment when its process starts (OpenCode's `instructions`
+     * in `OPENCODE_CONFIG_CONTENT`): given the path of a file that holds the system prompt (`systemPromptFile`) and the environment the process would start with, the variables
+     * to add so that the configuration names the file, and `undefined` when the environment cannot carry it (the person's own configuration there is not an object of JSON).
+     * The environment is made for each launch, and a launch is a session (a new one, or a resume in a new process), so the prompt is with the agent in each; the file may
+     * not be written (no data directory, a disk error), and the prompt then goes in front of the first message as for an agent with no channel. Never a write to the person's files.
+     */
+    systemPromptEnv?: (file: string, env: Readonly<Record<string, string>>) => Record<string, string> | undefined;
     /** The agent's own switches, shown with its account. */
     settings?: AgentSettingSpec[];
     /**
@@ -109,6 +113,8 @@ export interface AgentSpec {
      * provider module from what its vendor documents; absent when the vendor does not say, and clients then claim nothing about the cache.
      */
     promptCacheTtlMs?: number;
+    /** The variables a person most likely puts in this agent's Environment box, as `KEY=VALUE` lines (`AgentInfo.envExample`). */
+    envExample?: string;
     /** The ACP version the engine speaks to the agent: `v1` unless set. */
     protocol?: AgentProtocol;
     /** This adapter has been verified to forward MCP form elicitation to its ACP client. */

@@ -8,16 +8,21 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 
-import { AccountLine, AccountNotice, SignInAction, SignInPanel } from './Account';
+import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
 import styles from './ProviderCard.module.css';
 import { ProviderIcon } from './ProviderIcon';
 import { PermissionPresets, ProviderAdvanced, ProviderSettings } from './ProviderSettings';
-import { isSignInRunning } from './providerView';
+import { isSignInRunning, nodeNeed } from './providerView';
 import { UsageBlock } from './UsageBlock';
 import { RefreshUsageButton } from './UsageRows';
 import { useAgentCommands } from './useAgentCommands';
 
 import type { AgentInfo } from '@clowdy/protocol';
+
+/** What pressing Update does: the CLI's own command on a copy the person installed, a fresh copy of the release on one of Clowdy's own. */
+function updateHint(agent: AgentInfo, version: string): string {
+    return agent.updateCommand ? `Runs ${agent.updateCommand} to get version ${version}` : `Version ${version}`;
+}
 
 /**
  * One provider. Its first block is one row: the mark; the name over who is signed in; and at the end the button that reads the usage
@@ -33,6 +38,15 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
     const updating =
         (agent.maintenance?.state === 'running' && agent.maintenance.action === 'update') ||
         commands.pending.has('maintain:update');
+    // A CLI that updates itself is asked even when nothing says a newer version exists (no release list for it, or it could not be read): it knows.
+    const updateUnchecked =
+        agent.canUpdate &&
+        !!agent.updateCommand &&
+        agent.maintenance?.state !== 'running' &&
+        (!agent.release || agent.release.state === 'unknown');
+    // Installing it needs a Node.js the environment lacks: the page offers Install Node.js once for all, so the button waits for it instead of failing.
+    const waitsForNode = !!agent.canInstall && !!agent.node && agent.node.state !== 'ready';
+    const nodeFixable = waitsForNode && (!!agent.node?.canInstall || agent.node?.job?.state === 'running');
     const settings =
         agent.settings?.filter(
             setting => ![COMMIT_MESSAGE_SETTING_ID, 'subagents', 'promptSuggestions'].includes(setting.id)
@@ -61,7 +75,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                           agent.release?.state === 'available' &&
                           agent.maintenance?.state !== 'running' ? (
                             <Text as="span" variant="xs">
-                                <Tooltip content={`Version ${agent.release.latestVersion}`}>
+                                <Tooltip content={updateHint(agent, agent.release.latestVersion)}>
                                     <Button
                                         variant="inline"
                                         color="primary"
@@ -105,16 +119,38 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             onRefresh={() => void commands.refresh()}
                         />
                     )}
+                    {updateUnchecked && (
+                        <Tooltip content={`Runs ${agent.updateCommand}`}>
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                isPending={commands.pending.has('maintain:update')}
+                                onPress={() => void commands.maintain('update')}
+                            >
+                                Update
+                            </Button>
+                        </Tooltip>
+                    )}
                     {agent.canInstall && agent.maintenance?.state !== 'running' && (
-                        <Button
-                            variant="filled"
-                            color="primary"
-                            size="sm"
-                            isPending={commands.pending.has('maintain:install')}
-                            onPress={() => void commands.maintain('install')}
+                        <Tooltip
+                            content={
+                                agent.installCommand
+                                    ? `Downloads and runs the vendor's installer, ${agent.installCommand}`
+                                    : 'Installs a copy for Clowdy'
+                            }
                         >
-                            {agent.installLabel ?? 'Install'}
-                        </Button>
+                            <Button
+                                variant="filled"
+                                color="primary"
+                                size="sm"
+                                isPending={commands.pending.has('maintain:install')}
+                                isDisabled={nodeFixable}
+                                disabledReason="Install Node.js first"
+                                onPress={() => void commands.maintain('install')}
+                            >
+                                {agent.installLabel ?? 'Install'}
+                            </Button>
+                        </Tooltip>
                     )}
                     {agent.installGuide && (
                         <>
@@ -165,6 +201,11 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 </div>
 
                 <AccountNotice agent={agent} className={styles.signIn} />
+                {waitsForNode && agent.node && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        {nodeNeed(agent.node)}
+                    </Text>
+                )}
                 {agent.maintenanceNote && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         {agent.maintenanceNote}
@@ -178,6 +219,22 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 {agent.maintenance?.state === 'running' && agent.maintenance.action === 'install' && (
                     <Text variant="xs" color="secondary" className={styles.signIn} role="status">
                         Installing in the selected environment…
+                    </Text>
+                )}
+                {agent.maintenance?.state === 'running' && agent.maintenance.message && (
+                    <Text
+                        variant="xs"
+                        color="secondary"
+                        truncate
+                        className={styles.signIn}
+                        title={agent.maintenance.message}
+                    >
+                        {agent.maintenance.message}
+                    </Text>
+                )}
+                {agent.maintenance?.state === 'done' && agent.maintenance.message && (
+                    <Text variant="xs" color="secondary" className={styles.signIn} role="status">
+                        {agent.maintenance.message}
                     </Text>
                 )}
                 {agent.maintenance?.state === 'failed' && (
@@ -209,6 +266,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     </Text>
                 )}
                 <SignInPanel agent={agent} commands={commands} className={styles.signIn} />
+                <SignInTerminalPanel agent={agent} commands={commands} className={styles.signIn} />
             </SettingsLayout.Block>
 
             {usage && (

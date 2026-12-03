@@ -5,18 +5,22 @@ import { COMMIT_MESSAGE_SETTING_ID, PERMISSION_PRESET_NAMES, PERMISSION_PRESETS 
 import { errorMessage } from '../../errors';
 import { PROVIDERS } from '../../providers/builtin';
 import { managedProgram } from '../../providers/maintenance';
+import { chooseNode, privateNode, privateNodeDirs, withNodeFirst } from '../../providers/node-runtime';
 import { clientPermissions } from '../../providers/permissions';
 import { AGENT_ID, commitMessageSetting } from './catalog';
 import { Discovery } from './discovery';
 import { buildAgentEnv } from './env';
+import { SecretBox } from './secretBox';
 
 import type {
     AgentInfo,
+    AgentNode,
     AgentPermissions,
     AgentSetting,
     CommitMessageProvider,
     PermissionPresetId,
 } from '@clowdy/protocol';
+import type { NodeChoice } from '../../providers/node-runtime';
 import type { PermissionSupport, Provider } from '../../providers/types';
 import type {
     AgentOverride,
@@ -45,8 +49,6 @@ export interface ResolvedAgent {
     args: string[];
     /** Variables to start it with, after the user's own environment. */
     env: Record<string, string>;
-    /** Variables it must not inherit. */
-    scrub: RegExp[];
     login?: string;
     /** The ACP version the engine speaks to it: `AgentSpec.protocol`, and `v1` for a custom agent. */
     protocol: AgentProtocol;
@@ -56,6 +58,10 @@ export interface ResolvedAgent {
     wakesOnBackgroundEnd?: boolean;
     /** The `_meta` of `session/new`, for the options its adapter reads. */
     sessionMeta?: Record<string, unknown>;
+    /** `AgentSpec.systemPromptMeta`: the `_meta` of the session requests that carries the system prompt, for an agent that takes it there. */
+    systemPromptMeta?: AgentSpec['systemPromptMeta'];
+    /** `AgentSpec.systemPromptEnv`: how the system prompt reaches an agent through the environment it starts with. */
+    systemPromptEnv?: AgentSpec['systemPromptEnv'];
     /** The `_meta` of the client capabilities in `initialize` (see `AgentSpec.clientMeta`). */
     clientMeta?: Record<string, unknown>;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
@@ -70,6 +76,8 @@ interface Stored {
     agents: CustomAgent[];
     overrides: Record<string, AgentOverride>;
     shared?: Partial<Record<'subagents' | 'promptSuggestions', boolean>>;
+    /** The provider the person chose to write the title of a chat whose agent gives none; absent for the first words of the message. */
+    chatTitleProvider?: string;
 }
 
 export interface AgentRegistryOptions {
@@ -106,6 +114,7 @@ export class AgentRegistry {
     private now: () => number;
     private runtime: () => Promise<string | undefined>;
     private file?: string;
+    private box?: SecretBox;
     private dataDir?: string;
     private platform: NodeJS.Platform;
     private providers: readonly Provider[];
@@ -126,7 +135,11 @@ export class AgentRegistry {
         });
         this.discovery =
             options.discovery ??
-            new Discovery({ providerInstallDirs: this.specs.flatMap(spec => spec.installDirs ?? []) });
+            new Discovery({
+                providerInstallDirs: this.specs.flatMap(spec => spec.installDirs ?? []),
+                // The private Node.js is the fallback: the person's own comes first on the path.
+                fallbackDirs: privateNodeDirs(options.dataDir),
+            });
         this.now = options.now ?? Date.now;
         this.platform = options.platform ?? process.platform;
         this.runtime =
@@ -136,13 +149,33 @@ export class AgentRegistry {
         if (options.dataDir) {
             this.dataDir = options.dataDir;
             this.file = join(options.dataDir, 'agents.json');
+            this.box = new SecretBox(join(options.dataDir, 'agents.key'));
             this.stored = this.load(this.file);
         }
     }
 
-    /** The search path agents get (the login shell's). */
+    /** The search path agents get: the login shell's, then the private Node.js of Clowdy (see `providers/node-runtime.ts`). */
     path(): Promise<string> {
         return this.discovery.path();
+    }
+
+    /**
+     * Which Node.js a program that needs at least `minNode` runs on: the person's own where it works, else Clowdy's private copy, else none (`needNpm`: an npm install also
+     * needs the person's npm). `fresh` reads the person's environment again.
+     */
+    async node(minNode: string | undefined, needNpm: boolean, fresh = false): Promise<NodeChoice> {
+        return chooseNode(await this.discovery.systemNode(fresh), privateNode(this.dataDir), minNode, needNpm);
+    }
+
+    /**
+     * The search path of one agent's process. The private Node.js is last, after the person's own, so theirs wins; but a client whose Node.js is older than it needs
+     * (`managedNpm.minNode`, Kimi Code) starts with `#!/usr/bin/env node`, so there the private one goes first, as it does for the install that made the client.
+     */
+    async pathFor(id: string): Promise<string> {
+        const minNode = this.providers.find(provider => provider.spec.id === id)?.managedNpm?.minNode;
+        const path = await this.path();
+
+        return minNode ? withNodeFirst(await this.node(minNode, false), path) : path;
     }
 
     /** Whether `id` names an agent, installed or not. Cheap and synchronous: a run on a missing agent fails with a message instead. */
@@ -269,7 +302,7 @@ export class AgentRegistry {
 
         return {
             program: agent.program,
-            env: buildAgentEnv({ daemonEnv, path: await this.path(), scrub: agent.scrub, set: agent.env }),
+            env: buildAgentEnv({ daemonEnv, path: await this.pathFor(id), set: agent.env }),
         };
     }
 
@@ -363,6 +396,29 @@ export class AgentRegistry {
             }
 
             this.stored.overrides[id] = next;
+        });
+    }
+
+    /** The providers that can write a chat's title (`Provider.chatTitle`), in the order the agents are listed. */
+    chatTitleProviders(): string[] {
+        return this.providers.filter(provider => provider.chatTitle).map(provider => provider.spec.id);
+    }
+
+    /** The provider the person chose to write titles, or `undefined` for the first words of the message: a stored choice that no provider can honour any more counts as none. */
+    chatTitleProvider(): string | undefined {
+        const chosen = this.stored.chatTitleProvider;
+
+        return chosen !== undefined && this.chatTitleProviders().includes(chosen) ? chosen : undefined;
+    }
+
+    /** Saves the one choice in `agents.json`, which a restart keeps. `null` is the first words of the message. */
+    setChatTitleProvider(provider: string | null): void {
+        if (provider !== null && !this.chatTitleProviders().includes(provider))
+            throw new AgentRegistryError('invalid', 'The selected agent cannot write chat titles');
+
+        this.change(() => {
+            if (provider === null) delete this.stored.chatTitleProvider;
+            else this.stored.chatTitleProvider = provider;
         });
     }
 
@@ -545,7 +601,6 @@ export class AgentRegistry {
                     command: program,
                     args: entry.agent.args,
                     env: { ...entry.agent.env, ...override.env },
-                    scrub: [],
                     protocol: 'v1',
                     promptSuggestions: settingValue(PROMPT_SUGGESTIONS_SETTING, override),
                     ...(entry.agent.elicitation && { elicitation: true }),
@@ -572,12 +627,13 @@ export class AgentRegistry {
             promptSuggestions: settingValue(PROMPT_SUGGESTIONS_SETTING, override),
             id: spec.id,
             name: spec.name,
-            scrub: spec.scrub ?? [],
             login: spec.login,
             protocol: spec.protocol ?? 'v1',
             ...(spec.elicitation && { elicitation: true }),
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
             sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
+            ...(spec.systemPromptMeta && { systemPromptMeta: spec.systemPromptMeta }),
+            ...(spec.systemPromptEnv && { systemPromptEnv: spec.systemPromptEnv }),
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
             ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
@@ -634,6 +690,16 @@ export class AgentRegistry {
         };
     }
 
+    /** What the environment has of the Node.js and npm an npm install of a client needs (`AgentInfo.node`); `Maintenance.decorate` adds what can be done about it. */
+    private async nodeOf(minNode: string | undefined): Promise<AgentNode> {
+        const choice = await this.node(minNode, true);
+        const required = minNode && { required: minNode };
+
+        return choice.source === 'none'
+            ? { state: choice.state, ...required, ...(choice.found && { found: choice.found }) }
+            : { state: 'ready', ...required };
+    }
+
     private async describe(entry: Entry): Promise<AgentInfo> {
         const override = this.effectiveOverride(entry.id);
         const resolution = await this.build(entry, false);
@@ -656,16 +722,29 @@ export class AgentRegistry {
             ...(program && { path: program }),
             ...(!program && !override.path && installGuide && { installGuide }),
             ...(program && provider?.updateGuide && { updateGuide: provider.updateGuide }),
-            ...(program && { version: await this.discovery.version(program) }),
+            ...(provider?.managedNpm &&
+                this.dataDir &&
+                ['darwin', 'linux'].includes(this.platform) && {
+                    node: await this.nodeOf(provider.managedNpm.minNode),
+                }),
+            ...(program && { version: await this.discovery.version(program, await this.pathFor(entry.id)) }),
             launch,
             ...(fetches && { fetches }),
             ...(spec?.login && { login: spec.login }),
             ...(spec?.compact && { canCompact: true }),
             ...(spec?.promptCacheTtlMs !== undefined && { promptCacheTtlMs: spec.promptCacheTtlMs }),
+            ...(spec?.envExample && { envExample: spec.envExample }),
             settings: settingsOf(spec, override),
             ...(this.gitTextProviders().includes(entry.id) && {
                 gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
             }),
+            ...(provider?.chatTitle && {
+                chatTitles: {
+                    selected: this.chatTitleProvider() === entry.id,
+                    ...(provider.ownModel && { ownModel: true as const }),
+                },
+            }),
+            ...(provider?.textNote && { textNote: provider.textNote }),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override),
             ...((override.path || override.env) && {
                 overrides: {
@@ -680,7 +759,7 @@ export class AgentRegistry {
 
     private load(file: string): Stored {
         try {
-            return parseStored(JSON.parse(readFileSync(file, 'utf8')), this.specs);
+            return this.opened(parseStored(JSON.parse(readFileSync(file, 'utf8')), this.specs));
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
                 console.warn(
@@ -690,6 +769,63 @@ export class AgentRegistry {
 
             return { agents: [], overrides: {} };
         }
+    }
+
+    /** What the file holds, with the values of every agent's environment opened. A value that cannot be opened is left out, with a warning that names it and not what it was. */
+    private opened(stored: Stored): Stored {
+        for (const [id, override] of Object.entries(stored.overrides)) {
+            if (!override.env) {
+                continue;
+            }
+
+            const env: Record<string, string> = {};
+
+            for (const [name, value] of Object.entries(override.env)) {
+                const opened = this.box?.open(value);
+
+                if (opened === undefined) {
+                    console.warn(
+                        `[clowdy] ${name} of ${id} could not be opened and is ignored: set it again in the agent's Environment`
+                    );
+                } else {
+                    env[name] = opened;
+                }
+            }
+
+            if (Object.keys(env).length > 0) {
+                override.env = env;
+            } else {
+                delete override.env;
+            }
+        }
+
+        return stored;
+    }
+
+    /** What is written: the values of every agent's environment sealed, the rest as it is. */
+    private sealed(): Stored {
+        const box = this.box;
+
+        if (!box) {
+            return this.stored;
+        }
+
+        return {
+            ...this.stored,
+            overrides: Object.fromEntries(
+                Object.entries(this.stored.overrides).map(([id, override]) => [
+                    id,
+                    override.env
+                        ? {
+                              ...override,
+                              env: Object.fromEntries(
+                                  Object.entries(override.env).map(([name, value]) => [name, box.seal(value)])
+                              ),
+                          }
+                        : override,
+                ])
+            ),
+        };
     }
 
     /** Applies a change and writes it. A change that cannot be written is not kept in memory either. */
@@ -714,8 +850,8 @@ export class AgentRegistry {
         }
 
         mkdirSync(dirname(this.file), { recursive: true });
-        // A write that dies half-way must not leave a file nobody can read. The file may hold keys the user gave an agent.
-        writeFileSync(`${this.file}.tmp`, JSON.stringify(this.stored, null, 2), { mode: 0o600 });
+        // A write that dies half-way must not leave a file nobody can read. The file holds keys the user gave an agent, sealed (`SecretBox`).
+        writeFileSync(`${this.file}.tmp`, JSON.stringify(this.sealed(), null, 2), { mode: 0o600 });
         renameSync(`${this.file}.tmp`, this.file);
     }
 }
@@ -801,7 +937,13 @@ function parseStored(data: unknown, specs: readonly AgentSpec[]): Stored {
               }),
           }
         : undefined;
-    return { agents: [...agents.values()], overrides, ...(shared && { shared }) };
+    return {
+        agents: [...agents.values()],
+        overrides,
+        ...(shared && { shared }),
+        ...(typeof record.chatTitleProvider === 'string' &&
+            AGENT_ID.test(record.chatTitleProvider) && { chatTitleProvider: record.chatTitleProvider }),
+    };
 }
 
 const settingValue = (setting: AgentSettingSpec, override: AgentOverride): boolean =>

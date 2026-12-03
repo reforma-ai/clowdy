@@ -460,6 +460,7 @@ function fixtureAgents(now: number): AgentInfo[] {
         {
             id: 'claude',
             gitTextPriority: 1,
+            chatTitles: { selected: false },
             name: 'Claude Code',
             custom: false,
             enabled: true,
@@ -472,6 +473,7 @@ function fixtureAgents(now: number): AgentInfo[] {
             canSignIn: true,
             canCompact: true,
             promptCacheTtlMs: 60 * MINUTE,
+            envExample: 'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=your-key',
             signIn: { status: 'signed-in', account: { ...account, plan: 'Max' }, checkedAt: now },
             usage: {
                 state: 'ok',
@@ -539,6 +541,7 @@ function fixtureAgents(now: number): AgentInfo[] {
         {
             id: 'codex',
             gitTextPriority: 0,
+            chatTitles: { selected: false },
             name: 'Codex',
             custom: false,
             enabled: true,
@@ -595,6 +598,7 @@ function fixtureAgents(now: number): AgentInfo[] {
         {
             id: 'cursor',
             gitTextPriority: 2,
+            chatTitles: { selected: false },
             name: 'Cursor',
             custom: false,
             enabled: true,

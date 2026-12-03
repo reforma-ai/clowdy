@@ -3,6 +3,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -102,15 +103,24 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         description="Generate sends changes to this provider for commit messages and pull request descriptions"
                         footer={
                             selected &&
-                            !writesCommitMessages(selected) && (
-                                <Button
-                                    variant="inline"
-                                    color="primary"
-                                    size="sm"
-                                    onPress={() => root.ui.openSettings('providers')}
-                                >
-                                    Set up {selected.name} in Providers
-                                </Button>
+                            (selected.textNote || !writesCommitMessages(selected)) && (
+                                <>
+                                    {selected.textNote && (
+                                        <Text variant="sm" color="secondary">
+                                            {selected.textNote}
+                                        </Text>
+                                    )}
+                                    {!writesCommitMessages(selected) && (
+                                        <Button
+                                            variant="inline"
+                                            color="primary"
+                                            size="sm"
+                                            onPress={() => root.ui.openSettings('providers')}
+                                        >
+                                            Set up {selected.name} in Providers
+                                        </Button>
+                                    )}
+                                </>
                             )
                         }
                     >

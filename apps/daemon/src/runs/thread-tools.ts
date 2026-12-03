@@ -69,7 +69,7 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
                     .array(taskRef)
                     .optional()
                     .describe(
-                        'Tasks the thread works on: it is assigned to them, and waits while their dependencies are not closed (Done or Canceled)'
+                        'Tasks the thread works on: it is assigned to them and can read their dependencies as context'
                     ),
                 cwd: z
                     .string()

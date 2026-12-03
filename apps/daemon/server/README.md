@@ -7,7 +7,7 @@ Everything here installs for one account, without root. The package is a tarball
 ## What the host needs
 
 - Linux with glibc and a systemd user manager: Ubuntu 22.04+ or Debian 12+ on x64 or arm64. Musl distributions (Alpine) and hosts without systemd are not tested; `clowdy-server run` starts the daemon in the foreground there, under whatever supervisor you have.
-- `tar`, `git` and coreutils. Agents (`claude`, `codex` and the rest) are installed and signed in by you, as the same account. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders.
+- `tar`, `git` and coreutils. Agents (`claude`, `codex` and the rest) are installed, updated and signed in from the app's Providers page, on this host and as the same account (see Agents on the server); you can also install them yourself. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders.
 - Lingering for the account, so the service survives logout. The installer tries `loginctl enable-linger` itself and, if the host refuses, prints the exact command for someone with root.
 
 ## Install
@@ -74,6 +74,29 @@ If the last health check refuses, the existing release and service stay in place
 ## Settings
 
 The unit is rewritten at every install and upgrade, so keep your own settings in `~/.config/clowdy/server.env` (mode 0600, created by the installer), one `KEY=value` per line, read at every start. Examples: `CLOWDY_ENGINE=claude`, `CLOWDY_DATA_DIR=/srv/clowdy/data`, `PATH=...`, an API key an agent needs. The variables are the daemon's (see `apps/daemon/AGENTS.md`, Environment). Restart the service after a change.
+
+## Agents on the server
+
+With the app connected to this host (Settings > Environments), Settings > Providers lists the agents found on the host and works on them there: Install, Update and Sign in run on the host, as the account that runs the service. What the host needs for each button:
+
+| Button | What it runs | What the host needs |
+| --- | --- | --- |
+| Install, a copy Clowdy makes (Codex, Kimi Code, Copilot, OpenCode, Pi) | `npm install` into `<data>/provider-clients/<id>`, with the install scripts off | Node.js and npm from you (`~/.local/bin` or the system `PATH`; Kimi Code and Pi need 22.19 or newer), or from the **Install Node.js** button of the page, which puts a private copy of the newest LTS from nodejs.org in `<data>/node/<version>`: no root, nothing system-wide, your own Node.js stays first wherever it works. Download over https, SHA-256 checked against nodejs.org's `SHASUMS256.txt` (which is not verified with its GPG signature), at most 100 MB, the archive listing checked before it is unpacked. On arm64 and x64 Linux that Node.js needs `libatomic.so.1`: on Debian and Ubuntu `sudo apt install libatomic1`, which a bare image lacks and the card says so when it fails |
+| Install, the vendor's script (Claude Code, Grok, Antigravity, Hermes) | the script of the vendor, fetched by the daemon over https and run by `bash` | `bash`; Claude Code's script also `curl` or `wget` (its own message says so when neither is there); Hermes needs the `libatomic1` package (Debian and Ubuntu: `sudo apt install libatomic1`, which a bare host lacks and the script cannot add without a password) |
+| Update | the CLI's own updater (`claude update`, `codex update`, `grok update`, `agy update`, `cursor-agent update`), or a newer npm copy for the ones Clowdy made | what the CLI's updater needs, such as npm for a Codex that npm installed |
+| Sign in | the vendor's login on the host; the app shows its link and code, and you finish it in the browser of the Mac | see below |
+
+The browser is on the Mac, never on the host, so a login that sends the browser back to `localhost` cannot finish there. The daemon uses the device-code login where the vendor has one:
+
+| Agent | On a server |
+| --- | --- |
+| Codex | `codex login --device-auth`: a link and a code. The ChatGPT account or workspace must allow device-code sign-in |
+| Kimi Code, Copilot, Grok, Hermes | their own device-code login (`kimi login`, `copilot login --device-code`, `grok login --device-auth`, `hermes auth add nous --type oauth --no-browser`): a link and a code |
+| Cursor | `cursor-agent login`: a link; the program waits for the answer, and nothing is entered |
+| Claude Code, Antigravity | the login (`claude auth login --claudeai`, `agy acp --login`) prints a link and waits on its standard input for the code the page shows: the card shows the link and a box, and what you paste goes to the program on the host and nowhere else (it is never logged or shown again) |
+| Pi, OpenCode | a login only a terminal runs (Pi's `/login` menu; `opencode auth login` picks an integration and a method, and OpenAI has a method named `chatgpt-headless`): the card has **Sign in in terminal**, which opens a terminal on this host, in the personal space, with the command already typed and run, so you never need an ssh connection of your own. The terminal ends when the login does and the card reads the sign-in again |
+
+An agent that has an API key variable can also use it: put it in `~/.config/clowdy/server.env` (see Settings below) and restart the service.
 
 ## Direct connections on a trusted network
 

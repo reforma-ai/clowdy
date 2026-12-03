@@ -1,7 +1,7 @@
 import { homedir, tmpdir } from 'node:os';
 
 import { PROVIDERS } from './builtin';
-import { LoginSessions } from './login';
+import { LoginSessions, SignInError, signInArgs } from './login';
 import { Maintenance } from './maintenance';
 import { ReleaseChecks } from './releases';
 
@@ -30,6 +30,11 @@ export interface ProvidersOptions {
     cwd?: string;
     loginTimeoutMs?: number;
     dataDir?: string;
+    /**
+     * The daemon runs on a server, where the person's browser is on another machine: a login that redirects to this host's loopback cannot finish, so the agents sign in with
+     * the vendor's device-code login where there is one (`Provider.login.headless`). Linux is a server here: the app runs on macOS and Windows only.
+     */
+    headless?: boolean;
 }
 
 interface Entry {
@@ -54,6 +59,7 @@ export class ProvidersService {
     private now: () => number;
     private freshMs: number;
     private logins: LoginSessions;
+    private headless: boolean;
     private releases: ReleaseChecks;
     private maintenance: Maintenance;
     /** Fires in `stop`: programs a read started end, and nothing starts or announces after it. */
@@ -62,9 +68,23 @@ export class ProvidersService {
     constructor(private options: ProvidersOptions) {
         this.providers = new Map((options.providers ?? PROVIDERS).map(provider => [provider.spec.id, provider]));
         this.now = options.now ?? Date.now;
-        this.maintenance = new Maintenance(options.registry, this.providers, options.dataDir, () => this.announce());
-        this.releases = new ReleaseChecks(this.providers, () => this.announce(), options.fetch, this.now);
+        this.maintenance = new Maintenance(
+            options.registry,
+            this.providers,
+            options.dataDir,
+            () => this.announce(),
+            options.now,
+            options.fetch
+        );
+        this.releases = new ReleaseChecks(
+            this.providers,
+            () => this.announce(),
+            options.fetch,
+            this.now,
+            id => this.maintenance.updaterTarget(id)
+        );
         this.freshMs = options.freshMs ?? FRESH_MS;
+        this.headless = options.headless ?? (options.platform ?? process.platform) === 'linux';
         this.logins = new LoginSessions({
             registry: options.registry,
             providers: this.providers,
@@ -74,11 +94,17 @@ export class ProvidersService {
             now: this.now,
             cwd: options.cwd ?? tmpdir(),
             timeoutMs: options.loginTimeoutMs,
+            headless: this.headless,
         });
     }
 
     maintain(id: string, action: 'install' | 'update'): void {
         this.maintenance.start(id, action);
+    }
+
+    /** Installs a Node.js of Clowdy's own for the environment (`Maintenance.startNode`); progress shows in `AgentInfo.node.job`. */
+    installNode(): void {
+        this.maintenance.startNode();
     }
 
     /** Starts the agent's own login for the person; progress shows in `signInSession`. */
@@ -88,6 +114,32 @@ export class ProvidersService {
 
     cancelSignIn(id: string): void {
         this.logins.cancel(id);
+    }
+
+    /** Hands the code the person pasted to the program of the agent's sign-in (`LoginSessions.submitCode`); the code goes nowhere else. */
+    submitSignInCode(id: string, code: string): void {
+        this.logins.submitCode(id, code);
+    }
+
+    /**
+     * The program and arguments of the login a terminal runs for the agent (`Provider.terminalLogin`): the agent's own program as the daemon resolved it (a copy Clowdy made is not on any
+     * `PATH`, so the terminal is typed its whole path), and what a person would type after it. Refused (`SignInError`) for an agent with no such login, or one that is not installed or is off.
+     */
+    async terminalLogin(id: string): Promise<{ program: string; args: readonly string[] }> {
+        const name = this.options.registry.nameOf(id);
+        const terminalLogin = this.providers.get(id)?.terminalLogin;
+
+        if (!terminalLogin) {
+            throw new SignInError('invalid', `${name} has no sign-in to run in a terminal`);
+        }
+
+        const target = await this.options.registry.probeTarget(id);
+
+        if (!target) {
+            throw new SignInError('invalid', `${name} is not installed or is switched off in Clowdy`);
+        }
+
+        return { program: target.program, args: terminalLogin.args };
     }
 
     /** Ends what runs for the agents (logins and reads), for when the daemon stops. */
@@ -101,11 +153,15 @@ export class ProvidersService {
     /** The agents as `GET /v1/agents` answers: what the registry found, plus what is known of each account and its usage; stale reads start in the background. */
     decorate(infos: AgentInfo[]): AgentInfo[] {
         return infos.map(raw => {
-            const info = this.releases.decorate(this.maintenance.decorate(raw));
+            const info = this.maintenance.settle(this.releases.decorate(this.maintenance.decorate(raw)));
             const provider = this.providers.get(info.id);
 
             // A provider with no reader and no login has nothing to add to what the registry found.
-            if (!provider || (!provider.read && !provider.login) || info.status !== 'ready') {
+            if (
+                !provider ||
+                (!provider.read && !provider.login && !provider.terminalLogin) ||
+                info.status !== 'ready'
+            ) {
                 return info;
             }
 
@@ -113,12 +169,16 @@ export class ProvidersService {
 
             const entry = this.entries.get(info.id);
             const signInSession = this.logins.get(info.id);
+            const canSignIn = signInArgs(provider, this.headless) !== undefined;
+            const signIn = entry?.signIn;
 
             return {
                 ...info,
-                canSignIn: provider.login !== undefined,
+                canSignIn,
+                // A login the card cannot run has a place on the host: a terminal with the command typed.
+                ...(!canSignIn && provider.terminalLogin && { canSignInInTerminal: true }),
                 ...(signInSession && { signInSession }),
-                ...(entry?.signIn && { signIn: entry.signIn }),
+                ...(signIn && { signIn }),
                 ...(entry?.usage && { usage: entry.usage }),
             };
         });

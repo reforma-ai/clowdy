@@ -1,4 +1,5 @@
 import { errorMessage } from '../../errors';
+import { clowdyTagged } from '../tags';
 import { ProcessEnded } from './connection';
 import { classifyFailure, failureEvent } from './failure';
 import { wait } from './layer';
@@ -30,6 +31,15 @@ export interface ConfigChange {
 const selectsOf = (options: SelectOption[], category: string): SelectOption[] =>
     options.filter(option => option.category === category);
 
+/**
+ * The options that carry the permission mode: `mode` for most agents, and `permissions` for one whose own `mode` is something else (Copilot's `mode` is Agent, Plan
+ * or Autopilot, and its `allow_all` is the permission policy).
+ */
+const modeSelects = (options: SelectOption[]): SelectOption[] => [
+    ...selectsOf(options, 'mode'),
+    ...selectsOf(options, 'permissions'),
+];
+
 /** The choice of `option` called `wanted`, by value or by name, case-insensitive. */
 function changeTo(option: SelectOption, wanted: string): ConfigChange | undefined {
     const lower = wanted.toLowerCase();
@@ -49,9 +59,15 @@ function modelChoice(options: SelectOption[], model: string): ConfigChange | und
 
 /** The id of the option that sets the permission mode, and the value of `mode` among its choices. */
 function modeChoice(options: SelectOption[], mode: string): ConfigChange | undefined {
-    const [option] = selectsOf(options, 'mode');
+    for (const option of modeSelects(options)) {
+        const change = changeTo(option, mode);
 
-    return option && changeTo(option, mode);
+        if (change) {
+            return change;
+        }
+    }
+
+    return undefined;
 }
 
 /**
@@ -139,7 +155,7 @@ export async function applyChoices({
     if (mode) {
         const choice = modeChoice(current, mode);
 
-        if (!choice && (selectsOf(current, 'mode').length > 0 || !(await setLegacyMode?.(mode)))) {
+        if (!choice && (modeSelects(current).length > 0 || !(await setLegacyMode?.(mode)))) {
             if (strictMode) throw new Error(`${agent} does not offer the required permission mode "${mode}"`);
             console.warn(`[clowdy] ${agent} offers no permission mode called "${mode}"; it keeps its own choice`);
         } else if (choice && !choice.unchanged) {
@@ -178,7 +194,8 @@ export async function keepTitle(
 
 /**
  * What goes in front of the first message of a conversation the agent has not seen: the system prompt, when the agent cannot take one in the session
- * request, and the record of the conversation, when this session replaces one that could not be continued. Each part ends in a rule.
+ * request, and the record of the conversation, when this session replaces one that could not be continued. Each part is Clowdy's own text and is in a tag
+ * of its own (`<clowdy-system-instruction>`, `<clowdy-conversation-record>`), so the agent, and a title it writes, can tell it from what the person said.
  */
 export function prefaceOf({
     systemPrompt,
@@ -191,9 +208,12 @@ export function prefaceOf({
     resumed: boolean;
     record?: string;
 }): string {
-    return [!supportsSystemPrompt && !resumed && systemPrompt, record]
+    return [
+        !supportsSystemPrompt && !resumed && systemPrompt && clowdyTagged('system-instruction', `\n${systemPrompt}\n`),
+        record && clowdyTagged('conversation-record', `\n${record}\n`),
+    ]
         .filter(Boolean)
-        .map(part => `${part}\n\n---\n\n`)
+        .map(part => `${part}\n\n`)
         .join('');
 }
 

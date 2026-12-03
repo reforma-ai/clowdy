@@ -4,6 +4,7 @@ import { buildAgentEnv, withCli } from './env';
 import { classifyThrown, failureEvent } from './failure';
 import { wait } from './layer';
 import { classify, optionFor } from './permission';
+import { systemPromptFile } from './system-prompt-file';
 import { noFork, V1Layer } from './v1';
 import { V2Layer } from './v2';
 
@@ -42,6 +43,8 @@ export interface SessionDeps {
     shim?: Shim;
     /** The daemon's own environment, which the agent's is built from. */
     env: Env;
+    /** The daemon's data directory: where the file with the system prompt of an agent that reads it from its configuration is written (`AgentSpec.systemPromptEnv`). Without it such an agent gets the prompt in front of the first message. */
+    dataDir?: string;
     /** The session's cumulative cost in USD as of its last prompt, kept in memory per session id (the agent reports totals). */
     costs: Map<string, number>;
     clientVersion: string;
@@ -103,6 +106,10 @@ export class AcpSession implements EngineSession {
     private promptWaiters: (() => void)[] = [];
     /** The runtime took a title the agent gave. */
     private titled = false;
+    /** The runtime was told that no title came (`SessionTitle.onSettled`). */
+    private settled = false;
+    /** The system prompt is in the environment of the process that was started last (`AgentSpec.systemPromptEnv`). */
+    private systemPromptInEnv = false;
     private tookTitle: () => void = () => undefined;
     private titleTaken = new Promise<void>(resolve => {
         this.tookTitle = resolve;
@@ -354,6 +361,25 @@ export class AcpSession implements EngineSession {
             lingerSignal.removeEventListener('abort', onAbort);
             prediction?.close();
             proc.stop();
+
+            if (!lingerSignal.aborted) this.settleTitle();
+        }
+    }
+
+    /** Tells the runtime, once, that the turn and the wait for a title are over and it took none: it may name the chat another way. */
+    private settleTitle(): void {
+        const { title } = this.options;
+
+        if (this.settled || this.titled || !title || !('onTitle' in title)) {
+            return;
+        }
+
+        this.settled = true;
+
+        try {
+            title.onSettled?.();
+        } catch (error) {
+            console.warn(`[clowdy] the end of the wait for a title was not taken: ${errorMessage(error)}`);
         }
     }
 
@@ -411,7 +437,7 @@ export class AcpSession implements EngineSession {
      * which can take a while the first time. Each start has an access of its own, so the process of a start that is over keeps none.
      */
     private async launch(agent: ResolvedAgent): Promise<AgentProcess | undefined> {
-        const path = await this.deps.registry.path();
+        const path = await this.deps.registry.pathFor(agent.id);
 
         if (this.signal.aborted) {
             return undefined;
@@ -423,16 +449,50 @@ export class AcpSession implements EngineSession {
                 ? this.deps.bridge.register(this.options.tools, this.signal, agent.elicitation)
                 : undefined;
 
+        const env = withCli(
+            buildAgentEnv({ daemonEnv: this.deps.env, path, set: agent.env }),
+            this.access?.cli,
+            this.deps.shim
+        );
+
         return (this.deps.spawn ?? spawnInOwnGroup)({
             command: agent.command,
             args: agent.args,
             cwd: this.options.cwd,
-            env: withCli(
-                buildAgentEnv({ daemonEnv: this.deps.env, path, scrub: agent.scrub, set: agent.env }),
-                this.access?.cli,
-                this.deps.shim
-            ),
+            env: await this.withSystemPrompt(agent, env),
         });
+    }
+
+    /**
+     * The environment with the system prompt in the agent's own configuration, for an agent that reads it from there (`AgentSpec.systemPromptEnv`). The environment is that of
+     * this process, so a session that is resumed in a new process has the prompt again. Left as it is when the agent has no such channel, there is nothing to say or nowhere to write it,
+     * or the environment cannot carry it: the prompt then goes in front of the first message (`prefaceOf`).
+     */
+    private async withSystemPrompt(agent: ResolvedAgent, env: Record<string, string>): Promise<Record<string, string>> {
+        const { systemPrompt } = this.options;
+        const { dataDir } = this.deps;
+
+        this.systemPromptInEnv = false;
+
+        if (!agent.systemPromptEnv || !systemPrompt || !dataDir) {
+            return env;
+        }
+
+        try {
+            const added = agent.systemPromptEnv(await systemPromptFile(dataDir, systemPrompt), env);
+
+            if (!added) {
+                return env;
+            }
+
+            this.systemPromptInEnv = true;
+
+            return { ...env, ...added };
+        } catch (error) {
+            this.deps.log?.(`${agent.id} was not given its system prompt in its configuration: ${errorMessage(error)}`);
+
+            return env;
+        }
     }
 
     /** One start of the agent's process and its conversation. Gives back the protocol to start the agent on again, when the handshake showed it speaks another. */
@@ -521,6 +581,9 @@ export class AcpSession implements EngineSession {
                     void this.linger(proc);
                 } else {
                     proc.stop();
+
+                    // The next attempt, when there is one, is this turn's own.
+                    if (!restart) this.settleTitle();
                 }
             }
 
@@ -545,6 +608,7 @@ export class AcpSession implements EngineSession {
             options,
             signal,
             deps,
+            systemPromptInEnv: this.systemPromptInEnv,
             openBridge: () => this.access,
             setImageCapability: supported => this.access?.setImageCapability(supported),
             offerTitle: title => this.offerTitle(title),

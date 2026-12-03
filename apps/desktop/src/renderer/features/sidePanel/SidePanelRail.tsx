@@ -7,9 +7,9 @@ import { RailItem } from '../../shared/RailItem';
 import { useFileDragHover } from '../../shared/useFileDragHover';
 import { useRootStore } from '../../stores';
 import { SETTINGS_COMMAND } from '../settings/commands';
+import { CornerMascot } from './CornerMascot';
 import { SIDE_PANEL_TAB_LABELS, sidePanelTabCommand } from './commands';
 import { panelOrder } from './panelOrder';
-import { SidePanelCorner } from './SidePanelCorner';
 import styles from './SidePanelRail.module.css';
 import { useChangesSummary } from './useChangesSummary';
 import { useSidePanel } from './useSidePanel';
@@ -26,14 +26,7 @@ const TABS = {
     tasks: { icon: Checkbox, size: 14 },
 } satisfies Record<SidePanelTab, { icon: typeof Folder; size: number }>;
 
-/**
- * The rail at the right edge of the window, as tall as the window and there whether the side panel is open or not: the button that steps the panel first (`SidePanelCorner`,
- * where the title band's height is, so it is the first thing the Windows caption buttons leave room for), then an item for each tab of the panel, and Settings
- * pinned at the bottom. A click on a tab opens the panel on it, or shuts it when that tab is the one it shows,
- * and the key of the tab does the same (`ProjectUi.toggleSidePanelTab`; `Cmd+Esc` shuts or opens the panel whatever tab it shows). Only the tab the panel shows is
- * current (in the primary colour, as the open chat is in Reforma's rail), and none is while the panel is shut. The button and the tabs are not drawn where the window shows
- * no project; Settings, which is the window's and not a project's, always is. The Changes dot shows uncommitted files, an open pull request, or other work in progress.
- */
+/** The panel tabs and Settings, with space above them for the title band. */
 export function SidePanelRail() {
     const root = useRootStore();
     const { available, railShown, open, tab: shown, toggleTab } = useSidePanel();
@@ -53,8 +46,8 @@ export function SidePanelRail() {
     if (!railShown) return null;
 
     return (
-        <div className={styles.rail}>
-            <SidePanelCorner />
+        <div className={styles.rail} data-mascot-chrome="">
+            <CornerMascot />
             {available && (
                 <nav ref={tabs} className={styles.tabs} aria-label="Panel tabs">
                     {panelOrder.order.map(tab => {

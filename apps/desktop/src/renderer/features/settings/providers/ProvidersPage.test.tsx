@@ -7,6 +7,7 @@ import { createFixtureData } from '../../../daemon/fixtureData';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { overrideTransport } from '../../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../../stores';
+import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 import { named } from '../accessibleName';
 import { ProvidersPage } from './ProvidersPage';
 
@@ -18,6 +19,18 @@ import type { Transport } from '../../../daemon/transport';
 const toasts = vi.hoisted(() => ({ error: vi.fn<(options: { message: string }) => void>() }));
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
+
+// xterm needs a layout engine: the card only mounts the view and tells it to go.
+vi.mock('../../terminal/TerminalView', () => ({
+    TerminalView: class {
+        mount() {}
+        unmount() {}
+        fit() {}
+        syncTheme() {}
+        setAddToChat() {}
+        dispose() {}
+    },
+}));
 
 /*
  * The Providers page on the fixture daemon. The test build has no MobX observer plugin, so the page is drawn again by hand
@@ -85,6 +98,151 @@ afterEach(() => {
     act(() => reactRoot.unmount());
     container.remove();
     store.dispose();
+});
+
+/** The section of the page that chooses who writes chat titles. */
+const chatTitles = () =>
+    [...container.querySelectorAll('section')].find(
+        section => section.querySelector('h2')?.textContent === 'Chat titles'
+    )!;
+const chatTitleSelect = () => chatTitles().querySelector<HTMLSelectElement>('select')!;
+/** What the select offers: the hidden form select also holds an empty option, which is no choice. */
+const chatTitleOptions = () => [...chatTitleSelect().options].filter(option => option.value !== '');
+const chooseChatTitles = (value: string) =>
+    act(async () => {
+        const select = chatTitleSelect();
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+describe('the chat titles row', () => {
+    it('is the first thing on the page, one sentence with no period, and starts on the first words of the message', async () => {
+        await start();
+
+        expect(chatTitles().textContent).toContain(
+            'The first message of a chat that its agent does not name itself is sent to this provider to write a short title'
+        );
+        expect(chatTitles().textContent).not.toMatch(/title\./);
+        expect(chatTitleSelect().value).toBe('$first-words');
+        expect(chatTitleOptions().map(option => [option.value, option.textContent])).toEqual([
+            ['$first-words', 'First words of the message'],
+            ['claude', 'Claude Code'],
+            ['codex', 'Codex'],
+            ['cursor', 'Cursor'],
+        ]);
+        // It comes before the cards.
+        expect(
+            chatTitles().compareDocumentPosition(card('Claude Code')) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+    });
+
+    it('offers only the providers that can write a title', async () => {
+        await start(
+            withAgent('codex', agent => {
+                delete agent.chatTitles;
+            })
+        );
+
+        expect(chatTitleOptions().map(option => option.value)).toEqual(['$first-words', 'claude', 'cursor']);
+    });
+
+    it('sends the choice to the daemon, shows it chosen, and goes back to the first words', async () => {
+        await start();
+        await chooseChatTitles('cursor');
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'cursor')?.chatTitles).toEqual({ selected: true })
+        );
+        await draw();
+
+        expect(store.agents.filter(agent => agent.chatTitles?.selected).map(agent => agent.id)).toEqual(['cursor']);
+        expect(chatTitleSelect().value).toBe('cursor');
+
+        await chooseChatTitles('$first-words');
+        await vi.waitFor(() => expect(store.agents.some(agent => agent.chatTitles?.selected)).toBe(false));
+        await draw();
+
+        expect(chatTitleSelect().value).toBe('$first-words');
+    });
+
+    it('says why the chosen provider cannot write a title yet, and keeps its choice', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.chatTitles = { selected: true };
+                agent.signIn = { status: 'signed-out', checkedAt: 1 };
+            })
+        );
+
+        expect(chatTitleSelect().value).toBe('codex');
+        expect(chatTitles().textContent).toContain(
+            'Codex is not signed in, so these chats keep the first words of the message'
+        );
+    });
+
+    it('says where the message goes when the chosen provider writes with the model the person set up in it, and does not claim it stays on the machine', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.chatTitles = { selected: true, ownModel: true };
+            })
+        );
+
+        expect(chatTitles().textContent).toContain(
+            'Cursor sends the message to the model you set up in it, which keeps it on this machine only if that model runs here'
+        );
+        expect(chatTitles().textContent).not.toMatch(/runs here\./);
+    });
+
+    it('says what a title costs when the chosen provider bills it, and nothing when it does not', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.chatTitles = { selected: true };
+                agent.textNote =
+                    'Each commit message, pull request description and chat title counts as one premium request';
+            })
+        );
+
+        expect(chatTitles().textContent).toContain(
+            'Each commit message, pull request description and chat title counts as one premium request'
+        );
+        expect(chatTitles().textContent).not.toContain('the model you set up');
+
+        await start(
+            withAgent('cursor', agent => {
+                agent.chatTitles = { selected: true };
+            })
+        );
+
+        expect(chatTitles().textContent).not.toContain('premium request');
+    });
+
+    it('says nothing of a model of the person when the provider writes with its own', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.chatTitles = { selected: true };
+            })
+        );
+
+        expect(chatTitles().textContent).not.toContain('the model you set up');
+    });
+
+    it('tells the person when the daemon refuses, and the choice stays as it was', async () => {
+        const refused = { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } } as const;
+
+        await start(overrideTransport(transport, { command: async () => refused }));
+        await chooseChatTitles('claude');
+        await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
+        await draw();
+
+        expect(chatTitleSelect().value).toBe('$first-words');
+    });
+
+    it('is not a switch on any card: a provider has no chat titles switch of its own', async () => {
+        await start();
+
+        for (const name of ['Claude Code', 'Codex', 'Cursor']) {
+            expect(named(card(name), 'input', 'Chat titles')).toBeNull();
+            expect(card(name).textContent).not.toContain('Chat titles');
+        }
+    });
 });
 
 describe('the cards', () => {
@@ -171,6 +329,41 @@ describe('the cards', () => {
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.status).toBe('ready'));
     });
 
+    it('installs with the vendor`s installer by one press, with the command on the button and no question first', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.installCommand = 'curl -fsSL https://example.org/install.sh | bash';
+                delete agent.path;
+                delete agent.signIn;
+                delete agent.usage;
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Cursor'), 'Install'));
+        expect(command).toHaveBeenCalledTimes(1);
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'install' });
+        expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'cursor')?.status).toBe('ready'));
+        await draw();
+        expect(card('Cursor').textContent).toContain('Installed');
+    });
+
+    it('shows what the installer prints while it runs', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.maintenance = { state: 'running', action: 'install', message: 'Unpacking the binary' };
+                delete agent.path;
+            })
+        );
+        expect(card('Cursor').textContent).toContain('Installing in the selected environment');
+        expect(card('Cursor').textContent).toContain('Unpacking the binary');
+        expect(button(card('Cursor'), 'Install')).toBeUndefined();
+    });
+
     it('shows a provider-declared managed installation consequence', async () => {
         await start(
             withAgent('codex', agent => {
@@ -192,6 +385,92 @@ describe('the cards', () => {
         const command = vi.spyOn(store, 'command');
         await press(button(card('Codex'), 'Update available'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+    });
+
+    it('updates a copy the person installed with its own updater and says what changed', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.updateCommand = 'codex update';
+                agent.release = { state: 'available', latestVersion: '0.172.0' };
+            })
+        );
+        expect(card('Codex').textContent).toContain('v0.166.0');
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'Update available'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'codex')?.maintenance?.state).toBe('done')
+        );
+        await draw();
+        expect(card('Codex').textContent).toContain('Updated from 0.166.0 to 0.172.0');
+        expect(card('Codex').textContent).toContain('v0.172.0');
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+    });
+
+    it('shows what the CLI said when its update failed', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.canUpdate = true;
+                agent.updateCommand = 'codex update';
+                agent.release = { state: 'available', latestVersion: '0.172.0' };
+                agent.maintenance = {
+                    state: 'failed',
+                    action: 'update',
+                    message: 'Error: EACCES: permission denied, rename /x/codex',
+                };
+            })
+        );
+        expect(card('Codex').textContent).toContain('Error: EACCES: permission denied, rename /x/codex');
+        expect(button(card('Codex'), 'Update available')).toBeDefined();
+    });
+
+    it('asks a CLI that updates itself to update even when nothing says a newer version exists', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.canUpdate = true;
+                agent.updateCommand = 'cursor-agent update';
+                delete agent.release;
+            })
+        );
+        expect(button(card('Cursor'), 'Update available')).toBeUndefined();
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Cursor'), 'Update'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'update' });
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'cursor')?.maintenance?.state).toBe('done')
+        );
+    });
+
+    it('updates every provider with a newer version from one button, and offers it only when there is one', async () => {
+        await start();
+        expect(button(container, 'Update all')).toBeUndefined();
+        act(() => reactRoot.unmount());
+        reactRoot = createRoot(container);
+        store.dispose();
+
+        const data = createFixtureData();
+        for (const id of ['codex', 'cursor']) {
+            const agent = data.agents.find(candidate => candidate.id === id)!;
+            agent.canUpdate = true;
+            agent.updateCommand = `${id} update`;
+            agent.release = { state: 'available', latestVersion: '9.9.9' };
+        }
+        await start(new FixtureTransport({ data }));
+        expect(container.textContent).toContain('2 updates are available');
+        const command = vi.spyOn(store, 'command');
+        await press(button(container, 'Update all'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'update' });
+        expect(command).not.toHaveBeenCalledWith({ type: 'agent.maintain', id: 'claude', action: 'update' });
+        await vi.waitFor(() =>
+            expect(store.agents.filter(agent => agent.maintenance?.state === 'done').map(agent => agent.id)).toEqual([
+                'codex',
+                'cursor',
+            ])
+        );
+        await draw();
+        expect(button(container, 'Update all')).toBeUndefined();
     });
 
     it('shows update progress instead of an action while an update runs', async () => {
@@ -556,6 +835,217 @@ describe('signing in', () => {
     });
 });
 
+describe('signing in with a code pasted back', () => {
+    const SECRET = 'good-SECRET-0123456789';
+    const waitingForCode = () =>
+        withAgent('claude', agent => {
+            agent.signIn = { status: 'signed-out', checkedAt: 1 };
+            agent.signInSession = {
+                step: 'waiting',
+                startedAt: Date.now(),
+                url: 'https://claude.ai/oauth/authorize?id=abc',
+                pasteCode: { hint: 'the code the page shows' },
+            };
+        });
+    const field = () =>
+        card('Claude Code').querySelector<HTMLInputElement>('input[aria-label="Paste the code the page shows"]')!;
+    const type = (input: HTMLInputElement, value: string) =>
+        act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+    it('shows a box for the code beside the link, and no box for a sign-in that waits for none', async () => {
+        await start(waitingForCode());
+
+        expect(field()).not.toBeNull();
+        expect(card('Claude Code').textContent).toContain('Sign in on the page, then paste what it shows');
+        expect(button(card('Claude Code'), 'Open sign-in page')).toBeDefined();
+        expect(button(card('Claude Code'), 'Cancel')).toBeDefined();
+        // Nothing to submit until something is pasted.
+        expect((button(card('Claude Code'), 'Submit code') as HTMLButtonElement).disabled).toBe(true);
+
+        await start(
+            withAgent('codex', agent => {
+                agent.signInSession = {
+                    step: 'waiting',
+                    startedAt: Date.now(),
+                    url: 'https://auth.openai.com/x',
+                    code: 'ABCD-1234',
+                };
+            })
+        );
+
+        expect(card('Codex').querySelector('input[aria-label^="Paste"]')).toBeNull();
+        expect(button(card('Codex'), 'Submit code')).toBeUndefined();
+    });
+
+    it('sends what was pasted to the daemon as one command, and empties the box at once', async () => {
+        const base = waitingForCode();
+        const send = vi.spyOn(base, 'command');
+
+        await start(base);
+        await type(field(), `  ${SECRET}  `);
+
+        expect(field().value).toBe(`  ${SECRET}  `);
+        expect((button(card('Claude Code'), 'Submit code') as HTMLButtonElement).disabled).toBe(false);
+
+        await press(button(card('Claude Code'), 'Submit code'));
+
+        const sent = send.mock.calls.filter(([command]) => command.type === 'agent.submitSignInCode');
+
+        expect(sent).toHaveLength(1);
+        expect(sent[0]![0]).toMatchObject({ type: 'agent.submitSignInCode', id: 'claude', code: SECRET });
+        expect(field().value).toBe('');
+        expect(card('Claude Code').textContent).not.toContain(SECRET);
+    });
+
+    it('says the code was sent while the program goes on, and leaves the box for another one', async () => {
+        await start(waitingForCode());
+        await type(field(), SECRET);
+        await press(button(card('Claude Code'), 'Submit code'));
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'claude')?.signInSession?.pasteCode?.sent).toBe(true)
+        );
+        await draw();
+
+        expect(card('Claude Code').textContent).toContain('Code sent, waiting for Claude Code to finish');
+        expect(field()).not.toBeNull();
+        expect(card('Claude Code').textContent).not.toContain(SECRET);
+    });
+
+    it('shows what the program said about a code it did not take, under the box', async () => {
+        await start(
+            withAgent('claude', agent => {
+                agent.signIn = { status: 'signed-out', checkedAt: 1 };
+                agent.signInSession = {
+                    step: 'waiting',
+                    startedAt: Date.now(),
+                    url: 'https://claude.ai/oauth/authorize?id=abc',
+                    pasteCode: {
+                        hint: 'the code the page shows',
+                        sent: true,
+                        reply: "That doesn't look like the full code. Copy all of it, including the # in the middle.",
+                    },
+                };
+            })
+        );
+
+        expect(card('Claude Code').textContent).toContain('Code sent, waiting for Claude Code to finish');
+        expect(card('Claude Code').textContent).toContain("That doesn't look like the full code.");
+        expect(field()).not.toBeNull();
+    });
+
+    it('submits with Enter, and a refusal is a toast that does not repeat the code', async () => {
+        const base = waitingForCode();
+
+        vi.spyOn(base, 'command').mockImplementation(async command => ({
+            ok: false,
+            requestId: 'r1',
+            error: { code: 'invalid', message: `Claude Code is not waiting for a code (${command.type})` },
+        }));
+        await start(base);
+        await type(field(), SECRET);
+        await act(async () => {
+            field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            await new Promise(resolve => requestAnimationFrame(() => resolve(undefined)));
+        });
+
+        expect(toasts.error).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(toasts.error.mock.calls)).not.toContain(SECRET);
+        expect(field().value).toBe('');
+    });
+});
+
+describe('signing in in a terminal', () => {
+    const noLogin = () =>
+        withAgent('cursor', agent => {
+            agent.canSignIn = false;
+            agent.canSignInInTerminal = true;
+            agent.signIn = { status: 'signed-out', checkedAt: 1 };
+        });
+    const terminalHost = () => card('Cursor').querySelector('[data-terminal]');
+
+    it('offers Sign in in terminal in place of the command to run by hand', async () => {
+        await start(noLogin());
+
+        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
+        expect(button(card('Cursor'), 'Sign in')).toBeUndefined();
+        expect(card('Cursor').textContent).not.toContain('in a terminal');
+    });
+
+    it('opens the terminal of the daemon this page shows, inside the card, and reads the sign-in again when it ends', async () => {
+        const base = noLogin();
+        const open = vi.spyOn(base, 'createSignInTerminal');
+        const send = vi.spyOn(base, 'command');
+
+        await start(base);
+        await press(button(card('Cursor'), 'Sign in in terminal'));
+        await vi.waitFor(() => expect(terminalHost()).not.toBeNull());
+
+        expect(open).toHaveBeenCalledWith('cursor', { cols: 80, rows: 24 });
+        expect(card('Cursor').textContent).toContain('Finish signing in to Cursor in the terminal');
+        expect(button(card('Cursor'), 'Cancel')).toBeDefined();
+        // The terminal is the card's: no second button while it runs.
+        expect(button(card('Cursor'), 'Sign in in terminal')).toBeUndefined();
+
+        const refreshes = () => send.mock.calls.filter(([command]) => command.type === 'agents.refresh').length;
+        const before = refreshes();
+        const session = [...terminalsStoreOf(store.transport).signIns.values()][0]!;
+
+        // The command ended: the shell it replaced is gone.
+        act(() => session.update({ state: 'exited', exitCode: 0 }));
+        await draw();
+        await vi.waitFor(() => expect(refreshes()).toBe(before + 1));
+
+        expect(card('Cursor').textContent).toContain('The sign-in ended');
+        expect(button(card('Cursor'), 'Close')).toBeDefined();
+
+        await draw();
+
+        // Drawn again, the page does not read twice.
+        expect(refreshes()).toBe(before + 1);
+
+        await press(button(card('Cursor'), 'Close'));
+        await draw();
+
+        expect(terminalHost()).toBeNull();
+
+        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
+    });
+
+    it('ends the terminal, and the login with it, when Cancel is pressed', async () => {
+        const base = noLogin();
+        const close = vi.spyOn(base, 'closeTerminal');
+
+        await start(base);
+        await press(button(card('Cursor'), 'Sign in in terminal'));
+        await vi.waitFor(() => expect(terminalHost()).not.toBeNull());
+
+        const id = [...terminalsStoreOf(store.transport).signIns.values()][0]!.id;
+
+        await press(button(card('Cursor'), 'Cancel'));
+        await vi.waitFor(() => expect(close).toHaveBeenCalledWith(id));
+        await draw();
+
+        expect(terminalHost()).toBeNull();
+    });
+
+    it('says why when the terminal could not be started, and shows no panel', async () => {
+        const base = noLogin();
+
+        vi.spyOn(base, 'createSignInTerminal').mockRejectedValue(new Error('This machine already runs 16 terminals'));
+        await start(base);
+        await press(button(card('Cursor'), 'Sign in in terminal'));
+
+        expect(toasts.error).toHaveBeenCalledWith(
+            expect.objectContaining({ message: 'This machine already runs 16 terminals' })
+        );
+        expect(terminalHost()).toBeNull();
+        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
+    });
+});
+
 describe('the usage', () => {
     it('counts the time to reset down while the page is open, and stops its clock when it closes', async () => {
         vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
@@ -853,6 +1343,13 @@ describe('the advanced settings', () => {
             '/Users/dev/.local/bin/claude'
         );
         expect(button(card('Claude Code'), 'Reset')!.hasAttribute('disabled')).toBe(true);
+        // The variables box hints at what this provider most likely needs, and at the format when it does not say.
+        expect(area.placeholder).toBe(
+            'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=your-key'
+        );
+        await press(button(card('Codex'), 'Advanced'));
+        await vi.waitFor(() => expect(card('Codex').querySelector('textarea')).not.toBeNull());
+        expect(card('Codex').querySelector('textarea')!.placeholder).toBe('KEY=VALUE\nANOTHER_KEY=VALUE');
 
         await type('nonsense');
 
@@ -1022,5 +1519,112 @@ describe('the advanced settings', () => {
 
         expect(field().value).toBe('');
         expect(command).not.toHaveBeenCalled();
+    });
+});
+
+describe('Node.js for the clients npm installs', () => {
+    /** Codex and Cursor both wait for a Node.js: `Codex` needs none in particular, `Cursor` stands in for a client with a minimum. */
+    const waiting = (state: 'missing' | 'old' = 'missing') =>
+        new FixtureTransport({
+            data: (() => {
+                const data = createFixtureData();
+
+                for (const [id, node] of [
+                    ['codex', { state, canInstall: true }],
+                    [
+                        'cursor',
+                        { state, required: '22.19.0', canInstall: true, ...(state === 'old' && { found: '18.19.1' }) },
+                    ],
+                ] as const) {
+                    const agent = data.agents.find(candidate => candidate.id === id)!;
+
+                    agent.status = 'missing';
+                    agent.canInstall = true;
+                    agent.node = node;
+                    delete agent.path;
+                }
+
+                return data;
+            })(),
+        });
+
+    it('offers one Install Node.js for the environment, and holds the install buttons until it ran', async () => {
+        await start(waiting());
+
+        expect(container.textContent).toContain(
+            'Codex and Cursor need Node.js 22.19.0 or newer, and this environment has none'
+        );
+        expect(container.querySelectorAll('button, a')).toSatisfy(
+            (all: NodeListOf<Element>) => [...all].filter(item => item.textContent === 'Install Node.js').length === 1
+        );
+        expect(card('Codex').textContent).toContain('Needs Node.js, and this environment has none');
+        expect(card('Cursor').textContent).toContain('Needs Node.js 22.19.0 or newer, and this environment has none');
+        expect(button(card('Codex'), 'Install')!.hasAttribute('disabled')).toBe(true);
+        expect(button(card('Cursor'), 'Install')!.hasAttribute('disabled')).toBe(true);
+
+        const command = vi.spyOn(store, 'command');
+
+        await press(button(container, 'Install Node.js'));
+        expect(command).toHaveBeenCalledWith({ type: 'agents.installNode' });
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.node?.state).toBe('ready'));
+        await draw();
+
+        expect(container.textContent).toContain('Installed Node.js 24.12.0');
+        expect(container.textContent).not.toContain('need Node.js');
+        expect(button(container, 'Install Node.js')).toBeUndefined();
+        expect(button(card('Codex'), 'Install')!.hasAttribute('disabled')).toBe(false);
+        expect(card('Codex').textContent).not.toContain('Needs Node.js');
+    });
+
+    it('says what the environment has when its Node.js is too old', async () => {
+        await start(waiting('old'));
+
+        expect(container.textContent).toContain('need Node.js 22.19.0 or newer, and this environment has 18.19.1');
+        expect(card('Cursor').textContent).toContain(
+            'Needs Node.js 22.19.0 or newer, and this environment has 18.19.1'
+        );
+    });
+
+    it('shows the install while it runs without a second button, and why it failed', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.node = { state: 'missing', job: { state: 'running', message: 'Downloading Node.js 24.12.0' } };
+                delete agent.path;
+            })
+        );
+
+        expect(container.textContent).toContain('Downloading Node.js 24.12.0');
+        expect(button(container, 'Install Node.js')).toBeUndefined();
+        expect(button(card('Codex'), 'Install')!.hasAttribute('disabled')).toBe(true);
+
+        await act(async () => reactRoot.unmount());
+        reactRoot = createRoot(container);
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.node = {
+                    state: 'missing',
+                    canInstall: true,
+                    job: { state: 'failed', message: 'The download does not match its checksum, so it was not used' },
+                };
+                delete agent.path;
+            })
+        );
+
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+            'The download does not match its checksum, so it was not used'
+        );
+        // The same press tries again.
+        expect(button(container, 'Install Node.js')).toBeDefined();
+    });
+
+    it('has no notice where no client waits for a Node.js', async () => {
+        await start();
+
+        expect(button(container, 'Install Node.js')).toBeUndefined();
+        expect(container.textContent).not.toContain('Node.js');
     });
 });

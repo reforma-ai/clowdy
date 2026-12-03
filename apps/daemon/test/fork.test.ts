@@ -345,7 +345,7 @@ describe('chat.fork', () => {
             'the turn in the fork to end'
         );
 
-        expect(engine.turns[0].prompt).toStartWith('Follow clowdy:orchestrate');
+        expect(engine.turns[0].prompt).toStartWith('<clowdy-instruction>Follow clowdy:orchestrate');
         expect(engine.turns[1]).toMatchObject({ prompt: withAttribution('And now?'), resumeSessionId: 's1-fork-1' });
         expect(
             (await read(made.id)).map(item => (item.body.kind === 'user' ? item.body.text : item.body.kind))

@@ -1443,6 +1443,7 @@ async function turn(session: FakeSession, sessionId: string, text: string, clien
                             servers: session.mcpServers.map(server => server.name),
                             systemPrompt: session.systemPrompt,
                             meta: session.meta,
+                            promptFile: process.env.FAKE_ACP_PROMPT_FILE,
                             replayFrom: session.replayFrom,
                             model: session.model,
                             prompts: session.count,

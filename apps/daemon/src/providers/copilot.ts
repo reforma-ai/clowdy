@@ -1,5 +1,80 @@
-import type { Provider } from './types';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
+import { commitMessageSetting } from '../engine/acp/catalog';
+import { failedRead, openedSession } from './acp-options';
+import { RpcError } from './appserver';
+import { copilotCommitRecipe, copilotTitleRecipe } from './copilot-text';
+import { pullRequestFrom } from './pullRequestRecipe';
+
+import type { AgentUsage } from '@clowdy/protocol';
+import type { ProbeContext, Provider, ProviderRead } from './types';
+
+/** What a run for text costs, as Copilot's own `result` event reports it (`premiumRequests: 1`). Said where the person chooses Copilot for text. */
+const TEXT_COST = 'Each commit message, pull request description and chat title counts as one premium request';
+
+/** What the card says when Copilot asked for authentication: its chats may still work (see `copilotRead`). */
+const NO_TEXT_LOGIN =
+    'Copilot has no GitHub sign-in that Clowdy can use to write text: use copilot login or gh auth login';
+
+/** JSON-RPC code of ACP's "authentication required", what `session/new` answers a Copilot that has no login. */
+const AUTH_REQUIRED = -32000;
+
+/**
+ * Whether Copilot has a login to write with. Only `session/new` tells (it opens a session with no prompt, so no model call and no premium request), and it leaves a `session-state/<id>` folder in
+ * the Copilot home each time: so the read runs in a `COPILOT_HOME` of its own, which goes at once, and the person's `~/.copilot` is not touched. The variables the text runs do not take
+ * (a provider of their own needs no GitHub sign-in) are left out here too, so `signed-in` means that a run for text can use the login. Never throws.
+ *
+ * **Never `signed-out`**: that status makes the person's Copilot chats read only, and this read cannot tell a person with no login from one whose chats work and whose text runs cannot: a provider
+ * of their own (`COPILOT_PROVIDER_*`), or a token that Copilot keeps in a plain text file under `~/.copilot`, which an empty home does not have. Such a person has no GitHub login for a text
+ * run, so the answer is `unknown` with the reason, which holds back the commit message (it needs `signed-in`) and nothing else, as OpenCode and Pi do.
+ */
+async function copilotRead(context: ProbeContext): Promise<ProviderRead> {
+    const usage: AgentUsage = { state: 'unavailable', windows: [] };
+    const folder = await mkdtemp(join(tmpdir(), 'clowdy-copilot-read-'));
+    const env = Object.fromEntries(
+        Object.entries(context.env).filter(([name]) => !copilotCommitRecipe.scrub?.test(name))
+    );
+
+    try {
+        await openedSession(
+            {
+                ...context,
+                env: {
+                    ...env,
+                    COPILOT_HOME: join(folder, 'home'),
+                    COPILOT_CACHE_HOME: join(folder, 'cache'),
+                    COPILOT_AUTO_UPDATE: 'false',
+                },
+            },
+            ['--acp', '--no-auto-update', '--no-custom-instructions', '--disable-builtin-mcps']
+        );
+
+        return { signIn: { status: 'signed-in' }, usage };
+    } catch (error) {
+        if (error instanceof RpcError && error.code === AUTH_REQUIRED)
+            return { signIn: { status: 'unknown', detail: NO_TEXT_LOGIN }, usage };
+
+        return { signIn: { status: 'unknown', detail: failedRead(error, 'Copilot') }, usage };
+    } finally {
+        await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    }
+}
+
+/**
+ * GitHub Copilot CLI over `copilot --acp`, measured on 1.0.119 (macOS arm64, 2026-12-02; `.briefback/provider-trial/copilot.md`), signed in through the owner's `gh`. One real chat
+ * (one request, "0.28 AI Credits" by its own `/usage`) was run through a throwaway daemon, as the owner asked for no more: `Bash` ran `wc -l notes.md fruit.txt` and answered, with no permission
+ * request under Manual (`allow_all` off), so a request itself was not seen; the context reported was 20,406 of 272,000 tokens.
+ *
+ * What the CLI does not allow, and why:
+ * - A model list. `session/new` opened with no `model` option on an account whose plan has Auto only, and `/model` without an argument answers "only available in the
+ *   interactive CLI"; the model is a launch flag (`--model`, `COPILOT_MODEL`), which the person can put in the agent's variables. No `models` is declared.
+ * - A sign-in read. Nothing answers "who is signed in" except `session/new`, and every `session/new` leaves a `session-state/<id>` folder in the person's Copilot
+ *   home, even with no prompt and after `session/close`: a read on every refresh of the card would litter it. A signed-out Copilot refuses `session/new` with
+ *   `-32000 Authentication required`, which a run reports as "not signed in" with the command below.
+ * - An accept-edits preset. Rules that allow writes (`--allow-tool=write`) are launch flags; the session offers only the policy `allow_all` (off, auto, on).
+ */
 export const copilot: Provider = {
     managedNpm: {
         package: '@github/copilot',
@@ -16,12 +91,57 @@ export const copilot: Provider = {
             throw new Error('Invalid Copilot release');
         return data.version;
     },
+    // `copilot update` ("Download the latest version", read in `copilot update --help` of 1.0.119; it does not touch a managed copy).
+    updater: { args: ['update'] },
     installGuide: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
     updateGuide: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
+    // The device flow, which `copilot login` itself picks over SSH and on a Linux box with no display: it prints `To authenticate, visit https://github.com/login/device and
+    // enter code XXXX-XXXX` (run to that line and stopped, nobody entered the code). The browser flow is its default on a desktop and was not run: it opens a browser.
+    login: { args: ['login', '--device-code'] },
+    read: copilotRead,
+    freshMs: 10 * 60_000,
+    // Writes commit messages, pull request descriptions and chat titles with Copilot's own choice of model, in a home of its own, with no tool (`copilot-text.ts`).
+    gitTextPriority: 6,
+    textNote: TEXT_COST,
+    commitMessage: { kind: 'process', recipe: copilotCommitRecipe },
+    chatTitle: { kind: 'process', recipe: copilotTitleRecipe },
+    pullRequest: pullRequestFrom(copilotCommitRecipe),
     spec: {
         id: 'copilot',
         name: 'GitHub Copilot CLI',
         programs: ['copilot'],
         launch: { kind: 'binary', args: ['--acp'] },
+        login: 'copilot login',
+        settings: [commitMessageSetting('GitHub Copilot CLI', false, TEXT_COST)],
+        // Copilot treats every ACP client as automation unless it says otherwise (`copilot help acp`); Clowdy is driven by a person.
+        clientMeta: { 'github.com/copilot': { interactive: true } },
+        // `/compact` is an advertised command that the CLI runs itself, without a model call: on an empty session it answers "Nothing to compact". Compacting a real conversation needs a model call and was not seen.
+        compact: '/compact',
+        // `/rename` sends `session_info_update` with the title. Copilot also names a session by itself after the first message, from the start of it: with Clowdy's system prompt in front of the
+        // first message (Copilot has no system prompt field) the chat was titled "Clowdy is a desktop app: the user chats with an orchestrato…". That one event is the start of the message, which the chat
+        // refuses (`echoesPrompt`, `namesClowdy`): the generator the person chose titles the chat when its first turn ends, or the first words stay.
+    },
+    // `allow_all` is Copilot's own policy, an option of category `permissions` (Manual `off`, Assisted `auto`, Allow All `on`; each seen to take and report back by `/permissions show`).
+    // Its `mode` option is the working mode (Agent, Plan, Autopilot), not a policy.
+    permissions: {
+        presets: [
+            {
+                id: 'ask',
+                description:
+                    'Asks before editing files and running most commands; read-only ones such as wc run without asking',
+            },
+            {
+                id: 'auto',
+                description:
+                    'Copilot reviews each request and approves the ones it judges safe, and asks about the rest',
+            },
+            { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
+        ],
+        default: 'full',
+        apply: preset => ({
+            mode: preset === 'ask' ? 'off' : preset === 'auto' ? 'auto' : 'on',
+            ...(preset === 'auto' && { strictMode: true }),
+            answer: preset === 'full' ? 'allow' : 'ask',
+        }),
     },
 };

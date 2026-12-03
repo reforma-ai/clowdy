@@ -230,12 +230,25 @@
         margin: 0;
     }
 
-    /* The button floats over the corner: it must not narrow the scroll area or move its scrollbars. */
+    /*
+     * The button floats over the corner: it must not narrow the scroll area or move its scrollbars. It lies over the code,
+     * so its fill is the ghost button's translucent tint laid on the block's own background, and the code does not show through.
+     */
     [data-streamdown='code-block'] > [data-code-copy] {
+        --code-copy-fill: var(--color-secondary-muted-light);
+        --clowdy-button-bg: var(--color-background);
+        --clowdy-button-bg--hover: var(--color-background);
+
         position: absolute;
         inset-block-start: var(--spacing-xs);
         inset-inline-end: var(--spacing-xs);
         z-index: 1;
+        background-image: linear-gradient(var(--code-copy-fill), var(--code-copy-fill));
+    }
+
+    [data-streamdown='code-block'] > [data-code-copy][data-hovered='true'],
+    [data-streamdown='code-block'] > [data-code-copy][data-pressed='true'] {
+        --code-copy-fill: var(--color-secondary-muted);
     }
 
     @media (hover: hover) {

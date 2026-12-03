@@ -572,7 +572,6 @@
     .spinner {
         --spinner-color: currentColor;
         --spinner-size: calc(var(--clowdy-button-size) * 0.44);
-        --spinner-width: 2px;
 
         position: absolute;
         inset: 0;
@@ -585,7 +584,6 @@
     .startSpinner {
         --spinner-color: currentColor;
         --spinner-size: 1.125em;
-        --spinner-width: 2px;
 
         width: var(--spinner-size);
         overflow: hidden;

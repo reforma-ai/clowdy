@@ -10,6 +10,7 @@ import { FILE_REFERENCE_DRAG_TYPE, fileReferences } from '../chats/fileReference
 import { useAddToChat } from '../chats/useAddToChat';
 import { chosenPrograms, useFolderGit, useOpenApps } from '../openWith';
 import { absolutePath } from '../openWith/openTarget';
+import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import {
     currentPlace,
     isPlaceReady,
@@ -104,6 +105,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
                       }
                     : undefined
             }
+            end={<ClosePanelButton />}
             sidebarOpen={treeLayout.open}
             sidebarWidth={treeLayout.width}
             onSidebarToggle={() => treeLayout.toggle()}

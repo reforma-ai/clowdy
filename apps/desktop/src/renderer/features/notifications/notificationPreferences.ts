@@ -27,6 +27,7 @@ export const SOUND_OPTIONS = [
 
 type SoundId = (typeof SOUND_OPTIONS)[number]['id'];
 const KEYS = {
+    intermediateReply: 'clowdy:notifications-intermediate-reply',
     indicator: 'clowdy:notifications-indicator',
     scope: 'clowdy:notifications-scope',
     delivery: 'clowdy:notifications-delivery',
@@ -49,6 +50,7 @@ function storedChoice<T extends string>(
 
 /** Notification settings belong to this computer, not to a space. */
 export class NotificationPreferences {
+    intermediateReply: boolean;
     indicator: IndicatorPlacement;
     scope: NotificationScope;
     delivery: NotificationDelivery;
@@ -59,6 +61,7 @@ export class NotificationPreferences {
 
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
+        this.intermediateReply = readStored(storage, KEYS.intermediateReply) === true;
         this.indicator = storedChoice(storage, KEYS.indicator, ['header', 'hidden'], 'header');
         this.scope = storedChoice(storage, KEYS.scope, ['chats', 'chats-and-threads', 'attention', 'none'], 'chats');
         this.delivery = storedChoice(storage, KEYS.delivery, ['system', 'toast'], 'toast');
@@ -74,6 +77,10 @@ export class NotificationPreferences {
         makeAutoObservable(this);
     }
 
+    setIntermediateReply(value: boolean): void {
+        this.intermediateReply = value;
+        writeStored(this.#storage, KEYS.intermediateReply, value);
+    }
     setIndicator(value: IndicatorPlacement): void {
         this.indicator = value;
         writeStored(this.#storage, KEYS.indicator, value);

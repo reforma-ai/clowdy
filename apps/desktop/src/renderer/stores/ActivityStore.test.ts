@@ -7,6 +7,7 @@ import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { dropDraft, saveDraft } from '../features/chats/composerDrafts';
 import { setFiles } from '../features/chats/composerFiles';
+import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { RootStore } from './RootStore';
 
 import type { Chat, ClowdyEvent, Run } from '@clowdy/protocol';
@@ -54,15 +55,101 @@ let eventCursor = 1_000_000;
 function event(data: ClowdyEvent['data']): ClowdyEvent {
     return { cursor: eventCursor++, at: 5, projectId, data };
 }
-function rootWith(chats: Chat[], runs: Run[]): RootStore {
+function rootWith(chats: Chat[], runs: Run[], storage = memoryStorage()): RootStore {
     const data = createFixtureData();
     data.chats = chats;
     data.runs = runs;
-    return new RootStore(new FixtureTransport({ data }), { storage: memoryStorage() });
+    return new RootStore(new FixtureTransport({ data }), { storage });
 }
 const activityOf = (root: RootStore) => root.activity.spaces.find(space => space.projectId === projectId)!;
 
 describe('Activity across spaces', () => {
+    it('tracks repeated replies and the final completion as separate unread generations', async () => {
+        notificationPreferences.setIntermediateReply(true);
+        notificationPreferences.setScope('chats');
+        const parent = run('reply-parent', 'waiting_background');
+        const child = run('reply-child', 'running');
+        const parentChat = chat('chat-reply-parent', parent.id);
+        const root = rootWith([parentChat, chat('chat-reply-child', child.id, parentChat.id)], [parent, child]);
+        await root.load();
+        root.activity.chatCompletions = true;
+        const first = { id: 'reply-1', at: 5, runId: parent.id };
+        root.handleEvent(event({ type: 'chat.upserted', chat: { ...parentChat, intermediateReply: first } }));
+        expect(activityOf(root).unread).toBe(true);
+        expect([activityOf(root).working, root.activity.total]).toEqual([true, 2]);
+        root.activity.markSeen(projectId, parent.id, 5, 'stale');
+        expect(activityOf(root).unread).toBe(true);
+        root.activity.markSeen(projectId, parent.id, 5, 'reply-1');
+        expect(activityOf(root).unread).toBe(false);
+        const second = { id: 'reply-2', at: 6, runId: parent.id };
+        root.handleEvent(event({ type: 'chat.upserted', chat: { ...parentChat, intermediateReply: second } }));
+        expect(activityOf(root).unread).toBe(true);
+        root.handleEvent(event({ type: 'run.upserted', run: { ...child, status: 'succeeded', finishedAt: 7 } }));
+        root.handleEvent(event({ type: 'run.upserted', run: { ...parent, status: 'succeeded', finishedAt: 8 } }));
+        root.handleEvent(
+            event({
+                type: 'chat.upserted',
+                chat: { ...parentChat, completion: { id: 'final', at: 8, runId: parent.id } },
+            })
+        );
+        root.activity.markSeen(projectId, parent.id, 8, 'final');
+        expect(activityOf(root).unread).toBe(false);
+        root.dispose();
+        notificationPreferences.setIntermediateReply(false);
+    });
+    it('recovers an unread reply from a snapshot even when the daemon clock is behind', async () => {
+        notificationPreferences.setIntermediateReply(true);
+        notificationPreferences.setScope('chats');
+        const parent = run('reconnect-parent', 'succeeded', { finishedAt: 10 });
+        const child = run('reconnect-child', 'running');
+        const parentChat = chat('chat-reconnect-parent', parent.id);
+        const childChat = chat('chat-reconnect-child', child.id, parentChat.id);
+        const storage = memoryStorage();
+        const root = rootWith([parentChat, childChat], [parent, child], storage);
+        await root.load();
+        root.activity.applySnapshot(
+            { chatCompletions: true, chats: [parentChat, childChat], runs: [parent, child] },
+            root.projects,
+            1
+        );
+        const reply = { id: 'offline', at: 0, runId: parent.id };
+        root.activity.applySnapshot(
+            {
+                chatCompletions: true,
+                chats: [{ ...parentChat, intermediateReply: reply }, childChat],
+                runs: [parent, child],
+            },
+            root.projects,
+            2
+        );
+        expect(activityOf(root).unread).toBe(true);
+        root.activity.markSeen(projectId, parent.id, 0, 'offline');
+        root.activity.applySnapshot(
+            {
+                chatCompletions: true,
+                chats: [{ ...parentChat, intermediateReply: reply }, childChat],
+                runs: [parent, child],
+            },
+            root.projects,
+            3
+        );
+        expect(activityOf(root).unread).toBe(false);
+        root.dispose();
+        const restarted = rootWith([{ ...parentChat, intermediateReply: reply }, childChat], [parent, child], storage);
+        await restarted.load();
+        restarted.activity.applySnapshot(
+            {
+                chatCompletions: true,
+                chats: [{ ...parentChat, intermediateReply: reply }, childChat],
+                runs: [parent, child],
+            },
+            restarted.projects,
+            4
+        );
+        expect(activityOf(restarted).unread).toBe(false);
+        restarted.dispose();
+        notificationPreferences.setIntermediateReply(false);
+    });
     it('waits for the shared completion generation before showing a parent as unread', async () => {
         const parent = run('generation-parent', 'succeeded', { finishedAt: 10 });
         const child = run('generation-child', 'running');

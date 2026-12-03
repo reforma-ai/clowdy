@@ -1,8 +1,9 @@
-import { PanelEmptyState } from '@clowdy/components/Panel';
+import { PanelEmptyState, PanelHeader } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { useLayoutEffect, useRef } from 'react';
 
 import { useChatStream, useProjectState, useProjectUi } from '../../stores';
+import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import styles from './InfoTab.module.css';
 import { SummaryContext } from './SummaryBlocks';
 import { SummaryContent } from './SummaryContent';
@@ -32,6 +33,12 @@ export function InfoTab() {
 
     return (
         <div ref={panel} className={styles.column}>
+            <PanelHeader>
+                <span>Chat summary</span>
+                <PanelHeader.Actions>
+                    <ClosePanelButton />
+                </PanelHeader.Actions>
+            </PanelHeader>
             {chat ? (
                 <ComposerBannerVariantContext value="popover">
                     <Scrollable className={styles.scroll} contentClass={styles.content}>

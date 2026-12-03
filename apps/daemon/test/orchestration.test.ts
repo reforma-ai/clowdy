@@ -76,7 +76,7 @@ describe('system skill delivery', () => {
         h.ok('task.start', { taskId: task('Second').id });
         await waitFor(() => engine.turns.length === 2, 'second run');
         expect(engine.turns[1].systemPrompt).toContain('<skill name="clowdy:orchestrate">');
-        expect(engine.turns[1].prompt).toStartWith('Follow clowdy:orchestrate');
+        expect(engine.turns[1].prompt).toStartWith('<clowdy-instruction>Follow clowdy:orchestrate');
     });
 
     test('new runs do not direct agents to a disabled supporting skill', async () => {
@@ -126,7 +126,9 @@ describe('task.start', () => {
             bound('REP-1'),
         ].join('\n\n');
 
-        expect(engine.turns[0].prompt).toBe(withAttribution(`Follow clowdy:orchestrate.\n\n${message}`));
+        expect(engine.turns[0].prompt).toBe(
+            withAttribution(`<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\n${message}`)
+        );
         expect(
             h.store.db
                 .query('SELECT body FROM stream_items WHERE run_id = ?')
@@ -236,7 +238,9 @@ describe('chat.create with a taskId', () => {
         ]);
         // The agent is told the chat is bound to the task; the stream shows only what the person wrote.
         expect(engine.turns[0].prompt).toBe(
-            withAttribution(`Follow clowdy:orchestrate.\n\nComplete task REP-1\n\n${bound('REP-1')}`)
+            withAttribution(
+                `<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nComplete task REP-1\n\n${bound('REP-1')}`
+            )
         );
         expect(
             h.store.db
@@ -255,14 +259,15 @@ describe('chat.create with a taskId', () => {
         );
     });
 
-    test('a task with an unfinished dependency waits blocked, as it does when started from the list', async () => {
-        const { h, task } = await setup();
+    test('a chat started on a task runs even with an unfinished dependency', async () => {
+        const { h, task, engine } = await setup();
         const first = task('First');
         const second = task('Second', { dependsOn: [first.id] });
         const { chat } = h.ok('chat.create', { projectId: second.projectId, taskId: second.id });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Complete task REP-2' });
 
-        expect(h.run(runId)).toMatchObject({ status: 'blocked', statusReason: 'Waiting for REP-1' });
+        await waitFor(() => engine.turns.length > 0, 'the chat to start');
+        expect(h.run(runId).status).toBe('running');
     });
 
     test('refuses a task that an agent works on, an archived one, one that is gone and one of another space', async () => {
@@ -378,7 +383,9 @@ describe('chat.create with a taskId', () => {
         h.ok('chat.send', { chatId: chat.id, text: 'Anything else' });
 
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect(engine.turns[0].prompt).toBe(withAttribution('Follow clowdy:orchestrate.\n\nAnything else'));
+        expect(engine.turns[0].prompt).toBe(
+            withAttribution('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nAnything else')
+        );
         expect(h.store.db.query('SELECT COUNT(*) AS n FROM run_task_links').get()).toEqual({ n: 0 });
     });
 
@@ -432,7 +439,9 @@ describe('the prompts of a run', () => {
     };
 
     test('the first message names the entry skill and no mode, then the content', () => {
-        expect(firstMessage('Add dark mode')).toBe('Follow clowdy:orchestrate.\n\nAdd dark mode');
+        expect(firstMessage('Add dark mode')).toBe(
+            '<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nAdd dark mode'
+        );
     });
 
     test('the system prompt points to the skill, says whether to ask the person and states the project facts, and stays short', () => {

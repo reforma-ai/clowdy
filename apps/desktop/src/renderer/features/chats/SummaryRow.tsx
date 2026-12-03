@@ -18,16 +18,18 @@ export function SummaryGroup({
     title,
     summary,
     label = title,
+    headingInset = true,
     children,
 }: {
     title: string;
     summary?: ReactNode;
     label?: string;
+    headingInset?: boolean;
     children: ReactNode;
 }) {
     return (
         <div role="group" aria-label={label} className={styles.group}>
-            <div className={styles.heading}>
+            <div className={styles.heading} data-inset={headingInset ? undefined : 'false'}>
                 <Text variant="xs" weight="medium" className={styles.title}>
                     {title}
                 </Text>

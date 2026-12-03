@@ -290,8 +290,8 @@ describe('the environment block', () => {
         expect(text('Workspace')).toContain('~/car-rental');
         expect(text('Workspace')).toContain('main');
         expect(text('Workspace')).not.toContain('Worktree');
-        expect(text('Workspace')).toContain('Main folder');
-        expect(block('Workspace')?.firstElementChild?.textContent).toBe('WorkspaceMain folder');
+        expect(text('Workspace')).toContain('Main worktree');
+        expect(block('Workspace')?.firstElementChild?.textContent).toBe('WorkspaceMain worktree');
         expect(text('Workspace')).not.toContain('Parent:');
     });
 

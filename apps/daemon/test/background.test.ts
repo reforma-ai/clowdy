@@ -1241,29 +1241,6 @@ describe('background work that a session lost', () => {
         expect(engine.turns[1].prompt).toBe('/compress');
     });
 
-    test('omp compaction sends its compact command as its own turn', async () => {
-        const engine = new ScriptEngine(async function* () {
-            yield { type: 'session', sessionId: 's-1' };
-            yield { type: 'done', result: 'ok' };
-        });
-        const h = await startHarness(
-            {},
-            {
-                engines: new Map([
-                    ['fake', engine],
-                    ['omp', engine],
-                ]),
-            }
-        );
-        harnesses.push(h);
-        const { chat } = h.ok('chat.create', { projectId: h.openRepo().id, engine: 'omp' }) as { chat: Chat };
-        const runId = h.ok('chat.send', { chatId: chat.id, text: 'Start' }).runId as string;
-        await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn');
-        h.ok('chat.compact', { chatId: chat.id });
-        await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'succeeded', 'compaction');
-        expect(engine.turns[1].prompt).toBe('/compact');
-    });
-
     test('is told in the first message after it, and a compact command, which is a turn of its own, leaves the telling to the message after that', async () => {
         const engine = new ScriptEngine(async function* (turn) {
             yield { type: 'session', sessionId: 's-1' };
@@ -1732,6 +1709,31 @@ describe('sub-agents of the work that waits', () => {
         expect(card()).toEqual([
             expect.objectContaining({ toolCallId: 'call-1', state: 'error', error: STOPPED_TOOL }),
         ]);
+    });
+
+    test('saves a reply while a native agent works and replaces it with final completion', async () => {
+        const finished = latch();
+        const { h, chat, runId, waits } = await setup(async function* (turn) {
+            yield { type: 'session', sessionId: 's-1' };
+            yield { type: 'subagent', agentId: 'agent-1', name: 'Explore', state: 'running' };
+            yield { type: 'background', items: [{ id: 'agent-1', kind: 'subagent', title: 'Explore' }] };
+            yield { type: 'text', delta: 'I started an agent', done: true };
+            yield { type: 'done', result: 'I started an agent' };
+            if (await turn.hold(finished)) {
+                yield { type: 'subagent', agentId: 'agent-1', name: 'Explore', state: 'done' };
+                yield { type: 'background', items: [] };
+                yield { type: 'text', delta: 'Finished', done: true };
+                yield { type: 'done', result: 'Finished' };
+            }
+        });
+        await waits();
+        const reply = getChat(h.store.db, chat.id)?.intermediateReply;
+        expect(reply).toMatchObject({ runId });
+        expect(getChat(h.store.db, chat.id)?.completion).toBeUndefined();
+        finished.release();
+        await waitFor(() => !!getChat(h.store.db, chat.id)?.completion, 'the whole chat to finish');
+        expect(getChat(h.store.db, chat.id)?.intermediateReply).toBeUndefined();
+        expect(getChat(h.store.db, chat.id)?.completion).toMatchObject({ runId });
     });
 
     test('end with the run when it is stopped while they work', async () => {

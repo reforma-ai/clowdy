@@ -43,6 +43,25 @@
     gap: var(--spacing-lg);
 }
 
+.paste {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    margin-top: var(--spacing-md);
+    max-width: 32rem;
+}
+
+.pasteRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.pasteRow > :first-child {
+    flex: 1;
+    min-width: 0;
+}
+
 .code {
     display: flex;
     align-items: center;

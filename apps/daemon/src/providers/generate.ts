@@ -1,48 +1,27 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { runProgram } from '../process/run';
 import { PROVIDERS } from './builtin';
+import { GenerateFailure, runRecipe } from './recipe';
 
-import type { RunResult } from '../process/run';
+import type { GenerateTarget, Recipe } from './recipe';
 import type { Provider } from './types';
 
-/** Why a run that was asked for gave no text: it failed (the program, the login, the model, an answer that is not one) or did not end in time. */
-export class GenerateFailure extends Error {
-    constructor(readonly reason: 'failed' | 'timed_out') {
-        super(reason === 'timed_out' ? 'The run did not end in time' : 'The run failed');
-        this.name = 'GenerateFailure';
-    }
-}
+// What the provider modules import from `recipe.ts` (not from here: see the note there) is also what the rest of the daemon takes from this file.
+export { GenerateFailure, runRecipe } from './recipe';
 
-/** The program of an agent as the daemon found it, and the environment a run of it gets (`AgentRegistry.probeTarget`: the person's own, minus the daemon's secrets and the agent's provider keys). */
-export interface GenerateTarget {
-    program: string;
-    env: Record<string, string>;
-}
+export type { CleanupContext, GenerateTarget, PrepareContext, Prepared, Recipe } from './recipe';
+
+/** What a run is for: the provider has a way of running its agent for each (`Provider.commitMessage`, `Provider.chatTitle`), and the instructions file of each is its own. */
+export type TextKind = 'commitMessage' | 'chatTitle';
+
+const INSTRUCTIONS_FILES: Record<TextKind, string> = {
+    commitMessage: 'commit-message-instructions.md',
+    chatTitle: 'chat-title-instructions.md',
+};
 
 /** A model call has this long to answer: the runs this serves take about 4 s. */
 const RUN_TIMEOUT_MS = 30_000;
-
-/** The most a run may print that is kept: its events are a few lines. */
-const MAX_PRINTED_CHARS = 1024 * 1024;
-
-/** What an agent's run for plain text is: the arguments its program takes, how its answer is read, and what it is told as instructions. */
-export interface Recipe {
-    /** The one line that replaces the agent's own instructions. */
-    instructions: string;
-    /** `instructions` is given to the program as a file, written once into the data folder (Codex takes a path), and not inline. */
-    asFile?: true;
-    /** The arguments after the program. The prompt is on standard input. `instructions` is the text, or for a recipe `asFile` the absolute path of the file it is in. */
-    args(instructions: string): string[];
-    /** Variables the run has besides the agent's own environment. */
-    env?: Record<string, string>;
-    /** Variables of the agent's own environment the run does not get: the ones that would change what a run with no configuration does. */
-    scrub?: RegExp;
-    /** The text the run answered with, or `undefined` for a run that did not answer (a failure, or no message in what it printed). */
-    answer(run: RunResult): string | undefined;
-}
 
 export interface TextGenerationOptions {
     /** An agent's program and environment, or nothing for one that is off or not installed: `AgentRegistry.probeTarget`. */
@@ -62,7 +41,7 @@ export interface TextGenerationOptions {
 export class TextGeneration {
     readonly #options: TextGenerationOptions;
     readonly #stopper = new AbortController();
-    /** The instructions files that are written, by agent. */
+    /** The instructions files that are written, by agent and kind. */
     readonly #files = new Map<string, Promise<string>>();
 
     constructor(options: TextGenerationOptions) {
@@ -74,17 +53,21 @@ export class TextGeneration {
         this.#stopper.abort();
     }
 
-    /** Reads the agent's answer. A caller can check its permission again immediately before the prompt is sent. */
+    /** Reads the agent's answer. A caller can check its permission again immediately before the prompt is sent. `kind` is what the run is for (a commit message unless said). */
     async run(
         agentId: string,
         prompt: string,
-        { signal, beforeStart }: { signal?: AbortSignal; beforeStart?: () => void } = {}
+        {
+            signal,
+            beforeStart,
+            kind = 'commitMessage',
+        }: { signal?: AbortSignal; beforeStart?: () => void; kind?: TextKind } = {}
     ): Promise<string> {
         const stop = signal ? AbortSignal.any([signal, this.#stopper.signal]) : this.#stopper.signal;
         stop.throwIfAborted();
-        const capability = (this.#options.providers ?? PROVIDERS).find(
-            provider => provider.spec.id === agentId
-        )?.commitMessage;
+        const capability = (this.#options.providers ?? PROVIDERS).find(provider => provider.spec.id === agentId)?.[
+            kind
+        ];
         if (capability?.kind === 'custom') {
             const target = await this.#options.target(agentId);
             stop.throwIfAborted();
@@ -105,49 +88,25 @@ export class TextGeneration {
         if (!recipe || !target) throw new GenerateFailure('failed');
 
         const instructions = recipe.asFile
-            ? await this.#instructionsOf(agentId, recipe).catch(() => undefined)
+            ? await this.#instructionsOf(agentId, kind, recipe).catch(() => undefined)
             : recipe.instructions;
 
         if (instructions === undefined) throw new GenerateFailure('failed');
 
-        // Not a repository, so the agent reads no project's documents, and nothing of the person's folders is in reach.
-        const cwd = await mkdtemp(join(tmpdir(), 'clowdy-generate-'));
-
-        try {
-            stop.throwIfAborted();
-            beforeStart?.();
-
-            const run = await runProgram(target.program, recipe.args(instructions), {
-                env: {
-                    ...Object.fromEntries(Object.entries(target.env).filter(([name]) => !recipe.scrub?.test(name))),
-                    ...recipe.env,
-                },
-                cwd,
-                timeoutMs: this.#options.timeoutMs ?? RUN_TIMEOUT_MS,
-                maxChars: MAX_PRINTED_CHARS,
-                input: prompt,
-                signal: stop,
-            });
-
-            stop.throwIfAborted();
-            if (run.timedOut) throw new GenerateFailure('timed_out');
-
-            const answer = recipe.answer(run);
-
-            if (answer === undefined || answer.trim() === '') throw new GenerateFailure('failed');
-
-            return answer;
-        } finally {
-            await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
-        }
+        return runRecipe(recipe, instructions, target, prompt, {
+            signal: stop,
+            timeoutMs: this.#options.timeoutMs ?? RUN_TIMEOUT_MS,
+            beforeStart,
+        });
     }
 
-    /** The file the agent's instructions are in, written when it is first asked for (and again if it is not what it should be). */
-    #instructionsOf(agentId: string, recipe: Recipe): Promise<string> {
-        let file = this.#files.get(agentId);
+    /** The file the agent's instructions are in for a kind of run, written when it is first asked for (and again if it is not what it should be). */
+    #instructionsOf(agentId: string, kind: TextKind, recipe: Recipe): Promise<string> {
+        const key = `${agentId}:${kind}`;
+        let file = this.#files.get(key);
 
         if (!file) {
-            const path = join(this.#options.dataDir, `${agentId}-commit-message-instructions.md`);
+            const path = join(this.#options.dataDir, `${agentId}-${INSTRUCTIONS_FILES[kind]}`);
 
             file = (async () => {
                 const kept = await readFile(path, 'utf8').catch(() => undefined);
@@ -157,8 +116,8 @@ export class TextGeneration {
                 return path;
             })();
             // A write that failed is tried again by the next run.
-            file.catch(() => this.#files.delete(agentId));
-            this.#files.set(agentId, file);
+            file.catch(() => this.#files.delete(key));
+            this.#files.set(key, file);
         }
 
         return file;

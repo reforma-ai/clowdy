@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { STOPPED_TOOL } from '@clowdy/protocol';
@@ -451,6 +451,45 @@ eachProtocol('a turn on an ACP agent', protocol => {
         expect(events.at(-1)).toEqual({ type: 'done', result: undefined });
     });
 
+    test.skipIf(protocol === 'v2')(
+        "OpenCode's report of a compaction is a `compact` call, and one the person asked for that failed ends the turn with an error, not done",
+        async () => {
+            const { session } = use().start(
+                'compaction started manual m1\ncompaction failed manual m1 compaction.failed Compaction summary did not match the required template'
+            );
+            const events = await collect(session);
+
+            await session.close();
+
+            expect(
+                events
+                    .filter(event => event.type === 'tool')
+                    .map(event => event.type === 'tool' && [event.name, event.state])
+            ).toEqual([
+                ['compact', 'running'],
+                ['compact', 'error'],
+            ]);
+            expect(events.at(-1)).toMatchObject({
+                type: 'error',
+                message: expect.stringContaining('OpenCode could not compact the conversation'),
+            });
+            expect(events.some(event => event.type === 'done')).toBe(false);
+        }
+    );
+
+    test.skipIf(protocol === 'v2')('a compaction that completed ends the turn with done', async () => {
+        const { session } = use().start(
+            'compaction started manual m1\ncompaction completed manual m1\ncontext 3000 8192'
+        );
+        const events = await collect(session);
+
+        await session.close();
+
+        expect(events.findLast(event => event.type === 'tool')).toMatchObject({ name: 'compact', state: 'done' });
+        expect(events.filter(event => event.type === 'context')).toEqual([{ type: 'context', used: 3000, size: 8192 }]);
+        expect(events.at(-1)).toMatchObject({ type: 'done' });
+    });
+
     test('a rate limit signal in the Claude adapter format becomes a limit event', async () => {
         const { session } = use().start('limit rejected 1900000000\nlimit allowed 1');
         const events = await collect(session);
@@ -601,7 +640,101 @@ eachProtocol('a turn on an ACP agent', protocol => {
 
         await session.close();
 
-        expect(JSON.parse(textOf(events).replace(/^(ok)+/, ''))).toBe('be brief\n\n---\n\nprompt');
+        expect(JSON.parse(textOf(events).replace(/^(ok)+/, ''))).toBe(
+            '<clowdy-system-instruction>\nbe brief\n</clowdy-system-instruction>\n\nprompt'
+        );
+    });
+
+    // ACP v1 only (`AgentSpec.systemPromptMeta`).
+    test.skipIf(protocol === 'v2')(
+        'an agent that takes the system prompt in the _meta of its session gets it there on a new session and on a resume, and not in front of the message',
+        async () => {
+            const rigged = use({
+                agentEnv: { FAKE_ACP_SYSTEM_PROMPT: '0' },
+                sessionMeta: { initial: true },
+                systemPromptMeta: text => ({ antigravity: { systemPrompt: { append: text } } }),
+            });
+            const heard = async (options: Parameters<Rig['start']>[1]) => {
+                const { session } = rigged.start('info', { systemPrompt: 'be brief', ...options });
+                const events = await collect(session);
+
+                await session.close();
+
+                return JSON.parse(textOf(events)) as { meta: unknown; systemPrompt?: string };
+            };
+            const meta = { initial: true, antigravity: { systemPrompt: { append: 'be brief' } } };
+
+            // `info` is the message itself: it was not put behind the system prompt, or the fake agent would have taken it for text.
+            expect(await heard({})).toMatchObject({ meta });
+            expect(await heard({ resumeSessionId: 'earlier-7' })).toMatchObject({ meta });
+            expect((await heard({})).systemPrompt).toBeUndefined();
+        }
+    );
+
+    describe('a system prompt through the environment of the agent (`AgentSpec.systemPromptEnv`)', () => {
+        let dataDir: string;
+
+        beforeEach(() => {
+            dataDir = mkdtempSync(join(tmpdir(), 'clowdy-prompt-env-'));
+        });
+        afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
+
+        const heard = async (rigged: Rig, options: Parameters<Rig['start']>[1] = {}) => {
+            const { session } = rigged.start('info', { systemPrompt: 'be brief', ...options });
+            const events = await collect(session);
+
+            await session.close();
+
+            return JSON.parse(textOf(events)) as { systemPrompt?: string; promptFile?: string };
+        };
+
+        test('is a file the agent is told of at every launch, a resume in a new process included, and is not put in front of the message', async () => {
+            const rigged = use({
+                agentEnv: { FAKE_ACP_SYSTEM_PROMPT: '0' },
+                dataDir,
+                systemPromptEnv: file => ({ FAKE_ACP_PROMPT_FILE: file }),
+            });
+
+            // `info` is the message itself: it was not put behind the system prompt, or the fake agent would have taken it for text.
+            const first = await heard(rigged);
+            const resumed = await heard(rigged, { resumeSessionId: 'earlier-7' });
+
+            expect(first.systemPrompt).toBeUndefined();
+            expect(first.promptFile).toStartWith(join(dataDir, 'system-prompts'));
+            expect(readFileSync(first.promptFile!, 'utf8')).toBe('be brief');
+            expect(resumed.promptFile).toBe(first.promptFile);
+
+            if (process.platform !== 'win32') expect(statSync(first.promptFile!).mode & 0o777).toBe(0o600);
+        });
+
+        const sentFirst = async (rigged: Rig) => {
+            const { session } = rigged.start('prompt', { systemPrompt: 'be brief' });
+            const events = await collect(session);
+
+            await session.close();
+
+            return JSON.parse(textOf(events).replace(/^(ok)+/, ''));
+        };
+        const inFront = '<clowdy-system-instruction>\nbe brief\n</clowdy-system-instruction>\n\nprompt';
+
+        test('goes in front of the first message when the environment cannot carry it', async () => {
+            const rigged = use({
+                agentEnv: { FAKE_ACP_SYSTEM_PROMPT: '0' },
+                dataDir,
+                systemPromptEnv: () => undefined,
+            });
+
+            expect(await sentFirst(rigged)).toBe(inFront);
+        });
+
+        test('goes in front of the first message when there is no data directory to write it in', async () => {
+            const rigged = use({
+                agentEnv: { FAKE_ACP_SYSTEM_PROMPT: '0' },
+                systemPromptEnv: file => ({ FAKE_ACP_PROMPT_FILE: file }),
+            });
+
+            expect(await sentFirst(rigged)).toBe(inFront);
+        });
     });
 
     test("the agent gets the daemon's environment without its secrets or the provider keys of the agent", async () => {
@@ -915,6 +1048,9 @@ eachProtocol("the project's other folders", protocol => {
 
 eachProtocol('a session that cannot be continued', () => {
     const record = 'RECORD: the person asked for a footer.';
+    /** What goes in front of the message for Clowdy's own text: each part in a tag of its own, then a blank line. */
+    const system = (text: string) => `<clowdy-system-instruction>\n${text}\n</clowdy-system-instruction>\n\n`;
+    const recorded = (text: string) => `<clowdy-conversation-record>\n${text}\n</clowdy-conversation-record>\n\n`;
     /** The fake agent answers every line it does not know with `ok` and the `prompt` directive with the whole prompt as a JSON string, last. */
     const promptIn = (events: EngineEvent[]): string => {
         const said = textOf(events);
@@ -938,13 +1074,13 @@ eachProtocol('a session that cannot be continued', () => {
         const { events, prompt } = await promptOf({ FAKE_ACP_LOST: '1' }, { history: () => record });
 
         expect(events.find(event => event.type === 'session')).toEqual({ type: 'session', sessionId: 'fake-1' });
-        expect(prompt).toBe(`${record}\n\n---\n\nprompt`);
+        expect(prompt).toBe(`${recorded(record)}prompt`);
     });
 
     test('an agent that cannot resume at all is told as well', async () => {
         const { prompt } = await promptOf({ FAKE_ACP_RESUME: 'none' }, { history: () => record });
 
-        expect(prompt).toBe(`${record}\n\n---\n\nprompt`);
+        expect(prompt).toBe(`${recorded(record)}prompt`);
     });
 
     test('an agent that takes no system prompt gets it first, then the record, then the message', async () => {
@@ -953,7 +1089,7 @@ eachProtocol('a session that cannot be continued', () => {
             { history: () => record, systemPrompt: 'SYSTEM' }
         );
 
-        expect(prompt).toBe(`SYSTEM\n\n---\n\n${record}\n\n---\n\nprompt`);
+        expect(prompt).toBe(`${system('SYSTEM')}${recorded(record)}prompt`);
     });
 
     test('a session that resumes is not told, and the record is not even made', async () => {
@@ -972,7 +1108,7 @@ eachProtocol('a session that cannot be continued', () => {
         });
         const events = await collect(session);
         await session.close();
-        expect(promptIn(events)).toBe(`ROOT\n\n---\n\n${record}\n\n---\n\nprompt`);
+        expect(promptIn(events)).toBe(`${system('ROOT')}${recorded(record)}prompt`);
     });
 
     test('a first session, which has nothing to continue, is not told either', async () => {
@@ -1447,6 +1583,72 @@ eachProtocol('the title an agent gives its session', () => {
         await session.close();
         expect(readFileSync(log, 'utf8')).toMatch(/^title fake-\d+ Fix the login form\n$/);
         rmSync(dirname(log), { recursive: true, force: true });
+    });
+
+    test('the runtime is told when the wait for a title is over and none was taken, and never when one was', async () => {
+        const settled = mock();
+        const { given, title } = wanting();
+        const named1 = use({ agentEnv: named }).start('title Dark mode toggle\nsay done', {
+            title: { ...title, onSettled: settled },
+        });
+
+        await collect(named1.session);
+        await named1.session.close();
+        await new Promise(resolve => setTimeout(resolve, 300));
+        expect(given).toEqual(['Dark mode toggle']);
+        expect(settled).not.toHaveBeenCalled();
+        current?.stop();
+
+        // A name that comes after the turn, in the wait.
+        const lateSettled = mock();
+        const message = 'echo\nlate 300 Dark mode toggle\nsay done';
+        const late = wanting(message.replace(/\s+/g, ' '));
+        const later = use({ agentEnv: named }).start(message, { title: { ...late.title, onSettled: lateSettled } });
+
+        await collect(later.session);
+        await later.session.close();
+        await until(() => late.given.includes('Dark mode toggle'), 'the name');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        expect(lateSettled).not.toHaveBeenCalled();
+    });
+
+    test('is told once, after the wait, by an agent that never names its session, and at the turn end by one that is not waited for', async () => {
+        const settled = mock();
+        const { title } = wanting();
+        const slow = use({ agentEnv: named, titleWaitMs: 300 }).start('late 5000 Too late\nsay done', {
+            title: { ...title, onSettled: settled },
+        });
+        const events = await collect(slow.session);
+
+        await slow.session.close();
+        // The turn is over and the agent is still waited for.
+        expect(settled).not.toHaveBeenCalled();
+        await until(() => settled.mock.calls.length === 1, 'the end of the wait');
+        await until(() => !alive(pidOf(events)), 'the agent to stop');
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(settled).toHaveBeenCalledTimes(1);
+        current?.stop();
+
+        const quietSettled = mock();
+        const quiet = use().start('say done', { title: { ...wanting().title, onSettled: quietSettled } });
+
+        await collect(quiet.session);
+        await quiet.session.close();
+        await until(() => quietSettled.mock.calls.length === 1, 'the end of the turn');
+    });
+
+    test('is not told for a session that was cancelled', async () => {
+        const settled = mock();
+        const { session, abort } = use({ agentEnv: named }).start('late 5000 Too late\nsay done', {
+            title: { ...wanting().title, onSettled: settled },
+        });
+        const events = await collect(session);
+
+        await session.close();
+        abort.abort();
+        await until(() => !alive(pidOf(events)), 'the agent to stop');
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(settled).not.toHaveBeenCalled();
     });
 
     test('an agent that does not name sessions is not waited for, and a turn that failed is not either', async () => {

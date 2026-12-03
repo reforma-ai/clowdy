@@ -4,13 +4,19 @@ import { cursorCommitMessage } from './commitRecipe';
 import { cursorModels } from './models';
 import { cursorPullRequest } from './prRecipe';
 import { cursorSubagents } from './subagents';
+import { cursorChatTitle } from './titleRecipe';
+import { readCursorAbout } from './update';
 
 import type { Provider } from '../types';
 
 export const cursor: Provider = {
+    // `cursor-agent update` (its `--help`: "Update Cursor Agent to the latest version"; run without `--channel`, which would move the copy to another channel), and
+    // `cursor-agent about --format json` as its check (`readCursorAbout`).
+    updater: { args: ['update'], check: { args: ['about', '--format', 'json'], read: readCursorAbout } },
     gitTextPriority: 2,
     pullRequest: { kind: 'comparison', outputLimitIsTooLarge: true, run: cursorPullRequest },
     commitMessage: { kind: 'custom', run: cursorCommitMessage },
+    chatTitle: { kind: 'custom', run: cursorChatTitle },
     spec: {
         id: 'cursor',
         name: 'Cursor',

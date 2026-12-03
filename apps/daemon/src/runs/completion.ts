@@ -36,6 +36,22 @@ export class ChatCompletions {
     private changed(events: readonly ClowdyEvent[]): void {
         const active = new Set<string>();
         for (const { data } of events) {
+            if (
+                data.type === 'stream.truncated' ||
+                (data.type === 'stream.item' && data.item.body.kind === 'user' && !data.item.body.from)
+            ) {
+                const runId = data.type === 'stream.truncated' ? data.runId : data.item.runId;
+                const run = getRun(this.store.db, runId);
+                if (run?.chatId && !run.parentRunId) {
+                    const changed = this.store.db
+                        .query(
+                            'UPDATE chats SET intermediate_reply = NULL WHERE id = ? AND intermediate_reply IS NOT NULL RETURNING id'
+                        )
+                        .get(run.chatId);
+                    const chat = changed ? getChat(this.store.db, run.chatId) : undefined;
+                    if (chat) this.store.emit(chat.projectId, { type: 'chat.upserted', chat });
+                }
+            }
             if (data.type === 'run.upserted' && data.run.chatId && !isTerminalRunStatus(data.run.status)) {
                 active.add(data.run.chatId);
             } else if (data.type === 'chat.upserted' && data.chat.queue?.length) {
@@ -114,7 +130,7 @@ export class ChatCompletions {
                 };
                 this.store.db
                     .query(
-                        'UPDATE chats SET completion = ?, completion_pending = 0, completion_legacy_pending = 0 WHERE id = ?'
+                        'UPDATE chats SET completion = ?, intermediate_reply = NULL, completion_pending = 0, completion_legacy_pending = 0 WHERE id = ?'
                     )
                     .run(JSON.stringify(completion), chat.id);
                 this.store.emit(chat.projectId, { type: 'chat.upserted', chat: getChat(this.store.db, chat.id)! });

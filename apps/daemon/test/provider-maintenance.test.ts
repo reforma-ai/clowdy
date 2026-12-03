@@ -283,15 +283,33 @@ exec "${process.execPath}" "${helper}"
         expect((await first)[0]?.version).toBe('1.1.0');
     });
 
-    test('refuses to update an externally installed client', async () => {
+    test('refuses to update an externally installed client whose CLI has no updater', async () => {
         const s = setup();
-        writeFileSync(join(s.bin, 'codex'), '#!/bin/sh\necho codex-cli 1.0.0\n', { mode: 0o755 });
-        s.maintenance.start('codex', 'update');
-        const result = await s.settle();
+        const provider = { ...PROVIDERS.find(candidate => candidate.spec.id === 'codex')!, updater: undefined };
+        const registry = new AgentRegistry({
+            dataDir: join(s.dir, 'data'),
+            discovery: new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] }),
+            runtime: async () => process.execPath,
+            providers: [provider],
+        });
+        const maintenance = new Maintenance(registry, new Map([['codex', provider]]), join(s.dir, 'data'), () => {});
+        const marker = join(s.dir, 'ran');
+        writeFileSync(
+            join(s.bin, 'codex'),
+            `#!/bin/sh\necho codex-cli 1.0.0\n[ "$1" = update ] && echo ran > "${marker}"\nexit 0\n`,
+            { mode: 0o755 }
+        );
+        maintenance.start('codex', 'update');
+        let result = maintenance.decorate((await registry.list())[0]!);
+        for (let i = 0; i < 200 && result.maintenance?.state === 'running'; i++) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+            result = maintenance.decorate((await registry.list())[0]!);
+        }
         expect(result.maintenance?.state).toBe('failed');
         expect(result.canUpdate).toBeUndefined();
         expect(result.path).toBe(join(s.bin, 'codex'));
-        s.maintenance.stop();
+        expect(existsSync(marker)).toBe(false);
+        maintenance.stop();
     });
 
     test('refuses a downgrade of a managed client', async () => {
@@ -409,14 +427,13 @@ printf '#!/bin/sh\\necho %s\\n' "$version" > "$prefix/node_modules/.bin/pi"
         s.maintenance.stop();
     });
 
-    test('runs the declared OpenCode setup and keeps its update on version 1', async () => {
+    test('installs OpenCode 2 from its own package, runs its setup and keeps its update on version 2', async () => {
         const s = setup();
         const original = PROVIDERS.find(provider => provider.spec.id === 'opencode')!;
         const versions: (string | undefined)[] = [];
-        let latest = '1.0.0';
+        let latest = '2.0.0';
         const provider = {
             ...original,
-            managedNpm: { ...original.managedNpm!, unavailable: undefined },
             latestRelease: async (_fetch: typeof fetch, _signal: AbortSignal, installed?: string) => {
                 versions.push(installed);
                 return latest;
@@ -428,10 +445,11 @@ printf '#!/bin/sh\\necho %s\\n' "$version" > "$prefix/node_modules/.bin/pi"
             `#!/bin/sh
 prefix="$3"
 for arg in "$@"; do version="\${arg##*@}"; done
-/bin/mkdir -p "$prefix/node_modules/.bin" "$prefix/node_modules/opencode-ai"
+/bin/mkdir -p "$prefix/node_modules/.bin" "$prefix/node_modules/@opencode/cli"
+printf '%s\\n' "$@" > "$prefix/npm-args"
 printf '#!/bin/sh\\nprintf "opencode %s\\\\n"\\n' "$version" > "$prefix/node_modules/.bin/opencode"
 /bin/chmod +x "$prefix/node_modules/.bin/opencode"
-printf 'import { writeFileSync } from "node:fs"; writeFileSync("setup-ran", "yes")' > "$prefix/node_modules/opencode-ai/postinstall.mjs"
+printf 'import { writeFileSync } from "node:fs"; writeFileSync("setup-ran", "yes")' > "$prefix/node_modules/@opencode/cli/postinstall.mjs"
 `,
             { mode: 0o755 }
         );
@@ -456,19 +474,21 @@ printf 'import { writeFileSync } from "node:fs"; writeFileSync("setup-ran", "yes
         maintenance.start('opencode', 'install');
         const first = await wait();
         expect(first.maintenance?.state).toBe('done');
-        expect(first.version).toBe('1.0.0');
+        expect(first.version).toBe('2.0.0');
         const resolved = await registry.resolve('opencode');
         expect(resolved.ok && resolved.agent.env.OPENCODE_DISABLE_AUTOUPDATE).toBe('true');
-        expect(await Bun.file(join(first.path!, '../../opencode-ai/setup-ran')).text()).toBe('yes');
-        latest = '1.1.0';
+        expect(await Bun.file(join(first.path!, '../../@opencode/cli/setup-ran')).text()).toBe('yes');
+        expect(await Bun.file(join(first.path!, '../../../npm-args')).text()).toContain('@opencode/cli@2.0.0');
+        latest = '2.1.0';
         maintenance.start('opencode', 'update');
         const second = await wait();
         expect(second.maintenance?.state).toBe('done');
-        expect(versions).toEqual(['1.0.0', '1.0.0']);
+        expect(second.version).toBe('2.1.0');
+        expect(versions).toEqual(['2.0.0', '2.0.0']);
         maintenance.stop();
     });
 
-    test('refuses to update a managed executable from another major line', async () => {
+    test('refuses to update a managed OpenCode 1 executable across to the 2.x line', async () => {
         const s = setup();
         const original = PROVIDERS.find(provider => provider.spec.id === 'opencode')!;
         const provider = { ...original, latestRelease: async () => '2.1.0' };
@@ -477,7 +497,7 @@ printf 'import { writeFileSync } from "node:fs"; writeFileSync("setup-ran", "yes
         const bin = join(root, versionDir, 'node_modules', '.bin');
         mkdirSync(bin, { recursive: true });
         writeFileSync(join(root, 'current'), versionDir);
-        writeFileSync(join(bin, 'opencode'), '#!/bin/sh\necho 2.0.0\n', { mode: 0o755 });
+        writeFileSync(join(bin, 'opencode'), '#!/bin/sh\necho 1.19.6\n', { mode: 0o755 });
         const discovery = new Discovery({ env: { PATH: `${s.bin}:/bin` }, loginPath: async () => '', installDirs: [] });
         const registry = new AgentRegistry({ dataDir: join(s.dir, 'open-data'), discovery, providers: [provider] });
         const maintenance = new Maintenance(
@@ -521,7 +541,7 @@ printf 'import { writeFileSync } from "node:fs"; writeFileSync("setup-ran", "yes
         expect(selected.ok && selected.agent.env.DISABLE_UPDATES).toBeUndefined();
     });
 
-    test('refuses a fresh OpenCode 1 install when global state or custom configuration exists', async () => {
+    test('offers the OpenCode 2 install although OpenCode settings or data already exist', async () => {
         const s = setup();
         const keys = [
             'HOME',
@@ -541,6 +561,8 @@ printf 'import { writeFileSync } from "node:fs"; writeFileSync("setup-ran", "yes
             process.env.XDG_DATA_HOME = join(s.dir, 'data-home');
             process.env.XDG_STATE_HOME = join(s.dir, 'state-home');
             mkdirSync(join(s.dir, 'config', 'opencode'), { recursive: true });
+            mkdirSync(join(s.dir, 'data-home', 'opencode'), { recursive: true });
+            process.env.OPENCODE_CONFIG_CONTENT = '{}';
             const provider = PROVIDERS.find(candidate => candidate.spec.id === 'opencode')!;
             const maintenance = new Maintenance(
                 s.registry,
@@ -557,18 +579,11 @@ printf 'import { writeFileSync } from "node:fs"; writeFileSync("setup-ran", "yes
                 launch: 'opencode',
                 installGuide: 'https://opencode.ai/docs/',
             };
-            const blocked = maintenance.decorate(info);
-            expect(blocked.canInstall).toBeUndefined();
-            expect(blocked.installGuide).toBe(info.installGuide);
-            expect(blocked.maintenanceUnavailable).toBeDefined();
-            maintenance.start('opencode', 'install');
-            await new Promise(resolve => setTimeout(resolve, 10));
-            expect(maintenance.decorate(info).maintenance?.state).toBe('failed');
-            rmSync(join(s.dir, 'config', 'opencode'), { recursive: true });
-            process.env.OPENCODE_CONFIG_CONTENT = '{}';
-            expect(maintenance.decorate(info).canInstall).toBeUndefined();
-            // A managed v1 update does not change release line and remains eligible with existing state.
-            expect(provider.managedNpm?.unavailable?.('update')).toBeUndefined();
+            const offered = maintenance.decorate(info);
+            expect(offered.canInstall).toBe(true);
+            expect(offered.installLabel).toBe('Install OpenCode');
+            expect(offered.maintenanceUnavailable).toBeUndefined();
+            expect(provider.managedNpm?.unavailable).toBeUndefined();
             maintenance.stop();
         } finally {
             for (const key of keys) {

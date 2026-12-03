@@ -207,6 +207,8 @@ export const ROUTES = {
     briefbackUpdate: '/v1/skills/briefback/update',
     agents: '/v1/agents',
     agentModels: (agentId: string) => `/v1/agents/${encodeURIComponent(agentId)}/models`,
+    /** `POST` opens a terminal with the agent's sign-in command typed and run (`AgentInfo.canSignInInTerminal`); see `terminals.ts`. */
+    agentSignInTerminal: (agentId: string) => `/v1/agents/${encodeURIComponent(agentId)}/sign-in-terminal`,
     shutdown: '/v1/shutdown',
 } as const;
 
@@ -360,6 +362,8 @@ export interface Health {
     startedAt: number;
     /** Runs that are queued, running, waiting or blocked, not counting sub-agents inside a session. A client asks before stopping a daemon where this is above 0. */
     activeRuns?: number;
+    /** Recent daemon host CPU utilization, from 0 to 1, when available. */
+    cpuLoad?: number;
 }
 
 /** What a client needs to find a running daemon; the daemon writes it to its data dir on start. */

@@ -26,6 +26,11 @@
     padding-inline: var(--spacing-md);
 }
 
+.heading[data-inset='false'] {
+    margin-inline: 0;
+    padding-inline: 0;
+}
+
 .title {
     flex-shrink: 0;
 }

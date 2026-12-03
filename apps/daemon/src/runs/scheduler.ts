@@ -114,7 +114,7 @@ export class Scheduler {
                 const reason =
                     pausedUntil === undefined
                         ? QUEUE_REASON
-                        : `${engineName(run.engine, this.agents)} is at its usage limit until ${formatMoment(pausedUntil, this.limits.now())}`;
+                        : `${engineName(run.engine, this.agents)} is at its usage limit; retrying at ${formatMoment(pausedUntil, this.limits.now())}`;
 
                 this.hold(waiter.runId, reason, pausedUntil);
                 continue;

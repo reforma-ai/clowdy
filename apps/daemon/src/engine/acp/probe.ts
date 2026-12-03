@@ -57,7 +57,7 @@ export async function probeAgent(
         command: agent.command,
         args: agent.args,
         cwd,
-        env: buildAgentEnv({ daemonEnv: env, path: await registry.path(), scrub: agent.scrub, set: agent.env }),
+        env: buildAgentEnv({ daemonEnv: env, path: await registry.pathFor(id), set: agent.env }),
     });
     const connection = client({ name: 'clowdy-probe' }).connect(
         ndJsonStream(

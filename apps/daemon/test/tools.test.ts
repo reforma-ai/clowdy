@@ -99,6 +99,38 @@ describe('the tool vocabulary', () => {
             .run();
         await expect(exec(orchestrator, 'git_pr_attribution')).rejects.toMatchObject({ code: 'conflict' });
     });
+
+    test("a board note names the chat of its author, a sub-agent's included, and shows the state that chat is in when the board is read", async () => {
+        const { h, exec, orchestrator, toolsOf, project, chat } = await setup();
+        const child: Run = {
+            ...orchestrator,
+            id: 'run_child',
+            parentRunId: orchestrator.id,
+            rootRunId: orchestrator.id,
+            chatId: undefined,
+            role: 'executor',
+            origin: 'native',
+            name: 'Sub-agent',
+        };
+        upsertRun(h.store.db, child);
+        h.store.db.query('UPDATE chats SET orchestrator_run_id = ? WHERE id = ?').run(orchestrator.id, chat.id);
+        const posted = await exec(orchestrator, 'board_post', { text: 'Editing the config', cwd: project.path });
+        expect(posted).toMatchObject({ chatId: chat.id, title: chat.title, state: 'working' });
+        const nested = toolsOf(child).find(tool => tool.name === 'board_post');
+        expect(
+            await nested?.execute({ text: 'Reading the config', cwd: project.path }, new AbortController().signal)
+        ).toMatchObject({
+            chatId: chat.id,
+        });
+
+        upsertRun(h.store.db, { ...h.run(orchestrator.id), status: 'succeeded' });
+
+        const { notes } = await exec(orchestrator, 'board_list');
+        expect(notes.map((note: { text: string; state: string }) => [note.text, note.state])).toEqual([
+            ['Editing the config', 'idle'],
+            ['Reading the config', 'idle'],
+        ]);
+    });
     test('an orchestrator has the task, thread, workflow and chat tools, and ask_user only in the default mode', async () => {
         const { orchestrator, toolsOf } = await setup();
         const names = (run: Run) => toolsOf(run).map(tool => tool.name);
@@ -2422,22 +2454,17 @@ describe('ask_user', () => {
 });
 
 describe('a run on a task', () => {
-    test('waits while the task has unfinished dependencies, and starts by itself when the orchestrator sets the last one Done', async () => {
+    test('starts with an unfinished dependency and keeps it visible to the agent', async () => {
         const { engine, exec, orchestrator, task, h } = await setup();
         const a = await task('A');
         const b = await task('B', { dependsOn: [a.key] });
+        await exec(orchestrator, 'task_update', { taskId: a.key, status: 'review' });
         const { runId } = h.ok('task.start', { taskId: b.id });
 
-        expect(h.run(runId)).toMatchObject({ status: 'blocked', statusReason: 'Waiting for REP-1' });
-        await Bun.sleep(30);
-        expect(engine.turns).toHaveLength(0);
-
-        await exec(orchestrator, 'task_update', { taskId: a.key, status: 'review' });
-        await Bun.sleep(30);
-        expect(h.run(runId).status).toBe('blocked');
-
-        await exec(orchestrator, 'task_update', { taskId: a.key, status: 'done' });
         await waitFor(() => engine.turns.length === 1, 'the dependent run to start');
         expect(h.run(runId).status).toBe('running');
+        expect((await exec(orchestrator, 'task_get', { taskId: b.key })).task.dependsOn).toEqual([
+            expect.objectContaining({ key: a.key, status: 'Review' }),
+        ]);
     });
 });

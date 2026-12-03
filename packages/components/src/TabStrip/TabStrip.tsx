@@ -18,25 +18,22 @@ export interface TabStripProps {
     children: ReactNode;
     /** What sits after the tabs and stays in view while they scroll: a view switch, a button that adds a tab. */
     end?: ReactNode;
+    /** Action following the tabs inside the scrolling area. */
+    afterTabs?: ReactNode;
 }
 
 /**
  * A row of tabs over a body, as the file manager's editor has it and the side panel's terminals do: 40px tall with the panel header beside it, a rule under it,
  * the tabs scrolling sideways with faded edges, and `end` kept at the right.
  */
-export function TabStrip({ children, end, className, 'aria-label': label }: TabStripProps) {
+export function TabStrip({ children, end, afterTabs, className, 'aria-label': label }: TabStripProps) {
     return (
         <div className={cn(styles.bar, className)}>
-            <Scrollable
-                vertical={false}
-                horizontal
-                edgeFade
-                className={styles.strip}
-                contentClass={styles.list}
-                role="tablist"
-                aria-label={label}
-            >
-                {children}
+            <Scrollable vertical={false} horizontal edgeFade className={styles.strip} contentClass={styles.list}>
+                <div className={styles.tabs} role="tablist" aria-label={label}>
+                    {children}
+                </div>
+                {afterTabs}
             </Scrollable>
             {end}
         </div>

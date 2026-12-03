@@ -11,9 +11,22 @@ requests and CI checks. GitHub Desktop is optional.
 
 ## Where work happens
 
-All local work happens in the main checkout, on the branch `next`. Every chat and every agent works there together, at the same time. A new chat or a new task does not get its own branch or worktree: what changes in the tree shows in the user's running app at once. Every commit is pushed to `origin/next` right away (Sharing the tree).
+There are two places to work, and the folder you are in decides the rules. Check it before the first commit: in a worktree `git rev-parse --git-dir` ends in `.git/worktrees/<name>`, in the main checkout it is `.git`.
 
-`next` starts from `main` and lands back on it through a pull request (Pull Requests). A separate branch and worktree are the exception, and the agent decides on them (Worktrees).
+- **A worktree** is the own folder and branch of a chat. The app makes one when the user picks **New worktree** for a chat, and an agent may open one with `./clowdy worktree add` (Worktrees). Work there follows In a worktree, and none of it touches `next`.
+- **The main checkout**, on the branch `next`, is where the user's app runs and where the chats started without a worktree work together, at the same time. What changes in the tree shows in the running app at once. Work there follows Sharing the tree.
+
+`next` starts from `main` and lands back on it through a pull request (Pull Requests).
+
+## In a worktree
+
+The worktree and its branch are yours alone. `next` and the main checkout are not.
+
+- Commit in the worktree, on its branch, as When to commit says.
+- Push your own branch once a slice is verified and committed: `git push -u origin <branch>`, where `<branch>` is `git branch --show-current`. A commit that sits only on this machine does not exist for anyone else. Never push `next`.
+- Never commit on `next`, never `cd` into the main checkout to commit or to change a file there, and never put the worktree on `next` (it is checked out in the main checkout). Read the main checkout only to see what the worktree lacks.
+- Do not merge your branch into `next`, even when the work is finished, verified and reviewed. The user does that, with the app's merge action or by telling you in the chat to merge (Worktrees says how). Finished work waits on its branch until then.
+- A worktree the app made belongs to the chat and to the user: do not remove it, do not delete its branch, and rename the branch only with `clowdy worktree name`.
 
 ## When to commit
 
@@ -24,6 +37,8 @@ Commit a slice as soon as it can stand on its own: one feature, one fix, one ref
 - Leave uncommitted only work that is still in progress.
 
 ## Sharing the tree
+
+This section is for the main checkout, on `next`. In a worktree none of it applies: the tree is yours (In a worktree).
 
 Several agents edit the same tree at once, so each one keeps it clean for the others: small commits, made right away, of its own files only.
 
@@ -91,11 +106,11 @@ chore: update dependencies
 ### Main branches
 
 - **`main`** – always stable, protected, releases cut from here
-- **`next`** – the working branch of the main checkout: all local work and every agent's commits land here, and it reaches `main` through a pull request
+- **`next`** – the working branch of the main checkout: the commits of chats that work there land here, and so do branches of worktrees once the user merges them. It reaches `main` through a pull request
 
 ### Feature/Fix branches
 
-Only for a worktree (Worktrees) or when the user asks for a separate pull request. Day-to-day work is committed on `next`.
+Only for a worktree (Worktrees) or when the user asks for a separate pull request. Day-to-day work in the main checkout is committed on `next`.
 
 ```
 <nickname>/<short-description>
@@ -107,7 +122,7 @@ Examples: `max/feat/auth-token-refresh`, `max/fix`, `max/chore/update-dependenci
 
 ## Worktrees
 
-A worktree is for work that cannot share the tree. The agent decides to open one and does it without asking the user. Open one when:
+A worktree is for work that cannot share the tree. The app makes one for a chat when the user asks for it. An agent working in the main checkout decides to open one itself, without asking the user, when:
 
 - the user asked for a separate branch or an isolated checkout;
 - the task is big (several stages, a broad refactor) and would leave the shared tree broken for long;
@@ -122,24 +137,22 @@ A small edit, a fix, or one more change on the day's work stays in the shared tr
 
 `<slug>` is kebab-case. `add` creates a sibling directory `../clowdy-<slug>` on a new branch `<nickname>/<slug>`, then runs `bun install --frozen-lockfile` there. The branch starts from `origin/main`, fetched first, so it is clean and carries only what is released. `--from <ref>` starts it from another ref: `--from next` when the task builds on commits of `next` that are not on `main` yet. When the fetch fails (the SSH key needs the user's approval, for one), the branch starts from the last fetched `origin/main` and the command says so. `<nickname>` is `git config user.name`, lowercased, with spaces turned into hyphens.
 
-When the work is done it comes back to `next`, not through a pull request: from the main checkout run `git merge <branch>` (a merge commit keeps the branch's own commits and their signatures), push `next`, then `./clowdy worktree remove <slug>` and `git branch -d <branch>`. Work that stays in a worktree after the task is pushed on its branch, so it is not only on this machine. Run the checks of Pull Requests first for what the branch changed. When the merge would touch files that are dirty in the shared tree, wait until their owners have committed; do not stash them.
+Finished work stays on its branch, pushed, until the user asks for it to come back to `next`, with the app's merge action or in the chat. That holds for a worktree the agent opened as well: it pushes the branch and does not merge it. Work waiting in a worktree is the normal state, not a failure.
 
-`remove` deletes that checkout. It refuses when the tree still has uncommitted work. Do not delete the directory by hand. A branch that was not merged stays until it is merged or the user says to drop it.
+Bringing a branch into `next`, when the user asked for it: from the main checkout, not through a pull request, run `git merge <branch>` (a merge commit keeps the branch's own commits and their signatures), then push `next` and update the pull request of `next` (Pull Requests). Run the checks of Pull Requests first for what the branch changed. When the merge would touch files that are dirty in the main checkout, wait until their owners have committed; do not stash them. Merge only the branch the user named. The worktree and the branch stay until the user also says to remove them.
+
+`remove` deletes that checkout. It refuses when the tree still has uncommitted work. Do not delete the directory by hand. A worktree made with `add` is removed with `./clowdy worktree remove <slug>` and its merged branch with `git branch -d <branch>`; a worktree the app made is removed by the user in the app. A branch that was not merged stays until it is merged or the user says to drop it.
 
 A branch can be checked out in only one worktree. Do not switch another checkout onto it.
 
-An agent does this itself once its work is verified and reviewed, in every mode: it merges the branch into `next` from the main checkout, pushes `next`, removes the worktree and opens or updates the pull request of `next` (Pull Requests), so the user's running app gets the latest build. The user then tests `next` and decides what to change.
-
-The user does not need to hear about a worktree that was opened, merged and removed. Say something only when work is left in one: unmerged work, or a merge that failed, with the branch and the path.
-
 ## Pull Requests
 
-- A PR into `main` carries what `next` holds. Agents open it and keep it current, in every mode: when `next` holds work that `main` does not and no PR from `next` is open (`gh pr list --head next --base main`), open one (`gh pr create --base main --head next`); when one is open, update its title and description after you push work that changes what it holds (`gh pr edit`). Write the description in full, as the agent knows the work best: what changed in product terms, grouped by slice with its commit hashes, what was checked and what was not, and what the user should try. The user merges it and decides when; agents never merge or close it. A separate branch and PR for one chunk only when the user asks.
+- A PR into `main` carries what `next` holds. An agent that pushes `next` (a chat working in the main checkout, or one the user asked to merge a branch) opens it and keeps it current, in every mode: when `next` holds work that `main` does not and no PR from `next` is open (`gh pr list --head next --base main`), open one (`gh pr create --base main --head next`); when one is open, update its title and description after you push work that changes what it holds (`gh pr edit`). Write the description in full, as the agent knows the work best: what changed in product terms, grouped by slice with its commit hashes, what was checked and what was not, and what the user should try. The user merges it and decides when; agents never merge or close it. A separate branch and PR for one chunk only when the user asks.
 - No CI runs on a pull request: GitHub Actions minutes are kept for the app builds (Releases), so the checks below run on the machine before the push. Nothing stops a merge, so the author is the gate.
 - A push to `main` runs only the release workflows: the OTA bundle of a merge is published as before (Releases).
 - Merge with a merge commit: `gh pr merge <n> --merge`. The branch does not have to be rebased first: a merge commit has fewer conflicts to settle. Do not rebase-merge or squash: both drop the signatures of the branch's commits.
 - After the merge of `next`, the branch stays: in the main checkout run `git fetch origin && git merge origin/main`, which fast-forwards `next` onto the merge commit when it has nothing newer.
-- After the merge of a separate branch, remove its worktree and delete the branch, on `origin` and locally: `./clowdy worktree remove <slug>`, `git push origin --delete <branch>`, `git branch -d <branch>` (use `-D` only once `gh pr view <n>` says MERGED, when the branch was merged some other way than by a merge commit).
+- After the merge of a separate branch, remove its worktree and delete the branch, on `origin` and locally: `./clowdy worktree remove <slug>` (the app's own worktrees are removed by the user in the app), `git push origin --delete <branch>`, `git branch -d <branch>` (use `-D` only once `gh pr view <n>` says MERGED, when the branch was merged some other way than by a merge commit).
 - Every action in `.github/workflows` is pinned to a commit SHA, with its release in a comment: `uses: actions/checkout@<sha> # v5.1.0`. To move one, resolve the new release tag to its commit and change both.
 - Direct pushes to `main` are not part of the flow.
 

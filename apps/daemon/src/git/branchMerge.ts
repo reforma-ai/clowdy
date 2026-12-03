@@ -7,6 +7,7 @@ import { conflict, invalid, unavailable } from '../errors';
 import { writeLine } from './commit';
 import { checkGitWrite, runGitWrite } from './remote';
 import { checkoutOf, countChanges, placeOf, workingTreeRoot } from './state';
+import { parseCommits } from './status';
 import { operationUnderWay, switchRepositoryKey } from './switch';
 import { WriteEnvironment } from './writeEnv';
 
@@ -127,6 +128,26 @@ async function preview(cwd: string, selection: GitBranchMergeSelection): Promise
         mode,
         ...(strategy === 'rebase' && { replayCommits: ahead }),
     };
+}
+
+/** Read the selected revisions by object ID, never by refs that can move while Git is listing. */
+async function withCommitList(cwd: string, plan: GitBranchMergePreview): Promise<GitBranchMergePreview> {
+    if (plan.mode === 'up-to-date') return { ...plan, commitList: [] };
+
+    // Rebase excludes clean cherry-picks already present upstream. Its merge backend can still
+    // stop or drop a commit that becomes empty while applying it; that cannot be known in advance.
+    const revisions =
+        plan.mode === 'rebase'
+            ? ['--cherry-pick', '--right-only', `${plan.sourceCommit}...${plan.targetCommit}`]
+            : [`${plan.targetCommit}..${plan.sourceCommit}`];
+    const log = await gitRead(
+        cwd,
+        ['log', '-z', '--no-color', '--no-show-signature', '--format=%H%x1f%an%x1f%ct%x1f%s', ...revisions],
+        { parsed: true }
+    );
+    if (!log.ok) throw unavailable("Couldn't read the commits to merge");
+
+    return { ...plan, commitList: parseCommits(log.stdout) };
 }
 
 function needsConflictCheck(plan: GitBranchMergePreview, selection: GitBranchMergeSelection): boolean {
@@ -292,8 +313,9 @@ export class GitBranchMerge {
             const tips = await preview(cwd, request);
             const targetPath = await checkoutOf(cwd, tips.target);
 
-            if (targetPath === undefined) return tips;
-            if (!usesMergePolicy(tips, request) && !needsConflictCheck(tips, request)) return { ...tips, targetPath };
+            if (targetPath === undefined) return withCommitList(cwd, tips);
+            if (!usesMergePolicy(tips, request) && !needsConflictCheck(tips, request))
+                return withCommitList(cwd, { ...tips, targetPath });
 
             const env = await this.#environment.of(targetPath);
             const plan = await this.#mergePolicy(targetPath, tips, request, env);
@@ -301,8 +323,9 @@ export class GitBranchMerge {
                 ? await this.#checkMerge(targetPath, plan, env)
                 : undefined;
 
-            if (checked?.state === 'unchanged') return { ...plan, targetPath, mode: 'up-to-date', commits: 0 };
-            return { ...plan, targetPath, ...(checked && { conflictCheck: checked.state }) };
+            if (checked?.state === 'unchanged')
+                return withCommitList(cwd, { ...plan, targetPath, mode: 'up-to-date', commits: 0 });
+            return withCommitList(cwd, { ...plan, targetPath, ...(checked && { conflictCheck: checked.state }) });
         }
 
         const target =

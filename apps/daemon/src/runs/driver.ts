@@ -30,6 +30,7 @@ import {
     skillAvailable,
     skillPrompt,
     systemPrompt,
+    withoutEntryLine,
 } from './prompts';
 import { lastTurnText } from './threads';
 import { sessionTitle } from './titles';
@@ -73,8 +74,8 @@ export interface DriverDeps {
     tools(run: Run, mode: ChatMode): ToolDefinition[];
     /** The message that makes the engine's agent compact its conversation, or `undefined` for an agent with no such command. */
     compactCommand(engine: EngineId): string | undefined;
-    /** Whether the person left the agent's chat titles on, or `undefined` for an agent that has no such switch: a chat of it keeps the first words of its message. */
-    namesChats(engine: EngineId): boolean | undefined;
+    /** The generator the person chose writes the title of a chat that is still unnamed when its first turn is over (`ChatTitles`), and the agent's wait for a title of its own with it. */
+    chatTitles: { settled(run: Run): void };
 }
 
 interface LiveRun {
@@ -317,7 +318,7 @@ export class RunDriver {
         });
     }
 
-    /** After a restart: runs that were only waiting (for a slot, a dependency, a reset) wait again. */
+    /** After a restart: runs that were only waiting for a slot or retry are launched again. */
     resumeWaiting(): void {
         for (const run of listActiveRuns(this.deps.store.db)) {
             if (run.status === 'queued' || run.status === 'blocked') {
@@ -600,8 +601,6 @@ export class RunDriver {
                 return;
             }
 
-            await runs.waitUnblocked(runId, signal);
-
             for (;;) {
                 await runs.acquireSlot(runId, signal);
 
@@ -840,6 +839,7 @@ export class RunDriver {
 
         // The message this turn sends is in the stream already; the record leaves it out, as the agent gets it in the prompt.
         const incoming = [prompt];
+
         const session = engine.start({
             ...surroundings,
             ...(run.sessionId?.startsWith('clowdy-promoted:') && {
@@ -861,7 +861,7 @@ export class RunDriver {
             model: run.model,
             strictModel: work.strictModel,
             effort: run.effort,
-            title: sessionTitle(store, run, this.deps.namesChats(run.engine), prompt),
+            title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
             approve: (request, approvalSignal) => runs.askApproval(runId, request, approvalSignal),
             signal: ended,
         });
@@ -911,6 +911,9 @@ export class RunDriver {
 
             // Do not publish a result or start a replacement before the session has closed.
             await close();
+            if (live.pausedUntil !== undefined && !signal.aborted) {
+                return { kind: 'limit', until: live.pausedUntil };
+            }
             store.tx(() => {
                 if (lost && pendingAnswers.length > 0) setRunWork(store.db, runId, { lostBackground: null });
                 for (const question of pendingAnswers) {
@@ -949,7 +952,18 @@ export class RunDriver {
 
             if (
                 error instanceof EngineFailure &&
+                error.code === 'usage_limit' &&
+                !signal.aborted &&
+                !(run.chatId && getChat(store.db, run.chatId)?.workflowRunId)
+            ) {
+                this.onLimit(run, { status: 'rejected' });
+                return { kind: 'limit', until: runs.limits.pausedUntil(run.engine) as number };
+            }
+
+            if (
+                error instanceof EngineFailure &&
                 error.retryable &&
+                error.code !== 'usage_limit' &&
                 failures < MAX_TRANSIENT_FAILURES &&
                 !signal.aborted
             ) {
@@ -1078,7 +1092,7 @@ export class RunDriver {
 
         const delivered = skillAvailable(this.deps.config.systemSkillsDir, 'orchestrate')
             ? prompt
-            : prompt.replace(/^Follow clowdy:orchestrate\.\s*/, '');
+            : withoutEntryLine(prompt);
 
         return {
             prompt: compact ? delivered : `${delivered}${suffix}`,
@@ -1249,6 +1263,10 @@ export class RunDriver {
 
         try {
             for await (const event of session) {
+                // An adapter can already be yielding an event when another run aborts this turn for a limit.
+                if (live.pausedUntil !== undefined && live.ended?.aborted) {
+                    throw new EngineFailure('The engine was interrupted by a usage limit');
+                }
                 const advances =
                     event.type === 'done' ||
                     (event.type === 'text' && event.delta.length > 0 && event.agentId === undefined) ||
@@ -1633,7 +1651,7 @@ export class RunDriver {
                 store.emit(run.projectId, {
                     type: 'notice',
                     level: far ? 'error' : 'warn',
-                    text: `${engineName(run.engine, this.deps.agents)} reached its usage limit${far ? ` and is paused until ${formatMoment(until, now)}, more than a day from now` : `; its runs continue at ${formatMoment(until, now)}`}`,
+                    text: `${engineName(run.engine, this.deps.agents)} reached its usage limit${far ? ` and is paused until ${formatMoment(until, now)}, more than a day from now` : `; its runs will retry at ${formatMoment(until, now)}`}`,
                 })
             );
         }
@@ -1648,7 +1666,7 @@ export class RunDriver {
                 live.turn?.abort();
             } else if (current.status === 'blocked' && current.usageLimitUntil !== undefined) {
                 runs.setStatus(runId, 'blocked', {
-                    reason: `${engineName(run.engine, this.deps.agents)} is at its usage limit until ${formatMoment(until, now)}; this run continues then`,
+                    reason: `${engineName(run.engine, this.deps.agents)} is at its usage limit; retrying at ${formatMoment(until, now)}`,
                     usageLimitUntil: until,
                 });
             }
@@ -1675,7 +1693,7 @@ export class RunDriver {
                 usageLimitUntil: until,
                 reason:
                     retry.kind === 'limit'
-                        ? `${engineName(run.engine, this.deps.agents)} is at its usage limit until ${formatMoment(until!, now)}; this run continues then`
+                        ? `${engineName(run.engine, this.deps.agents)} is at its usage limit; retrying at ${formatMoment(until!, now)}`
                         : `${engineName(run.engine, this.deps.agents)} is busy (${firstLine(retry.message)}); trying again in ${Math.ceil(retry.delayMs / 1000)} s`,
             });
         });
@@ -1752,6 +1770,44 @@ export class RunDriver {
 
         const open = run.status === 'waiting_background' && (run.background?.length ?? 0) > 0;
         const text = result?.trim() || lastTurnText(store.db, run.id, live.told?.seq);
+        // A completed assistant message, not a streamed update or the empty closure of a lingering session.
+        const answer = lastTurnText(store.db, run.id, live.told?.seq);
+        const lastItem = store.db
+            .query(`
+            SELECT json_extract(body, '$.kind') AS kind, seq FROM stream_items
+            WHERE run_id = ? AND json_extract(body, '$.kind') NOT IN ('note', 'reasoning')
+            ORDER BY seq DESC LIMIT 1
+        `)
+            .get(run.id) as { kind: string; seq: number } | null;
+        if (
+            run.chatId &&
+            answer &&
+            run.role === 'orchestrator' &&
+            lastItem?.kind === 'assistant' &&
+            lastItem.seq > (live.told?.seq ?? 0)
+        ) {
+            const descendants = store.db
+                .query(`
+                WITH RECURSIVE tree(id) AS (
+                    SELECT id FROM chats WHERE parent_chat_id = ? AND archived_at IS NULL
+                    UNION ALL
+                    SELECT c.id FROM chats c JOIN tree ON c.parent_chat_id = tree.id WHERE c.archived_at IS NULL
+                )
+                SELECT 1 FROM runs WHERE archived_at IS NULL
+                  AND status NOT IN ('succeeded', 'failed', 'cancelled', 'interrupted')
+                  AND (parent_run_id IS NOT NULL AND root_run_id = ? OR chat_id IN (SELECT id FROM tree))
+                LIMIT 1
+            `)
+                .get(run.chatId, run.id);
+            if (descendants) {
+                const reply = { id: crypto.randomUUID(), at: Date.now(), runId: run.id };
+                store.db
+                    .query('UPDATE chats SET intermediate_reply = ? WHERE id = ?')
+                    .run(JSON.stringify(reply), run.chatId);
+                const chat = getChat(store.db, run.chatId);
+                if (chat) store.emit(chat.projectId, { type: 'chat.upserted', chat });
+            }
+        }
         const tells = text !== undefined || open || live.told?.open === true;
 
         const told = { open, seq: nextSeq(store.db, run.id) - 1 };

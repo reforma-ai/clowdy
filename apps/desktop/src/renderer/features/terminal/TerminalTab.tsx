@@ -7,19 +7,19 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Terminal } from '@clowdy/icons/14';
 import { Plus } from '@clowdy/icons/16';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { useProjectState, useProjectUi } from '../../stores';
 import { codeQuote } from '../chats/codeQuote';
 import { quoteIntoComposer, useHasComposer } from '../chats/composerBridge';
+import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { isPlaceReady, panelPlace } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
+import { TerminalHost } from './TerminalHost';
 import styles from './TerminalTab.module.css';
 import { TerminalView } from './TerminalView';
 import { terminalLabels } from './terminalLabels';
 import { useTerminalsStore } from './useTerminalsStore';
-
-import '@xterm/xterm/css/xterm.css';
 
 import type { FolderId, ProjectId, WorkspaceId } from '@clowdy/protocol';
 import type { TerminalSession } from './TerminalsStore';
@@ -29,49 +29,15 @@ import type { TerminalSession } from './TerminalsStore';
  * are there when the tab comes back. `onEmptied` is told when the daemon takes the shell away and it was the folder's last.
  */
 export function TerminalShell({ session, onEmptied }: { session: TerminalSession; onEmptied?: () => void }) {
-    const { transport } = useRootStore();
     const ui = useProjectUi();
     const store = useTerminalsStore();
     const hasComposer = useHasComposer();
-    const hostRef = useRef<HTMLDivElement>(null);
+    const onGone = useCallback(() => {
+        store.forget(session);
 
-    useEffect(() => {
-        const host = hostRef.current;
-
-        if (!host) return;
-
-        const view =
-            session.view instanceof TerminalView
-                ? session.view
-                : new TerminalView(session, {
-                      transport,
-                      onGone: () => {
-                          store.forget(session);
-
-                          if (
-                              store.sessionsOf(session.info.projectId, session.info.folderId, session.info.workspaceId)
-                                  .length === 0
-                          )
-                              onEmptied?.();
-                      },
-                  });
-
-        session.view = view;
-        view.mount(host);
-
-        const resize = new ResizeObserver(() => view.fit());
-        // The xterm paints its own colors: the theme is a class on <html>.
-        const theme = new MutationObserver(() => view.syncTheme());
-
-        resize.observe(host);
-        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-
-        return () => {
-            resize.disconnect();
-            theme.disconnect();
-            view.unmount();
-        };
-    }, [session, store, transport, onEmptied]);
+        if (store.sessionsOf(session.info.projectId, session.info.folderId, session.info.workspaceId).length === 0)
+            onEmptied?.();
+    }, [store, session, onEmptied]);
 
     useEffect(() => {
         const view = session.view;
@@ -97,7 +63,7 @@ export function TerminalShell({ session, onEmptied }: { session: TerminalSession
 
     return (
         <>
-            <div ref={hostRef} className={styles.host} data-terminal="" />
+            <TerminalHost session={session} onGone={onGone} />
             <Show when={session.status === 'reconnecting'}>
                 <div className={styles.banner}>
                     <Text variant="sm" color="secondary">
@@ -152,6 +118,11 @@ function TerminalBar({
         <TabStrip
             aria-label="Terminals"
             end={
+                <div className={styles.close}>
+                    <ClosePanelButton />
+                </div>
+            }
+            afterTabs={
                 <Button
                     className={styles.add}
                     size="sm"

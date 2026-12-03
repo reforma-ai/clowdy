@@ -6,12 +6,17 @@
     padding-inline-end: var(--spacing-24);
 }
 
-.branches {
-    min-block-size: 150px;
+.branchValue {
+    width: 100%;
+    justify-content: space-between;
 }
 
-.loading {
+.previewStatus {
     display: flex;
+    min-height: var(--spacing-64);
+    align-items: center;
+    justify-content: center;
+    text-align: center;
 }
 
 .detail {

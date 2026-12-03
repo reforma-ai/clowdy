@@ -190,6 +190,51 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
 
 const fromChat = (chat: Chat): MessageSource => ({ kind: 'thread', chatId: chat.id, title: chat.title });
 const told = (sender: Chat, text: string) => `[Message from thread "${sender.title}" (${sender.id})]\n\n${text}`;
+
+test('a thread result reaches its parent after both resume from a usage limit', async () => {
+    const { root, spawn, runOf, chatOf, noticesTo } = await setup({ timings: SHORT_TIMINGS });
+    const parent = await root('parent waits', latch());
+    const child = await spawn(parent.run, 'child hits limit', async function* ({ number, signal }) {
+        yield { type: 'session', sessionId: `s-${number}` };
+        yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 500 };
+        await untilAborted(signal);
+    });
+
+    await waitFor(() => runOf(child.threadId).status === 'blocked', 'the child to wait for the limit');
+    await waitFor(
+        () => noticesTo(parent.chat.id).some(batch => batch.some(item => item.chatId === child.threadId)),
+        'the parent to receive the result',
+        10000
+    );
+    expect(chatOf(parent.chat.id).queuePaused).toBeUndefined();
+    expect(chatOf(child.threadId).queuePaused).toBeUndefined();
+});
+
+test('a result arriving during the parent usage limit is delivered after recovery', async () => {
+    const { root, spawn, runOf, chatOf, noticesTo } = await setup({ timings: SHORT_TIMINGS });
+    const parent = await root('parent waiting for work', latch());
+    const gate = latch();
+    const child = await spawn(parent.run, 'independent child', answers(gate, 'finished'), { engine: 'claude' });
+    await spawn(parent.run, 'limit trigger', async function* ({ number, signal }) {
+        yield { type: 'session', sessionId: `s-${number}` };
+        yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 1500 };
+        await untilAborted(signal);
+    });
+
+    await waitFor(() => runOf(parent.chat.id).status === 'blocked', 'the parent to wait for the limit');
+    gate.release();
+    await waitFor(
+        () => chatOf(parent.chat.id).queue?.some(item => item.from?.kind === 'threadNotice') === true,
+        'the result to queue'
+    );
+    expect(chatOf(parent.chat.id).queuePaused).toBeUndefined();
+    await waitFor(
+        () => noticesTo(parent.chat.id).some(batch => batch.some(item => item.chatId === child.threadId)),
+        'the result to be delivered',
+        10000
+    );
+    expect(chatOf(parent.chat.id).queuePaused).toBeUndefined();
+});
 /** A turn's system prompt before the system skills inlined after it, which name `ask_user` and the like themselves. */
 const framed = (prompt: string | undefined) => prompt?.split('<skill name=')[0];
 /** What a thread's agent is told of its parent for these facts (the daemon's wording is not under test), with the base of its own worktree when it has one. */
@@ -350,6 +395,19 @@ describe('chat.promote', () => {
 });
 
 describe('thread_spawn', () => {
+    test('records a parent reply while a thread still works', async () => {
+        const { root, spawn, chatOf } = await setup();
+        const parentGate = latch();
+        const childGate = latch();
+        const parent = await root('Reply while nested', parentGate);
+        await spawn(parent.run, 'Nested work', held(childGate));
+        parentGate.release();
+        await waitFor(() => !!chatOf(parent.chat.id).intermediateReply, 'the parent reply');
+        expect(chatOf(parent.chat.id).intermediateReply).toMatchObject({ runId: parent.run.id });
+        expect(chatOf(parent.chat.id).completion).toBeUndefined();
+        childGate.release();
+    });
+
     test('uses role and default settings and explicit inheritance', async () => {
         const { h, root, spawn } = await setup();
         const parent = await root('Delegation parent', latch(), { model: 'big', effort: 'high' });
@@ -447,7 +505,9 @@ describe('thread_spawn', () => {
             from: fromChat(parent.chat),
         });
         expect(turnOf('and report what you find')).toMatchObject({
-            prompt: withAttribution('Follow clowdy:orchestrate.\n\nLook into the cache\nand report what you find'),
+            prompt: withAttribution(
+                '<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nLook into the cache\nand report what you find'
+            ),
             model: 'big',
             effort: 'high',
         });
@@ -609,14 +669,15 @@ describe('thread_spawn', () => {
             message: expect.stringContaining(`Task ${a.key} already has an active run`),
         });
 
-        // A task whose dependency is not Done makes the thread wait.
+        // The thread starts even while its prerequisite is unfinished.
+        on('Do B', held(latch()));
         const waiting = await exec(parent.run, 'thread_spawn', { prompt: 'Do B', tasks: [b.key] });
 
         expect(waiting.state).toBe('working');
-        expect(h.run(chatOf(waiting.threadId).orchestratorRunId as string)).toMatchObject({
-            status: 'blocked',
-            statusReason: `Waiting for ${a.key}`,
-        });
+        await waitFor(
+            () => h.run(chatOf(waiting.threadId).orchestratorRunId as string).status === 'running',
+            'the dependent thread to run'
+        );
 
         // The run of a chat started from a task may give the task to a thread of its own; then the thread has it.
         const { task: c } = await exec(parent.run, 'task_create', { title: 'C' });
@@ -824,15 +885,16 @@ describe('thread_stop', () => {
         await waitFor(() => grandchild.run().status === 'cancelled', 'the grandchild to stop');
     });
 
-    test('stops a thread that waits for a task it depends on, and leaves one that has no run yet', async () => {
-        const { h, store, project, chatOf, exec, root } = await setup();
+    test('stops a thread with an unfinished dependency, and leaves one that has no run yet', async () => {
+        const { h, store, project, chatOf, exec, root, on } = await setup();
         const parent = await root('Plan the release', latch());
         const { task: a } = await exec(parent.run, 'task_create', { title: 'A' });
         const { task: b } = await exec(parent.run, 'task_create', { title: 'B', dependsOn: [a.key] });
+        on('Do B', held(latch()));
         const waiting = await exec(parent.run, 'thread_spawn', { prompt: 'Do B', tasks: [b.key] });
         const run = () => h.run(chatOf(waiting.threadId).orchestratorRunId as string);
 
-        expect(run().status).toBe('blocked');
+        await waitFor(() => run().status === 'running', 'the dependent thread to run');
         expect(await exec(parent.run, 'thread_stop', { thread: waiting.threadId })).toEqual({
             stopped: true,
             state: 'stopped',
@@ -3364,7 +3426,8 @@ describe('thread_spawn with a worktree', () => {
         const { task: first } = await exec(parent.run, 'task_create', { title: 'First' });
         const { task: second } = await exec(parent.run, 'task_create', { title: 'Second', dependsOn: [first.key] });
 
-        // The thread waits for the first task, which gives the test time to put something in the way of its worktree.
+        // Hold the only project slot while putting something in the way of the worktree.
+        h.ok('project.update', { projectId: parent.run.projectId, settings: { maxParallelRuns: 1 } });
         const waiting = await exec(parent.run, 'thread_spawn', {
             prompt: 'Rework the importer',
             tasks: [second.key],
@@ -3375,7 +3438,7 @@ describe('thread_spawn with a worktree', () => {
         expect(waiting.state).toBe('working');
         mkdirSync(path, { recursive: true });
         writeFileSync(join(path, 'note.txt'), "somebody's\n");
-        await exec(parent.run, 'task_update', { taskId: first.key, status: 'done' });
+        h.ok('project.update', { projectId: parent.run.projectId, settings: { maxParallelRuns: 2 } });
         await waitFor(() => runOf(waiting.threadId).status === 'failed', 'the thread to fail');
 
         // The reason is the step's: the path was left as it is, and the parent hears of it.
@@ -3402,7 +3465,7 @@ describe('thread_spawn with a worktree', () => {
         // The first turn never reached the agent, so the retry carries the brief as well as the message, with the first message's line in front.
         const retried = await waitFor(() => turnOf('Try again'), "the thread's agent to start");
 
-        expect(retried.prompt).toStartWith('Follow clowdy:orchestrate.');
+        expect(retried.prompt).toStartWith('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>');
         expect(retried.prompt).toContain('Rework the importer\n\n[Message from thread');
         expect(retried.cwd).toBe(path);
     });

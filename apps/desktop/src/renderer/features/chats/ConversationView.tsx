@@ -29,8 +29,8 @@ const NO_ITEMS: StreamItem[] = [];
 /** Turn the daemon's queue and pause reasons into the agent's message, keeping unknown formats intact. */
 function usageLimitMessage(reason: string): string {
     return reason.replace(
-        /^(.+?) is at its usage limit until (.+?)(?:; this run continues then)?$/,
-        (_, engine: string, time: string) => `I've hit the ${engine} usage limit, I'll continue at ${time}`
+        /^(.+?) is at its usage limit(?:; retrying at | until )(.+?)(?:; this run continues then)?$/,
+        (_, engine: string, time: string) => `I've hit the ${engine} usage limit.\nI'll try again at ${time}`
     );
 }
 
@@ -129,7 +129,9 @@ export function ConversationView({
     const shown = run && shownRunStatus(run);
     // The daemon's usage-limit reason carries the reset time; other queue and retry reasons remain ordinary live lines.
     const usageLimit =
-        (shown === 'queued' || shown === 'blocked') && run?.statusReason?.includes(' is at its usage limit until ')
+        (shown === 'queued' || shown === 'blocked') &&
+        (run?.statusReason?.includes(' is at its usage limit; retrying at ') ||
+            run?.statusReason?.includes(' is at its usage limit until '))
             ? usageLimitMessage(run.statusReason)
             : undefined;
     // A chat that rests says so at its end, once its agent's provider has dropped the prompt (the agent declares how long it keeps it; none that does not say). A native sub-agent lives in its parent's session and takes no message of its own.

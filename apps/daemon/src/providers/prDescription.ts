@@ -1,23 +1,14 @@
 import { gitRead } from '../domain/git';
 import { PROVIDERS } from './builtin';
+import { PullRequestDescriptionError } from './descriptionError';
 
-import type { GenerateTarget } from './generate';
+import type { PullRequestDescriptionFailure } from './descriptionError';
+import type { GenerateTarget } from './recipe';
 import type { Provider } from './types';
 
-export type PullRequestDescriptionFailure =
-    | 'unsupported'
-    | 'configuration'
-    | 'unavailable'
-    | 'failed'
-    | 'timed_out'
-    | 'too_large';
+export { PullRequestDescriptionError } from './descriptionError';
 
-export class PullRequestDescriptionError extends Error {
-    constructor(readonly reason: PullRequestDescriptionFailure) {
-        super(`Pull request description: ${reason}`);
-        this.name = 'PullRequestDescriptionError';
-    }
-}
+export type { PullRequestDescriptionFailure } from './descriptionError';
 
 export interface PullRequestDescription {
     title: string;

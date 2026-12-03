@@ -2,12 +2,13 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { chatTitleSetting, commitMessageSetting } from '../../engine/acp/catalog';
+import { commitMessageSetting } from '../../engine/acp/catalog';
 import { modePermissions } from '../permissions';
 import { claudeAccount } from './account';
 import { claudeCommitRecipe } from './commitRecipe';
 import { claudeModels } from './models';
 import { claudePullRequest } from './prRecipe';
+import { claudeTitleRecipe } from './titleRecipe';
 
 import type { SettingEffect } from '../../engine/acp/catalog';
 import type { Provider } from '../types';
@@ -57,11 +58,18 @@ export const claude: Provider = {
             throw new Error('Invalid Claude release');
         return data.version;
     },
+    // The native installer of the setup page ("Native Install (Recommended)"; read, not run, on 2026-12-02): it downloads a checksummed binary into `~/.local/bin` and runs
+    // `claude install`, asks nothing, and the copy updates itself and answers `claude update`. The npm copy needs `install.cjs`, cannot update through Clowdy ("update policy is
+    // unknown") and has its own updates switched off, so it comes second.
+    installer: { url: 'https://claude.ai/install.sh', shell: 'bash', preferred: true },
     installGuide: 'https://code.claude.com/docs/en/setup',
     updateGuide: 'https://code.claude.com/docs/en/setup',
+    // `claude update` (its `--help`: "Check for updates and install if available; package-manager installs update through the package manager"), for the copy the person installed.
+    updater: { args: ['update'] },
     gitTextPriority: 1,
     pullRequest: { kind: 'comparison', run: claudePullRequest },
     commitMessage: { kind: 'process', recipe: claudeCommitRecipe },
+    chatTitle: { kind: 'process', recipe: claudeTitleRecipe },
     spec: {
         id: 'claude',
         name: 'Claude Code',
@@ -80,6 +88,8 @@ export const claude: Provider = {
         compact: '/compact',
         // Anthropic keeps a cached prompt for an hour (the owner's figure of 2026-11-28).
         promptCacheTtlMs: 60 * 60_000,
+        // A coding plan or an own endpoint is these two variables (the GLM plan's address as the example).
+        envExample: 'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=your-key',
         // `claude-agent-acp@0.107.0` forks at an exact assistant message (the SDK's `forkSession` with `upToMessageId`), inclusive. Checked through the daemon
         // on 2026-11-20 against the pin: `.briefback/message-actions/research/real-checks.md`.
         fork: true,
@@ -134,7 +144,6 @@ export const claude: Provider = {
                 default: false,
                 effect: on => ({ env: { CLAUDE_CODE_ARTIFACT: on ? '1' : '0' } }),
             },
-            chatTitleSetting('Claude Code'),
             commitMessageSetting('Claude Code'),
             {
                 id: 'promptSuggestions',
@@ -144,8 +153,6 @@ export const claude: Provider = {
                 effect: on => ({ env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: on ? null : 'false' } }),
             },
         ],
-        // A stray key in the daemon's environment would move billing off the user's subscription; a key the user wants goes in the agent's `env`.
-        scrub: [/^ANTHROPIC_API_KEY$/, /^ANTHROPIC_AUTH_TOKEN$/, /^CLAUDE_CODE_OAUTH_TOKEN$/],
         login: 'claude auth login',
         // Hide tools that need a terminal and Claude's native Workflow tool; Clowdy provides its own workflows.
         sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } } },

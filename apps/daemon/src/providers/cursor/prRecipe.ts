@@ -1,7 +1,7 @@
-import { PullRequestDescriptionError } from '../prDescription';
+import { PullRequestDescriptionError } from '../descriptionError';
 import { CursorGenerationError, generateWithCursor } from './generate';
 
-import type { GenerateTarget } from '../generate';
+import type { GenerateTarget } from '../recipe';
 
 export async function cursorPullRequest(
     prompt: string,

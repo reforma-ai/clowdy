@@ -83,6 +83,7 @@ test('merges a fetched origin branch into the current branch without a merge com
         commits: 1,
         mode: 'fast-forward',
     });
+    expect(plan.commitList?.map(commit => commit.sha)).toEqual([sourceCommit]);
     expect(await result(merge(selection, plan))).toEqual({
         state: 'done',
         target: 'next',
@@ -92,7 +93,7 @@ test('merges a fetched origin branch into the current branch without a merge com
     expect(git(path, 'branch', '--show-current')).toBe('next');
     expect(git(path, 'rev-parse', 'HEAD')).toBe(sourceCommit);
     expect(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/heads')).toBe('refs/heads/main');
-    expect(await preview(selection)).toMatchObject({ mode: 'up-to-date', commits: 0 });
+    expect(await preview(selection)).toMatchObject({ mode: 'up-to-date', commits: 0, commitList: [] });
 });
 
 test('uses the destination checkout fast-forward policy and rejects a preview whose outcome changed', async () => {
@@ -202,7 +203,7 @@ test('rebases only the current branch and retains the original source', async ()
     const path = makeRepo(tempDir('git-merge'));
     identify(path);
     git(path, 'switch', '-q', '-c', 'next');
-    commitFile(path, 'next-1.txt');
+    const first = commitFile(path, 'next-1.txt');
     const original = commitFile(path, 'next-2.txt');
     git(path, 'switch', '-q', 'main');
     const source = commitFile(path, 'main.txt');
@@ -212,6 +213,7 @@ test('rebases only the current branch and retains the original source', async ()
     const plan = await preview(selection);
 
     expect(plan).toMatchObject({ mode: 'rebase', replayCommits: 2, sourceCommit: source, targetCommit: original });
+    expect(plan.commitList?.map(commit => commit.sha)).toEqual([original, first]);
     expect((await call({ action: 'preview', ...selection, direction: 'into' })).status).toBe(400);
     expect(await result(merge(selection, plan))).toMatchObject({ state: 'done', target: 'next' });
     expect(git(path, 'branch', '--show-current')).toBe('next');
@@ -219,6 +221,43 @@ test('rebases only the current branch and retains the original source', async ()
     expect(git(path, 'rev-parse', 'HEAD~2')).toBe(source);
     expect(git(path, 'rev-parse', 'HEAD')).not.toBe(original);
     expect(left(path)).toEqual([]);
+});
+
+test('omits a clean cherry-pick from the commits selected for rebase', async () => {
+    const path = makeRepo(tempDir('git-merge'));
+    identify(path);
+    git(path, 'switch', '-q', '-c', 'next');
+    const picked = commitFile(path, 'shared.txt');
+    const unique = commitFile(path, 'next.txt');
+    git(path, 'switch', '-q', 'main');
+    commitFile(path, 'main.txt');
+    git(path, 'cherry-pick', picked);
+    git(path, 'switch', '-q', 'next');
+    const { preview } = await open(path);
+
+    const plan = await preview({ direction: 'from', branch: 'main', current: 'next', strategy: 'rebase' });
+
+    expect(plan.commitList?.map(commit => commit.sha)).toEqual([unique]);
+});
+
+test('includes the branch merge in commits selected for a topology-preserving rebase', async () => {
+    const path = makeRepo(tempDir('git-merge'));
+    identify(path);
+    git(path, 'switch', '-q', '-c', 'next');
+    git(path, 'switch', '-q', '-c', 'side');
+    const side = commitFile(path, 'side.txt');
+    git(path, 'switch', '-q', 'next');
+    const next = commitFile(path, 'next.txt');
+    git(path, 'merge', '--no-ff', '-m', 'Merge side', 'side');
+    const mergeCommit = git(path, 'rev-parse', 'HEAD');
+    git(path, 'switch', '-q', 'main');
+    commitFile(path, 'main.txt');
+    git(path, 'switch', '-q', 'next');
+    const { preview } = await open(path);
+
+    const plan = await preview({ direction: 'from', branch: 'main', current: 'next', strategy: 'rebase' });
+
+    expect(new Set(plan.commitList?.map(commit => commit.sha))).toEqual(new Set([mergeCommit, next, side]));
 });
 
 test('refuses to overwrite an ignored path used by an intermediate rebase commit', async () => {
@@ -349,6 +388,7 @@ test('merges diverged branches in the existing destination checkout and pushes o
         conflictCheck: 'clean',
     });
     expect(plan.targetPath).toBeDefined();
+    expect(plan.commitList?.map(commit => commit.sha)).toEqual([sourceCommit]);
 
     const outcome = await result(merge(selection, plan));
     const commit = git(path, 'rev-parse', 'refs/heads/next');

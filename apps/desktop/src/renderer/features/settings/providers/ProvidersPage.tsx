@@ -1,12 +1,16 @@
+import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { useEffect } from 'react';
+import { toast } from '@clowdy/components/Toast';
+import { useEffect, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../../stores';
 import { ReadFailed } from '../ReadFailed';
+import { ChatTitlesRow } from './ChatTitlesRow';
+import { NodeNotice } from './NodeNotice';
 import { ProviderCard } from './ProviderCard';
 import styles from './ProvidersPage.module.css';
-import { providerAgents } from './providerView';
+import { nodeNotice, providerAgents } from './providerView';
 
 /** How often the page asks for the agents while it is open; the daemon reads again only what is older than its own freshness. */
 const POLL_MS = 60_000;
@@ -19,6 +23,31 @@ export function ProvidersPage() {
     const { agents, status, error, refresh } = useAgents();
     const root = useRootStore();
     const providers = providerAgents(agents);
+    const node = nodeNotice(providers);
+    const updatable = providers.filter(
+        agent =>
+            agent.enabled &&
+            agent.canUpdate &&
+            agent.release?.state === 'available' &&
+            agent.maintenance?.state !== 'running'
+    );
+    const [updatingAll, setUpdatingAll] = useState(false);
+
+    /** One `agent.maintain` for each provider with a newer version; they run side by side, each as its own job, and a refusal is a toast that names the provider. */
+    const updateAll = async () => {
+        setUpdatingAll(true);
+
+        const results = await Promise.all(
+            updatable.map(agent => root.command({ type: 'agent.maintain', id: agent.id, action: 'update' }))
+        );
+
+        results.forEach((result, index) => {
+            if (!result.ok) toast.error({ message: `${updatable[index]!.name}: ${result.error.message}` });
+        });
+
+        await root.refreshAgents();
+        setUpdatingAll(false);
+    };
 
     // The daemon reads accounts and usage again when somebody asks for the agents and its last read is old, and it lets a
     // finished sign-in lapse the same way: what the app fetched an hour ago is not what the page should show.
@@ -57,14 +86,38 @@ export function ProvidersPage() {
                     onRetry={() => void refresh()}
                 />
             )}
+            {providers.length > 0 && <ChatTitlesRow agents={providers} />}
             {providers.length === 0 ? (
                 <PanelEmptyState fill={false} label="The daemon lists no agents" />
             ) : (
-                <div className={styles.cards}>
-                    {providers.map(agent => (
-                        <ProviderCard key={agent.id} agent={agent} />
-                    ))}
-                </div>
+                <SettingsLayout.Section
+                    title="Provider CLIs"
+                    description={
+                        updatable.length > 0
+                            ? `${updatable.length} ${updatable.length === 1 ? 'update is' : 'updates are'} available`
+                            : 'The command line tools behind the providers'
+                    }
+                    action={
+                        updatable.length > 0 && (
+                            <Button
+                                variant="filled"
+                                color="primary"
+                                size="sm"
+                                isPending={updatingAll}
+                                onPress={() => void updateAll()}
+                            >
+                                Update all
+                            </Button>
+                        )
+                    }
+                >
+                    <div className={styles.cards}>
+                        {node && <NodeNotice notice={node} />}
+                        {providers.map(agent => (
+                            <ProviderCard key={agent.id} agent={agent} />
+                        ))}
+                    </div>
+                </SettingsLayout.Section>
             )}
         </SettingsLayout.Page>
     );

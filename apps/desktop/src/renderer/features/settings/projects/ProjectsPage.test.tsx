@@ -27,7 +27,13 @@ import type { FolderSettings, ProjectId } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 const confirm = vi.hoisted(() => vi.fn());
-const toasts = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn(), success: vi.fn() }));
+const toasts = vi.hoisted(() => ({
+    info: vi.fn(),
+    error: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+    progress: vi.fn(() => ({ update: vi.fn(), close: vi.fn() })),
+}));
 
 const square = vi.hoisted(() => vi.fn<(file: Blob) => Promise<string>>());
 
@@ -203,6 +209,9 @@ function type(input: HTMLInputElement, value: string) {
 beforeEach(() => {
     confirm.mockReset();
     toasts.error.mockReset();
+    toasts.warning.mockClear();
+    toasts.success.mockClear();
+    toasts.progress.mockClear();
     square.mockReset();
     sortables.clear();
     container = document.createElement('div');
@@ -425,6 +434,55 @@ describe('ProjectsPage project', () => {
         });
 
         expect(sent).toEqual([{ type: 'chat.delete', chatId: 'c-2' }]);
+        await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
+        expect(toasts.progress.mock.results.at(-1)!.value.update).toHaveBeenLastCalledWith(1);
+    });
+
+    it('continues a partially failed deletion after leaving the page', async () => {
+        const data = createFixtureData();
+        const old = data.chats.find(chat => chat.id === 'c-2')!;
+        old.archivedAt = Date.now() - 40 * 24 * 60 * 60 * 1000;
+        data.chats.push({ ...old, id: 'c-extra' as typeof old.id, title: 'Extra' });
+        let finish!: () => void;
+        const pending = new Promise<void>(resolve => {
+            finish = resolve;
+        });
+        await open(
+            FIXTURE_PROJECT_ID,
+            base => ({
+                command: async input => {
+                    if (input.type === 'chat.delete' && input.chatId === 'c-2') {
+                        await pending;
+                        return {
+                            ok: false as const,
+                            requestId: 'r',
+                            error: { code: 'conflict' as const, message: 'Busy' },
+                        };
+                    }
+                    return base.command(input);
+                },
+            }),
+            data
+        );
+        await vi.waitFor(() => expect(named('Delete chats').disabled).toBe(false));
+        await click(named('Delete chats'));
+        const result = lastConfirm().onConfirm();
+        expect(result).toBeUndefined();
+        expect(toasts.progress).toHaveBeenLastCalledWith(expect.objectContaining({ total: 2 }));
+        const progress = toasts.progress.mock.results.at(-1)!.value;
+        expect(progress.update).not.toHaveBeenCalled();
+        act(() => reactRoot.render(null));
+        await act(async () => {
+            finish();
+            await pending;
+        });
+        await vi.waitFor(() =>
+            expect(toasts.warning).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    message: expect.stringContaining('1 deleted, 1 failed'),
+                })
+            )
+        );
     });
 
     it('renames on blur, and puts the name back on Escape', async () => {
