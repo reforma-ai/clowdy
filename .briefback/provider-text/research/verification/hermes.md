@@ -2,7 +2,7 @@
 
 Verdict: **pass, in the person's own `HERMES_HOME`**, with two side effects a recipe has to accept or clean: a session row (removable by Hermes' own command) and a background gateway process that stays up for 10 minutes. A recipe is possible on Hermes 0.23.6 with the owner's Anthropic login: no tools in the request, our instruction added to Hermes' system prompt through an environment variable, the person's `SOUL.md`, memory and project `AGENTS.md` skipped, JSON events with an exit code, 2.8 to 15 s.
 
-Run on 2026-12-03, macOS, empty folders under `/tmp/ptv/work/`. Five real calls on the owner's login (model: what the owner's config picks, Sonnet 5.5 per the owner; the stream-json `init` event printed an empty model name), about 12 stand-in runs. Harmless text only.
+Run on 2026-12-03, macOS, empty folders under `/tmp/ptv/work/`. Seven real calls on the owner's login (model: what the owner's config picks, Sonnet 5.5 per the owner; the stream-json `init` event printed an empty model name), about 12 stand-in runs. Harmless text only.
 
 ## The passing recipe
 
@@ -75,5 +75,5 @@ A `config.yaml` `agent.system_prompt` marker did not appear while the env instru
 - The request of the real route (Anthropic, signed in): it cannot be pointed at a stand-in without sending the token elsewhere. The stand-in shows what Hermes sends with the same flags to a custom provider.
 - The login failure case (nothing was signed out or changed).
 - `hermes -z`, an empty `-t ''`, `hermes tools`, plugins and hooks in the person's config (the owner has none), a `config.yaml` with a `system_prompt` or an `mcp_servers` block that Hermes starts eagerly.
-- Two runs at once, and the cost in the plan: the real calls were short (895 to 28,620 input tokens).
+- The cost in the plan: the real calls were short (895 to 28,620 input tokens). Two recipe runs at once on the real home both finished with exit 0 and the same title in 7.3 s (their two sessions were deleted).
 - Windows.

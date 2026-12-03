@@ -2,7 +2,7 @@
 
 Verdict: **pass**, with an isolated home. A recipe is possible on `grok` 1.0.98 with the owner's existing login. The login is passed as a file path, and everything else (home, session folder, config scans) is a throwaway folder. The earlier candidates are **not** a recipe: with `--tools ''` on the real home, the tools stayed on and the person's files reached the request (run 1 below); the earlier `--permission-mode plan` run on the real home left a session with tool definitions.
 
-Run on 2026-12-03, `grok` 1.0.98 (`11c359439e88`), macOS, in empty folders under `/tmp/ptv/work/`. Four real model calls in this pass (plus the one call of the earlier pass, below). Harmless text only.
+Run on 2026-12-03, `grok` 1.0.98 (`11c359439e88`), macOS, in empty folders under `/tmp/ptv/work/`. Six real model calls in this pass (plus the one call of the earlier pass, below). Harmless text only.
 
 ## The passing recipe
 
@@ -59,6 +59,7 @@ Method: snapshot of `$HOME` top level and of `~/.grok`, `~/.copilot`, `~/.gemini
 - A tool added in a later version is not in the denylist. Re-read `tool_definitions.json` from a session of the new version, or check `tools.length` after an update, before trusting it. There is no "deny everything" flag; `--tools` with a name that matches nothing leaves all tools on.
 - The recipe interface (`Recipe.env`) is fixed per agent, while `HOME` and `GROK_HOME` have to be a folder that exists and is cleaned up. A recipe needs either a fixed folder under the data directory (each run adds a session folder: needs a cleanup) or a hook to create one per run. Not decided here.
 - `XAI_API_KEY` and other `GROK_*` variables of the person's own environment were not tested; the daemon's `target.env` would pass them. Not checked whether an API key in the environment takes the place of the login file.
+- Two runs at once on the same isolated `GROK_HOME` both finished in 4.2 s with `success` and the same title (two session folders in it).
 - The 5-minute stuck deadline (docs) and how a stalled network behaves were not run.
 - Windows (`GROK_AUTH_PATH` and a different home) was not run.
 - Whether `--reasoning-effort low` is accepted by every model, and what happens on a model that rejects it, was not run (one model, `grok-4.7`).

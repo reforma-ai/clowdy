@@ -2,7 +2,7 @@
 
 Verdict: **pass**, on the owner's login, with an isolated `COPILOT_HOME`. A recipe is possible on `copilot` 1.0.119 (installed by Homebrew, `/opt/homebrew/bin/copilot`): no tools in the request, the person's instruction files and MCP servers not loaded, our instruction added to Copilot's own system prompt through a custom agent, JSON-lines output with an exit code, 5 to 11 s.
 
-Run on 2026-12-03, macOS, in empty folders under `/tmp/ptv/work/`. Six real runs on the owner's login (five answered and used one premium request each, the sixth failed before the model on purpose); 13 stand-in runs (no login, no quota). Harmless text only.
+Run on 2026-12-03, macOS, in empty folders under `/tmp/ptv/work/`. Eight real runs on the owner's login (seven answered and used one premium request each, one failed before the model on purpose); 13 stand-in runs (no login, no quota). Harmless text only.
 
 ## The passing recipe
 
@@ -91,4 +91,5 @@ Real answers (isolated `COPILOT_HOME`, the flags above):
 - Not signed in: nothing in the isolated home or the keychain was changed, so the failure for a missing login was not seen. A bogus `COPILOT_GITHUB_TOKEN` was ignored (the run still answered on the stored login).
 - Windows, Linux and a proxy. On this Mac the login was found with a fresh `COPILOT_HOME`, which points to the keychain. The config help documents a `storeTokenPlaintext` setting for a token kept in a file; where the token is in `COPILOT_HOME`, an isolated home loses the login.
 - The premium cost of other models (`--model`): only `auto` was used.
-- Whether the agent file in a shared `COPILOT_HOME` survives concurrent runs (two runs at once were not tried).
+- Steering is not certain: with the strong agent text the bare message gave a title in 2 of 3 runs (`Fix Settings Login Redirect` twice, once `I couldn’t access the workspace or make code changes because no file/shell tools are available.`). Put the task in the prompt too (`Write a title of 3 to 6 words for this message: ...` answered correctly), not only in the agent file.
+- Two runs at once on the same `COPILOT_HOME` both finished with exit 0 and parseable output (7.8 s and 8.6 s), each in its own session folder.
