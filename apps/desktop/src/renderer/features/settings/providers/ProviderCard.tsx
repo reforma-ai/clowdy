@@ -157,7 +157,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             (agent.release?.state === 'unknown' ||
                                 agent.release?.state === 'current' ||
                                 agent.release?.state === 'checking') && (
-                                <Text as="span" variant="xs" color="secondary">
+                                <Text as="span" variant="xs" color="secondary" className={styles.checkUpdates}>
                                     <Button
                                         variant="inline"
                                         isPending={rescanning || agent.release?.state === 'checking'}
@@ -226,7 +226,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     {agent.canInstall && agent.maintenance?.state !== 'running' && (
                         <SplitButton
                             variant="filled"
-                            color="primary"
+                            color="contrast"
                             size="sm"
                             isPending={commands.pending.has('maintain:install')}
                             spinnerPlacement="start"
@@ -402,25 +402,25 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 </DialogLayout>
             </Dialog>
 
-            {usage && (
+            {usage && usage.windows.length > 0 && (
                 <SettingsLayout.Block>
                     <UsageBlock usage={usage} />
                 </SettingsLayout.Block>
             )}
 
-            {(agent.permissions?.presets.length ?? 0) > 0 && (
-                <SettingsLayout.Block data-dim={!isOn || undefined} className={styles.settings}>
+            {isOn && (agent.permissions?.presets.length ?? 0) > 0 && (
+                <SettingsLayout.Block>
                     <PermissionPresets agent={agent} commands={commands} />
                 </SettingsLayout.Block>
             )}
 
-            {settings.length > 0 && (
-                <SettingsLayout.Block data-dim={!isOn || undefined} className={styles.settings}>
+            {isOn && settings.length > 0 && (
+                <SettingsLayout.Block>
                     <ProviderSettings name={agent.name} settings={settings} commands={commands} />
                 </SettingsLayout.Block>
             )}
 
-            <SettingsLayout.Block data-dim={!isOn || undefined} className={styles.settings}>
+            <SettingsLayout.Block>
                 <ProviderAdvanced agent={agent} commands={commands} />
             </SettingsLayout.Block>
         </SettingsLayout.Card>

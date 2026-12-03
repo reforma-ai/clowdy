@@ -616,6 +616,48 @@ describe('the cards', () => {
 });
 
 describe('the switch of a provider', () => {
+    it.each(['disabled', 'missing', 'needs-runtime'] as const)(
+        'hides settings but lets the user save a program path when %s',
+        async state => {
+            await start(
+                withAgent('claude', agent => {
+                    if (state === 'disabled') agent.enabled = false;
+                    else agent.status = state;
+                })
+            );
+
+            const claude = card('Claude Code');
+            expect(claude.querySelector('[aria-label="Claude Code settings"]')).toBeNull();
+            expect(permissionSelect(claude)).toBeNull();
+            await press(button(claude, 'Advanced'));
+            await vi.waitFor(() => expect(claude.querySelector('input[type="text"]')).not.toBeNull());
+            const field = claude.querySelector<HTMLInputElement>('input[type="text"]')!;
+            await act(async () => {
+                field.focus();
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '/opt/claude');
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+                field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            });
+            await vi.waitFor(() =>
+                expect(store.agents.find(agent => agent.id === 'claude')?.overrides?.path).toBe('/opt/claude')
+            );
+        }
+    );
+
+    it('shows settings again when a provider is turned back on', async () => {
+        await start(
+            withAgent('claude', agent => {
+                agent.enabled = false;
+            })
+        );
+        expect(card('Claude Code').querySelector('[aria-label="Claude Code settings"]')).toBeNull();
+        await press(switchOf(card('Claude Code'), 'Use Claude Code in Clowdy'));
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'claude')?.enabled).toBe(true));
+        await draw();
+        expect(switchOf(card('Claude Code'), 'Memory')).not.toBeNull();
+        expect(permissionSelect(card('Claude Code'))).not.toBeNull();
+    });
+
     it('turns it off through the daemon, and then its usage is gone and the card says it is off', async () => {
         await start();
 
@@ -1191,7 +1233,7 @@ describe('the usage', () => {
         }
     });
 
-    it('says why there is nothing to show, and shows the last reading when a new one failed', async () => {
+    it('hides empty usage and shows the last reading when a new one failed', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.usage = {
@@ -1202,7 +1244,7 @@ describe('the usage', () => {
             })
         );
 
-        expect(card('Codex').textContent).toContain('there are no plan limits');
+        expect(card('Codex').querySelector('section[aria-label="Usage"]')).toBeNull();
         expect(card('Codex').querySelector('[role="progressbar"]')).toBeNull();
 
         act(() => reactRoot.unmount());
@@ -1219,7 +1261,7 @@ describe('the usage', () => {
         expect(card('Claude Code').querySelector('[data-stale]')).toBeNull();
     });
 
-    it('asks the person to sign in when the daemon has no limits and no words on why', async () => {
+    it('hides usage when no limits are available', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
@@ -1227,7 +1269,7 @@ describe('the usage', () => {
             })
         );
 
-        expect(card('Codex').textContent).toContain('Sign in to see your limits');
+        expect(card('Codex').querySelector('section[aria-label="Usage"]')).toBeNull();
     });
 });
 
