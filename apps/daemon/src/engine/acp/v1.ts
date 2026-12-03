@@ -507,7 +507,7 @@ export class V1Layer implements ProtocolLayer {
                     deps.costs.set(id, mapper.cost);
                 }
 
-                const failure = stopFailure(item.response.stopReason, agent.name);
+                const failure = stopFailure(item.response.stopReason, agent.name) ?? mapper.failure;
 
                 this.answered = !failure;
                 const prediction =

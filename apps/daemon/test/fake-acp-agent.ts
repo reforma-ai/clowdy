@@ -24,6 +24,8 @@ import { agent, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@a
  *   fail <code> <message>       fails the prompt with a JSON-RPC error
  *   sleep <ms>                  waits; a cancel ends the prompt with `cancelled`
  *   crash                       writes to stderr and exits with code 3
+ *   compaction <status> <reason> <messageId> [<error type> <error message...>]
+ *                               OpenCode's report of a compaction: a `session_info_update` with `_meta["opencode/compaction"]` (status `started`, `completed` or `failed`)
  *   title <text>                a `session_info_update` that names the session (FAKE_ACP_TITLES=1 gives the agent `sessionCapabilities.title` and `session/set_title`)
  *   echo                        at the end of the prompt, a title that is the whole text of the prompt, as Codex gives until its own is ready
  *   late <ms> <text>            a title <ms> after the prompt is answered, as Codex names a session when its turn is over
@@ -753,6 +755,22 @@ const app = agent({ name: 'fake-acp-agent' })
                                     rateLimitType: 'five_hour',
                                     utilization: 0.95,
                                     resetsAt: Number(resetsAt),
+                                },
+                            },
+                        });
+                        break;
+                    }
+                    case 'compaction': {
+                        const [status, reason, messageId, type, ...message] = rest;
+
+                        await send({
+                            sessionUpdate: 'session_info_update',
+                            _meta: {
+                                'opencode/compaction': {
+                                    status,
+                                    reason,
+                                    messageId,
+                                    ...(type && { error: { type, message: message.join(' ') } }),
                                 },
                             },
                         });

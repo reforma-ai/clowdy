@@ -305,6 +305,92 @@ describe('compaction', () => {
     });
 });
 
+describe("OpenCode's compaction marker", () => {
+    const report = (status: string, reason = 'manual', error?: { type: string; message: string }): SessionUpdate => ({
+        sessionUpdate: 'session_info_update',
+        _meta: { 'opencode/compaction': { status, reason, messageId: 'msg_1', ...(error && { error }) } },
+    });
+    const template = { type: 'compaction.failed', message: 'Compaction summary did not match the required template' };
+
+    test('a compaction that starts and ends is a `compact` call that runs and is done', () => {
+        const { events, mapper } = run([report('started'), report('completed')]);
+
+        expect(tools(events).map(event => event.type === 'tool' && [event.name, event.state])).toEqual([
+            ['compact', 'running'],
+            ['compact', 'done'],
+        ]);
+        expect(mapper.failure).toBeUndefined();
+    });
+
+    test('a failure, with no start before it, is a failed `compact` call that carries the reason, and fails the turn the person asked for', () => {
+        const { events, mapper } = run([chunk('Working'), report('failed', 'manual', template)]);
+
+        // The message that was open ends before the compaction line.
+        expect(events.map(event => event.type)).toEqual(['text', 'text', 'tool']);
+        expect(tools(events)).toEqual([
+            {
+                type: 'tool',
+                toolCallId: 'opencode-compaction-msg_1',
+                name: 'compact',
+                input: { title: 'Compact conversation' },
+                state: 'error',
+                error: 'Compaction summary did not match the required template',
+            },
+        ]);
+        expect(mapper.failure).toEqual({
+            type: 'error',
+            message:
+                'OpenCode could not compact the conversation: Compaction summary did not match the required template. The model has to write its summary in the format OpenCode asks for, and this one did not.',
+            code: 'unknown',
+        });
+    });
+
+    test("another reason is told in OpenCode's own words, and no reason says so", () => {
+        const other = run([
+            report('failed', 'manual', { type: 'compaction.unavailable', message: 'Nothing to compact yet' }),
+        ]);
+        const none = run([report('failed', 'manual')]);
+
+        expect(other.mapper.failure).toMatchObject({
+            message: 'OpenCode could not compact the conversation: Nothing to compact yet',
+        });
+        expect(none.mapper.failure).toMatchObject({
+            message: 'OpenCode could not compact the conversation: OpenCode gave no reason',
+        });
+    });
+
+    test('a compaction OpenCode started itself that fails leaves the turn to OpenCode', () => {
+        for (const reason of ['auto', 'overflow']) {
+            const { events, mapper } = run([report('started', reason), report('failed', reason, template)]);
+
+            expect(tools(events).at(-1)).toMatchObject({ state: 'error' });
+            expect(mapper.failure).toBeUndefined();
+        }
+    });
+
+    test('a compaction the turn stopped is not a failure', () => {
+        for (const type of ['aborted', 'compaction.interrupted']) {
+            const { events, mapper } = run([
+                report('started'),
+                report('failed', 'manual', { type, message: 'The operation was aborted' }),
+            ]);
+
+            expect(tools(events).at(-1)).toMatchObject({ state: 'error', error: STOPPED_TOOL });
+            expect(mapper.failure).toBeUndefined();
+        }
+    });
+
+    test('a title or a session name alone says nothing of a compaction', () => {
+        const { events } = run([
+            { sessionUpdate: 'session_info_update', title: 'Fix the login form' },
+            { sessionUpdate: 'session_info_update', _meta: { 'opencode/compaction': { status: 'paused' } } },
+            { sessionUpdate: 'session_info_update', _meta: { 'opencode/compaction': 'started' } },
+        ]);
+
+        expect(tools(events)).toEqual([]);
+    });
+});
+
 describe("sub-agents, as Claude's adapter reports them without child sessions", () => {
     const stamp = (parentToolUseId: string, toolName?: string) => ({
         claudeCode: { parentToolUseId, ...(toolName && { toolName }) },

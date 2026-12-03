@@ -55,10 +55,37 @@ describe('Pi models', () => {
             state: 'ok',
             models: [
                 { id: 'local/org/model-two', name: 'local/org/model-two' },
-                { id: 'openai/model-one', name: 'openai/model-one' },
+                {
+                    id: 'openai/model-one',
+                    name: 'openai/model-one',
+                    efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+                    defaultEffort: 'medium',
+                },
             ],
             fetchedAt: 42,
         });
+    });
+
+    test('a model that reasons has the reasoning levels of Pi and one that does not has none, so the slider shows for the first only', async () => {
+        const pi = program(
+            'pi',
+            `
+            printf 'provider  model     context  max-out  thinking  images\nlocal     plain     8.2K     1.0K     no        no\nlocal     thinker   8.2K     1.0K     yes       no\n'
+        `
+        );
+        const catalog = new ModelCatalog({ registry: registryOf({ pi }), cwd: root, now: () => 7 });
+        const { models } = await catalog.get('pi');
+
+        expect(models.find(model => model.id === 'local/plain')).toEqual({ id: 'local/plain', name: 'local/plain' });
+        expect(models.find(model => model.id === 'local/thinker')?.efforts).toEqual([
+            'off',
+            'minimal',
+            'low',
+            'medium',
+            'high',
+            'xhigh',
+            'max',
+        ]);
     });
 
     test('does not turn empty or failed CLI output into a model', async () => {
