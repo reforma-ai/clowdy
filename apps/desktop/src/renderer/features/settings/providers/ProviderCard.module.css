@@ -62,11 +62,6 @@
     grid-column: 1 / -1;
 }
 
-/* A provider that is off keeps its settings readable, so the person sees what they would be turning back on. */
-.settings[data-dim] {
-    opacity: 0.6;
-}
-
 .updateLog {
     display: block;
     white-space: pre-wrap;
