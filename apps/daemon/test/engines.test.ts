@@ -46,7 +46,7 @@ describe('the engines of a daemon', () => {
         expect(engines.get('claude')?.canFork).toBe(true);
         expect(engines.get('codex')?.canFork).toBe(true);
 
-        for (const id of ['cursor', 'opencode', 'antigravity', 'copilot', 'grok', 'hermes']) {
+        for (const id of ['cursor', 'kimi', 'qwen', 'opencode', 'antigravity', 'copilot', 'grok', 'hermes']) {
             expect(engines.get(id)?.canFork).toBe(false);
         }
 
