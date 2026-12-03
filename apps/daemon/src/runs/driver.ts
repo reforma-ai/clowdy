@@ -851,7 +851,9 @@ export class RunDriver {
                 this.reapIdleProcess(id);
             }
             if (this.sessions < config.maxProcesses) break;
-            this.idleLeases.values().next().value?.turn?.abort();
+            // A revoked lease remains in the map until close completes. Skip it so
+            // a slow close cannot hide another lease that can release capacity.
+            [...this.idleLeases.values()].find(lease => !lease.ended?.aborted)?.turn?.abort();
             if (Date.now() >= deadline) {
                 throw new EngineFailure(
                     `${this.sessions} engine processes are alive, the most this daemon allows (CLOWDY_MAX_PROCESSES); the run was not started`
@@ -1685,10 +1687,13 @@ export class RunDriver {
                 !chat.workflowRunId &&
                 !live.ended?.aborted &&
                 !this.isCompactCommand(run.engine, live.prompt) &&
-                this.idleLeases.size < 2 &&
-                this.sessions < this.deps.config.maxProcesses &&
+                this.deps.config.maxProcesses > 1 &&
                 session.retainIdle?.();
             if (canRetain) {
+                // New sessions get a chance even when older sessions cannot compact.
+                // A revoked process stays counted and registered until close completes.
+                const retained = [...this.idleLeases.values()].filter(lease => !lease.ended?.aborted);
+                if (retained.length >= 2) retained[0]?.turn?.abort();
                 live.idleLease = true;
                 this.idleLeases.set(run.id, live);
                 live.idleTimer = setTimeout(() => live.turn?.abort(), 60 * 60_000);

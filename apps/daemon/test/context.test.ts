@@ -116,6 +116,121 @@ const storedStream = (h: Harness, runId: string) =>
         .map(row => JSON.parse((row as { body: string }).body));
 
 describe('Claude idle sessions', () => {
+    test('evicts another idle session when an earlier eviction is still closing at capacity', async () => {
+        const releaseClose = latch();
+        const { h, claude, project } = await setup(
+            async function* (turn) {
+                yield session(turn);
+                yield { type: 'done', result: 'answer' };
+                await turn.hold(latch());
+            },
+            finishing,
+            { maxProcesses: 3 }
+        );
+        const original = claude.start.bind(claude);
+        let closing = false;
+        claude.start = options => {
+            const number = claude.turns.length + 1;
+            const current = original(options);
+            const close = current.close.bind(current);
+            return Object.assign(current, {
+                retainIdle: () => true,
+                close: async () => {
+                    if (number === 1) {
+                        closing = true;
+                        await releaseClose.wait();
+                    }
+                    await close();
+                },
+            });
+        };
+        try {
+            const first = await start(h, project.id);
+            await turnEnded(h, claude, first.runId, 1);
+            const second = await start(h, project.id);
+            await turnEnded(h, claude, second.runId, 2);
+            const third = await start(h, project.id);
+            await turnEnded(h, claude, third.runId, 3);
+            await waitFor(() => closing, 'first lease closing');
+            const fourth = await start(h, project.id);
+            await waitFor(() => claude.turns.length === 4, 'fourth session to start');
+            expect(claude.closedAt[1]).toBeLessThanOrEqual(claude.startedAt[3]);
+            expect(claude.closedAt[0]).toBeUndefined();
+            await waitFor(() => h.run(fourth.runId).status === 'succeeded', 'fourth turn to end');
+        } finally {
+            releaseClose.release();
+        }
+    });
+
+    test('a later eligible session can compact when earlier idle sessions occupy the lease limit', async () => {
+        const compact = latch();
+        const { h, claude, project } = await setup(async function* (turn) {
+            yield session(turn);
+            yield context(turn.number < 3 ? 1_000 : 250_000, 1_000_000);
+            yield { type: 'done', result: 'answer' };
+            if (turn.number === 3 && (await turn.hold(compact))) {
+                yield { type: 'tool', toolCallId: 'idle-third', name: 'compact', input: {}, state: 'done' };
+                yield context(90_000, 1_000_000);
+            }
+            await turn.hold(latch());
+        });
+        const original = claude.start.bind(claude);
+        claude.start = options => Object.assign(original(options), { retainIdle: () => true });
+        const first = await start(h, project.id);
+        await turnEnded(h, claude, first.runId, 1);
+        const second = await start(h, project.id);
+        await turnEnded(h, claude, second.runId, 2);
+        const third = await start(h, project.id);
+        await turnEnded(h, claude, third.runId, 3);
+        compact.release();
+        await waitFor(() => h.run(third.runId).context?.used === 90_000, 'later session compaction');
+        expect(storedStream(h, third.runId).some(item => item.kind === 'tool' && item.name === 'compact')).toBe(true);
+        await waitFor(() => claude.closedAt[0] !== undefined, 'oldest session closed');
+    });
+
+    test('simultaneous messages wait for their own evicted sessions to close', async () => {
+        const releaseClose = latch();
+        const { h, claude, project } = await setup(async function* (turn) {
+            yield session(turn);
+            yield { type: 'done', result: 'answer' };
+            await turn.hold(latch());
+        });
+        const original = claude.start.bind(claude);
+        let closing = false;
+        claude.start = options => {
+            const number = claude.turns.length + 1;
+            const current = original(options);
+            const close = current.close.bind(current);
+            return Object.assign(current, {
+                retainIdle: () => true,
+                close: async () => {
+                    if (number === 1) {
+                        closing = true;
+                        await releaseClose.wait();
+                    }
+                    await close();
+                },
+            });
+        };
+        const first = await start(h, project.id);
+        await turnEnded(h, claude, first.runId, 1);
+        const second = await start(h, project.id);
+        await turnEnded(h, claude, second.runId, 2);
+        const third = await start(h, project.id);
+        await turnEnded(h, claude, third.runId, 3);
+        await waitFor(() => closing, 'first lease closing');
+        h.ok('chat.send', { chatId: first.chat.id, text: 'first next' });
+        h.ok('chat.send', { chatId: second.chat.id, text: 'second next' });
+        await waitFor(() => claude.turns.some(turn => turn.prompt.startsWith('second next')), 'second message');
+        expect(claude.turns.some(turn => turn.prompt.startsWith('first next'))).toBe(false);
+        releaseClose.release();
+        await waitFor(() => claude.turns.some(turn => turn.prompt.startsWith('first next')), 'first message');
+        expect(claude.turns.filter(turn => turn.prompt.startsWith('first next'))).toHaveLength(1);
+        expect(claude.turns.filter(turn => turn.prompt.startsWith('second next'))).toHaveLength(1);
+        const index = claude.turns.findIndex(turn => turn.prompt.startsWith('first next'));
+        expect(claude.closedAt[0]).toBeLessThanOrEqual(claude.startedAt[index]);
+    });
+
     test('evicts an idle session before starting work when process capacity is full', async () => {
         const secondTurn = latch();
         const { h, claude, project } = await setup(
