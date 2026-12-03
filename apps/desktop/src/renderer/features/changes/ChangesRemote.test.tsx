@@ -1526,6 +1526,43 @@ describe('merging branches from the sync menu', () => {
 });
 
 describe('Create PR in the sidebar', () => {
+    it('uses a newly selected base for generated and browser PR creation', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        await openMenu();
+        await press(item('Change base'));
+        await settle();
+        await press(document.querySelector('[role="option"][data-key="dev"]')!);
+        await settle();
+        await settle();
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.pullRequest.value;
+                if (!current?.isRepository) throw new Error('Expected a repository');
+                model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+            })
+        );
+        const originalInfo = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await originalInfo(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        expect(buttonOf('More pull request actions')).toBeDefined();
+        await press(buttonOf('More pull request actions')!);
+        await settle();
+        await press(item('Create PR on GitHub'));
+        await settle();
+        expect(opened).toEqual(['https://github.com/acme/car-rental/compare/dev...clowdy%2Fab12cd34?quick_pull=1']);
+        await press(createPRButton()!);
+        expect(create).toHaveBeenCalledWith(
+            FIXTURE_PROJECT_ID,
+            expect.anything(),
+            expect.objectContaining({ base: expect.objectContaining({ name: 'dev' }) }),
+            expect.any(AbortSignal)
+        );
+        await settle();
+    });
+
     it('sends the disabled attribution preference when generating a PR', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         const create = vi.spyOn(transport, 'createGitPullRequest');
@@ -2230,8 +2267,8 @@ describe('Create PR in the sidebar', () => {
         expect(push).toHaveBeenCalledTimes(1);
         expect(opened).toEqual([
             host === 'gitlab'
-                ? 'https://gitlab.com/acme/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34'
-                : 'https://github.com/acme/app/compare/clowdy%2Fab12cd34?quick_pull=1',
+                ? 'https://gitlab.com/acme/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34&merge_request%5Btarget_branch%5D=main'
+                : 'https://github.com/acme/app/compare/main...clowdy%2Fab12cd34?quick_pull=1',
         ]);
     });
 
@@ -2497,7 +2534,7 @@ describe('Create PR in the sidebar', () => {
         await press(buttonOf('Create merge request')!);
         await settle();
         expect(opened).toEqual([
-            'https://gitlab.com/acme/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34',
+            'https://gitlab.com/acme/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34&merge_request%5Btarget_branch%5D=main',
         ]);
         expect(create).not.toHaveBeenCalled();
         expect(syncButton()).toBeDefined();
@@ -2533,7 +2570,7 @@ describe('Create PR in the sidebar', () => {
                 await press(buttonOf('Create pull request on GitHub')!);
             }
             await settle();
-            expect(opened).toEqual(['https://github.com/acme/app/compare/clowdy%2Fab12cd34?quick_pull=1']);
+            expect(opened).toEqual(['https://github.com/acme/app/compare/main...clowdy%2Fab12cd34?quick_pull=1']);
             expect(create).not.toHaveBeenCalled();
             if (access === 'ready') expect(createPRButton()).toBeDefined();
         }

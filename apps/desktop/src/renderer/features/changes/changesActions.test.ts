@@ -518,6 +518,18 @@ describe('canCreatePullRequest', () => {
 describe('GitLab merge request link', () => {
     const repo = { host: 'gitlab.com', owner: 'group/subgroup', name: 'project' };
 
+    it('uses the selected comparison branch as the target', () => {
+        const link = gitLabMergeRequestLink(status({ base: { ...READY, name: 'origin/release/v2' } }), repo)!;
+        expect(new URL(link).searchParams.get('merge_request[target_branch]')).toBe('release/v2');
+    });
+
+    it('does not silently use the default target when the selected base is unavailable', () => {
+        expect(
+            gitLabMergeRequestLink(status({ base: { state: 'no_base', name: 'release/v2' } }), repo)
+        ).toBeUndefined();
+        expect(gitLabMergeRequestLink(status({ base: { ...READY, name: 'abcdef1' } }), repo)).toBeUndefined();
+    });
+
     it('opens the published source branch in a nested project without choosing a target', () => {
         const head = { kind: 'branch', name: 'feature/a+b&c', commit: 'a'.repeat(40) } as const;
         expect(
@@ -542,6 +554,16 @@ describe('GitLab merge request link', () => {
 
 describe('GitHub pull request link', () => {
     const repo = { host: 'github.com', owner: 'acme', name: 'app' };
+
+    it('uses the selected comparison branch as the base', () => {
+        const link = gitHubPullRequestLink(status({ base: { ...READY, name: 'origin/release/v2' } }), repo)!;
+        expect(link).toContain('/compare/release%2Fv2...feature');
+    });
+
+    it('does not silently use the default base when the selected base is unavailable', () => {
+        expect(gitHubPullRequestLink(status({ base: { state: 'no_base', name: 'release/v2' } }), repo)).toBeUndefined();
+        expect(gitHubPullRequestLink(status({ base: { ...READY, name: 'abcdef1' } }), repo)).toBeUndefined();
+    });
 
     it('opens the published branch without specifying a base', () => {
         const head = { kind: 'branch', name: 'feature/a+b&c', commit: 'a'.repeat(40) } as const;
