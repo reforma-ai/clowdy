@@ -193,6 +193,10 @@ export class HttpTransport implements Transport {
         return this.#read(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`);
     }
 
+    getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
+        return this.#read(`${ROUTES.projectGitHead(projectId)}?${placeQuery(place)}`);
+    }
+
     getGitStatus(projectId: ProjectId, place: PlaceRef): Promise<GitStatus> {
         return this.#read(`${ROUTES.projectGitStatus(projectId)}?${placeQuery(place)}`);
     }

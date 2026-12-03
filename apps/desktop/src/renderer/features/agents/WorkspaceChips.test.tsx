@@ -303,6 +303,10 @@ describe('the control', () => {
 
     it('explains a detached existing worktree in its tooltip', async () => {
         const transport = new FixtureTransport();
+        const readHead = transport.getGitHead.bind(transport);
+        vi.spyOn(transport, 'getGitHead').mockImplementation((projectId, place) =>
+            place.workspaceId ? Promise.resolve({ branch: '5c4d3e2', detached: true }) : readHead(projectId, place)
+        );
         vi.spyOn(transport, 'getFolderGit').mockResolvedValue({
             isRepository: true,
             branch: 'main',
@@ -426,6 +430,7 @@ describe('the control', () => {
 
     it('says a detached HEAD by its short hash in the pill and on the row of the main worktree', async () => {
         const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getGitHead').mockResolvedValue({ branch: '5c4d3e2', detached: true });
 
         vi.spyOn(transport, 'getFolderGit').mockResolvedValue({
             isRepository: true,
@@ -1110,6 +1115,8 @@ describe('a folder that offers no worktree', () => {
         vi.spyOn(transport, 'getFolderGit').mockReturnValue(new Promise<FolderGit>(() => undefined));
         await start({ transport });
 
+        expect(chip()?.textContent).toBe('main');
+
         await press(chip()!);
         expect(menuItem('Main worktree')).toBeTruthy();
         expect(menuItem('New worktree').getAttribute('aria-disabled')).not.toBe('true');
@@ -1533,7 +1540,7 @@ describe('the folder of the page', () => {
         await draw(() => ui().setDraftFolder(API.id));
 
         expect(folderChip()?.textContent).toBe('car-rental-api');
-        expect(chip()?.textContent).toBe('Main worktree');
+        expect(chip()?.textContent).toBe('feature/payments');
         await press(folderChip()!);
         expect(menuItem('car-rental')).toBeDefined();
         expect(menuItems().some(row => row.hasAttribute('data-new-worktree'))).toBe(false);

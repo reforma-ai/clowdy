@@ -9,7 +9,7 @@ import { Composer, type ComposerHandle } from '../chats/Composer';
 import { saveDraft } from '../chats/composerDrafts';
 import { useDraftSending } from '../chats/draftSending';
 import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
-import { refreshFolderGit } from '../openWith';
+import { refreshFolderGit, useFolderGit } from '../openWith';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { openManageWorktrees } from '../worktrees';
 import { draftTarget, visibleChats } from './agentTree';
@@ -70,6 +70,7 @@ export function DraftChat({
     // The main folder is what a chat works in when it names no folder.
     const folderId = target.isMain ? undefined : target.folder.id;
     const repository = useFolderRepository(project.id, target.folder.id);
+    const folderHead = useFolderGit(project.id, target.folder.id);
     const selected = ui.draftWorkspace;
     // The daemon validates an existing path. A stale listing must never send the first message to the main checkout instead.
     const workspace =
@@ -83,6 +84,7 @@ export function DraftChat({
 
     // The worktree the page works in once its row is there: the same the window's tabs show, and the box's `@` list reads.
     const workspaceRow = currentPlace(project, ui).workspace;
+    const workspaceHead = useFolderGit(project.id, target.folder.id, workspaceRow, !!workspaceRow);
     const draftId = ui.draftId;
     const savedDraft = draftId ? ui.newChatDrafts.get(draftId) : undefined;
     const sending = useDraftSending(draftId ? `@new-chat:${project.id}:${draftId}` : undefined);
@@ -227,6 +229,8 @@ export function DraftChat({
                                         />
                                     )}
                                     <WorkspaceChips
+                                        folderHead={folderHead}
+                                        workspaceHead={workspaceHead}
                                         onOpen={() => refreshFolderGit(project.id, target.folder.id)}
                                         folders={folders}
                                         selectedFolderId={target.folder.id}

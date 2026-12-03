@@ -134,6 +134,8 @@ interface WorkspaceChipProps extends FolderChoices {
     restoreRef: (element: HTMLButtonElement | HTMLAnchorElement | null) => void;
     /** The repository the folder is. */
     git: Repository;
+    folderHead?: { branch?: string; detached?: boolean };
+    workspaceHead?: { branch?: string; detached?: boolean; gone?: boolean };
     loading?: boolean;
     /** What the chat is sent with: `undefined` for the folder's own checkout. */
     choice: ChatWorkspaceChoice | undefined;
@@ -168,6 +170,8 @@ interface WorkspaceChipProps extends FolderChoices {
  */
 function WorkspaceChip({
     git,
+    folderHead,
+    workspaceHead,
     loading = false,
     choice,
     workspaceRow,
@@ -256,13 +260,23 @@ function WorkspaceChip({
             description={usersLine(chatsUsing(chats.values(), worktree.path))}
         />
     );
-    const chosen =
+    const known =
         choice?.mode === 'existing'
-            ? (worktrees.find(worktree => samePath(worktree.path, choice.path)) ?? workspaceRow)
+            ? (worktrees.find(worktree => samePath(worktree.path, choice.path)) ??
+              workspaceRow ??
+              sidebarCards.find(card => card.folder.id === selectedFolderId && samePath(card.path, choice.path)))
             : undefined;
+    const chosen =
+        known && workspaceHead?.branch && !workspaceHead.gone
+            ? {
+                  ...known,
+                  branch: workspaceHead.detached ? undefined : workspaceHead.branch,
+                  head: workspaceHead.detached ? workspaceHead.branch : undefined,
+              }
+            : known;
     const base = choice?.mode === 'new' ? (choice.base ?? git.defaultBranch) : git.defaultBranch;
     const canMakeOne = loading || git.defaultBranch !== undefined;
-    const branch = git.branch;
+    const branch = folderHead?.branch ?? git.branch;
     const selected = choice?.mode === 'new' ? 'new' : chosen ? worktreeKey(chosen.path) : 'checkout';
     // The base at the end of the row is pressed, and so is the row under it: react-aria's row takes the release of a press that began on the base as its own and acts. The row's
     // action then leaves the choice alone, since the press was the base's, which opens the list itself.
@@ -338,9 +352,9 @@ function WorkspaceChip({
                       missing: why !== undefined,
                   }
                 : {
-                      label: branch ?? 'Main worktree',
-                      ariaLabel: `Where it runs: Main worktree${branch ? `, ${branchWords(branch, git.detached === true)}` : ''}`,
-                      tooltip: placeTooltip?.(false, undefined, git.detached),
+                      label: branch ?? (loading ? '' : 'Main worktree'),
+                      ariaLabel: `Where it runs: Main worktree${branch ? `, ${branchWords(branch, folderHead?.detached ?? git.detached === true)}` : ''}`,
+                      tooltip: placeTooltip?.(false, undefined, folderHead?.detached ?? git.detached),
                   };
 
     return (
@@ -587,6 +601,8 @@ function RowButton({
 }
 
 export interface WorkspaceChipsProps extends FolderChoices {
+    folderHead?: { branch?: string; detached?: boolean };
+    workspaceHead?: { branch?: string; detached?: boolean; gone?: boolean };
     /** What the daemon says of the folder the new chat is for. */
     repository: FolderRepository;
     /** What the chat will be sent with, including an existing path while the listing is being refreshed. */
@@ -619,6 +635,8 @@ export interface WorkspaceChipsProps extends FolderChoices {
  * hover. The lists come from `useFolderRepository`.
  */
 export function WorkspaceChips({
+    folderHead,
+    workspaceHead,
     repository,
     choice,
     workspaceRow,
@@ -656,6 +674,8 @@ export function WorkspaceChips({
     if (git || loading || choice?.mode === 'new')
         return (
             <WorkspaceChip
+                folderHead={folderHead}
+                workspaceHead={workspaceHead}
                 git={
                     git ?? {
                         isRepository: true,
