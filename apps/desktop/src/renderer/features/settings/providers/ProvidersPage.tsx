@@ -99,7 +99,7 @@ export function ProvidersPage() {
                         updatable.length > 0 && (
                             <Button
                                 variant="filled"
-                                color="primary"
+                                color="contrast"
                                 size="sm"
                                 className={styles.updateAll}
                                 isPending={updatingAll}

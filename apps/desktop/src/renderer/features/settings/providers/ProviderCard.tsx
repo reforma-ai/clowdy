@@ -226,7 +226,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     {agent.canInstall && agent.maintenance?.state !== 'running' && (
                         <SplitButton
                             variant="filled"
-                            color="primary"
+                            color="contrast"
                             size="sm"
                             isPending={commands.pending.has('maintain:install')}
                             spinnerPlacement="start"
