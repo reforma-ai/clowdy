@@ -58,7 +58,7 @@ A `config.yaml` `agent.system_prompt` marker did not appear while the env instru
 
 - **Session.** Each recipe run wrote a session (`source: oneshot`, workspace the temp folder name) to `state.db`, listed only by `hermes sessions list --all`. `hermes sessions delete -y <session_id>` removed it (the id is in the `result` event). I deleted the five I made (`Deleted session 'local-...'`); `hermes sessions list --all` then showed none of mine.
 - **Left by a run and not removable by a Hermes command:** appended lines in `logs/agent.log`, `errors.log`, `gateway*.log`; the gateway's `gateway.pid`, `gateway.sock`, `gateway_state.json`, `runtime/active_sessions.json` while it lives; `cron/ticker_*` files and `kanban.db-shm/-wal` (the gateway's tickers); `models_dev_cache.json`, `cache/`, `spawn-ledger.json`, `installs/<hash>/leases/...` (lease entries per client); `auth.json` and `auth.lock` showed new modification times (credential refresh; I did not read them). No new entry at the top of `$HOME`.
-- **Processes.** I stopped the gateway I had started for the fake home (pid 72215 with its wrapper). The one on the real home is the person's own `--idle-exit` gateway, started by my first real call; it ends itself 10 minutes after the last client (it was still running when I wrote this). I did not kill it.
+- **Processes.** I stopped the gateway I had started for the fake home (pid 72215 with its wrapper). The one on the real home is the person's own `--idle-exit` gateway, started by my first real call; it ended itself at 01:20:37, 10 minutes after the last client call (`gateway.log`: `Gateway stopped`). I did not kill it.
 
 ## Criteria
 
