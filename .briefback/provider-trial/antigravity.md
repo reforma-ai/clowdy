@@ -27,7 +27,7 @@ Sign-in: `agy acp --login` (fake `HOME`, a fake `open` on the PATH, stdin closed
 
 ## Signed in: the real chats (2026-12-02)
 
-Method: a throwaway daemon (`CLOWDY_DATA_DIR`, personal, workspaces and projects folders of its own, real `HOME` so `agy` finds the login) and a throwaway git repo with two harmless text files; raw ACP runs (`probe/acp-chat.mjs`) for what the daemon does not show. About 20 short prompts in all; the weekly quota that `agy usage` reports went from 100% to 89% left.
+Method: a throwaway daemon (`CLOWDY_DATA_DIR`, personal, workspaces and projects folders of its own, real `HOME` so `agy` finds the login) and a throwaway git repo with two harmless text files; raw ACP runs (`probe/acp-chat.mjs`) for what the daemon does not show. About 25 short prompts in all (every one carries Clowdy's system prompt through the daemon, about 15,000 tokens); the weekly quota that `agy usage` reports went from 100% to 84% left, so a Starter Quota account has room for roughly 150 such prompts a week.
 
 `agy models` prints `id<TAB>name` rows (`gemini-4-hydrogen-high`, `-xhigh`, `-medium`, `-low`). `agy usage` prints one row, tab separated: `Gemini Models  Weekly Limit Remaining  91%  2026-12-10T00:45:50Z`.
 

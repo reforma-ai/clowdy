@@ -81,4 +81,10 @@ A Hermes session of Clowdy is stored with source `local`; every `session/new` of
 
 ## Cleanup of the owner's home
 
-See the end of this file (written when the trial finished).
+Done: the 10 sessions of the trial (6 empty `acp` rows from reads, 4 chats; `state.db` had none before; `hermes sessions delete --yes <id>` for each). The gateway that the reads started (`gateway.pid`, `gateway.sock`, a Python process and its `osascript` child) ended by itself ten idle minutes after the last read, and `.clean_shutdown` came back. `~/.zshrc`, `~/.bashrc`, `~/.profile`, `~/.bash_profile` and `config.yaml` have the hashes they had before.
+
+Not cleaned, and not mine to edit: Hermes's own logs (`~/.hermes/logs/agent.log`, `errors.log`, `gateway*.log`), its caches (`cache/model_catalog.json`, `cache/prompt_cache_routes.json`, `provider_models_cache.json`) and runtime state (`state/`, `runtime/`, `cron/` heartbeats), which every run rewrites. **`~/.hermes/auth.json` was rewritten by Hermes itself at 22:11 while it ran** (its hash differs from the one taken before the trial; it holds an `anthropic` credential pool). I did not read or change its values; Hermes updates it as it uses and refreshes the login, so if Hermes or Claude Code ever asks for a login again after this trial, that file is the place to look.
+
+## What the owner has to do
+
+Nothing for chats. To have Hermes ask about shell commands (the app cannot), set its own `approvals` mode in `hermes config`; to stop its second title call, `title_generation.enabled: false`.
