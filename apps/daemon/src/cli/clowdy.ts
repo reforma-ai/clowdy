@@ -43,7 +43,7 @@ export interface CliIo {
 export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     task_list: [
         'clowdy task list                                    # the work in flight; the counts of backlog and closed work come with it',
-        'clowdy task list --ready                            # what can start now: every dependency is done or canceled',
+        'clowdy task list --ready                            # open tasks whose dependencies are done or canceled',
         'clowdy task list --parent CLW-3                     # the open tasks inside CLW-3; --under lists every task below it, --roots the top level',
         'clowdy task list --status done --updated-since 7d   # closed work, when you need it',
         'clowdy task list --query "csv export"               # a text query searches closed tasks too: check before you create a duplicate',

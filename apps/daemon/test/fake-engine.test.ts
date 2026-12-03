@@ -503,13 +503,13 @@ describe('a task started by the user', () => {
         expect(categoryTrail(h, project.id, task.id)).toEqual(['todo', 'active', 'review', 'done']);
     });
 
-    test('a task with an unfinished dependency waits blocked', async () => {
+    test('a task with an unfinished dependency can be canceled before starting', async () => {
         const { h, project } = await setup();
         const first = h.ok('task.create', { projectId: project.id, title: 'First' }).task;
         const second = h.ok('task.create', { projectId: project.id, title: 'Second', dependsOn: [first.id] }).task;
         const { runId } = h.ok('task.start', { taskId: second.id });
 
-        expect(h.run(runId)).toMatchObject({ status: 'blocked', statusReason: 'Waiting for REP-1' });
+        expect(h.run(runId).status).toBe('queued');
         h.ok('run.cancel', { runId });
         expect(h.run(runId).status).toBe('cancelled');
     });

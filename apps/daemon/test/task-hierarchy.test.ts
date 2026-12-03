@@ -4,7 +4,7 @@ import { takeTaskNumber } from '../src/db/projects';
 import { upsertTask } from '../src/db/tasks';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { moveTask } from '../src/domain/tasks';
-import { cleanTempDirs, startHarness, waitFor } from './helpers';
+import { cleanTempDirs, startHarness } from './helpers';
 
 import type { Task } from '@clowdy/protocol';
 import type { Harness } from './helpers';
@@ -388,26 +388,6 @@ describe('closedAt', () => {
 });
 
 describe('a canceled dependency', () => {
-    test('releases a run that waits for it, as a done one does, and a dependency still open keeps it waiting', async () => {
-        const { create, status } = setup();
-        const [first, second, third] = [create('First'), create('Second'), create('Third')];
-        const waiting = create('Waiting', { dependsOn: [first.id, second.id, third.id] });
-        const { runId } = h.ok('task.start', { taskId: waiting.id });
-
-        expect(h.run(runId)).toMatchObject({ status: 'blocked', statusReason: 'Waiting for REP-1, REP-2, REP-3' });
-        h.ok('task.update', { taskId: first.id, statusId: status('canceled') });
-        await waitFor(
-            () => h.run(runId).statusReason === 'Waiting for REP-2, REP-3',
-            'the canceled task to stop blocking'
-        );
-        h.ok('task.update', { taskId: second.id, statusId: status('done') });
-        await waitFor(() => h.run(runId).statusReason === 'Waiting for REP-3', 'the done task to stop blocking');
-        expect(h.run(runId).status).toBe('blocked');
-        h.ok('task.update', { taskId: third.id, statusId: status('canceled') });
-        await waitFor(() => h.run(runId).status !== 'blocked', 'the last dependency to release the run');
-        h.ok('run.cancel', { runId });
-    });
-
     test('a run on a task whose only dependency is canceled starts at once', () => {
         const { create, status } = setup();
         const first = create('First', { statusId: status('canceled') });

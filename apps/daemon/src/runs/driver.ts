@@ -317,7 +317,7 @@ export class RunDriver {
         });
     }
 
-    /** After a restart: runs that were only waiting (for a slot, a dependency, a reset) wait again. */
+    /** After a restart: runs that were only waiting for a slot or retry are launched again. */
     resumeWaiting(): void {
         for (const run of listActiveRuns(this.deps.store.db)) {
             if (run.status === 'queued' || run.status === 'blocked') {
@@ -599,8 +599,6 @@ export class RunDriver {
             if (!['queued', 'blocked'].includes(runs.statusOf(runId))) {
                 return;
             }
-
-            await runs.waitUnblocked(runId, signal);
 
             for (;;) {
                 await runs.acquireSlot(runId, signal);

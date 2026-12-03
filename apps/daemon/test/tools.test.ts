@@ -2454,22 +2454,17 @@ describe('ask_user', () => {
 });
 
 describe('a run on a task', () => {
-    test('waits while the task has unfinished dependencies, and starts by itself when the orchestrator sets the last one Done', async () => {
+    test('starts with an unfinished dependency and keeps it visible to the agent', async () => {
         const { engine, exec, orchestrator, task, h } = await setup();
         const a = await task('A');
         const b = await task('B', { dependsOn: [a.key] });
+        await exec(orchestrator, 'task_update', { taskId: a.key, status: 'review' });
         const { runId } = h.ok('task.start', { taskId: b.id });
 
-        expect(h.run(runId)).toMatchObject({ status: 'blocked', statusReason: 'Waiting for REP-1' });
-        await Bun.sleep(30);
-        expect(engine.turns).toHaveLength(0);
-
-        await exec(orchestrator, 'task_update', { taskId: a.key, status: 'review' });
-        await Bun.sleep(30);
-        expect(h.run(runId).status).toBe('blocked');
-
-        await exec(orchestrator, 'task_update', { taskId: a.key, status: 'done' });
         await waitFor(() => engine.turns.length === 1, 'the dependent run to start');
         expect(h.run(runId).status).toBe('running');
+        expect((await exec(orchestrator, 'task_get', { taskId: b.key })).task.dependsOn).toEqual([
+            expect.objectContaining({ key: a.key, status: 'Review' }),
+        ]);
     });
 });
