@@ -279,6 +279,8 @@ export class RunDriver {
     private unclosed = new Set<string>();
     private unclosedIdle = new Set<string>();
     private idleLeases = new Map<string, LiveRun>();
+    /** Closures already awaited by a start seeking process capacity. */
+    private capacityClaims = new Set<LiveRun>();
     /** Aborted when the daemon stops. A session may run on after its turn (`EngineStartOptions.title`), when its run's own signal is gone. */
     private stopping = new AbortController();
 
@@ -844,23 +846,49 @@ export class RunDriver {
 
         // The sessions of runs that just ended or were cancelled still shut down while the next runs already hold their
         // slots, so a start waits for them before it counts as a runaway. No await between this check and `sessions++`.
-        while (this.sessions >= config.maxProcesses) {
-            // A failed close may have completed later. Reclaim only a recorded process
-            // whose identity is known to have left, never one with no process record.
-            for (const id of this.unclosedIdle) {
-                this.reapIdleProcess(id);
-            }
-            if (this.sessions < config.maxProcesses) break;
-            // A revoked lease remains in the map until close completes. Skip it so
-            // a slow close cannot hide another lease that can release capacity.
-            [...this.idleLeases.values()].find(lease => !lease.ended?.aborted)?.turn?.abort();
-            if (Date.now() >= deadline) {
-                throw new EngineFailure(
-                    `${this.sessions} engine processes are alive, the most this daemon allows (CLOWDY_MAX_PROCESSES); the run was not started`
-                );
-            }
+        let claim: LiveRun | undefined;
+        let claimedAt = 0;
+        const claims = new Set<LiveRun>();
+        try {
+            while (this.sessions >= config.maxProcesses) {
+                // A failed close may have completed later. Reclaim only a recorded process
+                // whose identity is known to have left, never one with no process record.
+                for (const id of this.unclosedIdle) {
+                    this.reapIdleProcess(id);
+                }
+                if (this.sessions < config.maxProcesses) break;
+                const leases = [...this.idleLeases.values()];
+                if (claim && !leases.includes(claim)) {
+                    this.capacityClaims.delete(claim);
+                    claims.delete(claim);
+                    claim = undefined;
+                }
+                // Give the close most of the available wait before trying another.
+                // Keep it claimed so another waiter does not count it twice.
+                if (claim && Date.now() - claimedAt >= 1.5 * config.timings.killGraceMs) claim = undefined;
+                if (!claim) {
+                    // Reuse an already closing process before evicting another. Each
+                    // concurrent starter claims a different process until it exits.
+                    claim =
+                        leases.find(lease => lease.ended?.aborted && !this.capacityClaims.has(lease)) ??
+                        leases.find(lease => !this.capacityClaims.has(lease));
+                    if (claim) {
+                        this.capacityClaims.add(claim);
+                        claims.add(claim);
+                        claimedAt = Date.now();
+                        claim.turn?.abort();
+                    }
+                }
+                if (Date.now() >= deadline) {
+                    throw new EngineFailure(
+                        `${this.sessions} engine processes are alive, the most this daemon allows (CLOWDY_MAX_PROCESSES); the run was not started`
+                    );
+                }
 
-            await sleep(25, signal);
+                await sleep(25, signal);
+            }
+        } finally {
+            for (const lease of claims) this.capacityClaims.delete(lease);
         }
 
         const run = runs.require(runId);
@@ -1687,13 +1715,8 @@ export class RunDriver {
                 !chat.workflowRunId &&
                 !live.ended?.aborted &&
                 !this.isCompactCommand(run.engine, live.prompt) &&
-                this.deps.config.maxProcesses > 1 &&
                 session.retainIdle?.();
             if (canRetain) {
-                // New sessions get a chance even when older sessions cannot compact.
-                // A revoked process stays counted and registered until close completes.
-                const retained = [...this.idleLeases.values()].filter(lease => !lease.ended?.aborted);
-                if (retained.length >= 2) retained[0]?.turn?.abort();
                 live.idleLease = true;
                 this.idleLeases.set(run.id, live);
                 live.idleTimer = setTimeout(() => live.turn?.abort(), 60 * 60_000);
