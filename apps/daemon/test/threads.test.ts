@@ -190,6 +190,25 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
 
 const fromChat = (chat: Chat): MessageSource => ({ kind: 'thread', chatId: chat.id, title: chat.title });
 const told = (sender: Chat, text: string) => `[Message from thread "${sender.title}" (${sender.id})]\n\n${text}`;
+
+test('a thread result reaches its parent after both resume from a usage limit', async () => {
+    const { root, spawn, runOf, chatOf, noticesTo } = await setup({ timings: SHORT_TIMINGS });
+    const parent = await root('parent waits', latch());
+    const child = await spawn(parent.run, 'child hits limit', async function* ({ number, signal }) {
+        yield { type: 'session', sessionId: `s-${number}` };
+        yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 500 };
+        await untilAborted(signal);
+    });
+
+    await waitFor(() => runOf(child.threadId).status === 'blocked', 'the child to wait for the limit');
+    await waitFor(
+        () => noticesTo(parent.chat.id).some(batch => batch.some(item => item.chatId === child.threadId)),
+        'the parent to receive the result',
+        10000
+    );
+    expect(chatOf(parent.chat.id).queuePaused).toBeUndefined();
+    expect(chatOf(child.threadId).queuePaused).toBeUndefined();
+});
 /** A turn's system prompt before the system skills inlined after it, which name `ask_user` and the like themselves. */
 const framed = (prompt: string | undefined) => prompt?.split('<skill name=')[0];
 /** What a thread's agent is told of its parent for these facts (the daemon's wording is not under test), with the base of its own worktree when it has one. */
