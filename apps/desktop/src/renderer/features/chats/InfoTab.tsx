@@ -34,7 +34,7 @@ export function InfoTab() {
     return (
         <div ref={panel} className={styles.column}>
             <PanelHeader>
-                <span />
+                <span>Chat summary</span>
                 <PanelHeader.Actions>
                     <ClosePanelButton />
                 </PanelHeader.Actions>
