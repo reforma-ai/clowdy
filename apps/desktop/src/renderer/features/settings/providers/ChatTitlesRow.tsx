@@ -37,8 +37,10 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
             .map(agent => ({ id: agent.id, label: agent.name, provider: agent.id })),
     ];
     const problem = selected && problemOf(selected);
-    // OpenCode and Pi write with the model the person set up in them: where the message goes is theirs to know, so it is not said to stay here.
+    // OpenCode, Pi and Hermes write with the model the person set up in them: where the message goes is theirs to know, so it is not said to stay here.
     const ownModel = selected?.chatTitles?.ownModel === true;
+    // What a title costs, when the agent bills it (Copilot counts each as a premium request).
+    const cost = selected?.textNote;
 
     async function choose(provider: string | null) {
         setSaving(true);
@@ -58,7 +60,7 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
                     title="Title provider"
                     description="The first message of a chat that its agent does not name itself is sent to this provider to write a short title"
                     footer={
-                        (problem || ownModel) && (
+                        (problem || ownModel || cost) && (
                             <>
                                 {problem && (
                                     <Text variant="sm" color="secondary">
@@ -69,6 +71,11 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
                                     <Text variant="sm" color="secondary">
                                         {selected?.name} sends the message to the model you set up in it, which keeps it
                                         on this machine only if that model runs here
+                                    </Text>
+                                )}
+                                {cost && (
+                                    <Text variant="sm" color="secondary">
+                                        {cost}
                                     </Text>
                                 )}
                             </>

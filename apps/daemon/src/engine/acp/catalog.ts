@@ -35,13 +35,15 @@ export interface AgentSettingSpec {
  */
 export const COMMIT_MESSAGE_SETTING = COMMIT_MESSAGE_SETTING_ID;
 
-export const commitMessageSetting = (agent: string, ownModel = false): AgentSettingSpec => ({
+export const commitMessageSetting = (agent: string, ownModel = false, note?: string): AgentSettingSpec => ({
     id: COMMIT_MESSAGE_SETTING,
     label: 'Commit messages',
-    // An agent that has no model of its own (OpenCode, Pi) sends it to whichever model the person set it up with: where that is, is theirs to know.
-    description: ownModel
-        ? `Send the changed files to the model ${agent} is set up with to write commit messages`
-        : `Send the changed files to ${agent} to write commit messages`,
+    // An agent that has no model of its own (OpenCode, Pi, Hermes) sends it to whichever model the person set it up with: where that is, is theirs to know. `note` is what a run costs, when the agent bills it.
+    description: `${
+        ownModel
+            ? `Send the changed files to the model ${agent} is set up with to write commit messages`
+            : `Send the changed files to ${agent} to write commit messages`
+    }${note ? `. ${note}` : ''}`,
     default: false,
 });
 

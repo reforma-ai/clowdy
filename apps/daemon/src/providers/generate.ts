@@ -10,7 +10,7 @@ import type { Provider } from './types';
 // What the provider modules import from `recipe.ts` (not from here: see the note there) is also what the rest of the daemon takes from this file.
 export { GenerateFailure, runRecipe } from './recipe';
 
-export type { GenerateTarget, PrepareContext, Prepared, Recipe } from './recipe';
+export type { CleanupContext, GenerateTarget, PrepareContext, Prepared, Recipe } from './recipe';
 
 /** What a run is for: the provider has a way of running its agent for each (`Provider.commitMessage`, `Provider.chatTitle`), and the instructions file of each is its own. */
 export type TextKind = 'commitMessage' | 'chatTitle';

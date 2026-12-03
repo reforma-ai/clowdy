@@ -1,4 +1,66 @@
-import type { Provider } from './types';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { commitMessageSetting } from '../engine/acp/catalog';
+import { failedRead, openedSession } from './acp-options';
+import { RpcError } from './appserver';
+import { copilotCommitRecipe, copilotTitleRecipe } from './copilot-text';
+import { pullRequestFrom } from './pullRequestRecipe';
+
+import type { AgentUsage } from '@clowdy/protocol';
+import type { ProbeContext, Provider, ProviderRead } from './types';
+
+/** What a run for text costs, as Copilot's own `result` event reports it (`premiumRequests: 1`). Said where the person chooses Copilot for text. */
+const TEXT_COST = 'Each commit message, pull request description and chat title counts as one premium request';
+
+/** What the card says when Copilot asked for authentication: its chats may still work (see `copilotRead`). */
+const NO_TEXT_LOGIN =
+    'Copilot has no GitHub sign-in that Clowdy can use to write text: use copilot login or gh auth login';
+
+/** JSON-RPC code of ACP's "authentication required", what `session/new` answers a Copilot that has no login. */
+const AUTH_REQUIRED = -32000;
+
+/**
+ * Whether Copilot has a login to write with. Only `session/new` tells (it opens a session with no prompt, so no model call and no premium request), and it leaves a `session-state/<id>` folder in
+ * the Copilot home each time: so the read runs in a `COPILOT_HOME` of its own, which goes at once, and the person's `~/.copilot` is not touched. The variables the text runs do not take
+ * (a provider of their own needs no GitHub sign-in) are left out here too, so `signed-in` means that a run for text can use the login. Never throws.
+ *
+ * **Never `signed-out`**: that status makes the person's Copilot chats read only, and this read cannot tell a person with no login from one whose chats work and whose text runs cannot: a provider
+ * of their own (`COPILOT_PROVIDER_*`), or a token that Copilot keeps in a plain text file under `~/.copilot`, which an empty home does not have. Such a person has no GitHub login for a text
+ * run, so the answer is `unknown` with the reason, which holds back the commit message (it needs `signed-in`) and nothing else, as OpenCode and Pi do.
+ */
+async function copilotRead(context: ProbeContext): Promise<ProviderRead> {
+    const usage: AgentUsage = { state: 'unavailable', windows: [] };
+    const folder = await mkdtemp(join(tmpdir(), 'clowdy-copilot-read-'));
+    const env = Object.fromEntries(
+        Object.entries(context.env).filter(([name]) => !copilotCommitRecipe.scrub?.test(name))
+    );
+
+    try {
+        await openedSession(
+            {
+                ...context,
+                env: {
+                    ...env,
+                    COPILOT_HOME: join(folder, 'home'),
+                    COPILOT_CACHE_HOME: join(folder, 'cache'),
+                    COPILOT_AUTO_UPDATE: 'false',
+                },
+            },
+            ['--acp', '--no-auto-update', '--no-custom-instructions', '--disable-builtin-mcps']
+        );
+
+        return { signIn: { status: 'signed-in' }, usage };
+    } catch (error) {
+        if (error instanceof RpcError && error.code === AUTH_REQUIRED)
+            return { signIn: { status: 'unknown', detail: NO_TEXT_LOGIN }, usage };
+
+        return { signIn: { status: 'unknown', detail: failedRead(error, 'Copilot') }, usage };
+    } finally {
+        await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    }
+}
 
 /**
  * GitHub Copilot CLI over `copilot --acp`, measured on 1.0.119 (macOS arm64, 2026-12-02; `.briefback/provider-trial/copilot.md`), signed in through the owner's `gh`. One real chat
@@ -36,12 +98,21 @@ export const copilot: Provider = {
     // The device flow, which `copilot login` itself picks over SSH and on a Linux box with no display: it prints `To authenticate, visit https://github.com/login/device and
     // enter code XXXX-XXXX` (run to that line and stopped, nobody entered the code). The browser flow is its default on a desktop and was not run: it opens a browser.
     login: { args: ['login', '--device-code'] },
+    read: copilotRead,
+    freshMs: 10 * 60_000,
+    // Writes commit messages, pull request descriptions and chat titles with Copilot's own choice of model, in a home of its own, with no tool (`copilot-text.ts`).
+    gitTextPriority: 6,
+    textNote: TEXT_COST,
+    commitMessage: { kind: 'process', recipe: copilotCommitRecipe },
+    chatTitle: { kind: 'process', recipe: copilotTitleRecipe },
+    pullRequest: pullRequestFrom(copilotCommitRecipe),
     spec: {
         id: 'copilot',
         name: 'GitHub Copilot CLI',
         programs: ['copilot'],
         launch: { kind: 'binary', args: ['--acp'] },
         login: 'copilot login',
+        settings: [commitMessageSetting('GitHub Copilot CLI', false, TEXT_COST)],
         // Copilot treats every ACP client as automation unless it says otherwise (`copilot help acp`); Clowdy is driven by a person.
         clientMeta: { 'github.com/copilot': { interactive: true } },
         // `/compact` is an advertised command that the CLI runs itself, without a model call: on an empty session it answers "Nothing to compact". Compacting a real conversation needs a model call and was not seen.

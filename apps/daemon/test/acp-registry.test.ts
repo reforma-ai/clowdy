@@ -76,16 +76,26 @@ describe('shared agent settings', () => {
         const dataDir = join(root, 'additional-provider');
         const additional = {
             spec: { id: 'other', name: 'Other', programs: ['other'], launch: { kind: 'binary' as const, args: [] } },
-            gitTextPriority: 5,
+            gitTextPriority: 20,
             commitMessage: { kind: 'custom' as const, run: async () => 'fix: example' },
             pullRequest: { kind: 'repository' as const, run: async () => '{"title":"Example","body":"Details"}' },
         };
         const providers = [...PROVIDERS, additional];
         const reg = new AgentRegistry({ discovery: discovery(), dataDir, providers });
         reg.setCommitMessageProvider('other');
-        expect(() => reg.setCommitMessageProvider('hermes')).toThrow(AgentRegistryError);
+        expect(() => reg.setCommitMessageProvider('kimi')).toThrow(AgentRegistryError);
         const reloaded = new AgentRegistry({ discovery: discovery(), dataDir, providers });
-        expect(reloaded.gitTextProviders()).toEqual(['codex', 'claude', 'cursor', 'opencode', 'pi', 'other']);
+        expect(reloaded.gitTextProviders()).toEqual([
+            'codex',
+            'claude',
+            'cursor',
+            'opencode',
+            'pi',
+            'grok',
+            'copilot',
+            'hermes',
+            'other',
+        ]);
         expect(reloaded.setting('other', 'commitMessage')).toBe(true);
         expect(reloaded.setting('codex', 'commitMessage')).toBe(false);
     });
@@ -948,7 +958,16 @@ describe('AgentRegistry', () => {
 
             // The first words are the default: nothing leaves the chat's own provider.
             expect(reg.chatTitleProvider()).toBeUndefined();
-            expect(reg.chatTitleProviders()).toEqual(['claude', 'codex', 'cursor', 'opencode', 'pi']);
+            expect(reg.chatTitleProviders()).toEqual([
+                'claude',
+                'codex',
+                'cursor',
+                'opencode',
+                'copilot',
+                'grok',
+                'hermes',
+                'pi',
+            ]);
             expect(
                 Object.fromEntries(
                     (await reg.list()).map(info => [info.id, info.chatTitles]).filter(([, value]) => value)
@@ -958,13 +977,16 @@ describe('AgentRegistry', () => {
                 codex: { selected: false },
                 cursor: { selected: false },
                 opencode: { selected: false, ownModel: true },
+                copilot: { selected: false },
+                grok: { selected: false },
+                hermes: { selected: false, ownModel: true },
                 pi: { selected: false, ownModel: true },
             });
 
             reg.setChatTitleProvider('cursor');
             expect(await choice()).toEqual(['cursor']);
             // Nobody else can be chosen, and a refused choice changes nothing.
-            expect(() => reg.setChatTitleProvider('hermes')).toThrow(AgentRegistryError);
+            expect(() => reg.setChatTitleProvider('antigravity')).toThrow(AgentRegistryError);
             expect(() => reg.setChatTitleProvider('nobody')).toThrow(AgentRegistryError);
             expect(reg.chatTitleProvider()).toBe('cursor');
 
@@ -989,7 +1011,7 @@ describe('AgentRegistry', () => {
             mkdirSync(dataDir);
             writeFileSync(
                 join(dataDir, 'agents.json'),
-                JSON.stringify({ agents: [], overrides: {}, chatTitleProvider: 'hermes' })
+                JSON.stringify({ agents: [], overrides: {}, chatTitleProvider: 'antigravity' })
             );
             console.warn = (...args) => void warned.push(args);
 
