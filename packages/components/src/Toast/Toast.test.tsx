@@ -220,3 +220,19 @@ it('keeps cancellable progress visible when swiped and lets Cancel stop it', asy
     await act(async () => root.unmount());
     element.remove();
 });
+
+it('shows a spinner for ongoing work until the toast is closed', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<ToastRegion />));
+    let key = '';
+    await act(async () => {
+        key = toast.queue.add({ title: 'Working', spinner: true });
+    });
+    expect(document.querySelector('[data-toast] [role="status"][aria-hidden="true"]')).not.toBeNull();
+    await act(async () => toast.queue.close(key));
+    expect(document.querySelector('[data-toast] [role="status"][aria-hidden="true"]')).toBeNull();
+    await act(async () => root.unmount());
+    element.remove();
+});

@@ -57,8 +57,10 @@ export function useAgentCommands(agentId: string) {
 
             const result = await root.command(input);
 
+            if (root.disposed) return false;
             if (result.ok) {
                 await root.refreshAgents();
+                if (root.disposed) return false;
                 await settle?.();
             } else toast.error({ message: result.error.message });
 

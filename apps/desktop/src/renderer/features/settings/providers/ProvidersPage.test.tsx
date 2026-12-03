@@ -16,7 +16,11 @@ import type { Transport } from '../../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const toasts = vi.hoisted(() => ({ error: vi.fn<(options: { message: string }) => void>(), success: vi.fn() }));
+const toasts = vi.hoisted(() => ({
+    error: vi.fn<(options: { message: string }) => void>(),
+    success: vi.fn(),
+    queue: { add: vi.fn(() => 'progress'), close: vi.fn() },
+}));
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
@@ -89,6 +93,8 @@ function withAgent(id: string, change: (agent: AgentInfo) => void) {
 beforeEach(() => {
     toasts.error.mockClear();
     toasts.success.mockClear();
+    toasts.queue.add.mockReset().mockReturnValue('progress');
+    toasts.queue.close.mockClear();
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -515,7 +521,7 @@ describe('the cards', () => {
         expect(button(document, 'Cancel')).toBeUndefined();
     });
 
-    it('opens an interactive update terminal and cancels its process', async () => {
+    it('closes an interactive update terminal without stopping its process', async () => {
         const base = withAgent('codex', agent => {
             agent.canUpdate = true;
             agent.maintenance = {
@@ -538,8 +544,15 @@ describe('the cards', () => {
         await start(base);
         await press(button(card('Codex'), 'Updating'));
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"] [data-terminal]')).not.toBeNull());
-        await press(button(document, 'Cancel'));
-        expect(close).toHaveBeenCalledWith('terminal-update');
+        await press(
+            [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
+                item => item.textContent?.trim() === 'Close'
+            )
+        );
+        expect(close).not.toHaveBeenCalled();
+        await vi.waitFor(() =>
+            expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ spinner: true }))
+        );
     });
 
     it('opens recent update output without expanding the provider card', async () => {
@@ -1654,7 +1667,7 @@ describe('install and update operations', () => {
         expect(toasts.success).not.toHaveBeenCalled();
         expect(modal('codex')).not.toBeNull();
         expect(modal('codex')?.textContent).not.toContain('Updated from 0.100.0 to 0.166.0');
-        expect(modal('codex')?.textContent).toContain('Updating…');
+        expect(modal('codex')?.querySelector('[aria-hidden="true"]')).not.toBeNull();
         expect(agent.maintenance?.state).toBe('done');
         await act(async () => release());
         await vi.waitFor(() => expect(maintenanceOf('codex')?.message).toBe('Updated from 0.166.0 to 0.172.0'));
@@ -1736,6 +1749,204 @@ describe('install and update operations', () => {
         await vi.waitFor(() => expect(modal('codex')).toBeNull());
     });
 
+    it('reports a background failure after the providers page unmounts', async () => {
+        const { agent, base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update', log: 'Downloading' };
+        });
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        await act(async () => reactRoot.render(<></>));
+        expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ spinner: true }));
+        agent.maintenance = { state: 'failed', action: 'update', message: 'Update failed' };
+        await act(async () => store.refreshAgents());
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        expect(toasts.error).toHaveBeenCalledWith({ title: 'Codex', message: 'Update failed' });
+    });
+
+    it('removes the background notice and stops watching when the root is disposed', async () => {
+        const { agent, base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update' };
+        });
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        await act(async () => reactRoot.render(<></>));
+        store.dispose();
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        agent.maintenance = { state: 'done', action: 'update' };
+        await act(async () => store.refreshAgents());
+        expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it('does not resume watching when the store is disposed during a pending start', async () => {
+        const { agent, base } = updatable();
+        const { transport, release } = held(base);
+        await start(transport);
+        await press(button(card('Codex'), 'Update available'));
+        await act(async () => reactRoot.render(<></>));
+        store.dispose();
+        await act(async () => release());
+        await vi.waitFor(() => expect(maintenanceOf('codex')?.state).toBe('running'));
+        agent.maintenance = { state: 'done', action: 'update' };
+        await act(async () => store.refreshAgents());
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it('reopens a pending start after remount and shows its failure', async () => {
+        const { agent, base } = updatable();
+        const { transport, release } = held(base, action => {
+            agent.maintenance = { state: 'failed', action, message: 'Update failed', log: 'Failure output' };
+        });
+        await start(transport);
+        await press(button(card('Codex'), 'Update available'));
+        await act(async () => reactRoot.render(<></>));
+        await draw();
+        await press(button(card('Codex'), 'Updating'));
+        await act(async () => release());
+        await vi.waitFor(() => expect(maintenanceOf('codex')?.state).toBe('failed'));
+        await draw();
+        expect(modal('codex')?.textContent).toContain('Failure output');
+        expect(modal('codex')?.textContent).toContain('Update failed');
+    });
+
+    it('removes the background notice when a hidden start is refused', async () => {
+        const { base } = updatable();
+        let release = () => {};
+        const gate = new Promise<void>(resolve => (release = resolve));
+        const refused = overrideTransport(base, {
+            command: async input => {
+                if (input.type !== 'agent.maintain') return base.command(input);
+                await gate;
+                return { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } };
+            },
+        });
+        await start(refused);
+        await press(button(card('Codex'), 'Update available'));
+        await press(
+            [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
+                item => item.textContent?.trim() === 'Close'
+            )
+        );
+        expect(toasts.queue.add).toHaveBeenCalledTimes(1);
+        await act(async () => release());
+        await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it('does not report a refusal after the root store is disposed', async () => {
+        const { base } = updatable();
+        let release = () => {};
+        const gate = new Promise<void>(resolve => (release = resolve));
+        const refused = overrideTransport(base, {
+            command: async input => {
+                if (input.type !== 'agent.maintain') return base.command(input);
+                await gate;
+                return { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } };
+            },
+        });
+        await start(refused);
+        await press(button(card('Codex'), 'Update available'));
+        await act(async () => reactRoot.render(<></>));
+        store.dispose();
+        await act(async () => release());
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        expect(toasts.error).not.toHaveBeenCalled();
+    });
+
+    it('reports a fast completion once after closing while the start is pending', async () => {
+        const { base } = updatable();
+        const { transport, release } = held(base);
+        await start(transport);
+        await press(button(card('Codex'), 'Update available'));
+        await press(
+            [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
+                item => item.textContent?.trim() === 'Close'
+            )
+        );
+        await act(async () => release());
+        await vi.waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        expect(toasts.error).not.toHaveBeenCalled();
+    });
+
+    it('replaces the notice on each close and clears it on reopen', async () => {
+        const { base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update' };
+        });
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        for (let index = 0; index < 2; index++) {
+            await press(
+                [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
+                    item => item.textContent?.trim() === 'Close'
+                )
+            );
+            await vi.waitFor(() => expect(modal('codex')).toBeNull());
+            await press(button(card('Codex'), 'Updating'));
+            await vi.waitFor(() => expect(modal('codex')).not.toBeNull());
+        }
+        expect(toasts.queue.add).toHaveBeenCalledTimes(2);
+        expect(toasts.queue.close).toHaveBeenCalledTimes(2);
+    });
+
+    it('reports each background provider independently', async () => {
+        const data = createFixtureData();
+        const codex = data.agents.find(agent => agent.id === 'codex')!;
+        const cursor = data.agents.find(agent => agent.id === 'cursor')!;
+        codex.maintenance = { state: 'running', action: 'update' };
+        cursor.maintenance = { state: 'running', action: 'update' };
+        toasts.queue.add.mockReturnValueOnce('codex-progress').mockReturnValueOnce('cursor-progress');
+        await start(new FixtureTransport({ data }));
+        await press(button(card('Codex'), 'Updating'));
+        await press(
+            [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
+                item => item.textContent?.trim() === 'Close'
+            )
+        );
+        await vi.waitFor(() => expect(modal('codex')).toBeNull());
+        await press(button(card('Cursor'), 'Updating'));
+        await press(
+            [...modal('cursor')!.querySelectorAll<HTMLElement>('button')].find(
+                item => item.textContent?.trim() === 'Close'
+            )
+        );
+        codex.maintenance = { state: 'done', action: 'update', message: 'Codex updated' };
+        cursor.maintenance = { state: 'failed', action: 'update', message: 'Cursor failed' };
+        await act(async () => store.refreshAgents());
+        expect(toasts.queue.close.mock.calls.map(call => call[0])).toEqual(
+            expect.arrayContaining(['codex-progress', 'cursor-progress'])
+        );
+        expect(toasts.success).toHaveBeenCalledWith({ title: 'Codex', message: 'Codex updated' });
+        expect(toasts.error).toHaveBeenCalledWith({ title: 'Cursor', message: 'Cursor failed' });
+    });
+
+    it.each(['X', 'Escape', 'backdrop'] as const)('keeps the operation running when closed by %s', async method => {
+        const { base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update' };
+        });
+        const close = vi.spyOn(base, 'closeTerminal');
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        const overlay = modal('codex') as HTMLElement;
+        await act(async () => {
+            if (method === 'X') {
+                const x = overlay.querySelector<HTMLElement>('[data-modal-close]')!;
+                x.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+                x.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+            } else if (method === 'Escape') {
+                overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            } else {
+                overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+                overlay.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+            }
+        });
+        await vi.waitFor(() =>
+            expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ spinner: true }))
+        );
+        expect(close).not.toHaveBeenCalled();
+    });
+
     it('says the installed version when the daemon gives none', async () => {
         const { agent, base } = fixture('cursor', cursor => {
             cursor.status = 'missing';
@@ -1751,7 +1962,7 @@ describe('install and update operations', () => {
         await start(transport);
         await press(button(card('Cursor'), 'Install'));
         expect(modal('cursor')?.textContent).toContain('Install Cursor');
-        expect(modal('cursor')?.textContent).toContain('Installing…');
+        expect(modal('cursor')?.querySelector('[aria-hidden="true"]')).not.toBeNull();
         await act(async () => release());
         await vi.waitFor(() =>
             expect(store.agents.find(candidate => candidate.id === 'cursor')?.version).toBe('2.1.325')
