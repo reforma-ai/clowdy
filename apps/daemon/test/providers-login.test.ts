@@ -563,6 +563,36 @@ exit 1`,
         expect(JSON.stringify(logged)).not.toContain(secret);
     });
 
+    test('shows what the program said about a code it did not take, in its words, without the code', async () => {
+        const secret = 'good-SECRET-0123456789';
+        const { service, session, until } = rig(
+            `echo "visit https://claude.ai/oauth/authorize?id=abc"
+while true; do
+    printf 'Paste code here if prompted > '
+    read code || exit 1
+    echo "That doesn't look like the full code ($code). Copy all of it." >&2
+done`,
+            { login: PASTE_LOGIN }
+        );
+
+        service.signIn('claude');
+        await until(() => session()?.pasteCode !== undefined);
+
+        expect(session()?.pasteCode?.reply).toBeUndefined();
+
+        service.submitSignInCode('claude', secret);
+        await until(() => session()?.pasteCode?.reply !== undefined);
+
+        // The program goes on waiting; what it said is there, with the code cleaned out of it.
+        expect(session()).toMatchObject({
+            step: 'waiting',
+            pasteCode: { sent: true, reply: "That doesn't look like the full code ([code]). Copy all of it." },
+        });
+        expect(JSON.stringify(service.decorate([info()]))).not.toContain(secret);
+        service.cancelSignIn('claude');
+        await until(() => session()?.step === 'cancelled');
+    });
+
     test('hides the parts of a pasted address too, as the program may quote one alone', async () => {
         const secret = 'ABCDEFGH12345678';
         const address = `https://antigravity.google/oauth-callback?code=${secret}&state=xyz`;

@@ -62,9 +62,17 @@ function PasteCodeBox({
     return (
         <div className={styles.paste}>
             {pasteCode.sent && (
-                <Text variant="sm" color="secondary" role="status">
-                    {`Code sent, waiting for ${agent.name} to finish`}
-                </Text>
+                <div role="status">
+                    <Text variant="sm" color="secondary">
+                        {`Code sent, waiting for ${agent.name} to finish`}
+                    </Text>
+                    {/* What the program said about it, in its words: it goes on waiting when it does not like the code. */}
+                    {pasteCode.reply && (
+                        <Text variant="sm" color="warning">
+                            {pasteCode.reply}
+                        </Text>
+                    )}
+                </div>
             )}
             <div className={styles.pasteRow}>
                 <Input

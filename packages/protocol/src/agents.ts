@@ -169,6 +169,11 @@ export interface AgentSignInSession {
         hint: string;
         /** At least one code was handed to the program; it has not ended yet, and another may be pasted. */
         sent?: boolean;
+        /**
+         * What the program said last after it was handed a code, in its own words, with the code itself cleaned out of them: a program that does not like what it got (Claude Code
+         * says `That doesn't look like the full code`) prints it and goes on waiting, and without this the person would see nothing happen.
+         */
+        reply?: string;
     };
     /** Epoch milliseconds the session started. */
     startedAt: number;

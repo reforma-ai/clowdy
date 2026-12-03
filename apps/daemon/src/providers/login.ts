@@ -111,12 +111,28 @@ interface Session extends AgentSignInSession {
     endedAt?: number;
 }
 
+/** How much of what a program printed after a code is kept to find its reply in. */
+const REPLY_TAIL_CHARS = 2000;
+
+/** What the program said after a code was handed to it: its last line that is not the prompt asking again. */
+function replyOf(output: string, prompt: RegExp | undefined): string | undefined {
+    return output
+        .replace(ESCAPES, '')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line && !prompt?.test(line))
+        .at(-1)
+        ?.slice(0, 200);
+}
+
 /** One sign-in as the service holds it. `secrets` are what the person pasted: they live here only, are never part of `session`, and are dropped when the program ends. */
 interface Entry {
     session: Session;
     proc?: AgentProcess;
     cancelled: boolean;
     secrets: string[];
+    /** What the program printed since the last code was handed to it, cleaned of the code; absent before the first. */
+    since?: string;
 }
 
 export interface LoginOptions {
@@ -217,6 +233,7 @@ export class LoginSessions {
         const text = code.trim();
 
         entry.secrets.push(...secretsOf(text));
+        entry.since = '';
         stdin.write(`${text}\n`);
         entry.session.pasteCode = { ...entry.session.pasteCode, sent: true };
         this.options.announce();
@@ -247,7 +264,7 @@ export class LoginSessions {
         }
     }
 
-    private finish(entry: Pick<Entry, 'session' | 'secrets'>, step: Session['step'], message?: string): void {
+    private finish(entry: Pick<Entry, 'session' | 'secrets' | 'since'>, step: Session['step'], message?: string): void {
         if (entry.session.endedAt !== undefined) {
             return;
         }
@@ -257,6 +274,7 @@ export class LoginSessions {
         // Nothing waits for a code any more, and nothing is left that could print one.
         delete entry.session.pasteCode;
         entry.secrets = [];
+        delete entry.since;
 
         if (message) {
             entry.session.message = message;
@@ -319,7 +337,19 @@ export class LoginSessions {
             output = redact((output + text).slice(-OUTPUT_TAIL_CHARS), entry.secrets);
 
             const found = parseSignInOutput(output);
-            const before = `${entry.session.url}|${entry.session.code}|${entry.session.pasteCode?.hint}`;
+            const shown = () =>
+                `${entry.session.url}|${entry.session.code}|${entry.session.pasteCode?.hint}|${entry.session.pasteCode?.reply}`;
+            const before = shown();
+
+            if (entry.since !== undefined) {
+                entry.since = redact((entry.since + text).slice(-REPLY_TAIL_CHARS), entry.secrets);
+
+                const reply = replyOf(entry.since, pasteCode?.prompt);
+
+                if (reply && entry.session.pasteCode) {
+                    entry.session.pasteCode = { ...entry.session.pasteCode, reply };
+                }
+            }
 
             if (found.url) {
                 entry.session.url = found.url;
@@ -344,7 +374,7 @@ export class LoginSessions {
                 proc.stop();
             }
 
-            if (before !== `${entry.session.url}|${entry.session.code}|${entry.session.pasteCode?.hint}`) {
+            if (before !== shown()) {
                 this.options.announce();
             }
         };

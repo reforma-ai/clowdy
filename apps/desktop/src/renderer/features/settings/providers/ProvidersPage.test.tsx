@@ -769,6 +769,28 @@ describe('signing in with a code pasted back', () => {
         expect(card('Claude Code').textContent).not.toContain(SECRET);
     });
 
+    it('shows what the program said about a code it did not take, under the box', async () => {
+        await start(
+            withAgent('claude', agent => {
+                agent.signIn = { status: 'signed-out', checkedAt: 1 };
+                agent.signInSession = {
+                    step: 'waiting',
+                    startedAt: Date.now(),
+                    url: 'https://claude.ai/oauth/authorize?id=abc',
+                    pasteCode: {
+                        hint: 'the code the page shows',
+                        sent: true,
+                        reply: "That doesn't look like the full code. Copy all of it, including the # in the middle.",
+                    },
+                };
+            })
+        );
+
+        expect(card('Claude Code').textContent).toContain('Code sent, waiting for Claude Code to finish');
+        expect(card('Claude Code').textContent).toContain("That doesn't look like the full code.");
+        expect(field()).not.toBeNull();
+    });
+
     it('submits with Enter, and a refusal is a toast that does not repeat the code', async () => {
         const base = waitingForCode();
 
