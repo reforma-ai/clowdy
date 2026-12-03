@@ -1128,6 +1128,24 @@ describe('merging branches from the sync menu', () => {
         ).toMatchObject({ head: { name: 'clowdy/ab12cd34' }, upstream: { ahead: 0 } });
     });
 
+    it('uses the automatic sync result returned with the merge', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        const apply = transport.branchMergeGit.bind(transport);
+        const merge = vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (...args) => {
+            const result = await apply(...args);
+            return args[2].action === 'merge' && result.state === 'done'
+                ? { ...result, sync: { state: 'done', branch: result.target, pulled: 0, pushed: true } }
+                : result;
+        });
+        const sync = vi.spyOn(transport, 'syncGit');
+        await open('Merge into main worktree…');
+        await press(button('Merge'));
+        await settle();
+        expect(merge.mock.calls[1]?.[2]).toMatchObject({ action: 'merge', autoSync: true });
+        expect(sync).not.toHaveBeenCalled();
+        expect(dialog()).toBeNull();
+    });
+
     it('opens the current main worktree branch directly', async () => {
         await start({
             gitWrites: { clean: true, remote: 'level' },
@@ -1474,6 +1492,9 @@ describe('Create PR in the sidebar', () => {
 
     it('shows progress, prevents repeated requests and refreshes the PR on success', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const close = vi.fn();
+        const progress = vi.spyOn(toast, 'progress').mockReturnValue({ close, update: vi.fn() });
+        const success = vi.spyOn(toast, 'success').mockReturnValue('');
         act(() =>
             runInAction(() => {
                 const current = model.facts.pullRequest.value;
@@ -1491,6 +1512,9 @@ describe('Create PR in the sidebar', () => {
             return original(...args);
         });
         await press(createPRButton()!);
+        expect(progress).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }));
+        expect(close).not.toHaveBeenCalled();
+        expect(success).not.toHaveBeenCalled();
         expect(buttonOf('Stop generating pull request')?.disabled).toBe(false);
         expect(model.facts.creatingPullRequest).toBe(true);
         expect(buttonOf('More pull request actions')?.disabled).toBe(true);
@@ -1504,11 +1528,16 @@ describe('Create PR in the sidebar', () => {
         await act(async () => release());
         await settle();
         expect(model.facts.creatingPullRequest).toBe(false);
+        expect(close).toHaveBeenCalledOnce();
+        expect(success).toHaveBeenCalledOnce();
         expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
     });
 
     it('stops during generation, waits for late completion and refreshes before a retry', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const close = vi.fn();
+        vi.spyOn(toast, 'progress').mockReturnValue({ close, update: vi.fn() });
+        const success = vi.spyOn(toast, 'success').mockReturnValue('');
         let release!: () => void;
         const gate = new Promise<void>(resolve => {
             release = resolve;
@@ -1530,6 +1559,8 @@ describe('Create PR in the sidebar', () => {
         await act(async () => release());
         await settle();
         expect(alert()).toBeNull();
+        expect(close).toHaveBeenCalledOnce();
+        expect(success).not.toHaveBeenCalled();
         expect(createPRButton()?.disabled).toBe(false);
         await press(createPRButton()!);
         await settle();
@@ -1787,11 +1818,16 @@ describe('Create PR in the sidebar', () => {
 
     it('shows a creation failure and allows a retry', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const close = vi.fn();
+        vi.spyOn(toast, 'progress').mockReturnValue({ close, update: vi.fn() });
+        const success = vi.spyOn(toast, 'success').mockReturnValue('');
         vi.spyOn(transport, 'createGitPullRequest').mockRejectedValueOnce(new TransportError('Sign in to GitHub', 503));
         await press(createPRButton()!);
         await settle();
         expect(alert()?.textContent).toContain('Sign in to GitHub');
         expect(createPRButton()?.disabled).toBe(false);
+        expect(close).toHaveBeenCalledOnce();
+        expect(success).not.toHaveBeenCalled();
     });
 
     it('shows open PRs and automatically archives older merged and closed PRs', async () => {

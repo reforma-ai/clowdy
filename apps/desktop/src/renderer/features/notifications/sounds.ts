@@ -1,6 +1,4 @@
 import girlSighs from '../../../../../../assets/notification/girl-sighs.mp3';
-import interfaceBack from '../../../../../../assets/notification/interface-back.wav';
-import kotoHit from '../../../../../../assets/notification/koto-hit.mp3';
 import notification1 from '../../../../../../assets/notification/notification-1.mp3';
 import notification2 from '../../../../../../assets/notification/notification-2.mp3';
 import notification3 from '../../../../../../assets/notification/notification-3.mp3';
@@ -14,8 +12,6 @@ import wow from '../../../../../../assets/notification/wow.mp3';
 
 const sounds: Record<string, string> = {
     'girl-sighs': girlSighs,
-    'interface-back': interfaceBack,
-    'koto-hit': kotoHit,
     'notification-1': notification1,
     'notification-2': notification2,
     'notification-3': notification3,

@@ -518,6 +518,82 @@ describe('POST /v1/projects/:id/git/sync', () => {
 });
 
 withScripts('Git sync progress', () => {
+    test('finishes automatic sync after the merge client disconnects', async () => {
+        const { path, origin } = repository();
+        const before = git(origin, 'rev-parse', 'refs/heads/main');
+        const source = join(tempDir('git-sync'), 'source');
+        git(path, 'worktree', 'add', '-q', '-b', 'topic', source);
+        const tip = commitFile(source, 'ahead.txt');
+        const hold = join(tempDir('git-sync'), 'hold');
+        const entered = `${hold}.entered`;
+        writeFileSync(hold, '');
+        hook(path, 'post-merge', `touch "${entered}"; while test -f "${hold}"; do sleep 0.01; done`);
+        const h = await start();
+        const { project } = h.ok('project.add', { folders: [source] });
+        const controller = new AbortController();
+        const request = h
+            .fetch(`/v1/projects/${project.id}/git/merge`, {
+                method: 'POST',
+                signal: controller.signal,
+                body: JSON.stringify({
+                    folderId: project.folders[0].id,
+                    action: 'merge',
+                    direction: 'into',
+                    current: 'topic',
+                    branch: 'main',
+                    sourceCommit: tip,
+                    targetCommit: before,
+                    expectedMode: 'fast-forward',
+                    autoSync: true,
+                }),
+            })
+            .catch(() => undefined);
+        try {
+            await waitFor(() => existsSync(entered), 'merge hook');
+            controller.abort();
+            await request;
+            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(before);
+            rmSync(hold);
+            await waitFor(() => git(origin, 'rev-parse', 'refs/heads/main') === tip, 'automatic push', 10000);
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(tip);
+        } finally {
+            rmSync(hold, { force: true });
+        }
+    });
+
+    test('reports an automatic sync failure after completing the merge', async () => {
+        const { path, origin } = repository();
+        const before = git(origin, 'rev-parse', 'refs/heads/main');
+        const source = join(tempDir('git-sync'), 'source');
+        git(path, 'worktree', 'add', '-q', '-b', 'topic', source);
+        const tip = commitFile(source, 'ahead.txt');
+        hook(path, 'pre-push', 'exit 1');
+        const h = await start();
+        const { project } = h.ok('project.add', { folders: [source] });
+        const response = await h.fetch(`/v1/projects/${project.id}/git/merge`, {
+            method: 'POST',
+            body: JSON.stringify({
+                folderId: project.folders[0].id,
+                action: 'merge',
+                direction: 'into',
+                current: 'topic',
+                branch: 'main',
+                sourceCommit: tip,
+                targetCommit: before,
+                expectedMode: 'fast-forward',
+                autoSync: true,
+            }),
+        });
+        expect(await response.json()).toMatchObject({
+            state: 'done',
+            target: 'main',
+            commit: tip,
+            sync: { state: 'failed' },
+        });
+        expect(git(path, 'rev-parse', 'HEAD')).toBe(tip);
+        expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(before);
+    });
+
     test('keeps the destination merge and its streamed sync alive during an automatic restart', async () => {
         const { path, origin } = repository();
         const before = git(origin, 'rev-parse', 'refs/heads/main');

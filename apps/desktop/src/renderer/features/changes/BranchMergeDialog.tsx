@@ -438,6 +438,7 @@ function BranchMergeDialog({
         const request = {
             action: 'merge' as const,
             ...selection,
+            ...(autoSync && { autoSync: true }),
             sourceCommit: preview.sourceCommit,
             targetCommit: preview.targetCommit,
             expectedMode: preview.mode,
@@ -478,19 +479,34 @@ function BranchMergeDialog({
                         });
                 } else if (response.state === 'done') {
                     outcome = response;
-                    if (response.canPush && autoSync) {
+                    if (response.sync?.state === 'failed') {
+                        const failure = response.sync;
+                        notice = () =>
+                            toast.error({
+                                title: 'Sync failed',
+                                message: failure.message,
+                                timeout: 0,
+                                action: {
+                                    label: 'Details',
+                                    onPress: () =>
+                                        reopen(response, { ...failure, message: `Sync failed: ${failure.message}` }),
+                                },
+                            });
+                    } else if (response.canPush && autoSync) {
                         phase = 'Syncing changes';
                         progress.update(null);
-                        const synced = await transport.syncGit(
-                            projectId,
-                            placeRef(placeKey),
-                            { branch: response.target, commit: response.commit, destination: true },
-                            next => {
-                                phase = SYNC_WORDS[next.phase];
-                                if (next.phase === 'push') outcome = { ...response, commit: next.commit };
-                                progress.update(null);
-                            }
-                        );
+                        const synced =
+                            response.sync ??
+                            (await transport.syncGit(
+                                projectId,
+                                placeRef(placeKey),
+                                { branch: response.target, commit: response.commit, destination: true },
+                                next => {
+                                    phase = SYNC_WORDS[next.phase];
+                                    if (next.phase === 'push') outcome = { ...response, commit: next.commit };
+                                    progress.update(null);
+                                }
+                            ));
                         if (synced.state === 'conflicts') {
                             const conflicts: MergeOutcome = {
                                 state: 'sync-conflicts',

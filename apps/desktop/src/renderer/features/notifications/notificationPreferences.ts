@@ -19,8 +19,6 @@ export const SOUND_OPTIONS = [
     { id: 'notification-7', label: 'Notification 7' },
     { id: 'girl-sighs', label: 'Girl sighs' },
     { id: 'senpai', label: 'Senpai' },
-    { id: 'interface-back', label: 'Interface back' },
-    { id: 'koto-hit', label: 'Koto hit' },
     { id: 'water-droplet', label: 'Water droplet' },
     { id: 'wow', label: 'Wow' },
 ] as const;
