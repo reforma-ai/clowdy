@@ -814,7 +814,7 @@ export class V2Layer implements ProtocolLayer {
                 return;
             }
 
-            const supportsSystemPrompt = Boolean(capabilities.systemPrompt);
+            const supportsSystemPrompt = Boolean(capabilities.systemPrompt) || host.systemPromptInEnv;
             const shared = sessionRequest(host, capabilities);
 
             let configOptions: SessionConfigOption[] | undefined;

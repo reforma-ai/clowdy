@@ -13,6 +13,8 @@ export interface AcpEngineDeps {
     shim?: Shim;
     /** The environment agents are built from; the daemon's own by default. */
     env?: Record<string, string | undefined>;
+    /** The daemon's data directory; see `SessionDeps.dataDir`. */
+    dataDir?: string;
     clientVersion?: string;
     /** How long to wait for an agent's answer to `initialize`; see `SessionDeps`. */
     initializeTimeoutMs?: number;
@@ -90,6 +92,7 @@ export class AcpEngine implements AgentEngine {
             bridge: deps.bridge,
             shim: deps.shim,
             env: deps.env ?? process.env,
+            dataDir: deps.dataDir,
             costs: this.costs,
             downgraded: this.downgraded,
             clientVersion: deps.clientVersion ?? '0.0.0',

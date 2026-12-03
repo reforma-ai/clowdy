@@ -178,6 +178,29 @@ describe('the chat titles row', () => {
         );
     });
 
+    it('says where the message goes when the chosen provider writes with the model the person set up in it, and does not claim it stays on the machine', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.chatTitles = { selected: true, ownModel: true };
+            })
+        );
+
+        expect(chatTitles().textContent).toContain(
+            'Cursor sends the message to the model you set up in it, which keeps it on this machine only if that model runs here'
+        );
+        expect(chatTitles().textContent).not.toMatch(/runs here\./);
+    });
+
+    it('says nothing of a model of the person when the provider writes with its own', async () => {
+        await start(
+            withAgent('cursor', agent => {
+                agent.chatTitles = { selected: true };
+            })
+        );
+
+        expect(chatTitles().textContent).not.toContain('the model you set up');
+    });
+
     it('tells the person when the daemon refuses, and the choice stays as it was', async () => {
         const refused = { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } } as const;
 

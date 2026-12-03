@@ -298,7 +298,9 @@ export class V1Layer implements ProtocolLayer {
 
             const access = host.openBridge();
             const supportsSystemPrompt =
-                Boolean(capabilities.sessionCapabilities?.systemPrompt) || Boolean(agent.systemPromptMeta);
+                Boolean(capabilities.sessionCapabilities?.systemPrompt) ||
+                Boolean(agent.systemPromptMeta) ||
+                host.systemPromptInEnv;
             // Only an agent that advertises the field gets it: Grok's `session/resume` refuses a non-empty list. ACP lets the list change on a resume
             // while `cwd` stays, so a folder added between turns keeps the session. Not in `_meta.claudeCode.options` as well: Claude's adapter
             // would add the folders a second time.

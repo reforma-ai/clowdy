@@ -60,6 +60,8 @@ export interface ResolvedAgent {
     sessionMeta?: Record<string, unknown>;
     /** `AgentSpec.systemPromptMeta`: the `_meta` of the session requests that carries the system prompt, for an agent that takes it there. */
     systemPromptMeta?: AgentSpec['systemPromptMeta'];
+    /** `AgentSpec.systemPromptEnv`: how the system prompt reaches an agent through the environment it starts with. */
+    systemPromptEnv?: AgentSpec['systemPromptEnv'];
     /** The `_meta` of the client capabilities in `initialize` (see `AgentSpec.clientMeta`). */
     clientMeta?: Record<string, unknown>;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
@@ -631,6 +633,7 @@ export class AgentRegistry {
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
             sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
             ...(spec.systemPromptMeta && { systemPromptMeta: spec.systemPromptMeta }),
+            ...(spec.systemPromptEnv && { systemPromptEnv: spec.systemPromptEnv }),
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
             ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
@@ -735,7 +738,12 @@ export class AgentRegistry {
             ...(this.gitTextProviders().includes(entry.id) && {
                 gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
             }),
-            ...(provider?.chatTitle && { chatTitles: { selected: this.chatTitleProvider() === entry.id } }),
+            ...(provider?.chatTitle && {
+                chatTitles: {
+                    selected: this.chatTitleProvider() === entry.id,
+                    ...(provider.ownModel && { ownModel: true as const }),
+                },
+            }),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override),
             ...((override.path || override.env) && {
                 overrides: {

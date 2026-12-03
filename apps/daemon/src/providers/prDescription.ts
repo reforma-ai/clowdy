@@ -13,7 +13,11 @@ export type PullRequestDescriptionFailure =
     | 'too_large';
 
 export class PullRequestDescriptionError extends Error {
-    constructor(readonly reason: PullRequestDescriptionFailure) {
+    constructor(
+        readonly reason: PullRequestDescriptionFailure,
+        /** A plain sentence for the person when the writer knew why before it started (`GenerateFailure.hint`). */
+        readonly hint?: string
+    ) {
         super(`Pull request description: ${reason}`);
         this.name = 'PullRequestDescriptionError';
     }

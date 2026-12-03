@@ -86,13 +86,13 @@
 }
 .host[data-expression='working'] .workingSmile {
     transition: none;
-    animation: working-smile 17s steps(1) infinite;
+    animation: mascotSmileCycle 17s steps(1) infinite;
 }
 .host[data-expression='working'] .smallMouth {
     transition: none;
     animation: working-mouth 17s steps(1) infinite;
 }
-@keyframes working-smile {
+@keyframes mascotSmileCycle {
     0%,
     77%,
     96%,
@@ -193,6 +193,14 @@
     .squint {
         transition: none;
     }
+}
+
+/* Mouths switch as a unit: crossfading two shapes at this size makes them overlap. */
+.smallMouth,
+.openMouth,
+.happyMouth,
+.workingSmile {
+    transition: none;
 }
 
 .startMouth,

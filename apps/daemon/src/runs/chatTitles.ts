@@ -78,7 +78,7 @@ export class ChatTitles {
 
                 // What the writer was given, and what it printed, are never in the line.
                 console.warn(
-                    `[clowdy] ${writer} did not write a chat title (${error instanceof GenerateFailure ? error.reason : 'failed'}): the first words stay`
+                    `[clowdy] ${writer} did not write a chat title (${error instanceof GenerateFailure ? error.reason : 'failed'}${error instanceof GenerateFailure && error.hint ? `, ${error.hint}` : ''}): the first words stay`
                 );
             });
     }
