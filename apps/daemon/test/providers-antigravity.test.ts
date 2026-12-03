@@ -43,7 +43,8 @@ describe('Antigravity provider', () => {
             login: 'agy acp --login',
             compact: '/compact',
         });
-        expect(antigravity.spec.settings?.map(setting => setting.id)).toContain('chatTitle');
+        // Its title is model-written, right after the first message: it goes to the chat's checks, and it has no switch for it.
+        expect(antigravity.spec.settings?.map(setting => setting.id) ?? []).not.toContain('chatTitle');
         // `agy acp --login` waits for the authorization code on its standard input: the card has a box for it.
         expect(antigravity.login).toMatchObject({ args: ['acp', '--login'], pasteCode: { hint: expect.any(String) } });
         expect(updateCommand(antigravity)).toBe('agy update');

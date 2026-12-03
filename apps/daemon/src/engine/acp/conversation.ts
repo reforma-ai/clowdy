@@ -1,4 +1,5 @@
 import { errorMessage } from '../../errors';
+import { clowdyTagged } from '../tags';
 import { ProcessEnded } from './connection';
 import { classifyFailure, failureEvent } from './failure';
 import { wait } from './layer';
@@ -193,7 +194,8 @@ export async function keepTitle(
 
 /**
  * What goes in front of the first message of a conversation the agent has not seen: the system prompt, when the agent cannot take one in the session
- * request, and the record of the conversation, when this session replaces one that could not be continued. Each part ends in a rule.
+ * request, and the record of the conversation, when this session replaces one that could not be continued. Each part is Clowdy's own text and is in a tag
+ * of its own (`<clowdy-system-instruction>`, `<clowdy-conversation-record>`), so the agent, and a title it writes, can tell it from what the person said.
  */
 export function prefaceOf({
     systemPrompt,
@@ -206,9 +208,12 @@ export function prefaceOf({
     resumed: boolean;
     record?: string;
 }): string {
-    return [!supportsSystemPrompt && !resumed && systemPrompt, record]
+    return [
+        !supportsSystemPrompt && !resumed && systemPrompt && clowdyTagged('system-instruction', `\n${systemPrompt}\n`),
+        record && clowdyTagged('conversation-record', `\n${record}\n`),
+    ]
         .filter(Boolean)
-        .map(part => `${part}\n\n---\n\n`)
+        .map(part => `${part}\n\n`)
         .join('');
 }
 

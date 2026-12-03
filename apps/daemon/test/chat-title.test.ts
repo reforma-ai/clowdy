@@ -1,7 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 
 import { firstWords, titleFrom } from '../src/domain/chats';
-import { CHAT_TITLE_SETTING } from '../src/engine/acp/catalog';
 import { cleanTempDirs, latch, ScriptEngine, startHarness, waitFor } from './helpers';
 
 import type { AgentEngine } from '../src/engine/types';
@@ -34,7 +33,7 @@ const naming = (title: string): Script =>
         yield { type: 'done', result: 'ok' };
     };
 
-/** Claude, Codex and Cursor stand for agents that have the switch and one that has not; every turn goes to the engine given. */
+/** Claude and Codex stand for agents that name chats well, Cursor for one that does not; every turn goes to the engine given. */
 async function setup(script: Script) {
     const engine = new ScriptEngine(script);
     const engines = new Map<string, AgentEngine>([
@@ -136,7 +135,12 @@ describe('the title of a chat', () => {
             if (options.title && 'onTitle' in options.title) {
                 expect(options.title.onTitle(options.prompt.replace(/\s+/g, ' '))).toBe(false);
                 expect(options.title.onTitle(`${options.prompt.replace(/\s+/g, ' ').slice(0, 59)}…`)).toBe(false);
-                // The first message of the conversation, when this turn is a later one.
+                // The first message of the conversation, when this turn is a later one: with its entry line in the tag, and as it was written before the tag.
+                expect(
+                    options.title.onTitle(
+                        '<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction> Something else the person said first'
+                    )
+                ).toBe(false);
                 expect(options.title.onTitle('Follow clowdy:orchestrate. Something else the person said first')).toBe(
                     false
                 );
@@ -188,27 +192,115 @@ describe('the title of a chat', () => {
         expect(titleOf(h, chatId)).toBe('Fix it');
     });
 
-    test("is the first words, and the agent is told to keep them, when the person switched the agent's chat titles off", async () => {
-        const { h, engine, project } = await setup(naming("Agent's name"));
-
-        h.daemon.services.agents.update('claude', { settings: { [CHAT_TITLE_SETTING]: false } });
-
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'claude' });
-
-        h.ok('chat.send', { chatId: chat.id, text: FIRST });
-        await waitFor(() => engine.closed === 1, 'the turn to end');
-        expect(engine.turns[0].title).toEqual({ keep: FIRST });
-        expect(titleOf(h, chat.id)).toBe(FIRST);
-    });
-
-    test('is the first words, and the agent is left alone, for an agent that has no switch for it', async () => {
+    test('takes the title of any agent that gives one, Cursor as well as Claude Code', async () => {
         const { h, engine, project } = await setup(naming("Agent's name"));
         const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
 
         h.ok('chat.send', { chatId: chat.id, text: FIRST });
         await waitFor(() => engine.closed === 1, 'the turn to end');
-        expect(engine.turns[0].title).toBeUndefined();
-        expect(titleOf(h, chat.id)).toBe(FIRST);
+        // Nothing is switched per agent: an unnamed chat listens, and the agent is not told to keep anything.
+        expect(engine.turns[0].title).toMatchObject({ onTitle: expect.any(Function) });
+        expect(titleOf(h, chat.id)).toBe("Agent's name");
+    });
+
+    test("takes the first title that is not the message, the start of it, or made of Clowdy's own words", async () => {
+        const preface =
+            '<clowdy-system-instruction>\nYou are the orchestrator of a Clowdy chat. Follow clowdy:orchestrate.';
+        const refused: string[] = [];
+        const results: boolean[] = [];
+        const hermesLike: Script = async function* ({ number, options }) {
+            yield { type: 'session', sessionId: `s${number}` };
+
+            if (options.title && 'onTitle' in options.title) {
+                const { onTitle } = options.title;
+                for (const title of [
+                    // Hermes's first event: the first 48 characters of the message it was sent, with the tagged system prompt in front.
+                    `${preface.slice(0, 47)}…`,
+                    // The entry line, in the tag and as it was before the tag.
+                    '<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>',
+                    'Follow clowdy:orchestrate. Fix the login',
+                    // Made from Clowdy's own words, whatever the case.
+                    'Clowdy Desktop App Orchestrator Setup',
+                    'orchestrate with CLOWDY tools',
+                    'Run clowdy:orchestrate first',
+                ]) {
+                    refused.push(title);
+                    results.push(onTitle(title));
+                }
+
+                results.push(onTitle('Fix login form button'));
+            }
+
+            yield { type: 'done', result: 'ok' };
+        };
+        const { h, engine, project } = await setup(hermesLike);
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+
+        h.ok('chat.send', { chatId: chat.id, text: FIRST });
+        await waitFor(() => engine.closed === 1, 'the turn to end');
+        expect(refused).toHaveLength(6);
+        expect(results).toEqual([...refused.map(() => false), true]);
+        expect(titleOf(h, chat.id)).toBe('Fix login form button');
+    });
+
+    test('refuses the start of the message of a later turn, cut with an ellipsis or not, and the wait goes on for a better title', async () => {
+        const second = 'Rework the footer links so they wrap on narrow screens';
+        const results: boolean[] = [];
+        const later: Script = async function* (turn) {
+            if (turn.number === 1) {
+                yield* silent(turn);
+
+                return;
+            }
+
+            yield { type: 'session', sessionId: `s${turn.number}` };
+
+            if (turn.options.title && 'onTitle' in turn.options.title) {
+                const { onTitle } = turn.options.title;
+
+                for (const title of [
+                    `${second.slice(0, 30)}…`,
+                    `${second.slice(0, 30)}...`,
+                    second.slice(0, 12),
+                    second,
+                ])
+                    results.push(onTitle(title));
+
+                results.push(onTitle('Footer links wrap on narrow screens'));
+            }
+
+            yield { type: 'done', result: 'ok' };
+        };
+        const { h, engine, project } = await setup(later);
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+
+        h.ok('chat.send', { chatId: chat.id, text: FIRST });
+        await waitFor(() => engine.closed === 1, 'the first turn to end');
+        h.ok('chat.send', { chatId: chat.id, text: second });
+        await waitFor(() => engine.closed === 2, 'the second turn to end');
+        expect(results).toEqual([false, false, false, false, true]);
+        expect(titleOf(h, chat.id)).toBe('Footer links wrap on narrow screens');
+    });
+
+    test('takes a title that names Clowdy when the person wrote about it', async () => {
+        const { h, engine, project } = await setup(naming('Rename the Clowdy logo'));
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+
+        h.ok('chat.send', { chatId: chat.id, text: 'Make the logo of Clowdy bigger in the header, please' });
+        await waitFor(() => engine.closed === 1, 'the turn to end');
+        expect(titleOf(h, chat.id)).toBe('Rename the Clowdy logo');
+    });
+
+    test('is told, once its chat has a name, to keep it, whatever the agent', async () => {
+        const { h, engine, project } = await setup(silent);
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+
+        h.ok('chat.send', { chatId: chat.id, text: FIRST });
+        await waitFor(() => engine.closed === 1, 'the first turn to end');
+        h.ok('chat.rename', { chatId: chat.id, title: 'Mine' });
+        h.ok('chat.send', { chatId: chat.id, text: 'One more thing' });
+        await waitFor(() => engine.closed === 2, 'the second turn to end');
+        expect(engine.turns[1].title).toEqual({ keep: 'Mine' });
     });
 
     test('is asked of the agent again on a later turn only while nobody has named the chat', async () => {

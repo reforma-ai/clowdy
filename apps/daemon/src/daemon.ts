@@ -8,7 +8,6 @@ import { openDatabase } from './db/connection';
 import { listProjects } from './db/projects';
 import { ensurePersonalProject } from './domain/projects';
 import { createEngines } from './engine';
-import { CHAT_TITLE_SETTING } from './engine/acp/catalog';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
 import { FsService } from './fs/service';
@@ -32,6 +31,7 @@ import { ModelCatalog } from './providers/models';
 import { PullRequestDescriptions } from './providers/prDescription';
 import { ProvidersService } from './providers/service';
 import { Autopilot } from './runs/autopilot';
+import { ChatTitles } from './runs/chatTitles';
 import { ChatCompletions } from './runs/completion';
 import { RunDriver } from './runs/driver';
 import { ThreadNotices } from './runs/notices';
@@ -132,6 +132,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             () => runs.activeCount() > 0,
             options.sleepBlocker ?? { setAwake() {} }
         );
+        const textGeneration =
+            options.textGeneration ??
+            new TextGeneration({
+                target: id => agents.probeTarget(id),
+                dataDir: config.dataDir,
+                providers: agents.providerDeclarations(),
+            });
+        const chatTitles = new ChatTitles({ store, agents, generation: textGeneration });
         // A turn asks for its tools when it starts, by which time the thread service below exists.
         const driver = new RunDriver({
             store,
@@ -157,7 +165,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     agents.taskChannel(run.engine)
                 ),
             compactCommand: engine => agents.compactCommand(engine),
-            namesChats: engine => agents.setting(engine, CHAT_TITLE_SETTING),
+            chatTitles,
         });
         // Before the recovery: a turn the restart interrupted holds its chat's queue.
         const queue = new ChatQueue({ store, runs, driver, attachments, agents });
@@ -182,13 +190,6 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 announce: () => announceAgentsChanged(store),
             });
         const files = new FilesService();
-        const textGeneration =
-            options.textGeneration ??
-            new TextGeneration({
-                target: id => agents.probeTarget(id),
-                dataDir: config.dataDir,
-                providers: agents.providerDeclarations(),
-            });
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
         const services: Services = {
@@ -263,6 +264,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.gitBranchMerge.stop();
                 services.gitSwitch.stop();
                 services.gitDiscard.stop();
+                chatTitles.stop();
                 services.commitMessages.stop();
                 await pruning;
                 await driver.stop();

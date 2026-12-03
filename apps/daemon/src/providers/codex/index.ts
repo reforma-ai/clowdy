@@ -1,9 +1,10 @@
-import { chatTitleSetting, commitMessageSetting } from '../../engine/acp/catalog';
+import { commitMessageSetting } from '../../engine/acp/catalog';
 import { modePermissions } from '../permissions';
 import { codexAccount } from './account';
 import { codexCommitRecipe } from './commitRecipe';
 import { codexModels } from './models';
 import { codexPullRequest } from './prRecipe';
+import { codexTitleRecipe } from './titleRecipe';
 
 import type { Provider } from '../types';
 
@@ -24,6 +25,7 @@ export const codex: Provider = {
     gitTextPriority: 0,
     pullRequest: { kind: 'repository', run: codexPullRequest },
     commitMessage: { kind: 'process', recipe: codexCommitRecipe },
+    chatTitle: { kind: 'process', recipe: codexTitleRecipe },
     spec: {
         id: 'codex',
         name: 'Codex',
@@ -80,7 +82,6 @@ export const codex: Provider = {
                 effect: on =>
                     on ? {} : { providerData: { 'agents.enabled': false, 'features.multi_agent_v2': false } },
             },
-            chatTitleSetting('Codex'),
             commitMessageSetting('Codex'),
         ],
         login: 'codex login',

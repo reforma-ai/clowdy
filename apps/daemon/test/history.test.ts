@@ -130,9 +130,13 @@ describe('conversationRecord', () => {
         expect(inside(conversationRecord(items, ['And the header?', 'Also dark mode']))).toBe(
             'User: Add a footer\nYou: Done.'
         );
-        expect(inside(conversationRecord(items, ['Follow clowdy:orchestrate.\n\nAlso dark mode']))).toBe(
-            'User: Add a footer\nYou: Done.\nUser: And the header?'
-        );
+        expect(
+            inside(
+                conversationRecord(items, [
+                    '<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nAlso dark mode',
+                ])
+            )
+        ).toBe('User: Add a footer\nYou: Done.\nUser: And the header?');
         // A message sent earlier that the prompt happens to repeat stays: only the trailing run is the news.
         expect(inside(conversationRecord(stream(person('Add a footer'), agent('Done.')), ['Add a footer']))).toBe(
             'User: Add a footer\nYou: Done.'

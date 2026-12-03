@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs';
 
-import { chatTitleSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 import { failedRead, modelsOf, openedSession } from './acp-options';
 import { RpcError } from './appserver';
@@ -214,8 +213,7 @@ export const antigravity: Provider = {
         compact: '/compact',
         // `session_info_update` carries a title Antigravity gives a session after the first message, and it reads the system prompt too: with Clowdy's in front of the first message the
         // titles were "Clowdy Desktop App Orchestrator Setup", with it as the system prompt "Clowdy Orchestrate Shell Date" for a prompt that ran `date` (a bare prompt got "Run Date Command In
-        // Shell"). So the switch is there and off: a chat keeps the first words of its first message until the person turns it on.
-        settings: [{ ...chatTitleSetting('Antigravity'), default: false }],
+        // Shell"). Its title is model-written, right after the first message, so the chat takes it unless it names Clowdy and the person's message does not (`namesClowdy`).
     },
     // The modes of `session/new`, each seen with a real command or edit: `default` asked for a command, `accept-edits` edited a file with no request and asked for `date`, `auto` ran
     // `date`, `uname -s` and `rm fruit.txt` with no request (the CLI's own text says it asks before irreversible actions; a plain `rm` of one file was not one). `plan` is left out.

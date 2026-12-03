@@ -105,6 +105,20 @@ export interface PasteCodeLogin {
     hint: string;
 }
 
+/** How a provider's agent is run once for a piece of text, with no tools and no session: the arguments of its program and how its answer is read, or code of its own. */
+export type TextCapability =
+    | { kind: 'process'; recipe: Recipe }
+    | {
+          kind: 'custom';
+          run(
+              target: GenerateTarget,
+              prompt: string,
+              signal: AbortSignal,
+              timeoutMs: number,
+              beforeStart?: () => void
+          ): Promise<string>;
+      };
+
 /**
  * Everything the daemon knows about one agent and everything it asks of the agent's vendor, in one object in one module (`providers/<id>.ts`, or
  * `providers/<id>/index.ts` when it has parts), named in `PROVIDERS` (`builtin.ts`), the only registration. An agent whose vendor has nothing to
@@ -143,18 +157,12 @@ export interface Provider {
     updater?: ProviderUpdater;
     /** Fetch the latest stable release; reject when its source cannot be read. */
     latestRelease?(fetcher: typeof fetch, signal: AbortSignal, installedVersion?: string): Promise<string>;
-    commitMessage?:
-        | { kind: 'process'; recipe: Recipe }
-        | {
-              kind: 'custom';
-              run(
-                  target: GenerateTarget,
-                  prompt: string,
-                  signal: AbortSignal,
-                  timeoutMs: number,
-                  beforeStart?: () => void
-              ): Promise<string>;
-          };
+    commitMessage?: TextCapability;
+    /**
+     * Writes the title of a chat from its first message in a run of its own (`TextGeneration`), for a chat whose agent gave none by the end of its first turn. Only a provider with one
+     * can be chosen for `agents.setChatTitleProvider`.
+     */
+    chatTitle?: TextCapability;
     gitTextPriority?: number;
     pullRequest?:
         | {

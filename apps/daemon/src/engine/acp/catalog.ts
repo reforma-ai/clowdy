@@ -30,19 +30,6 @@ export interface AgentSettingSpec {
 }
 
 /**
- * The switch of an agent that names a chat after its first message by itself (Claude Code and Codex send the name as `session_info_update`). An agent without it
- * is not known to name a chat well, and a chat of it keeps the first words of its first message. Off, the first words are the name the agent is told to keep.
- */
-export const CHAT_TITLE_SETTING = 'chatTitle';
-
-export const chatTitleSetting = (agent: string): AgentSettingSpec => ({
-    id: CHAT_TITLE_SETTING,
-    label: 'Chat titles',
-    description: `Let ${agent} name a new chat from its first message`,
-    default: true,
-});
-
-/**
  * The switch of an agent that may write the commit message the Changes tab's Generate button asks for (`src/providers/generate.ts` runs it, with no tools). Off by default: nothing
  * of the person's changes goes to a model unless they turned it on for an agent. Only the daemon reads it (it does nothing to the agent's own runs).
  */

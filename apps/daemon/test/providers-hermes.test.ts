@@ -99,8 +99,8 @@ describe('Hermes Agent provider', () => {
             login: 'hermes model',
             compact: '/compress',
         });
-        // Hermes and Clowdy's prompt in front of the first message make its titles read the prompt, so the switch is there and off.
-        expect(hermes.spec.settings).toEqual([expect.objectContaining({ id: 'chatTitle', default: false })]);
+        // Hermes gives two titles, the start of the message and then a model-written one a second later: both go to the chat's checks, and it has no switch for them.
+        expect(hermes.spec.settings).toBeUndefined();
         expect(hermes.login).toEqual({ args: ['auth', 'add', 'nous', '--type', 'oauth', '--no-browser'] });
         expect(hermes.updater).toMatchObject({ args: ['update', '--yes'], check: { args: ['update', '--check'] } });
     });

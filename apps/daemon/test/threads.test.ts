@@ -505,7 +505,9 @@ describe('thread_spawn', () => {
             from: fromChat(parent.chat),
         });
         expect(turnOf('and report what you find')).toMatchObject({
-            prompt: withAttribution('Follow clowdy:orchestrate.\n\nLook into the cache\nand report what you find'),
+            prompt: withAttribution(
+                '<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nLook into the cache\nand report what you find'
+            ),
             model: 'big',
             effort: 'high',
         });
@@ -3463,7 +3465,7 @@ describe('thread_spawn with a worktree', () => {
         // The first turn never reached the agent, so the retry carries the brief as well as the message, with the first message's line in front.
         const retried = await waitFor(() => turnOf('Try again'), "the thread's agent to start");
 
-        expect(retried.prompt).toStartWith('Follow clowdy:orchestrate.');
+        expect(retried.prompt).toStartWith('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>');
         expect(retried.prompt).toContain('Rework the importer\n\n[Message from thread');
         expect(retried.cwd).toBe(path);
     });

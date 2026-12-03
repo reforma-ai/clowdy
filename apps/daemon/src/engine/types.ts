@@ -139,7 +139,14 @@ export type SessionTitle =
      * named the new session by then keeps it alive a few seconds for the name. Answers `true` for a title it took, which ends that wait, and `false`
      * for one it did not (an agent may first give the text of the message as a title).
      */
-    | { onTitle: (title: string) => boolean }
+    | {
+          onTitle: (title: string) => boolean;
+          /**
+           * The turn is over, the agent's wait for a title (if it advertises one, a few seconds) is over too, and `onTitle` took none: the runtime may name the chat another way.
+           * Called once, after the last event of the session's own turn; never for a session that was cancelled.
+           */
+          onSettled?: () => void;
+      }
     /** Names the session `keep` before the first message, so the agent keeps that title and spends no model call on one of its own. */
     | { keep: string };
 

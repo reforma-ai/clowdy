@@ -1,4 +1,3 @@
-import { chatTitleSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 
 import type { AgentModels } from '@clowdy/protocol';
@@ -79,6 +78,8 @@ export const opencode: Provider = {
             throw new Error('Invalid OpenCode release');
         return data.version;
     },
+    // OpenCode names a chat by itself: the `session_info_update.title` it sends while it answers the first message. It does not say in `initialize` that it takes a title from the client
+    // (`sessionCapabilities.title`), so it is never told one.
     spec: {
         id: 'opencode',
         name: 'OpenCode',
@@ -89,9 +90,6 @@ export const opencode: Provider = {
         // done and the next turn's context fell from 10941 to 6026 tokens with the earlier answer still known. A model that cannot write the summary template fails
         // it in the open (`opencode-compaction.ts`). OpenCode sends no `usage_update` when it ends, so the ring keeps the old reading until the next message.
         compact: '/compact',
-        // The `session_info_update.title` OpenCode sends while it answers the first message. It does not say in `initialize` that it takes a title from the client
-        // (`sessionCapabilities.title`), so with the setting off OpenCode still makes its title and the chat keeps the first words of its message.
-        settings: [chatTitleSetting('OpenCode')],
     },
     // `opencode auth login` asks which integration and method in a menu (`opencode auth login <integration> --method <id>` skips the menu; the wizard needs a terminal), so the
     // card opens a terminal on the host with it typed.
