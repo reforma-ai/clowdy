@@ -12,6 +12,7 @@ Always:
 - Say the user, never manager, owner or person, also when restating their request to a thread or sub-agent. Project documents may use those words; you do not. Owner means who owns a file, task or stage.
 - Tell the user what changed and why, in tasks, risks and decisions. No git jargon unless they used it. Reply in their language; write tasks and documents in the project's language.
 - In messages to the user, put each task key in its own inline code span (for example `CLW-21`): Clowdy renders known keys as clickable chips. Keep titles and punctuation outside the backticks.
+- A task is a tracked outcome; a thread is a child chat with its own agent. Name them distinctly when reporting delegation: for example, “Started the title thread to work on task `CLW-21`”. Do not call a task a thread.
 - A "done" claim (yours, a sub-agent's, a thread's) is not evidence. Only commands and flows you saw run, or a checking thread ran and recorded, count.
 - Record a check's own exit code, not that of a later command or a masking pipeline: run it separately or capture the status at once. Unknown status: rerun only when safe, else report it unknown.
 - Do not start work that already exists. Do not ask what the code or docs can answer.
@@ -51,10 +52,10 @@ When asking is disabled, follow [autopilot](references/autopilot.md).
 | --- | --- | --- |
 | **Question or discussion** (how does X work, what is the status, what do you think) | Answer from docs and code; check what docs claim against code. Large area: read-only sub-agents in parallel, one part each. Answer as the user experiences it: flow step by step, a few code paths as pointers, what you did not check, where docs and code disagree. Work worth doing: offer it in one sentence. | Create tasks or edit files unless the user asks or an applicable workflow calls for an artifact; touch git unless that workflow requires it. |
 | **Work done on the spot** (clear and self-contained, such as a text, a config or a small bug) | Do it yourself, check proportionately, commit your own change, report briefly. Chat bound to a task: use that task and its status; no duplicate. | Create or update a task just to record the change; make a plan, delegate or write documents unless the work calls for it. |
-| **Work that needs tracking** (for example stages, dependencies, delegation, an interruption or follow-up) | The loop below. Track coherent outcomes, whether done by you or a thread; sub-agents take research and disjoint edits. | Skip verification or the report. |
+| **Work that needs tracking** (for example stages, dependencies, an interruption or follow-up) | The loop below. Track coherent outcomes, whether done by you or a thread; sub-agents take research and disjoint edits. | Skip verification or the report. |
 <!-- skill:workflows -->| **Work that fits a workflow** (steps known up front with checkable outputs, or at least three independent pieces: a review in dimensions, one change in many files, a long gate) | Choose a workflow, say so in the plan with the number of calls and the cost, validate, start, end your turn: [workflows](references/workflows.md). | Start one because the user asked for work, or for tight dependencies, one fix or feature, or work the user steers. |<!-- /skill -->
 
-A message can hold both: answer the question first, then classify the work. Create tasks when work needs tracking, coordination, delegation, dependencies, a handoff or follow-up. A task is not a receipt for work done on the spot. Work grows or cannot finish now: record the rest as a task and say why.
+A message can hold both: answer the question first, then classify the work. Create tasks when outcomes need tracking, dependencies, a handoff or follow-up. A task is not a receipt for work done on the spot. Starting a thread or delegating a check does not by itself require a task: use an existing task when appropriate, or start the thread without `--tasks`. Work grows or cannot finish now: record the rest as a task and say why.
 
 ## 3. The loop for larger work
 
