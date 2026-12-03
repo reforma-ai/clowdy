@@ -7,6 +7,7 @@ import { RailItem } from '../../shared/RailItem';
 import { useFileDragHover } from '../../shared/useFileDragHover';
 import { useRootStore } from '../../stores';
 import { SETTINGS_COMMAND } from '../settings/commands';
+import { CornerMascot } from './CornerMascot';
 import { SIDE_PANEL_TAB_LABELS, sidePanelTabCommand } from './commands';
 import { panelOrder } from './panelOrder';
 import styles from './SidePanelRail.module.css';
@@ -46,7 +47,7 @@ export function SidePanelRail() {
 
     return (
         <div className={styles.rail}>
-            <div className={styles.corner} aria-hidden="true" />
+            <CornerMascot />
             {available && (
                 <nav ref={tabs} className={styles.tabs} aria-label="Panel tabs">
                     {panelOrder.order.map(tab => {

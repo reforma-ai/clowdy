@@ -1,0 +1,103 @@
+.host {
+    position: relative;
+    flex-shrink: 0;
+    height: var(--title-band-height);
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.host svg {
+    position: absolute;
+    width: 62px;
+    height: 62px;
+    right: -13px;
+    top: -13px;
+    overflow: visible;
+    transform-origin: 50% 50%;
+}
+
+.cloud {
+    fill: var(--color-primary);
+}
+.face {
+    fill: #231a36;
+    color: #231a36;
+    transition: transform 160ms ease-out;
+}
+/* Keep both faces mounted so changing expression can crossfade. */
+.openEyes,
+.closedEyes,
+.brows,
+.smallMouth,
+.openMouth,
+.happyMouth {
+    transition:
+        opacity 180ms ease,
+        transform 180ms ease;
+    transform-box: fill-box;
+    transform-origin: center;
+}
+.closedEyes,
+.brows,
+.openMouth,
+.happyMouth {
+    opacity: 0;
+    transform: scale(0.8);
+}
+.openEyes {
+    animation: blink 6s infinite;
+}
+.host[data-expression='sleeping'] .openEyes,
+.host[data-expression='happy'] .openEyes {
+    opacity: 0;
+    transform: scaleY(0.2);
+    animation: none;
+}
+.host[data-expression='sleeping'] .closedEyes,
+.host[data-expression='happy'] .closedEyes,
+.host[data-expression='working'] .brows,
+.host[data-expression='waiting'] .openMouth,
+.host[data-expression='happy'] .happyMouth {
+    opacity: 1;
+    transform: scale(1);
+}
+.host[data-expression='waiting'] .smallMouth,
+.host[data-expression='happy'] .smallMouth {
+    opacity: 0;
+    transform: scale(0.8);
+}
+.host[data-expression='working'] .openEyes {
+    animation: none;
+    transform: scaleY(0.7);
+}
+.host[data-expression='curious'] .openEyes {
+    animation: none;
+}
+@keyframes blink {
+    0%,
+    46%,
+    50%,
+    100% {
+        transform: scaleY(1);
+    }
+    48% {
+        transform: scaleY(0.08);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .openEyes {
+        animation: none;
+    }
+    .face {
+        transform: none !important;
+    }
+    .face,
+    .openEyes,
+    .closedEyes,
+    .brows,
+    .smallMouth,
+    .openMouth,
+    .happyMouth {
+        transition: none;
+    }
+}
