@@ -89,6 +89,6 @@ Real answers (isolated `COPILOT_HOME`, the flags above):
 
 - The real request on the wire (GitHub's route cannot be pointed at a stand-in without sending the token elsewhere).
 - Not signed in: nothing in the isolated home or the keychain was changed, so the failure for a missing login was not seen. A bogus `COPILOT_GITHUB_TOKEN` was ignored (the run still answered on the stored login).
-- Windows; a Linux `HOME`; a proxy.
+- Windows, Linux and a proxy. On this Mac the login was found with a fresh `COPILOT_HOME`, which points to the keychain. The config help documents a `storeTokenPlaintext` setting for a token kept in a file; where the token is in `COPILOT_HOME`, an isolated home loses the login.
 - The premium cost of other models (`--model`): only `auto` was used.
 - Whether the agent file in a shared `COPILOT_HOME` survives concurrent runs (two runs at once were not tried).
