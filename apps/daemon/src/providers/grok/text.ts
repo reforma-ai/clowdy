@@ -178,7 +178,7 @@ export const grokCommitRecipe: Recipe = {
         '--max-turns',
         '1',
     ],
-    // A file of configuration of their own that the environment names would change what a run with no configuration does.
+    // A file of configuration of their own that the environment names would change what a run with no configuration does. A precaution: what these two variables do was not measured.
     scrub: /^GROK_CONFIG(?:_PATH)?$/,
     prepare,
     cleanup,
