@@ -5,6 +5,8 @@ import { lazy, Suspense } from 'react';
 
 import { useProjectUi } from '../../stores';
 import { InfoTab } from '../chats/InfoTab';
+import { SideChatsView } from '../sideChats/SideChatsView';
+import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
 import styles from './SidePanel.module.css';
 import { useSidePanel } from './useSidePanel';
@@ -26,7 +28,8 @@ const ChangesTab = lazy(() => import('../changes/ChangesTab'));
  * width for the panel to come back to.
  */
 export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; animateOnMount: boolean }) {
-    const { sidePanelTab: chosen } = useProjectUi();
+    const ui = useProjectUi();
+    const { sidePanelTab: chosen } = ui;
     const { noHalf, setSize } = useSidePanel();
 
     return (
@@ -76,6 +79,18 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                         <Suspense fallback={<PanelLoadingState />}>
                             <ChangesTab />
                         </Suspense>
+                    )}
+                    {chosen === 'sideChats' && (
+                        <SideChatsView
+                            docked
+                            onDock={() => {
+                                const store = sideChatsOf(ui.projectId);
+                                ui.closeSidePanel();
+                                ui.showSidePanelTab(store.previousPanelTab);
+                                store.setDocked(false);
+                            }}
+                            onClose={() => ui.closeSidePanel()}
+                        />
                     )}
                 </div>
             </section>

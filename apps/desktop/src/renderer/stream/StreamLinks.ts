@@ -19,8 +19,10 @@ export interface StreamLinks {
     hasChat?: (chatId: ChatId) => boolean;
     /** The current title of a chat named by a message reference. */
     chatOfId?: (chatId: ChatId) => Pick<Chat, 'id' | 'title'> | undefined;
+    agentNameOfChat?: (chatId: ChatId) => string | undefined;
     /** Opens a referenced chat or a chat a thread's card names (the thread that wrote, or the one that stopped). */
     onOpenChat?: (chatId: ChatId) => void;
+    onOpenMessage?: (chatId: ChatId, itemId: string) => void;
     /** Opens the page of a sub-agent its card names, bringing it out of the archive first. Without it the card opens nothing. */
     onOpenRun?: (runId: RunId) => void;
 }

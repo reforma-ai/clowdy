@@ -46,7 +46,13 @@ export function AssistantMessage({ itemId, text, streaming, questionTitle, at, a
     const message = useSwipeReply<HTMLDivElement>({ enabled: swipes, onReply: () => actions?.onReply?.(text) });
 
     return (
-        <div ref={message} className={styles.message} data-message="" data-scroll-anchor={itemId}>
+        <div
+            ref={message}
+            className={styles.message}
+            data-message=""
+            data-message-id={itemId}
+            data-scroll-anchor={itemId}
+        >
             {/* Before the row of actions, which stays the last child of the message (see `MessageActions`). */}
             <Show when={swipes}>
                 <SwipeHint />

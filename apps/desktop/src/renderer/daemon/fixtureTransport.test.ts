@@ -431,8 +431,9 @@ describe('FixtureTransport', () => {
 
     it('streams a reply to a chat message, starting an orchestrator for a chat that had none', async () => {
         const { transport, events } = await connected();
+        const reply = { chatId: 'c-2', itemId: 'i-2', role: 'assistant' as const, text: 'Original' };
 
-        await transport.command({ type: 'chat.send', chatId: 'c-4', text: 'Plan the admin area' });
+        await transport.command({ type: 'chat.send', chatId: 'c-4', text: 'Plan the admin area', reply });
         await vi.advanceTimersByTimeAsync(1500);
 
         const chat = (await transport.getProjectSnapshot(FIXTURE_PROJECT_ID)).chats.find(
@@ -442,6 +443,7 @@ describe('FixtureTransport', () => {
 
         expect(chat?.orchestratorRunId).toBeDefined();
         expect(items.map(item => item.body.kind)).toEqual(['user', 'assistant']);
+        expect(items[0].body).toMatchObject({ reply });
         expect(events.filter(event => event.data.type === 'stream.item')).toHaveLength(4);
         expect(items[1].body).toMatchObject({ done: true });
     });
@@ -455,9 +457,10 @@ describe('FixtureTransport', () => {
         it('keeps a message for a busy orchestrator in the queue, and takes a steer a moment later', async () => {
             const { transport } = await connected();
             const before = await people(transport, 'c-1');
+            const reply = { chatId: 'c-2', itemId: 'i-2', role: 'assistant' as const, text: 'Original' };
 
             await transport.command({ type: 'chat.send', chatId: 'c-1', text: 'Later', mode: 'queue' });
-            await transport.command({ type: 'chat.send', chatId: 'c-1', text: 'Now', mode: 'steer' });
+            await transport.command({ type: 'chat.send', chatId: 'c-1', text: 'Now', mode: 'steer', reply });
 
             expect((await chatOf(transport, 'c-1')).queue?.map(item => [item.mode, item.text])).toEqual([
                 ['steer', 'Now'],
@@ -469,6 +472,11 @@ describe('FixtureTransport', () => {
 
             expect((await chatOf(transport, 'c-1')).queue?.map(item => item.text)).toEqual(['Later']);
             expect(await people(transport, 'c-1')).toEqual([...before, 'Now']);
+            expect(
+                (await transport.getItems({ chatId: 'c-1' })).find(
+                    item => item.body.kind === 'user' && item.body.text === 'Now'
+                )?.body
+            ).toMatchObject({ reply });
         });
 
         it('holds the queue after Stop, and Send now sends a message as the next turn, after which the queue flows', async () => {

@@ -43,6 +43,7 @@ export function userItemOf(item: QueuedMessage): StreamItemBody {
     return {
         kind: 'user',
         text,
+        ...(item.reply && { reply: item.reply }),
         ...(item.attachments?.length && { attachments: item.attachments }),
         ...(item.from && { from: item.from }),
         ...(item.handoffs?.length && { handoffs: item.handoffs }),

@@ -1,6 +1,8 @@
 import { openNewChat } from '../features/agents/openNewChat';
 import { SETTINGS_COMMAND, SETTINGS_KEYS } from '../features/settings/commands';
 import { openProject } from '../features/settings/projects/projectActions';
+import { SIDE_CHATS_COMMAND, SIDE_CHATS_KEYS } from '../features/sideChats/commands';
+import { sideChatsOf } from '../features/sideChats/sideChatsStore';
 import {
     SIDE_PANEL_COMMAND,
     SIDE_PANEL_EXPAND_COMMAND,
@@ -93,6 +95,23 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             },
         },
         {
+            id: SIDE_CHATS_COMMAND,
+            title: 'Toggle side chats',
+            group: 'Agents',
+            keys: SIDE_CHATS_KEYS,
+            inInputs: true,
+            when: () => root.showsProjectScreen,
+            handler: () => {
+                if (!root.selectedProjectId) return;
+                const store = sideChatsOf(root.selectedProjectId);
+                if (store.docked) {
+                    const ui = root.ui.forProject(root.selectedProjectId);
+                    store.rememberPanelTab(ui.sidePanelTab);
+                    ui.toggleSidePanelTab('sideChats');
+                } else store.toggle();
+            },
+        },
+        {
             id: SIDE_PANEL_COMMAND,
             title: 'Toggle side panel',
             group: 'General',
@@ -132,7 +151,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             },
         },
         // The tabs of the panel, one key to open the panel on a tab and the same key to shut it, as a click on the tab's item in the rail does, from a text field too, and from the terminal, which hands the keys on (`isAppShortcut`).
-        ...SIDE_PANEL_TABS.map(tab => ({
+        ...SIDE_PANEL_TABS.filter(tab => tab !== 'sideChats').map(tab => ({
             id: sidePanelTabCommand(tab),
             title: `Toggle ${SIDE_PANEL_TAB_LABELS[tab]} in the side panel`,
             group: 'General',

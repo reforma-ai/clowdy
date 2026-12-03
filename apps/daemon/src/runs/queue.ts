@@ -46,6 +46,7 @@ export interface QueueInput {
     files: readonly AttachmentRecord[];
     /** What the agent is told. */
     content: string;
+    reply?: QueuedMessage['reply'];
     handoffs?: QueuedMessage['handoffs'];
     handoffDoc?: unknown;
     /** Who wrote it when the person did not (another thread); the stream's `user` item carries it once the agent gets the message. */
@@ -128,6 +129,7 @@ export class ChatQueue {
             text: input.text,
             ...(input.files.length > 0 && { attachments: input.files.map(toAttachment) }),
             content: input.content,
+            ...(input.reply && { reply: input.reply }),
             ...(input.handoffs?.length && { handoffs: input.handoffs }),
             ...(input.handoffs?.length && input.handoffDoc ? { handoffDoc: input.handoffDoc } : {}),
             ...(input.from && { from: input.from }),

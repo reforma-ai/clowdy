@@ -120,6 +120,7 @@ import type {
     ProjectWorkspaceInfo,
     QueuedMessage,
     QueuedMessageMode,
+    ReplyReference,
     RootSnapshot,
     Run,
     RunId,
@@ -227,6 +228,7 @@ function userBody(item: QueuedMessage): StreamItemBody {
     return {
         kind: 'user',
         text,
+        ...(item.reply && { reply: item.reply }),
         ...(item.attachments && { attachments: item.attachments }),
         ...(item.from && { from: item.from }),
     };
@@ -2758,7 +2760,8 @@ export class FixtureTransport implements Transport {
                     command.chatId,
                     command.text,
                     command.attachmentIds ?? [],
-                    command.mode ?? 'queue'
+                    command.mode ?? 'queue',
+                    command.reply
                 );
             case 'chat.removeQueued':
                 return this.#removeQueued(command.chatId, command.itemId, command.keepFiles === true);
@@ -2771,7 +2774,13 @@ export class FixtureTransport implements Transport {
             case 'chat.fork':
                 return this.#forkChat(command.chatId, command.itemId);
             case 'chat.edit':
-                return this.#editMessage(command.chatId, command.itemId, command.text, command.attachmentIds ?? []);
+                return this.#editMessage(
+                    command.chatId,
+                    command.itemId,
+                    command.text,
+                    command.attachmentIds ?? [],
+                    command.reply
+                );
 
             case 'task.location.add':
             case 'task.location.update':
@@ -3208,7 +3217,13 @@ export class FixtureTransport implements Transport {
         return ok({ project: structuredClone(project) });
     }
 
-    #sendMessage(chatId: string, rawText: string, attachmentIds: string[], mode: QueuedMessageMode): Outcome {
+    #sendMessage(
+        chatId: string,
+        rawText: string,
+        attachmentIds: string[],
+        mode: QueuedMessageMode,
+        reply?: ReplyReference
+    ): Outcome {
         const data = this.#data;
         const chat = data.chats.find(candidate => candidate.id === chatId);
         const text = rawText.trim();
@@ -3245,6 +3260,7 @@ export class FixtureTransport implements Transport {
                 id: this.#id('q'),
                 mode,
                 text,
+                ...(reply && { reply }),
                 ...(attachments.length > 0 && { attachments }),
                 content: text,
                 createdAt: Date.now(),
@@ -3285,7 +3301,12 @@ export class FixtureTransport implements Transport {
         }
 
         this.#emit(chat.projectId, { type: 'chat.upserted', chat });
-        this.#startTurn(chat, run, { kind: 'user', text, ...(attachments.length > 0 && { attachments }) });
+        this.#startTurn(chat, run, {
+            kind: 'user',
+            text,
+            ...(reply && { reply }),
+            ...(attachments.length > 0 && { attachments }),
+        });
 
         return ok({ chatId: chat.id, runId: run.id });
     }
@@ -3392,7 +3413,13 @@ export class FixtureTransport implements Transport {
      * a new session (none for the first message of the chat) and forgets its context reading, `stream.truncated` is announced, and the new text goes as an
      * ordinary turn, so the new message takes the freed number under a new id. Everything is checked before anything changes.
      */
-    #editMessage(chatId: string, itemId: string, rawText: string, attachmentIds: string[]): Outcome {
+    #editMessage(
+        chatId: string,
+        itemId: string,
+        rawText: string,
+        attachmentIds: string[],
+        reply?: ReplyReference
+    ): Outcome {
         const data = this.#data;
         const chat = data.chats.find(candidate => candidate.id === chatId);
 
@@ -3479,7 +3506,7 @@ export class FixtureTransport implements Transport {
         if (chat.forkedFrom && chat.forkedFrom.atSeq >= edited.seq)
             chat.forkedFrom = { ...chat.forkedFrom, atSeq: edited.seq - 1 };
 
-        return this.#sendMessage(chat.id, rawText, attachmentIds, 'queue');
+        return this.#sendMessage(chat.id, rawText, attachmentIds, 'queue', reply);
     }
 
     /** A turn of a chat's orchestrator: the message that starts it, a canned reply, and the end of the turn, after which the queue gives the next one. */

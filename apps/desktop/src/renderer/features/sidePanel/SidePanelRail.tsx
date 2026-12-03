@@ -1,4 +1,4 @@
-import { Checkbox, Commit, Merge, Terminal } from '@clowdy/icons/14';
+import { Checkbox, Commit, Merge, Message, Terminal } from '@clowdy/icons/14';
 import { File, Folder, Info, Settings } from '@clowdy/icons/16';
 import { useRef } from 'react';
 
@@ -7,6 +7,8 @@ import { RailItem } from '../../shared/RailItem';
 import { useFileDragHover } from '../../shared/useFileDragHover';
 import { useRootStore } from '../../stores';
 import { SETTINGS_COMMAND } from '../settings/commands';
+import { SIDE_CHATS_COMMAND } from '../sideChats/commands';
+import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { CornerMascot } from './CornerMascot';
 import { SIDE_PANEL_TAB_LABELS, sidePanelTabCommand } from './commands';
 import { panelOrder } from './panelOrder';
@@ -24,6 +26,7 @@ const TABS = {
     docs: { icon: File, size: 16 },
     terminal: { icon: Terminal, size: 14 },
     tasks: { icon: Checkbox, size: 14 },
+    sideChats: { icon: Message, size: 14 },
 } satisfies Record<SidePanelTab, { icon: typeof Folder; size: number }>;
 
 /** The panel tabs and Settings, with space above them for the title band. */
@@ -32,6 +35,7 @@ export function SidePanelRail() {
     const { available, railShown, open, tab: shown, toggleTab } = useSidePanel();
     const tabs = useRef<HTMLElement>(null);
     const changes = useChangesSummary();
+    const sideChats = root.selectedProjectId ? sideChatsOf(root.selectedProjectId) : undefined;
     useFileDragHover(
         element => {
             const button = element.closest<HTMLElement>('[data-drag-hover-key]');
@@ -90,8 +94,26 @@ export function SidePanelRail() {
                 </nav>
             )}
 
+            {available && sideChats && (
+                <RailItem
+                    className={styles.bottom}
+                    label="Side chats"
+                    icon={Message}
+                    size={14}
+                    current={sideChats.docked ? open && shown === 'sideChats' : sideChats.visible}
+                    accent
+                    tooltip={commandTooltip('Side chats', SIDE_CHATS_COMMAND)}
+                    tooltipPlacement="left"
+                    onPress={() => {
+                        if (sideChats.docked) {
+                            if (root.selectedProjectUi) sideChats.rememberPanelTab(root.selectedProjectUi.sidePanelTab);
+                            toggleTab('sideChats');
+                        } else sideChats.toggle();
+                    }}
+                />
+            )}
             <RailItem
-                className={styles.bottom}
+                className={!available ? styles.bottom : undefined}
                 label="Settings"
                 icon={Settings}
                 size={16}

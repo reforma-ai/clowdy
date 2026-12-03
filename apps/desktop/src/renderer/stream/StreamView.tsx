@@ -33,11 +33,15 @@ import type { MessageActionsConfig, ReplyMessage } from './MessageActions';
  * by the item they are made at.
  */
 export interface StreamMessageActions
-    extends Omit<MessageActionsConfig, 'show' | 'onReply' | 'onFork' | 'forkState' | 'onHandoff' | 'onEdit'> {
+    extends Omit<
+        MessageActionsConfig,
+        'show' | 'onReply' | 'onSideChat' | 'onFork' | 'forkState' | 'onHandoff' | 'onEdit'
+    > {
     /** Reply to a whole message, from its row or by swiping it: called with who wrote it and its source Markdown. */
     onReply?: (message: ReplyMessage) => void;
     /** Quote the words selected inside one message (the floating Reply button of `SelectionReply`): called with them as they are drawn. Not drawn without it. */
     onQuote?: (text: string) => void;
+    onSideChat?: (itemId: string, text: string) => void;
     /** Fork the chat at an answer (the id of its item): drawn under an answer that the daemon marked `canFork`. */
     onFork?: (itemId: string) => void;
     /**
@@ -73,6 +77,9 @@ export interface StreamViewHandle {
 export interface StreamViewProps {
     ref?: Ref<StreamViewHandle>;
     items: StreamItem[];
+    /** Reveal a referenced message after the stream and any collapsed work have mounted. */
+    revealMessage?: string;
+    onMessageRevealed?: (found: boolean) => void;
     /** Live user messages which should animate once when shown. */
     entranceIds?: readonly string[];
     onEntrancesShown?: (ids: readonly string[]) => void;
@@ -153,6 +160,8 @@ export const StreamView = observer(function StreamView({
     editing,
     forkedFrom,
     idleNoticeAfter,
+    revealMessage,
+    onMessageRevealed,
     ref,
 }: StreamViewProps) {
     const scroller = useRef<HTMLDivElement>(null);
@@ -207,6 +216,40 @@ export const StreamView = observer(function StreamView({
     const childCalls = childCallsRef.current;
     const marks = useMemo(() => turnMarks(items), [items]);
     const blocks = useMemo(() => streamBlocks(items, active, childCalls), [items, active, childCalls]);
+    useEffect(() => {
+        if (!revealMessage) return;
+        const scroll = scroller.current;
+        if (!scroll) return;
+        if (!items.some(item => item.id === revealMessage)) {
+            onMessageRevealed?.(false);
+            return;
+        }
+
+        let frame = 0;
+        let resolved = false;
+        const find = () => {
+            frame = 0;
+            const message = scroll.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(revealMessage)}"]`);
+            if (!message || !message.getClientRects().length || resolved) return;
+            resolved = true;
+            const top = scroll.scrollTop + message.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+            scroll.scrollTo({ top, behavior: 'smooth' });
+            onMessageRevealed?.(true);
+        };
+        const schedule = () => {
+            frame ||= requestAnimationFrame(find);
+        };
+        const changes = new MutationObserver(schedule);
+        const sizes = new ResizeObserver(schedule);
+        changes.observe(scroll, { childList: true, subtree: true, attributes: true });
+        sizes.observe(scroll);
+        schedule();
+        return () => {
+            cancelAnimationFrame(frame);
+            changes.disconnect();
+            sizes.disconnect();
+        };
+    }, [items, revealMessage, onMessageRevealed]);
     const imageAttachments = useMemo(
         () =>
             items.flatMap(item =>
@@ -289,7 +332,11 @@ export const StreamView = observer(function StreamView({
                                     case 'worked':
                                         return (
                                             <Fragment key={block.key}>
-                                                <WorkedRow block={block} context={rowContext} />
+                                                <WorkedRow
+                                                    block={block}
+                                                    context={rowContext}
+                                                    reveal={block.items.some(item => item.id === revealMessage)}
+                                                />
                                                 {endsHistory(block) && divider}
                                             </Fragment>
                                         );
@@ -341,7 +388,13 @@ export const StreamView = observer(function StreamView({
                     <TurnRail marks={marks} scroller={scroller} />
 
                     <Show when={messageActions?.onQuote}>
-                        {onQuote => <SelectionReply scope={scroller} onReply={onQuote} />}
+                        {onQuote => (
+                            <SelectionReply
+                                scope={scroller}
+                                onReply={onQuote}
+                                onSideChat={messageActions?.onSideChat}
+                            />
+                        )}
                     </Show>
 
                     <Button

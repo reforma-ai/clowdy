@@ -36,6 +36,7 @@ import {
     messageOf,
     newChatDraftKey,
     quotedMessage,
+    replyPrefix,
     saveDraft,
     syncDraft,
     withQuoteLast,
@@ -57,6 +58,7 @@ import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
 import { MentionChip } from './MentionChip';
 import { ModelPicker, ModelPickerOff } from './ModelPicker';
+import { openMessage } from './messageNavigation';
 import { mentionedFiles, pasteFiles } from './pastedFiles';
 import { ReplyCard } from './ReplyCard';
 import { useComposerFiles } from './useComposerFiles';
@@ -144,6 +146,12 @@ function handoffsOf(doc: ComposerDoc): NonNullable<FirstMessage['handoffs']> {
     });
 }
 
+function replyReference(reply: ReplyMessage | undefined): FirstMessage['reply'] {
+    return reply?.chatId && reply.itemId
+        ? { chatId: reply.chatId, itemId: reply.itemId, role: reply.role, text: reply.text }
+        : undefined;
+}
+
 function withReplyDoc(doc: ComposerDoc, quote?: string): ComposerDoc {
     if (!quote) return doc;
     const blocks = withQuoteLast(emptyComposerDoc(), quote).content ?? [];
@@ -223,6 +231,8 @@ export interface ComposerProps {
     hidden?: boolean;
     /** Context is already visible in the persistent summary column. */
     hideContextRing?: boolean;
+    /** Hide the model picker and the line below the composer for a side chat. */
+    simplified?: boolean;
     ref?: Ref<ComposerHandle>;
 }
 
@@ -245,12 +255,14 @@ export function Composer({
     onSendMessage,
     hidden,
     hideContextRing = false,
+    simplified = false,
     ref,
 }: ComposerProps) {
     const root = useRootStore();
     const project = useProjectState();
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
+    const queueReplyEdit = useRef(false);
     const fieldBox = useRef<HTMLDivElement>(null);
     const [collapsed, setCollapsed] = useState(false);
     const [canCollapse, setCanCollapse] = useState(false);
@@ -437,6 +449,15 @@ export function Composer({
 
     const reply = (message: ReplyMessage) => {
         if (draftLocked) return;
+        const pendingReply = chat ? existingState(key).pending?.reply : undefined;
+        if (pendingReply?.chatId && pendingReply.itemId) {
+            toast.error({ message: 'Wait until the previous reply is sent' });
+            return;
+        }
+        if (queueReplyEdit.current) {
+            toast.warning({ message: 'Wait until the queued message is ready to edit' });
+            return;
+        }
         start?.journal?.setReply?.(message);
         setReplyQuote(key, message);
         field.current?.focus();
@@ -500,12 +521,12 @@ export function Composer({
         return true;
     };
 
-    // The side panel adds content to this box, never to an edit frame.
+    // Tool panels belong to the main chat's place, so a floating side chat must not take their Add to chat actions.
     useRegisterComposer(
-        editMode ? undefined : quote,
-        editMode ? undefined : mentionFiles,
-        editMode ? undefined : appendText,
-        editMode
+        editMode || simplified ? undefined : quote,
+        editMode || simplified ? undefined : mentionFiles,
+        editMode || simplified ? undefined : appendText,
+        editMode || simplified
             ? undefined
             : (mentions, point) => {
                   if (draftLocked || !field.current || mentions.length === 0) return false;
@@ -609,6 +630,7 @@ export function Composer({
                 requestId: crypto.randomUUID(),
                 chatId: chat.id,
                 text: reply ? quotedMessage(reply.text, message) : message,
+                ...(replyReference(reply) && { reply: replyReference(reply) }),
                 ...(held.length && {
                     attachmentIds: held.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
                 }),
@@ -682,6 +704,7 @@ export function Composer({
             const previous = journal?.get();
             const firstMessage = previous?.firstMessage ?? {
                 text: replied ? quotedMessage(replied.text, message) : message,
+                ...(replyReference(replied) && { reply: replyReference(replied) }),
                 ...(files.some(file => file.attachment) && {
                     attachmentIds: files.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
                 }),
@@ -842,16 +865,29 @@ export function Composer({
     /** Edit on a queued message: it has left the queue, and its words go in front of the draft and its files back into the box, uploaded already. */
     const editQueued = (item: QueuedMessage) => {
         const current = draftOf(key);
+        const prefix = item.reply && replyPrefix(item.text, item.reply.text);
+        const restoresReply = Boolean(item.reply && !replyQuoteOf(key) && prefix);
+        if (restoresReply && item.reply) setReplyQuote(key, item.reply);
         const restored =
-            isDoc(item.handoffDoc) && messageOf(item.handoffDoc, model.choice?.engine) === item.text
-                ? {
-                      ...item.handoffDoc,
-                      content: [
-                          ...(item.handoffDoc.content ?? []),
-                          ...(messageOf(current) ? (current.content ?? []) : []),
-                      ],
-                  }
-                : withTextFirst(current, item.text);
+            restoresReply && prefix
+                ? isDoc(item.handoffDoc) && messageOf(item.handoffDoc, model.choice?.engine) === item.text
+                    ? {
+                          ...item.handoffDoc,
+                          content: [
+                              ...(item.handoffDoc.content ?? []).slice(1),
+                              ...(messageOf(current) ? (current.content ?? []) : []),
+                          ],
+                      }
+                    : withTextFirst(current, item.text.slice(prefix.length).replace(/^\n\n/, ''))
+                : isDoc(item.handoffDoc) && messageOf(item.handoffDoc, model.choice?.engine) === item.text
+                  ? {
+                        ...item.handoffDoc,
+                        content: [
+                            ...(item.handoffDoc.content ?? []),
+                            ...(messageOf(current) ? (current.content ?? []) : []),
+                        ],
+                    }
+                  : withTextFirst(current, item.text);
         edit(restored);
 
         const files = (item.attachments ?? []).map(
@@ -949,7 +985,27 @@ export function Composer({
             >
                 <div className={styles.message}>
                     {chat && !editMode && (
-                        <ComposerQueue chat={chat} busy={busy} running={running} onEdit={editQueued} />
+                        <ComposerQueue
+                            chat={chat}
+                            busy={busy}
+                            running={running}
+                            onBeforeEdit={item => {
+                                if (queueReplyEdit.current) return false;
+                                if (!item.reply) return true;
+                                if (replyQuoteOf(key)) {
+                                    toast.warning({
+                                        message: 'Remove the current reply before editing this queued message',
+                                    });
+                                    return false;
+                                }
+                                queueReplyEdit.current = true;
+                                return true;
+                            }}
+                            onEditDone={item => {
+                                if (item.reply) queueReplyEdit.current = false;
+                            }}
+                            onEdit={editQueued}
+                        />
                     )}
 
                     {/* The field is the keyboard way in; this only gives the mouse the whole card. */}
@@ -963,6 +1019,13 @@ export function Composer({
                                 message={replyTo}
                                 who={replyTo.role === 'user' ? 'You' : agentName}
                                 disabled={draftLocked}
+                                onOpen={
+                                    replyTo.chatId && replyTo.itemId && project.chats.has(replyTo.chatId)
+                                        ? () => {
+                                              void openMessage(root, project, replyTo.chatId!, replyTo.itemId!);
+                                          }
+                                        : undefined
+                                }
                                 onRemove={() => {
                                     dropReplyQuote(key);
                                     start?.journal?.setReply?.(undefined);
@@ -1106,7 +1169,7 @@ export function Composer({
 
                             <div className={styles.end}>
                                 {/* The model and the context belong to the chat, not to a message that is sent again: an edit frame has neither. */}
-                                {!editMode && (
+                                {!editMode && !simplified && (
                                     <>
                                         {!hideContextRing && <ContextRing chat={chat} run={run} />}
 
@@ -1157,7 +1220,7 @@ export function Composer({
             </div>
 
             {/* The mode stands at the end of the line under the card, where the chat's other starting controls are. It belongs to the chat, not to a message that is sent again: an edit frame has no line. */}
-            {!editMode && (
+            {!editMode && !simplified && (
                 <ChatControls
                     end={
                         // A thread has no mode to pick: it always runs in autopilot and has no tool to ask the person.
