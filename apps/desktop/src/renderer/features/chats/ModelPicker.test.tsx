@@ -234,7 +234,7 @@ describe('the picker without providers', () => {
         expect(trigger().getAttribute('aria-label')).toBe('Model: Use default');
         await open();
         expect(dialog()?.textContent).toContain('No available provider');
-        const inherit = [...dialog()!.querySelectorAll('button')].find(
+        const inherit = [...dialog()!.querySelectorAll('[role="option"]')].find(
             button => button.textContent === 'Inherit orchestrator'
         );
         await press(inherit);
@@ -697,13 +697,11 @@ describe('the reasoning levels', () => {
         expect(trigger().textContent).toBe('ONEMax');
     });
 
-    it('shows the description of a model with no levels instead of a slider', async () => {
+    it('puts nothing under a model with no levels, not even its description', async () => {
         await setup({ engine: 'claude', model: 'none' }, { change: withLevels });
         await open();
 
-        expect(slider()).toBeNull();
-        expect(dialog()!.textContent).not.toContain('Reasoning effort');
-        expect(dialog()!.textContent).toContain('Small and quick, with no reasoning control');
+        expect(faceLayer().textContent).toBe('NONE');
     });
 
     it('lists the levels of the model it is moved to, not of the one it left', async () => {
@@ -1065,16 +1063,15 @@ describe('when the models are not there', () => {
         expect(options().filter(option => option.getAttribute('data-engine') === 'cursor').length).toBeGreaterThan(0);
     });
 
-    it('shows a held model that is not in the list by its id, says so, and selects no row', async () => {
+    it('shows a held model that is not in the list by its id, with nothing under it, and selects no row', async () => {
         await setup({ engine: 'claude', model: 'claude-sonnet-3-7', effort: 'high' });
 
         expect(trigger().textContent).toBe('claude-sonnet-3-7');
 
         await open();
 
-        expect(selectModel().textContent).toBe('claude-sonnet-3-7');
+        expect(faceLayer().textContent).toBe('claude-sonnet-3-7');
         expect(slider()).toBeNull();
-        expect(dialog()!.textContent).toContain('Claude Code does not list this model anymore');
 
         await press(selectModel());
 
@@ -1143,27 +1140,16 @@ describe('the remembered choice', () => {
 
 describe('a chat with no model', () => {
     const bare = { engine: 'claude' } satisfies ModelChoice;
-    const sentence = "Runs on Claude Code's own default until you pick a model";
 
-    it('reads "Default model" on the face, with the provider\'s mark and a muted line, and the provider on the pill', async () => {
+    it('reads "Default model" on the face, with the provider\'s mark and nothing under it, and the provider on the pill', async () => {
         await setup(bare, {}, ['claude']);
 
         expect(trigger().textContent).toBe('Claude Code');
 
         await open();
 
-        expect(selectModel().textContent).toBe('Default model');
+        expect(faceLayer().textContent).toBe('Default model');
         expect(selectModel().querySelectorAll('svg')).toHaveLength(2);
-        expect(dialog()!.textContent).toContain(sentence);
-        expect(slider()).toBeNull();
-        expect(dialog()!.textContent).not.toContain('Reasoning effort');
-    });
-
-    it('names the provider the list was given', async () => {
-        await setup({ engine: 'codex' }, {}, ['codex']);
-        await open();
-
-        expect(dialog()!.textContent).toContain("Runs on Codex's own default until you pick a model");
     });
 
     it('checks no row of the list', async () => {
@@ -1175,12 +1161,11 @@ describe('a chat with no model', () => {
         expect(listLayer().contains(document.activeElement)).toBe(true);
     });
 
-    it('does not say it while the models are still being read', async () => {
+    it('reads "Model", not "Default model", while the models are still being read', async () => {
         await setup(bare, { read: () => new Promise<AgentModels>(() => undefined), preload: false }, ['claude']);
         await open();
 
-        expect(selectModel().textContent).toBe('Model');
-        expect(faceLayer().textContent).not.toContain('own default');
+        expect(faceLayer().textContent).toBe('Model');
     });
 
     it('is picked out of by a pick like any other model', async () => {
@@ -1193,7 +1178,7 @@ describe('a chat with no model', () => {
 });
 
 describe("the face's spacing", () => {
-    /** The block under the model button: the slider, the description, the line of a chat with no model. */
+    /** The block under the model button: the reasoning slider or a model's only level. */
     const reasoning = () => dialog()!.querySelector('[class*="reasoning"]');
 
     it('reserves no block under the model button when there is nothing to put in it', async () => {
@@ -1218,27 +1203,6 @@ describe("the face's spacing", () => {
         await open();
 
         expect(reasoning()).not.toBeNull();
-    });
-
-    it('has the block for a description', async () => {
-        await setup(
-            { engine: 'claude', model: 'described' },
-            {
-                change: data => {
-                    data.agentModels.claude = models(['described', undefined, { description: 'Quick' }]);
-                },
-            }
-        );
-        await open();
-
-        expect(reasoning()!.textContent).toBe('Quick');
-    });
-
-    it('has the block for the line of a chat with no model', async () => {
-        await setup({ engine: 'claude' }, {}, ['claude']);
-        await open();
-
-        expect(reasoning()!.textContent).toBe("Runs on Claude Code's own default until you pick a model");
     });
 
     it('has no reasoning block for a model without levels or a description', async () => {
@@ -1617,6 +1581,64 @@ describe('the recent models tab', () => {
 
         expect(document.activeElement).toBe(tabNamed('Recent models'));
         expect(document.querySelector('[role="tooltip"]')!.textContent).toBe('Recent models');
+    });
+});
+
+describe('a picker with choices of its own', () => {
+    const choiceOptions = [
+        { id: 'default', label: 'Use default' },
+        { id: 'inherit', label: 'Inherit orchestrator' },
+    ];
+    let choices: string[];
+
+    /** As a delegation role holds it: the choices are rows of the list, and one of them (or none, for a model) is in force. */
+    async function withChoices(selected?: string) {
+        props = { ...props, alternatives: { selected, options: choiceOptions, onPick: id => choices.push(id) } };
+        await draw();
+    }
+
+    beforeEach(() => {
+        choices = [];
+    });
+
+    it('opens on the list, and Back closes the picker without a pick', async () => {
+        await setup({ engine: 'claude' });
+        await withChoices('default');
+        await open();
+
+        expect(onList()).toBe(true);
+
+        await press(listLayer().querySelector('button[aria-label="Back"]'));
+
+        expect(dialog()).toBeNull();
+        expect(choices).toEqual([]);
+        expect(picks).toEqual([]);
+    });
+
+    it('picks the choice in force again from the keyboard, as a press does, and closes', async () => {
+        await setup({ engine: 'claude' });
+        await withChoices('inherit');
+        await open();
+        await tap(optionNamed('Inherit orchestrator'), 'Enter');
+
+        expect(choices).toEqual(['inherit']);
+        expect(dialog()).toBeNull();
+    });
+
+    it('stays on the provider it was viewed on when the model picked is one of the recent ones', async () => {
+        rememberRecent(['claude', 'sonnet'], ['codex', 'gpt-6-sol']);
+        await setup({ engine: 'claude' });
+        await withChoices('default');
+        await open();
+
+        expect(selectedTab()).toEqual(['Claude Code']);
+
+        await press(optionNamed('Sonnet 5.5'));
+        props = { ...props, choice: picks[0] };
+        await withChoices();
+
+        expect(onList()).toBe(true);
+        expect(selectedTab()).toEqual(['Claude Code']);
     });
 });
 
