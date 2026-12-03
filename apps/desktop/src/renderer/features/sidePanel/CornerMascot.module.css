@@ -101,13 +101,13 @@
     0%,
     75%,
     100% {
-        opacity: 0;
-        transform: translateY(0);
+        opacity: 1;
+        transform: translateY(2px);
     }
     80%,
     88% {
-        opacity: 1;
-        transform: translateY(2px);
+        opacity: 0;
+        transform: translateY(0);
     }
 }
 @keyframes blink {
@@ -128,7 +128,7 @@
         animation: none;
     }
     .host[data-expression='working'] .brows {
-        opacity: 0;
+        opacity: 1;
     }
     .face {
         transform: none !important;
