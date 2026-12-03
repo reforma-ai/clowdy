@@ -5,6 +5,7 @@ import type { RemoteBridge } from './remote';
 export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
+    titlePointer: 'desktop:title-pointer',
     setThemeSource: 'desktop:set-theme-source',
     showNotification: 'desktop:show-notification',
     notificationClicked: 'desktop:notification-clicked',
@@ -185,6 +186,7 @@ export interface NotificationTarget {
  * business logic lives behind the daemon's contract, not behind Electron IPC.
  */
 export interface DesktopBridge {
+    titlePointer?: () => Promise<{ x: number; y: number } | null>;
     platform: 'darwin' | 'win32' | 'linux';
     /** Optional for compatibility with older shells. Availability does not guarantee this device reports phases. */
     nativeScroll?: {

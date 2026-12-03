@@ -601,9 +601,9 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.pullRequestAttribution, { enabled, migrate });
     }
 
-    getHealth(): Promise<Health> {
+    getHealth(signal?: AbortSignal): Promise<Health> {
         // Sent bare, as `main` probes it: a daemon of another protocol major refuses a request that names its own, and then the version of the daemon that most needs reading could not be read.
-        return this.#get(ROUTES.health, {});
+        return this.#get(ROUTES.health, {}, signal);
     }
 
     getAgents(): Promise<AgentInfo[]> {
@@ -739,8 +739,8 @@ export class HttpTransport implements Transport {
         return (await response.json()) as T;
     }
 
-    async #get<T>(route: string, headers: Record<string, string> = this.#headers): Promise<T> {
-        const response = await this.#fetch(this.#base + route, { headers });
+    async #get<T>(route: string, headers: Record<string, string> = this.#headers, signal?: AbortSignal): Promise<T> {
+        const response = await this.#fetch(this.#base + route, { headers, signal });
 
         if (!response.ok)
             throw new TransportError(`The daemon answered ${response.status} for ${route}`, response.status);

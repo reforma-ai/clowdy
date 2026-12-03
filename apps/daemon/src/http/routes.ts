@@ -1,3 +1,4 @@
+import { cpus } from 'node:os';
 import {
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
@@ -56,6 +57,22 @@ import type { Services } from '../commands';
 import type { ViewedPlace } from '../db/viewed';
 import type { Place } from '../domain/places';
 import type { BaseOptions } from '../git/status';
+
+let cpuPrevious: { idle: number; total: number; at: number } | undefined;
+let cpuLoad: number | undefined;
+function hostCpuLoad(): number | undefined {
+    const now = Date.now();
+    if (cpuPrevious && now - cpuPrevious.at < 2000) return cpuLoad;
+    const cores = cpus();
+    if (!cores.length) return undefined;
+    const idle = cores.reduce((sum, core) => sum + core.times.idle, 0);
+    const total = cores.reduce((sum, core) => sum + Object.values(core.times).reduce((a, b) => a + b, 0), 0);
+    if (cpuPrevious && total > cpuPrevious.total && idle >= cpuPrevious.idle) {
+        cpuLoad = Math.max(0, Math.min(1, 1 - (idle - cpuPrevious.idle) / (total - cpuPrevious.total)));
+    }
+    cpuPrevious = { idle, total, at: now };
+    return cpuLoad;
+}
 
 export interface RouteContext {
     services: Services;
@@ -280,6 +297,7 @@ export function createRoutes(context: RouteContext): Route[] {
                     pid: process.pid,
                     startedAt: context.startedAt,
                     activeRuns: services.runs.activeCount(),
+                    cpuLoad: hostCpuLoad(),
                 } satisfies Health),
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },

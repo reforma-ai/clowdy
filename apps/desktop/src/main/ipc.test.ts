@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BrowserWindow, dialog, Notification } from 'electron';
+import { BrowserWindow, dialog, Notification, screen } from 'electron';
 import { describe, expect, test, vi } from 'vitest';
 
 import { IPC_CHANNELS, TEST_NOTIFICATION_ID } from '../shared/bridge';
@@ -18,7 +18,12 @@ vi.mock('electron', async () => {
         }
         show() {}
     }
-    return { BrowserWindow: {}, dialog: {}, Notification: FakeNotification };
+    return {
+        BrowserWindow: { fromWebContents: vi.fn() },
+        dialog: {},
+        Notification: FakeNotification,
+        screen: { getCursorScreenPoint: vi.fn() },
+    };
 });
 
 const TRUSTED = 'http://127.0.0.1:5273';
@@ -120,6 +125,25 @@ describe('the daemon address for the preload', () => {
         expect(nested.returnValue).toBeNull();
         expect(gone.returnValue).toBeNull();
         expect(getDaemon).not.toHaveBeenCalled();
+    });
+});
+
+describe('title bar pointer', () => {
+    test('returns coordinates only within the focused window title bar and rejects untrusted frames', () => {
+        const handler = register().handlers.get(IPC_CHANNELS.titlePointer)!;
+        const window = {
+            isFocused: () => true,
+            isVisible: () => true,
+            getContentBounds: () => ({ x: 100, y: 200, width: 800, height: 600 }),
+        };
+        vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(window as never);
+        vi.mocked(screen.getCursorScreenPoint).mockReturnValue({ x: 140, y: 215 });
+        expect(handler(callFrom({ url: `${TRUSTED}/` }))).toEqual({ x: 40, y: 15 });
+        vi.mocked(screen.getCursorScreenPoint).mockReturnValue({ x: 140, y: 250 });
+        expect(handler(callFrom({ url: `${TRUSTED}/` }))).toBeNull();
+        expect(() => handler(callFrom({ url: 'https://example.com/' }))).toThrow('Untrusted sender');
+        vi.mocked(BrowserWindow.fromWebContents).mockReturnValue({ ...window, isFocused: () => false } as never);
+        expect(handler(callFrom({ url: `${TRUSTED}/` }))).toBeNull();
     });
 });
 

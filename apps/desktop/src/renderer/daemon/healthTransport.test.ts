@@ -26,6 +26,17 @@ describe('HttpTransport.getHealth', () => {
         expect(urls).toEqual(['http://127.0.0.1:4310/v1/health']);
     });
 
+    it('passes cancellation to the health request', async () => {
+        const controller = new AbortController();
+        const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+            expect(init?.signal).toBe(controller.signal);
+            return new Response('{}');
+        }) as typeof fetch;
+        await new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl }).getHealth(
+            controller.signal
+        );
+    });
+
     it('sends no token and no protocol header, so a daemon of another major still answers', async () => {
         const sent: Array<HeadersInit | undefined> = [];
         const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {

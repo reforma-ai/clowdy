@@ -45,6 +45,7 @@ const remote: RemoteBridge = {
 };
 
 const desktop: DesktopBridge = {
+    titlePointer: () => ipcRenderer.invoke(IPC_CHANNELS.titlePointer),
     platform: process.platform as DesktopBridge['platform'],
     material: process.argv.includes(WINDOW_MATERIAL_ARGUMENT),
     nativeScroll: {

@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { THEMES, type Theme } from '@clowdy/constants';
-import { BrowserWindow, dialog, Notification } from 'electron';
+import { BrowserWindow, dialog, Notification, screen } from 'electron';
 
 import {
     type ClipboardFile,
@@ -126,6 +126,17 @@ export function registerIpc(
             .then(daemon => {
                 event.returnValue = daemon ?? null;
             });
+    });
+
+    ipcMain.handle(IPC_CHANNELS.titlePointer, event => {
+        assertTrustedSender(event, trustedOrigin);
+        const window = BrowserWindow.fromWebContents(event.sender);
+        if (!window || !window.isFocused() || !window.isVisible()) return null;
+        const point = screen.getCursorScreenPoint();
+        const bounds = window.getContentBounds();
+        const x = point.x - bounds.x;
+        const y = point.y - bounds.y;
+        return x >= 0 && x < bounds.width && y >= 0 && y < 44 ? { x, y } : null;
     });
 
     ipcMain.handle(IPC_CHANNELS.setThemeSource, (event, theme: unknown) => {

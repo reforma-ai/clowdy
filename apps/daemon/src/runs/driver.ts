@@ -911,6 +911,9 @@ export class RunDriver {
 
             // Do not publish a result or start a replacement before the session has closed.
             await close();
+            if (live.pausedUntil !== undefined && !signal.aborted) {
+                return { kind: 'limit', until: live.pausedUntil };
+            }
             store.tx(() => {
                 if (lost && pendingAnswers.length > 0) setRunWork(store.db, runId, { lostBackground: null });
                 for (const question of pendingAnswers) {
@@ -949,7 +952,18 @@ export class RunDriver {
 
             if (
                 error instanceof EngineFailure &&
+                error.code === 'usage_limit' &&
+                !signal.aborted &&
+                !(run.chatId && getChat(store.db, run.chatId)?.workflowRunId)
+            ) {
+                this.onLimit(run, { status: 'rejected' });
+                return { kind: 'limit', until: runs.limits.pausedUntil(run.engine) as number };
+            }
+
+            if (
+                error instanceof EngineFailure &&
                 error.retryable &&
+                error.code !== 'usage_limit' &&
                 failures < MAX_TRANSIENT_FAILURES &&
                 !signal.aborted
             ) {
@@ -1249,6 +1263,10 @@ export class RunDriver {
 
         try {
             for await (const event of session) {
+                // An adapter can already be yielding an event when another run aborts this turn for a limit.
+                if (live.pausedUntil !== undefined && live.ended?.aborted) {
+                    throw new EngineFailure('The engine was interrupted by a usage limit');
+                }
                 const advances =
                     event.type === 'done' ||
                     (event.type === 'text' && event.delta.length > 0 && event.agentId === undefined) ||
@@ -1633,7 +1651,7 @@ export class RunDriver {
                 store.emit(run.projectId, {
                     type: 'notice',
                     level: far ? 'error' : 'warn',
-                    text: `${engineName(run.engine, this.deps.agents)} reached its usage limit${far ? ` and is paused until ${formatMoment(until, now)}, more than a day from now` : `; its runs continue at ${formatMoment(until, now)}`}`,
+                    text: `${engineName(run.engine, this.deps.agents)} reached its usage limit${far ? ` and is paused until ${formatMoment(until, now)}, more than a day from now` : `; its runs will retry at ${formatMoment(until, now)}`}`,
                 })
             );
         }
@@ -1648,7 +1666,7 @@ export class RunDriver {
                 live.turn?.abort();
             } else if (current.status === 'blocked' && current.usageLimitUntil !== undefined) {
                 runs.setStatus(runId, 'blocked', {
-                    reason: `${engineName(run.engine, this.deps.agents)} is at its usage limit until ${formatMoment(until, now)}; this run continues then`,
+                    reason: `${engineName(run.engine, this.deps.agents)} is at its usage limit; retrying at ${formatMoment(until, now)}`,
                     usageLimitUntil: until,
                 });
             }
@@ -1675,7 +1693,7 @@ export class RunDriver {
                 usageLimitUntil: until,
                 reason:
                     retry.kind === 'limit'
-                        ? `${engineName(run.engine, this.deps.agents)} is at its usage limit until ${formatMoment(until!, now)}; this run continues then`
+                        ? `${engineName(run.engine, this.deps.agents)} is at its usage limit; retrying at ${formatMoment(until!, now)}`
                         : `${engineName(run.engine, this.deps.agents)} is busy (${firstLine(retry.message)}); trying again in ${Math.ceil(retry.delayMs / 1000)} s`,
             });
         });

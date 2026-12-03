@@ -17,7 +17,7 @@ export const CornerMascot = observer(function CornerMascot() {
         [...root.activity.chats.values()]
             .filter(chat => chat.archivedAt === undefined)
             .map(chat => {
-                const run = chat.orchestratorRunId && root.activity.runs.get(chat.orchestratorRunId);
+                const run = chat.orchestratorRunId ? root.activity.runs.get(chat.orchestratorRunId) : undefined;
                 return [chat.id, run?.id, run?.status] as const;
             })
     );
@@ -28,6 +28,7 @@ export const CornerMascot = observer(function CornerMascot() {
     const startTimer = useRef<number | undefined>(undefined);
     const svg = useRef<SVGSVGElement>(null);
     const [near, setNear] = useState(false);
+    const [highLoad, setHighLoad] = useState(false);
     const [starting, setStarting] = useState(false);
     const [celebrating, setCelebrating] = useState(false);
     const face = useRef<SVGGElement>(null);
@@ -96,13 +97,67 @@ export const CornerMascot = observer(function CornerMascot() {
     );
 
     useEffect(() => {
-        const move = (event: PointerEvent) => {
+        let stopped = false;
+        let average: number | undefined;
+        let high = false;
+        let samples = 0;
+        let request = 0;
+        let controller: AbortController | undefined;
+        const poll = async () => {
+            controller?.abort();
+            controller = new AbortController();
+            const active = controller;
+            const current = ++request;
+            let timeout: number | undefined;
+            try {
+                const health = await Promise.race([
+                    root.transport.getHealth(active.signal),
+                    new Promise<never>((_, reject) => {
+                        timeout = window.setTimeout(() => {
+                            active.abort();
+                            reject(new Error('Health timeout'));
+                        }, 4000);
+                    }),
+                ]);
+                const value = health.cpuLoad;
+                if (stopped || current !== request) return;
+                if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
+                    average = undefined;
+                    samples = 0;
+                    high = false;
+                } else {
+                    average = average === undefined ? value : average * 0.75 + value * 0.25;
+                    samples++;
+                    high = high ? average >= 0.55 : samples >= 3 && average >= 0.8;
+                }
+                setHighLoad(high);
+            } catch {
+                if (!stopped && current === request) {
+                    average = undefined;
+                    samples = 0;
+                    high = false;
+                    setHighLoad(false);
+                }
+            } finally {
+                window.clearTimeout(timeout);
+            }
+        };
+        void poll();
+        const interval = window.setInterval(() => void poll(), 5000);
+        return () => {
+            stopped = true;
+            controller?.abort();
+            window.clearInterval(interval);
+        };
+    }, [root.transport]);
+
+    useEffect(() => {
+        const track = (x: number, y: number, overChrome: boolean) => {
             const rect = host.current?.getBoundingClientRect();
             if (!rect || !face.current) return;
-            const dx = event.clientX - (rect.left + rect.width / 2);
-            const dy = event.clientY - (rect.top + rect.height / 2);
+            const dx = x - (rect.left + rect.width / 2);
+            const dy = y - (rect.top + rect.height / 2);
             const distance = Math.hypot(dx, dy);
-            const overChrome = event.target instanceof Element && !!event.target.closest('[data-mascot-chrome]');
             setNear(overChrome);
             const scale = overChrome ? (Math.min(distance / 60, 1) * 2.5) / (distance || 1) : 0;
             face.current.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
@@ -112,6 +167,17 @@ export const CornerMascot = observer(function CornerMascot() {
                 svg.current.style.transform = `rotate(${tilt}deg)`;
             }
         };
+        let native = false;
+        let generation = 0;
+        const move = (event: PointerEvent) => {
+            native = false;
+            generation++;
+            track(
+                event.clientX,
+                event.clientY,
+                event.target instanceof Element && !!event.target.closest('[data-mascot-chrome]')
+            );
+        };
         const reset = () => {
             if (face.current) face.current.style.transform = '';
             if (svg.current) svg.current.style.transform = '';
@@ -120,10 +186,35 @@ export const CornerMascot = observer(function CornerMascot() {
         const leave = (event: PointerEvent) => {
             if (!event.relatedTarget) reset();
         };
+        let stopped = false;
+        let pending = false;
+        const interval = window.setInterval(() => {
+            if (!window.desktop?.titlePointer || pending) return;
+            pending = true;
+            const requested = generation;
+            void window.desktop
+                .titlePointer()
+                .then(point => {
+                    if (stopped || requested !== generation) return;
+                    if (point) {
+                        native = true;
+                        track(point.x, point.y, true);
+                    } else if (native) {
+                        native = false;
+                        reset();
+                    }
+                })
+                .catch(() => {})
+                .finally(() => {
+                    pending = false;
+                });
+        }, 100);
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerout', leave);
         window.addEventListener('blur', reset);
         return () => {
+            stopped = true;
+            window.clearInterval(interval);
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerout', leave);
             window.removeEventListener('blur', reset);
@@ -134,6 +225,7 @@ export const CornerMascot = observer(function CornerMascot() {
         <div
             ref={host}
             className={styles.host}
+            data-high-load={highLoad || undefined}
             data-expression={
                 celebrating
                     ? 'happy'
@@ -178,7 +270,7 @@ export const CornerMascot = observer(function CornerMascot() {
                             strokeLinecap="round"
                             strokeLinejoin="round"
                         >
-                            <path d="M35 44l7 4-7 4 M65 44l-7 4 7 4 M47 60h6" />
+                            <path d="M35 44l7 4-7 4 M65 44l-7 4 7 4" />
                         </g>
                         <g
                             className={styles.brows}
@@ -190,11 +282,26 @@ export const CornerMascot = observer(function CornerMascot() {
                             <path d="M36 42l8 1 M56 43l8-1" />
                         </g>
                         <path
+                            className={styles.startMouth}
+                            d="M47 60h6"
+                            stroke="currentColor"
+                            strokeWidth="3"
+                            strokeLinecap="round"
+                        />
+                        <path
                             className={styles.workingSmile}
                             d="M46 59q4 4 8-1"
                             fill="none"
                             stroke="currentColor"
                             strokeWidth="3"
+                            strokeLinecap="round"
+                        />
+                        <path
+                            className={styles.waveMouth}
+                            d="M44 59q2-3 4 0t4 0 4 0"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.5"
                             strokeLinecap="round"
                         />
                         <circle className={styles.smallMouth} cx="50" cy="59" r="2.5" />

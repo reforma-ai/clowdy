@@ -50,14 +50,24 @@ describe('auth', () => {
         const response = await fetch(`${h.url}/v1/health`);
 
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({
-            ok: true,
-            protocol: 2,
-            version: '0.0.1',
-            pid: process.pid,
-            startedAt: h.daemon.info.startedAt,
-            activeRuns: 0,
-        });
+        expect(await response.json()).toEqual(
+            expect.objectContaining({
+                ok: true,
+                protocol: 2,
+                version: '0.0.1',
+                pid: process.pid,
+                startedAt: h.daemon.info.startedAt,
+                activeRuns: 0,
+            })
+        );
+    });
+
+    test('health reports a bounded host CPU sample after the sampling interval', async () => {
+        await fetch(`${h.url}/v1/health`);
+        await new Promise(resolve => setTimeout(resolve, 2100));
+        const health = (await (await fetch(`${h.url}/v1/health`)).json()) as { cpuLoad?: number };
+        expect(health.cpuLoad).toBeGreaterThanOrEqual(0);
+        expect(health.cpuLoad).toBeLessThanOrEqual(1);
     });
 
     test('everything else needs the bearer token', async () => {

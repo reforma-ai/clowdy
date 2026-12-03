@@ -273,6 +273,35 @@ describe('the corner at the top of the rail', () => {
         }
     });
 
+    it('shows sustained host load and clears it when the daemon no longer reports load', async () => {
+        const original = await store.transport.getHealth();
+        const getHealth = vi.spyOn(store.transport, 'getHealth').mockResolvedValue({ ...original, cpuLoad: 0.95 });
+        vi.useFakeTimers();
+        try {
+            await act(async () => {
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <Rail />
+                    </RootStoreProvider>
+                );
+            });
+            const mascot = container.querySelector<HTMLElement>('[data-expression]')!;
+            expect(mascot.hasAttribute('data-high-load')).toBe(false);
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(10_000);
+            });
+            expect(mascot.hasAttribute('data-high-load')).toBe(true);
+            getHealth.mockResolvedValue(original);
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(5000);
+            });
+            expect(mascot.hasAttribute('data-high-load')).toBe(false);
+        } finally {
+            vi.useRealTimers();
+            getHealth.mockRestore();
+        }
+    });
+
     it('leans further toward a more distant pointer on the chrome and returns over content', async () => {
         await draw(<Rail />);
         const rail = container.querySelector('[data-mascot-chrome]')!;
@@ -327,7 +356,7 @@ describe('the corner at the top of the rail', () => {
         expect(mascot.dataset.expression).toBe('waiting');
         act(() => {
             const waiting = store.activity.runs.get('mascot-run-b')!;
-            store.activity.runs.set(waiting.id, { ...waiting, status: 'completed' });
+            store.activity.runs.set(waiting.id, { ...waiting, status: 'succeeded' });
             const chat = store.activity.chats.get('mascot-b')!;
             store.activity.chats.set(chat.id, { ...chat, completion: { id: 'finished-b', at: 42, runId: waiting.id } });
         });
