@@ -18,7 +18,7 @@
 }
 
 .cloud {
-    fill: var(--color-primary);
+    fill: var(--color-primary-muted-light);
 }
 .face {
     fill: #231a36;
