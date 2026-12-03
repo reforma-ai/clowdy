@@ -44,18 +44,27 @@ afterEach(() => {
     store.dispose();
 });
 
-const press = async (element: Element) =>
+const pressStart = async (element: Element) =>
     act(async () => {
         element.dispatchEvent(
             new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
         );
         element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+    });
+
+const pressEnd = async (element: Element) =>
+    act(async () => {
         element.dispatchEvent(
             new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
         );
         element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
         element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, detail: 1 }));
     });
+
+const press = async (element: Element) => {
+    await pressStart(element);
+    await pressEnd(element);
+};
 
 describe('delegation settings', () => {
     it('saves the worker limit for new workflows', async () => {
@@ -124,10 +133,13 @@ describe('delegation settings', () => {
         const list = dialog.querySelector<HTMLElement>('[class*="listLayer"]')!;
         expect(list.hasAttribute('inert')).toBe(false);
         expect(dialog.querySelector('[role="slider"]')).toBeNull();
-        const first = list.querySelector<HTMLElement>('[role="option"]')!;
+        const first = list.querySelector<HTMLElement>('[role="option"][data-model-id]')!;
         const model = first.dataset.modelId;
         const engine = first.dataset.engine;
-        await press(first);
+        await pressStart(first);
+        expect((await transport.getRootSnapshot()).delegation?.code).toBeUndefined();
+        expect(dialog.querySelector('[role="slider"]')).toBeNull();
+        await pressEnd(first);
         await vi.waitFor(async () =>
             expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject({ kind: 'model', model, engine })
         );
@@ -144,7 +156,7 @@ describe('delegation settings', () => {
                 effort,
             })
         );
-        const inherit = [...dialog.querySelectorAll('button')].find(
+        const inherit = [...dialog.querySelectorAll('[role="option"]')].find(
             button => button.textContent === 'Inherit orchestrator'
         )!;
         await press(inherit);
@@ -171,7 +183,7 @@ describe('delegation settings', () => {
         });
         await press(container.querySelector('[aria-label^="Code selection:"]')!);
         const dialog = document.querySelector('[role="dialog"]')!;
-        await press(dialog.querySelector('[role="option"]')!);
+        await press(dialog.querySelector('[role="option"][data-model-id]')!);
         const slider = dialog.querySelector<HTMLElement>('[role="slider"]')!;
         await act(async () => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
         const effort = slider.getAttribute('aria-valuetext')!.toLowerCase();
@@ -202,9 +214,9 @@ describe('delegation settings', () => {
         });
         const trigger = container.querySelector('[aria-label^="Code selection:"]')!;
         await press(trigger);
-        await press(document.querySelector('[role="dialog"] [role="option"]')!);
+        await press(document.querySelector('[role="dialog"] [role="option"][data-model-id]')!);
         await vi.waitFor(() => expect(read).toHaveBeenCalled());
-        const inherit = [...document.querySelectorAll('[role="dialog"] button')].find(
+        const inherit = [...document.querySelectorAll('[role="dialog"] [role="option"]')].find(
             button => button.textContent === 'Inherit orchestrator'
         )!;
         await press(inherit);
@@ -224,7 +236,7 @@ describe('delegation settings', () => {
         vi.spyOn(transport, 'getRootSnapshot').mockRejectedValue(new Error('Offline'));
         const trigger = container.querySelector('[aria-label^="Code selection:"]')!;
         await press(trigger);
-        await press(document.querySelector('[role="dialog"] [role="option"]')!);
+        await press(document.querySelector('[role="dialog"] [role="option"][data-model-id]')!);
         await vi.waitFor(() => expect(trigger.getAttribute('aria-label')).toBe('Code selection: Use default'));
         expect(document.querySelector('[role="dialog"] [role="slider"]')).toBeNull();
     });
