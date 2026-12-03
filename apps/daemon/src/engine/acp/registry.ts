@@ -71,6 +71,8 @@ interface Stored {
     agents: CustomAgent[];
     overrides: Record<string, AgentOverride>;
     shared?: Partial<Record<'subagents' | 'promptSuggestions', boolean>>;
+    /** The provider the person chose to write the title of a chat whose agent gives none; absent for the first words of the message. */
+    chatTitleProvider?: string;
 }
 
 export interface AgentRegistryOptions {
@@ -366,6 +368,29 @@ export class AgentRegistry {
             }
 
             this.stored.overrides[id] = next;
+        });
+    }
+
+    /** The providers that can write a chat's title (`Provider.chatTitle`), in the order the agents are listed. */
+    chatTitleProviders(): string[] {
+        return this.providers.filter(provider => provider.chatTitle).map(provider => provider.spec.id);
+    }
+
+    /** The provider the person chose to write titles, or `undefined` for the first words of the message: a stored choice that no provider can honour any more counts as none. */
+    chatTitleProvider(): string | undefined {
+        const chosen = this.stored.chatTitleProvider;
+
+        return chosen !== undefined && this.chatTitleProviders().includes(chosen) ? chosen : undefined;
+    }
+
+    /** Saves the one choice in `agents.json`, which a restart keeps. `null` is the first words of the message. */
+    setChatTitleProvider(provider: string | null): void {
+        if (provider !== null && !this.chatTitleProviders().includes(provider))
+            throw new AgentRegistryError('invalid', 'The selected agent cannot write chat titles');
+
+        this.change(() => {
+            if (provider === null) delete this.stored.chatTitleProvider;
+            else this.stored.chatTitleProvider = provider;
         });
     }
 
@@ -669,6 +694,7 @@ export class AgentRegistry {
             ...(this.gitTextProviders().includes(entry.id) && {
                 gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
             }),
+            ...(provider?.chatTitle && { chatTitles: { selected: this.chatTitleProvider() === entry.id } }),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override),
             ...((override.path || override.env) && {
                 overrides: {
@@ -861,7 +887,13 @@ function parseStored(data: unknown, specs: readonly AgentSpec[]): Stored {
               }),
           }
         : undefined;
-    return { agents: [...agents.values()], overrides, ...(shared && { shared }) };
+    return {
+        agents: [...agents.values()],
+        overrides,
+        ...(shared && { shared }),
+        ...(typeof record.chatTitleProvider === 'string' &&
+            AGENT_ID.test(record.chatTitleProvider) && { chatTitleProvider: record.chatTitleProvider }),
+    };
 }
 
 const settingValue = (setting: AgentSettingSpec, override: AgentOverride): boolean =>

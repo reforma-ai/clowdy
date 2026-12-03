@@ -22,6 +22,14 @@ export interface GenerateTarget {
     env: Record<string, string>;
 }
 
+/** What a run is for: the provider has a way of running its agent for each (`Provider.commitMessage`, `Provider.chatTitle`), and the instructions file of each is its own. */
+export type TextKind = 'commitMessage' | 'chatTitle';
+
+const INSTRUCTIONS_FILES: Record<TextKind, string> = {
+    commitMessage: 'commit-message-instructions.md',
+    chatTitle: 'chat-title-instructions.md',
+};
+
 /** A model call has this long to answer: the runs this serves take about 4 s. */
 const RUN_TIMEOUT_MS = 30_000;
 
@@ -62,7 +70,7 @@ export interface TextGenerationOptions {
 export class TextGeneration {
     readonly #options: TextGenerationOptions;
     readonly #stopper = new AbortController();
-    /** The instructions files that are written, by agent. */
+    /** The instructions files that are written, by agent and kind. */
     readonly #files = new Map<string, Promise<string>>();
 
     constructor(options: TextGenerationOptions) {
@@ -74,17 +82,21 @@ export class TextGeneration {
         this.#stopper.abort();
     }
 
-    /** Reads the agent's answer. A caller can check its permission again immediately before the prompt is sent. */
+    /** Reads the agent's answer. A caller can check its permission again immediately before the prompt is sent. `kind` is what the run is for (a commit message unless said). */
     async run(
         agentId: string,
         prompt: string,
-        { signal, beforeStart }: { signal?: AbortSignal; beforeStart?: () => void } = {}
+        {
+            signal,
+            beforeStart,
+            kind = 'commitMessage',
+        }: { signal?: AbortSignal; beforeStart?: () => void; kind?: TextKind } = {}
     ): Promise<string> {
         const stop = signal ? AbortSignal.any([signal, this.#stopper.signal]) : this.#stopper.signal;
         stop.throwIfAborted();
-        const capability = (this.#options.providers ?? PROVIDERS).find(
-            provider => provider.spec.id === agentId
-        )?.commitMessage;
+        const capability = (this.#options.providers ?? PROVIDERS).find(provider => provider.spec.id === agentId)?.[
+            kind
+        ];
         if (capability?.kind === 'custom') {
             const target = await this.#options.target(agentId);
             stop.throwIfAborted();
@@ -105,7 +117,7 @@ export class TextGeneration {
         if (!recipe || !target) throw new GenerateFailure('failed');
 
         const instructions = recipe.asFile
-            ? await this.#instructionsOf(agentId, recipe).catch(() => undefined)
+            ? await this.#instructionsOf(agentId, kind, recipe).catch(() => undefined)
             : recipe.instructions;
 
         if (instructions === undefined) throw new GenerateFailure('failed');
@@ -142,12 +154,13 @@ export class TextGeneration {
         }
     }
 
-    /** The file the agent's instructions are in, written when it is first asked for (and again if it is not what it should be). */
-    #instructionsOf(agentId: string, recipe: Recipe): Promise<string> {
-        let file = this.#files.get(agentId);
+    /** The file the agent's instructions are in for a kind of run, written when it is first asked for (and again if it is not what it should be). */
+    #instructionsOf(agentId: string, kind: TextKind, recipe: Recipe): Promise<string> {
+        const key = `${agentId}:${kind}`;
+        let file = this.#files.get(key);
 
         if (!file) {
-            const path = join(this.#options.dataDir, `${agentId}-commit-message-instructions.md`);
+            const path = join(this.#options.dataDir, `${agentId}-${INSTRUCTIONS_FILES[kind]}`);
 
             file = (async () => {
                 const kept = await readFile(path, 'utf8').catch(() => undefined);
@@ -157,8 +170,8 @@ export class TextGeneration {
                 return path;
             })();
             // A write that failed is tried again by the next run.
-            file.catch(() => this.#files.delete(agentId));
-            this.#files.set(agentId, file);
+            file.catch(() => this.#files.delete(key));
+            this.#files.set(key, file);
         }
 
         return file;

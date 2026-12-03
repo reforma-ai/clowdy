@@ -71,6 +71,11 @@ export interface AgentInfo {
     settings?: AgentSetting[];
     /** Priority of a provider that supports Git text generation; lower is preferred for legacy multi-selection. */
     gitTextPriority?: number;
+    /**
+     * Present when the agent's provider can write the title of a chat: `selected` is whether the person chose it to name the chats whose own agent gives no title
+     * (`agents.setChatTitleProvider`). Absent for an agent that cannot.
+     */
+    chatTitles?: { selected: boolean };
     /** The permission presets the agent's provider offers and the person's choice among them. Every agent has them (an agent with no declaration of its own offers `ask` and `full`). */
     permissions?: AgentPermissions;
     /** What the person changed about how the agent starts: a program they chose, variables they added. Absent when nothing was changed. */
@@ -216,6 +221,11 @@ export function commitMessageAgent(agents: readonly AgentInfo[]): AgentInfo | un
                 agent.settings?.some(setting => setting.id === COMMIT_MESSAGE_SETTING_ID && setting.value)
         )
         .sort((a, b) => a.gitTextPriority! - b.gitTextPriority! || a.id.localeCompare(b.id))[0];
+}
+
+/** The provider the person chose to write the title of a chat whose own agent gives none, whether or not it is ready to. `undefined`: the first words of the message are the title. */
+export function chatTitleAgent(agents: readonly AgentInfo[]): AgentInfo | undefined {
+    return agents.find(agent => agent.chatTitles?.selected);
 }
 
 /**

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { mainFolder } from '@clowdy/protocol';
 
 import { spellReference } from '../domain/taskReferences';
+import { CLOWDY_TAG_PREFIX, clowdyTagged } from '../engine/tags';
 import { clip } from './tool-kit';
 
 import type { BackgroundItem, ChatMode, Project, ProjectFolder, Task } from '@clowdy/protocol';
@@ -231,12 +232,29 @@ export function skillPrompt(skillsDir: string | undefined, thread = false): stri
     ].join('\n\n');
 }
 
-/** What every first message of a run starts with. */
-export const FIRST_MESSAGE_START = 'Follow clowdy:';
+/** What every first message of a run starts with: the tag of the entry line. */
+export const FIRST_MESSAGE_START = `<${CLOWDY_TAG_PREFIX}instruction>`;
 
-/** The first message of a run: the entry skill, then the content (the user's message, a thread's brief, or the task a chat was started from). */
+/** What a first message started with before the entry line was tagged: chats stored then still have it in the prompts kept for a retry, and an agent may echo it as a title. */
+const LEGACY_FIRST_MESSAGE_START = 'Follow clowdy:';
+
+/** Whether a text begins the way a first message of a run does, in the tagged form or in the one before it. */
+export function startsLikeFirstMessage(text: string): boolean {
+    return text.startsWith(FIRST_MESSAGE_START) || text.startsWith(LEGACY_FIRST_MESSAGE_START);
+}
+
+const ENTRY_LINE = new RegExp(
+    `^(?:${clowdyTagged('instruction', `Follow clowdy:${ENTRY_SKILL}\\.`)}|Follow clowdy:${ENTRY_SKILL}\\.)\\s*`
+);
+
+/** A prompt without the entry line that starts it, in either form. */
+export function withoutEntryLine(prompt: string): string {
+    return prompt.replace(ENTRY_LINE, '');
+}
+
+/** The first message of a run: the entry skill in its own tag, then the content (the user's message, a thread's brief, or the task a chat was started from). */
 export function firstMessage(content: string): string {
-    return `${FIRST_MESSAGE_START}${ENTRY_SKILL}.\n\n${content}`;
+    return `${clowdyTagged('instruction', `Follow clowdy:${ENTRY_SKILL}.`)}\n\n${content}`;
 }
 
 /** What the orchestrator of a chat made for a task is told besides the person's words: the chat is bound to the task, and what to hand back. */

@@ -344,7 +344,7 @@ describe('chat.send with files', () => {
         expect(engine.turns[0].prompt).toBe(
             withAttribution(
                 [
-                    'Follow clowdy:orchestrate.',
+                    '<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>',
                     '',
                     'The footer looks off',
                     '',
@@ -455,7 +455,9 @@ describe('chat.send with files', () => {
 
         expect(userItems(h, runId)).toEqual([{ kind: 'user', text: '', attachments: [file] }]);
         expect(engine.turns[0].prompt).toBe(
-            withAttribution(`Follow clowdy:orchestrate.\n\nAttached files:\n- @${pathOf(h, file)} (image/png, 5 B)`)
+            withAttribution(
+                `<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nAttached files:\n- @${pathOf(h, file)} (image/png, 5 B)`
+            )
         );
     });
 
@@ -498,7 +500,9 @@ describe('chat.send with files', () => {
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
 
         expect(userItems(h, runId)).toEqual([{ kind: 'user', text: 'Add dark mode' }]);
-        expect(engine.turns[0].prompt).toBe(withAttribution('Follow clowdy:orchestrate.\n\nAdd dark mode'));
+        expect(engine.turns[0].prompt).toBe(
+            withAttribution('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nAdd dark mode')
+        );
     });
 
     test("refuses ids it cannot use and changes nothing: unknown, another project's, listed twice, sent already", async () => {

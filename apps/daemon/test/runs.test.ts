@@ -136,7 +136,9 @@ describe('status machine', () => {
         ]);
         expect(h.run(runId)).toMatchObject({
             result: expect.stringContaining('Complete task REP-1: A'),
-            sessionId: expect.stringContaining('gate-Follow clowdy:orchestrate.'),
+            sessionId: expect.stringContaining(
+                'gate-<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>'
+            ),
         });
     });
 

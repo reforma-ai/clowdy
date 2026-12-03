@@ -590,6 +590,16 @@ export const commandSchema = z.discriminatedUnion('type', [
             .nullable(),
     }),
 
+    /** Chooses the one provider that writes the title of a chat whose agent gives none. `null` keeps the first words of the message. */
+    z.object({
+        ...base,
+        type: z.literal('agents.setChatTitleProvider'),
+        provider: z
+            .string()
+            .regex(/^[a-z0-9][a-z0-9-]{0,31}$/)
+            .nullable(),
+    }),
+
     z.object({ ...base, type: z.literal('settings.setDelegation'), settings: delegationSettingsSchema }),
     z.object({ ...base, type: z.literal('settings.setWorkflowConcurrency'), value: z.number().int().min(1).max(64) }),
     z.object({

@@ -479,7 +479,7 @@ describe('chat.compact', () => {
             release(3);
             await turnEnded(h, claude, runId, 3);
             expect(claude.turns.map(turn => turn.prompt)).toEqual([
-                withAttribution('Follow clowdy:orchestrate.\n\nhello'),
+                withAttribution('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nhello'),
                 '/compact',
                 withAttribution('then this'),
             ]);
@@ -589,7 +589,7 @@ describe('chat.compact', () => {
                 'the compact turn to end'
             );
             expect(claude.turns.map(turn => turn.prompt)).toEqual([
-                withAttribution('Follow clowdy:orchestrate.\n\nhello'),
+                withAttribution('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nhello'),
                 '/compact',
             ]);
             expect(chatOf(h, chat.id).queue).toBeUndefined();

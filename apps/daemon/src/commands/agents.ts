@@ -36,6 +36,7 @@ export const agentsHandlers: Pick<
     | 'agent.signIn'
     | 'agent.cancelSignIn'
     | 'agents.setCommitMessageProvider'
+    | 'agents.setChatTitleProvider'
     | 'agents.setSharedSetting'
 > = {
     'agent.add': (services, { id, name, command, args, env }) =>
@@ -72,6 +73,12 @@ export const agentsHandlers: Pick<
     'agents.setCommitMessageProvider': (services, { provider }) =>
         change(services, undefined, () => {
             services.agents.setCommitMessageProvider(provider);
+
+            return { provider };
+        }),
+    'agents.setChatTitleProvider': (services, { provider }) =>
+        change(services, undefined, () => {
+            services.agents.setChatTitleProvider(provider);
 
             return { provider };
         }),

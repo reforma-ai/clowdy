@@ -1,4 +1,3 @@
-import { chatTitleSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 import { failedRead, modelsOf, openedOptions, optionOf } from './acp-options';
 import { RpcError } from './appserver';
@@ -189,9 +188,9 @@ export const hermes: Provider = {
         compact: '/compress',
         // Hermes titles a session by itself: `session_info_update` at once with the first 48 characters of the first message ("Using your file edit tool (patch or write_file…"), then a
         // second one a second later from a small model call ("Append plum to fruit.txt"). Hermes has no system prompt field, so Clowdy's goes in front of the first message and both titles
-        // read it: "Clowdy is a desktop app: the user chats with an…", then "Orchestrate engineering tasks in trial-agy". The switch is there and off, so a chat keeps the first words of the message
-        // (and Hermes does not make the second call for nothing, which it cannot be told: only the person's own `title_generation.enabled` in its config does). `/title X` also sends the update.
-        settings: [{ ...chatTitleSetting('Hermes'), default: false }],
+        // read it: "Clowdy is a desktop app: the user chats with an…", then "Orchestrate engineering tasks in trial-agy". The first is the start of the message, which the chat refuses (`echoesPrompt`
+        // and `namesClowdy`), and the second is a model-written title it takes, unless it names Clowdy. Hermes makes the second call whatever Clowdy does (only the person's own `title_generation.enabled`
+        // in its config stops it), so using its result costs nothing extra. `/title X` also sends the update.
     },
     // `edit_approval_policy` is an option of category `mode`: `ask` (Default), `workspace_session` (Accept Edits), `session` (Don't Ask), each seen to be taken by a real chat. It governs
     // Hermes's file edit tools only (`write_file`, `patch`): `ask` sent a permission request with the diff (two options, `allow_once` and `deny`, so "always" is Clowdy's own), `workspace_session`

@@ -43,7 +43,8 @@ describe('Antigravity provider', () => {
             login: 'agy acp --login',
             compact: '/compact',
         });
-        expect(antigravity.spec.settings?.map(setting => setting.id)).toContain('chatTitle');
+        // Its title is model-written, right after the first message: it goes to the chat's checks, and it has no switch for it.
+        expect(antigravity.spec.settings?.map(setting => setting.id) ?? []).not.toContain('chatTitle');
         // `agy acp --login` waits for the authorization code on its standard input, which the card has no field for.
         expect(antigravity.login).toBeUndefined();
         expect(updateCommand(antigravity)).toBe('agy update');

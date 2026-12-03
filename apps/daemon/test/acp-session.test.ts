@@ -640,7 +640,9 @@ eachProtocol('a turn on an ACP agent', protocol => {
 
         await session.close();
 
-        expect(JSON.parse(textOf(events).replace(/^(ok)+/, ''))).toBe('be brief\n\n---\n\nprompt');
+        expect(JSON.parse(textOf(events).replace(/^(ok)+/, ''))).toBe(
+            '<clowdy-system-instruction>\nbe brief\n</clowdy-system-instruction>\n\nprompt'
+        );
     });
 
     // ACP v1 only (`AgentSpec.systemPromptMeta`).
@@ -980,6 +982,9 @@ eachProtocol("the project's other folders", protocol => {
 
 eachProtocol('a session that cannot be continued', () => {
     const record = 'RECORD: the person asked for a footer.';
+    /** What goes in front of the message for Clowdy's own text: each part in a tag of its own, then a blank line. */
+    const system = (text: string) => `<clowdy-system-instruction>\n${text}\n</clowdy-system-instruction>\n\n`;
+    const recorded = (text: string) => `<clowdy-conversation-record>\n${text}\n</clowdy-conversation-record>\n\n`;
     /** The fake agent answers every line it does not know with `ok` and the `prompt` directive with the whole prompt as a JSON string, last. */
     const promptIn = (events: EngineEvent[]): string => {
         const said = textOf(events);
@@ -1003,13 +1008,13 @@ eachProtocol('a session that cannot be continued', () => {
         const { events, prompt } = await promptOf({ FAKE_ACP_LOST: '1' }, { history: () => record });
 
         expect(events.find(event => event.type === 'session')).toEqual({ type: 'session', sessionId: 'fake-1' });
-        expect(prompt).toBe(`${record}\n\n---\n\nprompt`);
+        expect(prompt).toBe(`${recorded(record)}prompt`);
     });
 
     test('an agent that cannot resume at all is told as well', async () => {
         const { prompt } = await promptOf({ FAKE_ACP_RESUME: 'none' }, { history: () => record });
 
-        expect(prompt).toBe(`${record}\n\n---\n\nprompt`);
+        expect(prompt).toBe(`${recorded(record)}prompt`);
     });
 
     test('an agent that takes no system prompt gets it first, then the record, then the message', async () => {
@@ -1018,7 +1023,7 @@ eachProtocol('a session that cannot be continued', () => {
             { history: () => record, systemPrompt: 'SYSTEM' }
         );
 
-        expect(prompt).toBe(`SYSTEM\n\n---\n\n${record}\n\n---\n\nprompt`);
+        expect(prompt).toBe(`${system('SYSTEM')}${recorded(record)}prompt`);
     });
 
     test('a session that resumes is not told, and the record is not even made', async () => {
@@ -1037,7 +1042,7 @@ eachProtocol('a session that cannot be continued', () => {
         });
         const events = await collect(session);
         await session.close();
-        expect(promptIn(events)).toBe(`ROOT\n\n---\n\n${record}\n\n---\n\nprompt`);
+        expect(promptIn(events)).toBe(`${system('ROOT')}${recorded(record)}prompt`);
     });
 
     test('a first session, which has nothing to continue, is not told either', async () => {
@@ -1512,6 +1517,72 @@ eachProtocol('the title an agent gives its session', () => {
         await session.close();
         expect(readFileSync(log, 'utf8')).toMatch(/^title fake-\d+ Fix the login form\n$/);
         rmSync(dirname(log), { recursive: true, force: true });
+    });
+
+    test('the runtime is told when the wait for a title is over and none was taken, and never when one was', async () => {
+        const settled = mock();
+        const { given, title } = wanting();
+        const named1 = use({ agentEnv: named }).start('title Dark mode toggle\nsay done', {
+            title: { ...title, onSettled: settled },
+        });
+
+        await collect(named1.session);
+        await named1.session.close();
+        await new Promise(resolve => setTimeout(resolve, 300));
+        expect(given).toEqual(['Dark mode toggle']);
+        expect(settled).not.toHaveBeenCalled();
+        current?.stop();
+
+        // A name that comes after the turn, in the wait.
+        const lateSettled = mock();
+        const message = 'echo\nlate 300 Dark mode toggle\nsay done';
+        const late = wanting(message.replace(/\s+/g, ' '));
+        const later = use({ agentEnv: named }).start(message, { title: { ...late.title, onSettled: lateSettled } });
+
+        await collect(later.session);
+        await later.session.close();
+        await until(() => late.given.includes('Dark mode toggle'), 'the name');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        expect(lateSettled).not.toHaveBeenCalled();
+    });
+
+    test('is told once, after the wait, by an agent that never names its session, and at the turn end by one that is not waited for', async () => {
+        const settled = mock();
+        const { title } = wanting();
+        const slow = use({ agentEnv: named, titleWaitMs: 300 }).start('late 5000 Too late\nsay done', {
+            title: { ...title, onSettled: settled },
+        });
+        const events = await collect(slow.session);
+
+        await slow.session.close();
+        // The turn is over and the agent is still waited for.
+        expect(settled).not.toHaveBeenCalled();
+        await until(() => settled.mock.calls.length === 1, 'the end of the wait');
+        await until(() => !alive(pidOf(events)), 'the agent to stop');
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(settled).toHaveBeenCalledTimes(1);
+        current?.stop();
+
+        const quietSettled = mock();
+        const quiet = use().start('say done', { title: { ...wanting().title, onSettled: quietSettled } });
+
+        await collect(quiet.session);
+        await quiet.session.close();
+        await until(() => quietSettled.mock.calls.length === 1, 'the end of the turn');
+    });
+
+    test('is not told for a session that was cancelled', async () => {
+        const settled = mock();
+        const { session, abort } = use({ agentEnv: named }).start('late 5000 Too late\nsay done', {
+            title: { ...wanting().title, onSettled: settled },
+        });
+        const events = await collect(session);
+
+        await session.close();
+        abort.abort();
+        await until(() => !alive(pidOf(events)), 'the agent to stop');
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(settled).not.toHaveBeenCalled();
     });
 
     test('an agent that does not name sessions is not waited for, and a turn that failed is not either', async () => {

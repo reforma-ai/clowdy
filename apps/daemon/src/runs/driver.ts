@@ -30,6 +30,7 @@ import {
     skillAvailable,
     skillPrompt,
     systemPrompt,
+    withoutEntryLine,
 } from './prompts';
 import { lastTurnText } from './threads';
 import { sessionTitle } from './titles';
@@ -73,8 +74,8 @@ export interface DriverDeps {
     tools(run: Run, mode: ChatMode): ToolDefinition[];
     /** The message that makes the engine's agent compact its conversation, or `undefined` for an agent with no such command. */
     compactCommand(engine: EngineId): string | undefined;
-    /** Whether the person left the agent's chat titles on, or `undefined` for an agent that has no such switch: a chat of it keeps the first words of its message. */
-    namesChats(engine: EngineId): boolean | undefined;
+    /** The generator the person chose writes the title of a chat that is still unnamed when its first turn is over (`ChatTitles`), and the agent's wait for a title of its own with it. */
+    chatTitles: { settled(run: Run): void };
 }
 
 interface LiveRun {
@@ -838,6 +839,7 @@ export class RunDriver {
 
         // The message this turn sends is in the stream already; the record leaves it out, as the agent gets it in the prompt.
         const incoming = [prompt];
+
         const session = engine.start({
             ...surroundings,
             ...(run.sessionId?.startsWith('clowdy-promoted:') && {
@@ -859,7 +861,7 @@ export class RunDriver {
             model: run.model,
             strictModel: work.strictModel,
             effort: run.effort,
-            title: sessionTitle(store, run, this.deps.namesChats(run.engine), prompt),
+            title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
             approve: (request, approvalSignal) => runs.askApproval(runId, request, approvalSignal),
             signal: ended,
         });
@@ -1076,7 +1078,7 @@ export class RunDriver {
 
         const delivered = skillAvailable(this.deps.config.systemSkillsDir, 'orchestrate')
             ? prompt
-            : prompt.replace(/^Follow clowdy:orchestrate\.\s*/, '');
+            : withoutEntryLine(prompt);
 
         return {
             prompt: compact ? delivered : `${delivered}${suffix}`,
