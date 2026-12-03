@@ -176,7 +176,7 @@ describe('the sign-in of each provider on a server (run in a container with no a
             expect(signInArgs(provider(id), true)).toBeDefined();
         }
         // The others have no login to run on any machine.
-        for (const id of ['qwen', 'opencode', 'antigravity', 'pi']) {
+        for (const id of ['opencode', 'antigravity', 'pi']) {
             expect(signInArgs(provider(id), true)).toBeUndefined();
         }
     });

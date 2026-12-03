@@ -81,7 +81,7 @@ With the app connected to this host (Settings > Environments), Settings > Provid
 
 | Button | What it runs | What the host needs |
 | --- | --- | --- |
-| Install, a copy Clowdy makes (Codex, Kimi Code, Qwen Code, Copilot, OpenCode, Pi) | `npm install` into `<data>/provider-clients/<id>`, with the install scripts off | Node.js and npm in `~/.local/bin` or the system `PATH`; Kimi Code needs Node.js 22.19 or newer, Qwen Code 22 or newer. Without them the card says `Install Node.js and npm in the selected environment, then try again` |
+| Install, a copy Clowdy makes (Codex, Kimi Code, Copilot, OpenCode, Pi) | `npm install` into `<data>/provider-clients/<id>`, with the install scripts off | Node.js and npm in `~/.local/bin` or the system `PATH`; Kimi Code needs Node.js 22.19 or newer. Without them the card says `Install Node.js and npm in the selected environment, then try again` |
 | Install, the vendor's script (Claude Code, Grok, Antigravity, Hermes) | the script of the vendor, fetched by the daemon over https and run by `bash` | `bash`; Claude Code's script also `curl` or `wget` (its own message says so when neither is there); Hermes needs the `libatomic1` package (Debian and Ubuntu: `sudo apt install libatomic1`, which a bare host lacks and the script cannot add without a password) |
 | Update | the CLI's own updater (`claude update`, `codex update`, `grok update`, `agy update`, `cursor-agent update`), or a newer npm copy for the ones Clowdy made | what the CLI's updater needs, such as npm for a Codex that npm installed |
 | Sign in | the vendor's login on the host; the app shows its link and code, and you finish it in the browser of the Mac | see below |
@@ -94,7 +94,7 @@ The browser is on the Mac, never on the host, so a login that sends the browser 
 | Kimi Code, Copilot, Grok, Hermes | their own device-code login (`kimi login`, `copilot login --device-code`, `grok login --device-auth`, `hermes auth add nous --type oauth --no-browser`): a link and a code |
 | Cursor | `cursor-agent login`: a link; the program waits for the answer, and nothing is entered |
 | Claude Code, Antigravity, Pi | the login waits for a code pasted back into the program, which the Providers page has no field for: the card shows the command to run in a terminal (the side panel's Terminal runs on the host): `claude auth login`, `agy acp --login`, `pi auth login <provider>` |
-| OpenCode, Qwen Code | no single login: `opencode auth login` in a terminal picks an integration and a method (OpenAI has a method named `chatgpt-headless`), and Qwen Code takes an API key in its settings |
+| OpenCode | no single login: `opencode auth login` in a terminal picks an integration and a method (OpenAI has a method named `chatgpt-headless`) |
 
 An agent that has an API key variable can also use it: put it in `~/.config/clowdy/server.env` (see Settings below) and restart the service.
 
