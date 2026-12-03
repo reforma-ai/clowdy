@@ -316,6 +316,31 @@ describe('the corner at the top of the rail', () => {
         expect(mascot.style.transform).toBe('rotate(0deg)');
     });
 
+    it('watches the focused message editor and resumes normal behavior on blur', async () => {
+        await draw(<Rail />);
+        const mascot = container.querySelector<HTMLElement>('[data-expression]')!;
+        const composer = document.createElement('div');
+        composer.setAttribute('data-message-composer', 'true');
+        const editor = document.createElement('div');
+        editor.contentEditable = 'true';
+        editor.setAttribute('contenteditable', 'true');
+        editor.tabIndex = 0;
+        composer.append(editor);
+        const other = document.createElement('input');
+        container.append(composer, other);
+        act(() => {
+            window.dispatchEvent(new Event('focus'));
+            editor.focus();
+        });
+        expect(mascot.dataset.expression).toBe('curious');
+        act(() => other.focus());
+        expect(mascot.dataset.expression).not.toBe('curious');
+        act(() => editor.focus());
+        expect(mascot.dataset.expression).toBe('curious');
+        act(() => window.dispatchEvent(new Event('blur')));
+        expect(mascot.dataset.expression).not.toBe('curious');
+    });
+
     it('reacts to activity across chats, pointer proximity and a completion', async () => {
         act(() => {
             store.activity.chats.clear();
