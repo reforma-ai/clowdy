@@ -932,39 +932,15 @@ describe('scheduler', () => {
 });
 
 describe('dependencies', () => {
-    test('a run on a task with unfinished dependencies is blocked with a reason until they are done', async () => {
+    test('a run starts while its dependency is in review, keeping the dependency on the task', async () => {
         const { h, gate, task, start } = await setup();
-        const a = task('A');
-        const b = task('B', [a.id]);
-        const runB = start(b.id);
-
-        expect(h.run(runB)).toMatchObject({ status: 'blocked', statusReason: 'Waiting for REP-1' });
-
-        const runA = start(a.id);
-
-        await waitFor(() => gate.isStarted('REP-1'), 'A to start');
-        gate.release('REP-1');
-        await waitFor(() => h.run(runA).status === 'succeeded', 'A to finish');
-
-        // Review is not done: the dependent still waits.
-        await new Promise(resolve => setTimeout(resolve, 30));
-        expect(h.run(runB).status).toBe('blocked');
-
-        const done = h.statuses(a.projectId).find(status => status.category === 'done')!.id;
-
-        h.ok('task.update', { taskId: a.id, statusId: done });
-        await waitFor(() => gate.isStarted('REP-2'), 'B to start once A is done');
-        expect(h.run(runB).status).toBe('running');
-    });
-
-    test('deleting the dependency unblocks the run', async () => {
-        const { h, gate, task, start } = await setup();
-        const a = task('A');
-        const runB = start(task('B', [a.id]).id);
-
-        expect(h.run(runB).status).toBe('blocked');
-        h.ok('task.delete', { taskId: a.id });
-        await waitFor(() => gate.isStarted('REP-2'), 'B to start');
+        const prerequisite = task('Prerequisite');
+        const review = h.statuses(prerequisite.projectId).find(status => status.category === 'review')!.id;
+        h.ok('task.update', { taskId: prerequisite.id, statusId: review });
+        const dependent = task('Dependent', [prerequisite.id]);
+        const run = start(dependent.id);
+        await waitFor(() => gate.isStarted('REP-2'), 'the dependent to start');
+        expect(h.run(run).status).toBe('running');
     });
 });
 
@@ -1120,7 +1096,9 @@ describe('restart recovery', () => {
         gate.release('REP-1');
         await waitFor(() => first.run(doneRun).status === 'succeeded', 'the first run');
         await waitFor(() => first.run(runningRun).status === 'running', 'the second run to take the slot');
-        expect([blockedRun, queuedRun].map(id => first.run(id).status)).toEqual(['blocked', 'queued']);
+        expect([blockedRun, queuedRun].map(id => first.run(id).status)).toEqual(['queued', 'queued']);
+        // Simulate a dependency-blocked run persisted by an older daemon.
+        upsertRun(first.store.db, { ...first.run(blockedRun), status: 'blocked', statusReason: 'Waiting for REP-1' });
 
         await first.stop();
 
@@ -1133,10 +1111,12 @@ describe('restart recovery', () => {
         expect(second.run(runningRun).finishedAt).toBeNumber();
         expect(isTerminalRunStatus(second.run(runningRun).status)).toBe(true);
 
-        // The run that never started is started again, in its place in the queue; the one waiting for a task still waits.
+        // The old dependency-blocked run also returns to the queue after restart.
+        await waitFor(() => next.isStarted('REP-3'), 'the previously blocked run to start');
+        expect(second.run(blockedRun).status).toBe('running');
+        expect(second.run(queuedRun).status).toBe('queued');
+        next.release('REP-3');
         await waitFor(() => next.isStarted('REP-4'), 'the queued run to start after the restart');
-        expect(second.run(queuedRun).status).toBe('running');
-        expect(second.run(blockedRun)).toMatchObject({ status: 'blocked', statusReason: 'Waiting for REP-1' });
         expect(next.isStarted('REP-2')).toBe(false);
 
         const notice = second.events().find(event => event.data.type === 'notice');

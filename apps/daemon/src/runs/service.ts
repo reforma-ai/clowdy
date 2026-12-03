@@ -1,10 +1,4 @@
-import {
-    ACTIVE_RUN_STATUSES,
-    isClosedCategory,
-    isTerminalRunStatus,
-    projectEngine,
-    STOPPED_TOOL,
-} from '@clowdy/protocol';
+import { ACTIVE_RUN_STATUSES, isTerminalRunStatus, projectEngine, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { toAttachment } from '../attachments/service';
 import { getChat } from '../db/chats';
@@ -27,7 +21,6 @@ import {
     getRun,
     getRunStatus,
     getRunWork,
-    linksOfRun,
     linksOfTask,
     listActiveRuns,
     listEnginePauses,
@@ -36,10 +29,9 @@ import {
     setRunWork,
     upsertRun,
 } from '../db/runs';
-import { getTask } from '../db/tasks';
 import { resolvedAgent } from '../domain/agentChoice';
 import { appendItem, updateItem } from '../domain/items';
-import { categoryOf, linkRunTask, requireTask } from '../domain/tasks';
+import { linkRunTask } from '../domain/tasks';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
@@ -73,9 +65,6 @@ import type { WorkerResults } from './worker-tools';
 
 const CANCEL_REASON = 'Cancelled by user';
 
-/** Committed events that can change what a waiting run is waiting for. */
-const RELEVANT_EVENTS = new Set(['run.upserted', 'task.upserted', 'task.deleted', 'link.runTask']);
-
 /** What the person answered a question: their words (the option's label, or their own) and the files they put with them, as the agent will read them. */
 export interface QuestionAnswer {
     words: string;
@@ -97,7 +86,7 @@ export interface NewRun {
     /** What the run's first turn is told. */
     nextPrompt?: string;
     nextAttachments?: string[];
-    /** Tasks the run executes. Unfinished dependencies of these tasks block the run. */
+    /** Tasks the run executes. Their dependencies remain available as context. */
     assigned?: Task[];
 }
 
@@ -216,14 +205,13 @@ export class RunService {
         return engine;
     }
 
-    /** Inserts a root run, `queued` or `blocked`, with its task links. The caller launches it. */
+    /** Inserts a queued root run with its task links. The caller launches it. */
     createRun(input: NewRun): Run {
         return this.store.tx(() => {
             const { project } = input;
             if (input.chatId) assertChatAvailable(this.store, input.chatId);
             if (input.cwd !== undefined) assertWorkspaceAvailable(this.store, input.cwd);
             const assigned = input.assigned ?? [];
-            const blockers = this.unfinishedDependencies(assigned);
             const id = newId('run');
             const number = countRunsWithRole(this.store.db, project.id, input.role) + 1;
             const engine = this.resolveEngine(project, input.engine);
@@ -241,8 +229,8 @@ export class RunService {
                 role: input.role,
                 name: `Orchestrator ${String(number).padStart(2, '0')}`,
                 summary: input.summary,
-                status: blockers.length > 0 ? 'blocked' : 'queued',
-                statusReason: blockers.length > 0 ? blockedReason(blockers) : QUEUE_REASON,
+                status: 'queued',
+                statusReason: QUEUE_REASON,
                 engine,
                 ...(model && { model }),
                 ...(effort && { effort }),
@@ -423,24 +411,6 @@ export class RunService {
             .filter(run => isActive(run.status));
     }
 
-    /** Dependencies of `tasks` that are not closed (done or canceled), not counting tasks inside the same set. */
-    private unfinishedDependencies(tasks: Task[]): Task[] {
-        const own = new Set(tasks.map(task => task.id));
-        const found = new Map<string, Task>();
-
-        for (const task of tasks) {
-            for (const id of task.dependsOn) {
-                const dependency = getTask(this.store.db, id);
-
-                if (dependency && !own.has(id) && !isClosedCategory(categoryOf(this.store, dependency))) {
-                    found.set(id, dependency);
-                }
-            }
-        }
-
-        return [...found.values()];
-    }
-
     /* ---------------------------- Slots and waiting ---------------------------- */
 
     /** Moves the run to `queued` if needed and resolves once the scheduler gave it a slot (`running`). */
@@ -467,50 +437,6 @@ export class RunService {
     /** Re-evaluates slots, for example after a project's limit changed. */
     tick(): void {
         this.scheduler.tick();
-    }
-
-    /** Resolves after the next commit that can change run or task state. */
-    private nextChange(signal: AbortSignal): Promise<void> {
-        return new Promise((resolve, reject) => {
-            const stop = () => {
-                unsubscribe();
-                signal.removeEventListener('abort', onAbort);
-            };
-            const onAbort = () => {
-                stop();
-                reject(signal.reason);
-            };
-            const unsubscribe = this.store.subscribe(events => {
-                if (events.some(event => RELEVANT_EVENTS.has(event.data.type))) {
-                    stop();
-                    resolve();
-                }
-            });
-
-            if (signal.aborted) {
-                onAbort();
-            } else {
-                signal.addEventListener('abort', onAbort, { once: true });
-            }
-        });
-    }
-
-    /** A run created `blocked` waits until every dependency of its tasks is closed (done or canceled), then returns. Other runs return at once. */
-    async waitUnblocked(runId: string, signal: AbortSignal): Promise<void> {
-        while (this.statusOf(runId) === 'blocked') {
-            const blockers = this.unfinishedDependencies(
-                linksOfRun(this.store.db, runId)
-                    .filter(link => link.relation === 'assigned')
-                    .map(link => requireTask(this.store, link.taskId))
-            );
-
-            if (blockers.length === 0) {
-                return;
-            }
-
-            this.setStatus(runId, 'blocked', { reason: blockedReason(blockers) });
-            await this.nextChange(signal);
-        }
     }
 
     /* -------------------------------- Questions -------------------------------- */
@@ -1127,7 +1053,7 @@ export class RunService {
      * belongs to the process that was recorded), and runs that were mid-turn come back `interrupted`, the calls their turn left running failed as
      * `TurnWriter.finish` would have done (a crash never got to it). A run that waits for background work (`waiting_background`) has a live session
      * too, which no restart keeps, so it is interrupted whether or not a process was recorded for it, and the items it had open are kept in its work
-     * record until its next message tells the agent they are lost. Runs that only wait (queued, blocked) keep waiting; the driver starts them again.
+     * record until its next message tells the agent they are lost. Runs that only wait (queued, blocked) are launched again by the driver.
      */
     async recover(): Promise<number> {
         // At the same time: each may take the whole grace period, and the server does not listen until they are gone.
@@ -1419,8 +1345,4 @@ function sameItems(a: BackgroundItem[], b: BackgroundItem[]): boolean {
                 item.canStopAlone === b[index].canStopAlone
         )
     );
-}
-
-function blockedReason(blockers: Task[]): string {
-    return `Waiting for ${blockers.map(task => task.key).join(', ')}`;
 }

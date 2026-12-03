@@ -5,7 +5,7 @@ import { getTask, upsertTask } from '../src/db/tasks';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { archivedTasksPage } from '../src/domain/taskArchive';
 import { resolveTask } from '../src/domain/tasks';
-import { cleanTempDirs, startHarness, waitFor } from './helpers';
+import { cleanTempDirs, startHarness } from './helpers';
 
 import type { Task, TaskArchivePage } from '@clowdy/protocol';
 import type { Harness } from './helpers';
@@ -53,15 +53,14 @@ function setup(name?: string) {
     return { project, status, addBacklog, create, get, archive, unarchive, archivedIds };
 }
 
-/** A task that a run works on now: the run waits for an open dependency, which keeps it active with no engine to drive. Returns the run's id. */
+/** A task with an active queued run. */
 function busy(create: ReturnType<typeof setup>['create'], title: string, extra: Record<string, unknown> = {}) {
-    const dependency = create(`${title} needs this`);
-    const task = create(title, { dependsOn: [dependency.id], ...extra });
+    const task = create(title, extra);
     const { runId } = h.ok('task.start', { taskId: task.id });
 
-    expect(h.run(runId).status).toBe('blocked');
+    expect(h.run(runId).status).toBe('queued');
 
-    return { task, dependency, runId };
+    return { task, runId };
 }
 
 describe('task.archive', () => {
@@ -307,7 +306,7 @@ describe('task.archive', () => {
         expect(archive(closed.id).archived).toEqual([closed.id]);
     });
 
-    test('dependencies stay as they are: a task that waited for an archived one is free already, and one waiting for an open task the cancel closed is released', async () => {
+    test('archiving preserves dependencies on closed and canceled tasks', () => {
         const { status, create, get, archive } = setup();
         const closed = create('Finished first', { statusId: status('done') });
         const dependent = create('Next', { dependsOn: [closed.id] });
@@ -316,7 +315,7 @@ describe('task.archive', () => {
         const outsider = create('Outside', { dependsOn: [waitingOn.id] });
         const { runId } = h.ok('task.start', { taskId: outsider.id });
 
-        expect(h.run(runId)).toMatchObject({ status: 'blocked', statusReason: `Waiting for ${waitingOn.key}` });
+        expect(h.run(runId).status).not.toBe('blocked');
         archive(closed.id);
         expect(get(dependent.id).dependsOn).toEqual([closed.id]);
 
@@ -325,10 +324,9 @@ describe('task.archive', () => {
 
         expect(h.run(started).status).not.toBe('blocked');
         h.ok('run.cancel', { runId: started });
-        // Canceling releases the dependents, as a cancel by hand does.
+        // Canceling and archiving keeps the dependency link.
         archive(epic.id, true);
         expect(get(outsider.id).dependsOn).toEqual([waitingOn.id]);
-        await waitFor(() => h.run(runId).status !== 'blocked', 'the canceled dependency to release the run');
         h.ok('run.cancel', { runId });
     });
 });

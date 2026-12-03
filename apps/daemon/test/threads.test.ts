@@ -609,14 +609,15 @@ describe('thread_spawn', () => {
             message: expect.stringContaining(`Task ${a.key} already has an active run`),
         });
 
-        // A task whose dependency is not Done makes the thread wait.
+        // The thread starts even while its prerequisite is unfinished.
+        on('Do B', held(latch()));
         const waiting = await exec(parent.run, 'thread_spawn', { prompt: 'Do B', tasks: [b.key] });
 
         expect(waiting.state).toBe('working');
-        expect(h.run(chatOf(waiting.threadId).orchestratorRunId as string)).toMatchObject({
-            status: 'blocked',
-            statusReason: `Waiting for ${a.key}`,
-        });
+        await waitFor(
+            () => h.run(chatOf(waiting.threadId).orchestratorRunId as string).status === 'running',
+            'the dependent thread to run'
+        );
 
         // The run of a chat started from a task may give the task to a thread of its own; then the thread has it.
         const { task: c } = await exec(parent.run, 'task_create', { title: 'C' });
@@ -824,15 +825,16 @@ describe('thread_stop', () => {
         await waitFor(() => grandchild.run().status === 'cancelled', 'the grandchild to stop');
     });
 
-    test('stops a thread that waits for a task it depends on, and leaves one that has no run yet', async () => {
-        const { h, store, project, chatOf, exec, root } = await setup();
+    test('stops a thread with an unfinished dependency, and leaves one that has no run yet', async () => {
+        const { h, store, project, chatOf, exec, root, on } = await setup();
         const parent = await root('Plan the release', latch());
         const { task: a } = await exec(parent.run, 'task_create', { title: 'A' });
         const { task: b } = await exec(parent.run, 'task_create', { title: 'B', dependsOn: [a.key] });
+        on('Do B', held(latch()));
         const waiting = await exec(parent.run, 'thread_spawn', { prompt: 'Do B', tasks: [b.key] });
         const run = () => h.run(chatOf(waiting.threadId).orchestratorRunId as string);
 
-        expect(run().status).toBe('blocked');
+        await waitFor(() => run().status === 'running', 'the dependent thread to run');
         expect(await exec(parent.run, 'thread_stop', { thread: waiting.threadId })).toEqual({
             stopped: true,
             state: 'stopped',
@@ -3364,7 +3366,8 @@ describe('thread_spawn with a worktree', () => {
         const { task: first } = await exec(parent.run, 'task_create', { title: 'First' });
         const { task: second } = await exec(parent.run, 'task_create', { title: 'Second', dependsOn: [first.key] });
 
-        // The thread waits for the first task, which gives the test time to put something in the way of its worktree.
+        // Hold the only project slot while putting something in the way of the worktree.
+        h.ok('project.update', { projectId: parent.run.projectId, settings: { maxParallelRuns: 1 } });
         const waiting = await exec(parent.run, 'thread_spawn', {
             prompt: 'Rework the importer',
             tasks: [second.key],
@@ -3375,7 +3378,7 @@ describe('thread_spawn with a worktree', () => {
         expect(waiting.state).toBe('working');
         mkdirSync(path, { recursive: true });
         writeFileSync(join(path, 'note.txt'), "somebody's\n");
-        await exec(parent.run, 'task_update', { taskId: first.key, status: 'done' });
+        h.ok('project.update', { projectId: parent.run.projectId, settings: { maxParallelRuns: 2 } });
         await waitFor(() => runOf(waiting.threadId).status === 'failed', 'the thread to fail');
 
         // The reason is the step's: the path was left as it is, and the parent hears of it.

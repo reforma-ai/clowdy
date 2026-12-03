@@ -255,14 +255,15 @@ describe('chat.create with a taskId', () => {
         );
     });
 
-    test('a task with an unfinished dependency waits blocked, as it does when started from the list', async () => {
-        const { h, task } = await setup();
+    test('a chat started on a task runs even with an unfinished dependency', async () => {
+        const { h, task, engine } = await setup();
         const first = task('First');
         const second = task('Second', { dependsOn: [first.id] });
         const { chat } = h.ok('chat.create', { projectId: second.projectId, taskId: second.id });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Complete task REP-2' });
 
-        expect(h.run(runId)).toMatchObject({ status: 'blocked', statusReason: 'Waiting for REP-1' });
+        await waitFor(() => engine.turns.length > 0, 'the chat to start');
+        expect(h.run(runId).status).toBe('running');
     });
 
     test('refuses a task that an agent works on, an archived one, one that is gone and one of another space', async () => {
