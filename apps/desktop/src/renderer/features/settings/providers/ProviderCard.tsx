@@ -98,12 +98,12 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
         setShowUpdate(true);
         return id;
     };
-    const maintain = async (action: Action) => {
+    const maintain = async (action: Action, mode?: 'global') => {
         // One at a time: a second press while the first is on its way, or while one runs, must not replace it, nor close its window if the daemon refuses it.
         if (starting.current || agent.maintenance?.state === 'running') return;
         starting.current = true;
         const id = begin(action, false);
-        const taken = await commands.maintain(action);
+        const taken = await commands.maintain(action, mode);
         starting.current = false;
         if (taken) setOperation(current => (current?.id === id ? { ...current, accepted: true } : current));
         else {
@@ -223,11 +223,12 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             </Button>
                         </Tooltip>
                     )}
-                    {agent.canInstall && agent.maintenance?.state !== 'running' && (
+                    {(agent.canInstall || agent.canInstallGlobally) && agent.maintenance?.state !== 'running' && (
                         <SplitButton
-                            variant="filled"
+                            variant="filling"
                             color="contrast"
                             size="sm"
+                            isDisabled={!agent.canInstall}
                             isPending={commands.pending.has('maintain:install')}
                             spinnerPlacement="start"
                             onPress={() => void maintain('install')}
@@ -240,6 +241,12 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             menuIcon={rescanning ? <Spinner size="inherit" aria-hidden="true" /> : undefined}
                             menu={
                                 <Menu aria-label="Installation actions" size="sm">
+                                    {agent.canInstallGlobally && (
+                                        <MenuItem
+                                            text="Install globally"
+                                            onAction={() => void maintain('install', 'global')}
+                                        />
+                                    )}
                                     {agent.installGuide && (
                                         <MenuItem
                                             href={agent.installGuide}
@@ -259,7 +266,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             Install
                         </SplitButton>
                     )}
-                    {!agent.canInstall && agent.installGuide && (
+                    {!agent.canInstall && !agent.canInstallGlobally && agent.installGuide && (
                         <>
                             <Button
                                 variant="bordered"

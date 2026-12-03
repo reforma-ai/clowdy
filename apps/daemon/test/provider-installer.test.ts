@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -38,6 +38,7 @@ function setup(
         downloadTimeoutMs?: number;
         operationRunner?: (dir: string) => OperationRunner;
         explainFailure?: (output: string) => string | undefined;
+        fallbackOnly?: boolean;
     } = {}
 ) {
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-installer-'));
@@ -65,7 +66,12 @@ function setup(
     }) as unknown as typeof fetch;
     const registry = new AgentRegistry({
         dataDir: join(dir, 'data'),
-        discovery: new Discovery({ env: { PATH: `${bin}:/bin:/usr/bin` }, loginPath: async () => '', installDirs: [] }),
+        discovery: new Discovery({
+            env: { PATH: options.fallbackOnly ? join(dir, 'empty') : `${bin}:/bin:/usr/bin` },
+            loginPath: async () => '',
+            installDirs: [],
+            fallbackDirs: () => (options.fallbackOnly ? [bin] : []),
+        }),
         runtime: async () => process.execPath,
         providers: [provider],
     });
@@ -101,6 +107,118 @@ printf '#!/bin/sh\\necho "${version} (fake)"\\n' > "${bin}/${name}"
 chmod +x "${bin}/${name}"
 echo "Installed ${name} to ${bin}"
 `;
+
+describe('global installation', () => {
+    test.skipIf(process.platform === 'win32')('runs interactively and discovers the user installation', async () => {
+        const terminals = new TerminalService();
+        const s = setup('codex', () => '', {
+            operationRunner: dir => {
+                const project = { id: 'prj_1', folders: [{ id: 'fld_1', path: dir }] } as unknown as Project;
+                return (command, signal, onStart) => runTerminalOperation(terminals, project, command, signal, onStart);
+            },
+        });
+        writeFileSync(join(s.bin, 'node'), '#!/bin/sh\necho v24.0.0\n', { mode: 0o755 });
+        writeFileSync(
+            join(s.bin, 'npm'),
+            `#!/bin/sh
+[ "$1" = install ] && [ "$2" = -g ] && [ "$3" = @openai/codex ] || exit 42
+printf 'Continue? '
+read answer
+[ "$answer" = Y ] || exit 1
+printf '#!/bin/sh\\necho "codex-cli 1.2.3"\\n' > '${s.bin}/codex'
+/bin/chmod +x '${s.bin}/codex'
+`,
+            { mode: 0o755 }
+        );
+        try {
+            expect((await s.info()).canInstallGlobally).toBe(true);
+            s.maintenance.start('codex', 'install', 'global');
+            let current;
+            for (let attempt = 0; attempt < 300; attempt++) {
+                current = await s.info();
+                if (current.maintenance?.terminal) break;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            expect(current?.maintenance?.terminal).toBeDefined();
+            terminals.require(current!.maintenance!.terminal!.id).write('Y\r');
+            expect(await s.settle()).toMatchObject({
+                path: join(s.bin, 'codex'),
+                version: '1.2.3',
+                maintenance: { state: 'done' },
+            });
+            expect(existsSync(join(s.dir, 'data', 'provider-clients'))).toBe(false);
+        } finally {
+            s.maintenance.stop();
+            terminals.stop();
+        }
+    });
+
+    test.skipIf(process.platform === 'win32')(
+        'reports success without discovery as failure and refuses a concurrent request',
+        async () => {
+            let finish: ((code: number) => void) | undefined;
+            const s = setup('codex', () => '', {
+                operationRunner: () => () =>
+                    new Promise(resolve => {
+                        finish = resolve;
+                    }),
+            });
+            writeFileSync(join(s.bin, 'node'), '#!/bin/sh\necho v24.0.0\n', { mode: 0o755 });
+            writeFileSync(join(s.bin, 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+            s.maintenance.start('codex', 'install', 'global');
+            expect(() => s.maintenance.start('codex', 'install', 'global')).toThrow();
+            for (let attempt = 0; attempt < 300 && !finish; attempt++)
+                await new Promise(resolve => setTimeout(resolve, 10));
+            expect(finish).toBeDefined();
+            finish!(0);
+            expect((await s.settle()).maintenance).toMatchObject({ state: 'failed' });
+            expect(existsSync(join(s.dir, 'data', 'provider-clients'))).toBe(false);
+        }
+    );
+
+    test.skipIf(process.platform === 'win32')('reports interruption even after terminal output', async () => {
+        const s = setup('codex', () => '', {
+            operationRunner: () => async command => {
+                command.onOutput?.('waiting for input');
+                throw new Error('The operation was interrupted');
+            },
+        });
+        writeFileSync(join(s.bin, 'node'), '#!/bin/sh\necho v24.0.0\n', { mode: 0o755 });
+        writeFileSync(join(s.bin, 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+        s.maintenance.start('codex', 'install', 'global');
+        expect((await s.settle()).maintenance).toMatchObject({
+            state: 'failed',
+            message: 'The installation was interrupted',
+        });
+    });
+
+    test.skipIf(process.platform === 'win32')('does not use private Node and npm as global prerequisites', async () => {
+        const s = setup('codex', () => '', { fallbackOnly: true, operationRunner: () => async () => 0 });
+        writeFileSync(join(s.bin, 'node'), '#!/bin/sh\necho v24.0.0\n', { mode: 0o755 });
+        writeFileSync(join(s.bin, 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+        s.maintenance.start('codex', 'install', 'global');
+        expect((await s.settle()).maintenance).toMatchObject({
+            state: 'failed',
+            message: expect.stringContaining('Node.js and npm'),
+        });
+    });
+
+    test.skipIf(process.platform === 'win32')('reports a Node version below the provider minimum', async () => {
+        const s = setup('kimi', () => '', { operationRunner: () => async () => 0 });
+        writeFileSync(join(s.bin, 'node'), '#!/bin/sh\necho v18.0.0\n', { mode: 0o755 });
+        writeFileSync(join(s.bin, 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+        s.maintenance.start('kimi', 'install', 'global');
+        expect((await s.settle()).maintenance).toMatchObject({
+            state: 'failed',
+            message: expect.stringContaining('22.19.0'),
+        });
+    });
+
+    test('rejects global mode for a provider without a supported method', () => {
+        const s = setup('antigravity', () => '', { operationRunner: () => async () => 0 });
+        expect(() => s.maintenance.start('antigravity', 'install', 'global')).toThrow();
+    });
+});
 
 describe('install with the vendor`s own installer', () => {
     test.skipIf(process.platform === 'win32')('vendor installer accepts a confirmation in its terminal', async () => {

@@ -102,8 +102,8 @@ export class ProvidersService {
         });
     }
 
-    maintain(id: string, action: 'install' | 'update'): void {
-        this.maintenance.start(id, action);
+    maintain(id: string, action: 'install' | 'update', mode?: 'global'): void {
+        this.maintenance.start(id, action, mode);
     }
 
     /** Installs a Node.js of Clowdy's own for the environment (`Maintenance.startNode`); progress shows in `AgentInfo.node.job`. */

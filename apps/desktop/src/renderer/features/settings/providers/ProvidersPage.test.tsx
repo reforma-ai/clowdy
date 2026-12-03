@@ -1772,6 +1772,29 @@ describe('the Install button', () => {
             delete agent.usage;
         });
 
+    it('starts the global installation from the menu when supported', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.canInstallGlobally = true;
+                delete agent.path;
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'More installation actions'));
+        const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(row =>
+            row.textContent?.includes('Install globally')
+        );
+        await press(item);
+        expect(command).toHaveBeenCalledWith({
+            type: 'agent.maintain',
+            id: 'codex',
+            action: 'install',
+            mode: 'global',
+        });
+    });
+
     it('is called Install, with a menu of the installation guide and Check again, and no hint under the row', async () => {
         await start(missing());
         expect(button(card('Codex'), 'Install')).toBeDefined();

@@ -17,6 +17,7 @@ import { parseVersion } from '../engine/acp/discovery';
 import { buildAgentEnv } from '../engine/acp/env';
 import { killTree } from '../process/kill';
 import {
+    chooseNode,
     highestMinNode,
     installNodeYourself,
     installPrivateNode,
@@ -294,6 +295,7 @@ export class Maintenance {
                     ...(spec.installLabel && { installLabel: spec.installLabel }),
                 }),
             ...(vendorInstall && { canInstall: true, installCommand: installCommand(vendorInstall) }),
+            ...(!info.path && !info.overrides?.path && this.globalPackage(provider) && { canInstallGlobally: true }),
             ...(supported &&
                 spec.note &&
                 (owned || (!info.path && !info.overrides?.path && !installUnavailable)) && {
@@ -385,9 +387,11 @@ export class Maintenance {
         this.announce();
     }
 
-    start(id: string, action: 'install' | 'update'): void {
+    start(id: string, action: 'install' | 'update', mode?: 'global'): void {
         const provider = this.providers.get(id);
         const onPlatform = ['darwin', 'linux'].includes(process.platform);
+        if (mode && (mode !== 'global' || action !== 'install' || !this.globalPackage(provider)))
+            throw new Error('Global installation is not supported for this client');
         const managedCopy =
             !!provider?.managedNpm &&
             !!provider.latestRelease &&
@@ -397,6 +401,7 @@ export class Maintenance {
             !provider ||
             !onPlatform ||
             !(
+                (mode === 'global' && !!this.globalPackage(provider)) ||
                 managedCopy ||
                 (action === 'update' && provider.updater) ||
                 (action === 'install' && this.installMode(provider) === 'vendor')
@@ -411,7 +416,7 @@ export class Maintenance {
         this.upToDate.delete(id);
         this.jobs.set(id, { state: 'running', action });
         this.announce();
-        void this.run(id, action, provider).catch(error => {
+        void (mode === 'global' ? this.runGlobalInstall(id, provider) : this.run(id, action, provider)).catch(error => {
             if (this.stopped) return;
             this.jobs.set(id, {
                 state: 'failed',
@@ -659,6 +664,76 @@ export class Maintenance {
         if (!after?.path)
             throw new Error(
                 `The installer finished, but ${provider.spec.programs[0]} was not found${run.message ? `: ${run.message}` : ''}`
+            );
+        this.jobs.set(id, {
+            state: 'done',
+            action: 'install',
+            message: after.version ? `Installed ${after.version}` : 'Installed',
+        });
+        this.ownDone.set(id, this.now());
+        this.announce();
+    }
+
+    /** Only commands explicitly documented by the vendor are offered. */
+    private globalPackage(provider: Provider | undefined): string | undefined {
+        if (!this.operationRunner || !['darwin', 'linux'].includes(process.platform)) return undefined;
+        const packages: Record<string, string> = {
+            // https://developers.openai.com/cookbook/examples/codex/using_goals_in_codex
+            codex: '@openai/codex',
+            // https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli
+            copilot: '@github/copilot',
+            // https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/guides/getting-started.md
+            kimi: '@moonshot-ai/kimi-code',
+            // https://opencode.ai/docs/
+            opencode: '@opencode/cli',
+            // https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md
+            pi: '@earendil-works/pi-coding-agent',
+        };
+        const name = provider && packages[provider.spec.id];
+        return name && provider?.managedNpm?.package === name ? name : undefined;
+    }
+
+    private async runGlobalInstall(id: string, provider: Provider): Promise<void> {
+        this.registry.refresh();
+        const before = (await this.registry.list()).find(info => info.id === id);
+        if (!before || before.path || before.overrides?.path) throw new Error('The client is already installed');
+        const path = await this.registry.systemPath();
+        const system = await this.registry.systemNode();
+        if (!system.node || !system.npm)
+            throw new Error('Install Node.js and npm in the selected environment, then try again');
+        const minimum = provider.spec.id === 'copilot' ? '22.0.0' : provider.managedNpm?.minNode;
+        const choice = chooseNode(system, undefined, minimum, true);
+        if (choice.source === 'none') throw new Error(nodeNeededMessage(choice, minimum));
+        const npm = system.npm;
+        const env = buildAgentEnv({ daemonEnv: process.env, path, scrub: [SECRET_NAMES] });
+        const runner = this.terminalRunner(id)!;
+        const args = [
+            'install',
+            '-g',
+            ...(provider.spec.id === 'pi' ? ['--ignore-scripts'] : []),
+            this.globalPackage(provider)!,
+        ];
+        const result = await runner(npm, args, {
+            cwd: tmpdir(),
+            env,
+            timeoutMs: 5 * 60_000,
+            signal: this.stopper.signal,
+            onStdout: text => this.progress(id, 'install', text),
+        });
+        if (this.stopped) throw new Error('The installation was interrupted');
+        if (result.error === 'stopped') throw new Error('The installation was interrupted');
+        if (result.error) throw new Error(`npm could not start: ${result.error}`);
+        if (result.timedOut) throw new Error('The installation timed out');
+        if (result.code !== 0)
+            throw new Error(
+                `Installation failed: ${outputTail(result.stdout) || result.error || 'Check npm and its permissions, then try again'}`
+            );
+        this.registry.refresh();
+        const after = (await this.registry.list()).find(info => info.id === id);
+        if (after?.overrides?.path) throw new Error('The selected client changed during installation');
+        if (!after?.path || after.path === managedProgram(this.dataDir, id, provider.managedNpm!.binary))
+            throw new Error(
+                `The installer finished, but ${provider.spec.programs[0]} was not found; check that the npm global binary directory is on PATH`
             );
         this.jobs.set(id, {
             state: 'done',

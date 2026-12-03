@@ -159,6 +159,15 @@ export class AgentRegistry {
         return this.discovery.path();
     }
 
+    systemNode() {
+        return this.discovery.systemNode(true);
+    }
+
+    /** The selected user's path without Clowdy's private runtime. */
+    systemPath(): Promise<string> {
+        return this.discovery.systemPath();
+    }
+
     /**
      * Which Node.js a program that needs at least `minNode` runs on: the person's own where it works, else Clowdy's private copy, else none (`needNpm`: an npm install also
      * needs the person's npm). `fresh` reads the person's environment again.
