@@ -27,7 +27,6 @@ The worktree and its branch are yours alone. `next` and the main checkout are no
 - Never commit on `next`, never `cd` into the main checkout to commit or to change a file there, and never put the worktree on `next` (it is checked out in the main checkout). Read the main checkout only to see what the worktree lacks.
 - Do not merge your branch into `next`, even when the work is finished, verified and reviewed. The user does that, with the app's merge action or by telling you in the chat to merge (Worktrees says how). Finished work waits on its branch until then.
 - A worktree the app made belongs to the chat and to the user: do not remove it, do not delete its branch, and rename the branch only with `clowdy worktree name`.
-- End the report with the branch, the worktree path, whether the branch is pushed, and that it is not in `next` yet. That tells the user what there is to merge.
 
 ## When to commit
 
@@ -138,7 +137,7 @@ A small edit, a fix, or one more change on the day's work stays in the shared tr
 
 `<slug>` is kebab-case. `add` creates a sibling directory `../clowdy-<slug>` on a new branch `<nickname>/<slug>`, then runs `bun install --frozen-lockfile` there. The branch starts from `origin/main`, fetched first, so it is clean and carries only what is released. `--from <ref>` starts it from another ref: `--from next` when the task builds on commits of `next` that are not on `main` yet. When the fetch fails (the SSH key needs the user's approval, for one), the branch starts from the last fetched `origin/main` and the command says so. `<nickname>` is `git config user.name`, lowercased, with spaces turned into hyphens.
 
-Finished work stays on its branch, pushed, until the user asks for it to come back to `next`, with the app's merge action or in the chat. That holds for a worktree the agent opened as well: it pushes the branch and reports the branch and the path (In a worktree), and does not merge it. Work waiting in a worktree is the normal state, not a failure.
+Finished work stays on its branch, pushed, until the user asks for it to come back to `next`, with the app's merge action or in the chat. That holds for a worktree the agent opened as well: it pushes the branch and does not merge it. Work waiting in a worktree is the normal state, not a failure.
 
 Bringing a branch into `next`, when the user asked for it: from the main checkout, not through a pull request, run `git merge <branch>` (a merge commit keeps the branch's own commits and their signatures), then push `next` and update the pull request of `next` (Pull Requests). Run the checks of Pull Requests first for what the branch changed. When the merge would touch files that are dirty in the main checkout, wait until their owners have committed; do not stash them. Merge only the branch the user named. The worktree and the branch stay until the user also says to remove them.
 
