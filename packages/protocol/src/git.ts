@@ -290,6 +290,8 @@ export type GitStatus =
           /** A rebase is paused in this checkout. */
           rebasing?: true;
           base: GitBase;
+          /** Commits on this worktree's branch absent from the folder's checked-out branch, when readable. */
+          mainWorktree?: { branch: string; ahead: number };
       };
 
 /** One file that changed in a scope. */

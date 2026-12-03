@@ -1209,16 +1209,26 @@ describe('merging branches from the sync menu', () => {
             },
         });
         const merge = vi.spyOn(transport, 'branchMergeGit');
+        const branches = transport.getGitBranches.bind(transport);
+        vi.spyOn(transport, 'getGitBranches').mockImplementation(async (...args) => {
+            const listing = await branches(...args);
+            return listing.isRepository
+                ? { ...listing, truncated: true, local: listing.local.filter(branch => branch.name !== 'next') }
+                : listing;
+        });
         const reply = Promise.withResolvers<GitSyncResult>();
         const sync = vi.spyOn(transport, 'syncGit').mockReturnValueOnce(reply.promise);
         await open('Merge into main worktree…');
         expect(heading()).toBe('Merge clowdy/ab12cd34 into next');
-        expect(dialog().querySelector('button[aria-label="Destination branch"]')).toBeNull();
+        expect(dialog().querySelector('button[aria-label="Destination branch"]')?.textContent).toContain('next');
         expect(merge.mock.calls[0]?.[2]).toMatchObject({ action: 'preview', direction: 'into', branch: 'next' });
+        await choose('dev');
+        expect(heading()).toBe('Merge clowdy/ab12cd34 into dev');
+        await choose('next');
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(merge.mock.calls[1]?.[2]).toMatchObject({ action: 'merge', branch: 'next' });
+        expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({ action: 'merge', branch: 'next' });
         expect(sync.mock.calls[0]?.[2]).toMatchObject({ branch: 'next', destination: true });
         await act(async () => reply.resolve({ state: 'done', branch: 'next', pulled: 0, pushed: true }));
         await settle();
@@ -1233,6 +1243,7 @@ describe('merging branches from the sync menu', () => {
                 model.facts.status.value = { ...current, base: { ...current.base, behind: 0 } };
             })
         );
+        await settle();
         expect(syncButton().getAttribute('aria-label')).toBe('Merge into main worktree…');
         await openMenu();
         expect(isOff('Fetch origin')).toBe(false);
@@ -1240,6 +1251,42 @@ describe('merging branches from the sync menu', () => {
         await press(syncButton());
         await settle();
         expect(heading()).toBe('Merge clowdy/ab12cd34 into main');
+    });
+
+    it('keeps Fetch when no commits can be merged into the main worktree', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
+                model.facts.status.value = {
+                    ...current,
+                    base: { ...current.base, behind: 0 },
+                    mainWorktree: { branch: 'main', ahead: 0 },
+                };
+            })
+        );
+        await settle();
+        expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
+        await openMenu();
+        expect(item('Merge into main worktree…')).toBeDefined();
+    });
+
+    it('keeps Fetch when the main worktree comparison is unavailable', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
+                model.facts.status.value = {
+                    ...current,
+                    base: { ...current.base, behind: 0 },
+                    mainWorktree: undefined,
+                };
+            })
+        );
+        await settle();
+        expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
     });
 
     it('reads the checkout branch again when the shortcut is pressed', async () => {

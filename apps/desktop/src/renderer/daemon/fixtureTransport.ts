@@ -530,6 +530,24 @@ export class FixtureTransport implements Transport {
 
         if (!workspace) return structuredClone(this.#branches.dirtied(status));
 
+        if (status.isRepository && status.head.kind === 'branch' && head && !head.detached) {
+            const checkout = this.#branches.list(this.#branchPlace(projectId, folder, head, undefined));
+            const target = checkout.local.find(branch => branch.current)?.name;
+            if (target && target !== status.head.name) {
+                const sourceKey = `${projectId}/${folder.id}/${status.head.name}`;
+                const targetKey = `${projectId}/${folder.id}/${target}`;
+                const sourceCommit =
+                    this.#branchMerges.get(sourceKey)?.commit ??
+                    this.#gitRemote.updatedHeadOf(remotePlace)?.commit ??
+                    mergeCommitId(`refs/heads/${sourceKey}`);
+                const merged = this.#branchMerges.get(targetKey);
+                status.mainWorktree = {
+                    branch: target,
+                    ahead: merged?.sourceCommit === sourceCommit ? 0 : FIXTURE_GIT_COMMITS.length,
+                };
+            }
+        }
+
         if (this.#branches.merged && status.isRepository && status.base.state === 'ready')
             status.base = { ...status.base, ahead: 0, commits: [] };
 
@@ -754,6 +772,9 @@ export class FixtureTransport implements Transport {
 
         const sourceCommit =
             (isRemote ? undefined : this.#branchMerges.get(refKey(source))?.commit) ??
+            (source === current
+                ? this.#gitRemote.updatedHeadOf(this.#remotePlace(head, workspace, place))?.commit
+                : undefined) ??
             mergeCommitId(refKey(isRemote ? `refs/remotes/${source}` : `refs/heads/${source}`));
         const targetCommit = merged?.commit ?? mergeCommitId(refKey(`refs/heads/${target}`));
         const outgoingConflict = request.direction === 'into' && this.#branches.mergeConflict;

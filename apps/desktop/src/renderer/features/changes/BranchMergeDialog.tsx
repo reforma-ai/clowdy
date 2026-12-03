@@ -169,7 +169,6 @@ function BranchMergeDialog({
 }: MergeOptions) {
     const { modal } = useModalContext();
     const [listing, setListing] = useState<GitBranches>();
-    const [checkoutChoice, setCheckoutChoice] = useState<MergeChoice>();
     const [fetchFailed, setFetchFailed] = useState<Failure>();
     const [loading, setLoading] = useState(true);
     const [selected, setSelected] = useState<string>();
@@ -191,7 +190,7 @@ function BranchMergeDialog({
         [listing, current, fetchOrigin, fetchFailed]
     );
     const { projectId } = placeKey;
-    const choice = checkoutBranch ? checkoutChoice : choices.find(candidate => candidate.id === selected);
+    const choice = choices.find(candidate => candidate.id === selected);
     const selection = choice && {
         direction,
         current,
@@ -239,6 +238,7 @@ function BranchMergeDialog({
         const load = async () => {
             const place = placeRef(placeKey);
             try {
+                let preferredCheckout = mainBranch;
                 if (checkoutBranch) {
                     const projects = await transport.getProjectsInfo(projectId);
                     if (!active) return;
@@ -248,10 +248,7 @@ function BranchMergeDialog({
                     if (!folder?.exists || folder.detached || !folder.branch || folder.branch === current)
                         throw new Error('The main checkout is no longer on a different branch');
 
-                    const picked = localChoice(folder.branch);
-                    setCheckoutChoice(picked);
-                    await compare(picked, 'merge');
-                    return;
+                    preferredCheckout = folder.branch;
                 }
 
                 let originAvailable = fetchOrigin;
@@ -276,19 +273,29 @@ function BranchMergeDialog({
                     }
                 }
 
-                const branches = await transport.getGitBranches(projectId, place);
+                let branches = await transport.getGitBranches(projectId, place);
+                if (
+                    checkoutBranch &&
+                    preferredCheckout &&
+                    branches.isRepository &&
+                    !branches.local.some(branch => branch.name === preferredCheckout)
+                ) {
+                    branches = { ...branches, local: [...branches.local, { name: preferredCheckout }] };
+                }
 
                 if (active) {
                     setListing(branches);
                     if (!selectionMade.current) {
                         const candidates = choicesOf(branches, current, originAvailable);
-                        const preferred = mainBranch && mainBranch !== current ? mainBranch : comparisonBase;
+                        const preferred =
+                            preferredCheckout && preferredCheckout !== current ? preferredCheckout : comparisonBase;
                         const findChoice = (name: string | undefined) =>
                             candidates.find(candidate => candidate.label === name) ??
                             (name?.startsWith('origin/')
                                 ? candidates.find(candidate => !candidate.remote && candidate.label === name.slice(7))
                                 : undefined);
-                        const picked = findChoice(preferred) ?? findChoice(comparisonBase);
+                        const picked =
+                            findChoice(preferred) ?? (checkoutBranch ? undefined : findChoice(comparisonBase));
                         if (picked) {
                             selectionMade.current = true;
                             setSelected(picked.id);
@@ -571,11 +578,7 @@ function BranchMergeDialog({
     const actionLabel =
         preview?.mode === 'merge-commit' && strategy === 'merge' ? 'Create merge commit' : STRATEGIES[strategy].label;
     const actionStatus = !selection
-        ? checkoutBranch
-            ? loading
-                ? 'Comparing branches…'
-                : undefined
-            : 'Select a branch'
+        ? 'Select a branch'
         : upToDate
           ? 'Already up to date'
           : !preview && !failure
@@ -649,7 +652,7 @@ function BranchMergeDialog({
                 </span>
             }
         >
-            {!result && !checkoutBranch && (loading || listing) && (
+            {!result && (loading || listing) && (
                 <FormField layout="horizontal" labelAlign="start">
                     <FormField.Label>
                         <Text variant="xs" weight="medium">

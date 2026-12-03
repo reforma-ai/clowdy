@@ -404,6 +404,24 @@ describe('parseDiff', () => {
 });
 
 describe('placeStatus', () => {
+    test('counts worktree commits missing from the local main checkout independently of its comparison base', async () => {
+        const { root, work } = clone();
+        const tree = join(root, 'feature-tree');
+        git(work, 'worktree', 'add', '-q', '-b', 'feature', tree, 'main');
+        put(tree, { 'feature.txt': 'feature' });
+        commit(tree, 'Add feature');
+        put(work, { 'main.txt': 'main' });
+        commit(work, 'Advance main');
+        git(work, 'tag', 'main');
+        const place = placeAt(tree, 'origin/dev');
+        place.folder.path = work;
+        expect((await status(place)).mainWorktree).toEqual({ branch: 'main', ahead: 1 });
+        git(work, 'merge', '-q', '--no-edit', 'feature');
+        expect((await status(place)).mainWorktree).toEqual({ branch: 'main', ahead: 0 });
+        git(work, 'checkout', '-q', '--detach');
+        expect((await status(place)).mainWorktree).toBeUndefined();
+    });
+
     test('says a folder that is no repository, or lies inside one, is none, and a git that cannot run there is unavailable', async () => {
         const plain = tempDir('git-changes');
         const repo = makeRepo(tempDir('git-changes'), 'app');

@@ -120,7 +120,15 @@ export function RemoteMenu({
     const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
     const destination = facts.key.workspaceId && checkoutBranch !== current ? checkoutBranch : undefined;
     const normalView = syncButton(status, remote.running, now, remote.syncPhase);
-    const mergePrimary = normalView?.kind === 'fetch' && !!destination && current !== undefined;
+    const mainComparison = status?.isRepository ? status.mainWorktree : undefined;
+    const mergePrimary =
+        normalView?.kind === 'fetch' &&
+        !!destination &&
+        current !== undefined &&
+        mainComparison?.branch === destination &&
+        mainComparison.ahead > 0 &&
+        !facts.status.stale &&
+        !facts.status.loading;
     const view: SyncView | undefined =
         facts.changingBase && normalView
             ? { kind: 'running', label: 'Changing base' }
