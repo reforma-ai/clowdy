@@ -1,5 +1,6 @@
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import { LAST_USED } from '@clowdy/protocol';
 
 import { useAgents } from '../../stores';
@@ -47,6 +48,21 @@ export function NewChatChoices({
         engine !== FOLLOW_APP && engine !== LAST_USED && !providers.some(agent => agent.id === engine)
             ? engine
             : undefined;
+    const agentChoices = [
+        ...(followsApp ? [{ id: FOLLOW_APP, label: 'Default', disabled: false }] : []),
+        { id: LAST_USED, label: 'Last used', disabled: false },
+        ...providers.map(agent => ({
+            id: agent.id,
+            label: agent.name,
+            disabled: agent.status !== 'ready' && agent.id !== engine,
+        })),
+        ...(unlisted ? [{ id: unlisted, label: unlisted, disabled: false }] : []),
+    ];
+    const modeChoices = [
+        ...(followsApp ? [{ id: FOLLOW_APP, label: 'Default' }] : []),
+        { id: LAST_USED, label: 'Last used' },
+        ...MODES,
+    ];
     const defaultHint = followsApp ? 'Default follows Settings > Chat, ' : '';
 
     return (
@@ -55,54 +71,35 @@ export function NewChatChoices({
                 <SettingsLayout.Row
                     title="Agent"
                     description={`The agent a new chat starts with. ${defaultHint}Last used keeps the one you picked in your previous chat.`}
-                    stacked
                 >
-                    <ToggleButtonGroup
+                    <Select
+                        aria-label="Agent"
                         size="sm"
-                        selectedKeys={[engine]}
-                        onSelectionChange={keys => {
-                            const next = [...keys][0];
-
-                            if (typeof next === 'string' && next !== engine) onEngineChange(next);
+                        items={agentChoices}
+                        selectedKey={engine}
+                        onSelectionChange={(key: unknown) => {
+                            if (typeof key === 'string' && key !== engine) onEngineChange(key);
                         }}
                     >
-                        {followsApp && <ToggleButtonGroupItem value={FOLLOW_APP}>Default</ToggleButtonGroupItem>}
-                        <ToggleButtonGroupItem value={LAST_USED}>Last used</ToggleButtonGroupItem>
-                        {providers.map(agent => (
-                            <ToggleButtonGroupItem
-                                key={agent.id}
-                                value={agent.id}
-                                isDisabled={agent.status !== 'ready' && agent.id !== engine}
-                            >
-                                {agent.name}
-                            </ToggleButtonGroupItem>
-                        ))}
-                        {unlisted && <ToggleButtonGroupItem value={unlisted}>{unlisted}</ToggleButtonGroupItem>}
-                    </ToggleButtonGroup>
+                        {choice => <ListBoxItem id={choice.id} text={choice.label} isDisabled={choice.disabled} />}
+                    </Select>
                 </SettingsLayout.Row>
 
                 <SettingsLayout.Row
                     title="Autopilot"
                     description={`Whether a new chat decides on its own. ${defaultHint}Last used keeps the choice of your previous chat.`}
-                    stacked
                 >
-                    <ToggleButtonGroup
+                    <Select
+                        aria-label="Autopilot"
                         size="sm"
-                        selectedKeys={[mode]}
-                        onSelectionChange={keys => {
-                            const next = [...keys][0];
-
-                            if (typeof next === 'string' && next !== mode) onModeChange(next);
+                        items={modeChoices}
+                        selectedKey={mode}
+                        onSelectionChange={(key: unknown) => {
+                            if (typeof key === 'string' && key !== mode) onModeChange(key);
                         }}
                     >
-                        {followsApp && <ToggleButtonGroupItem value={FOLLOW_APP}>Default</ToggleButtonGroupItem>}
-                        <ToggleButtonGroupItem value={LAST_USED}>Last used</ToggleButtonGroupItem>
-                        {MODES.map(choice => (
-                            <ToggleButtonGroupItem key={choice.id} value={choice.id}>
-                                {choice.label}
-                            </ToggleButtonGroupItem>
-                        ))}
-                    </ToggleButtonGroup>
+                        {choice => <ListBoxItem id={choice.id} text={choice.label} />}
+                    </Select>
                 </SettingsLayout.Row>
                 {children}
             </SettingsLayout.Card>

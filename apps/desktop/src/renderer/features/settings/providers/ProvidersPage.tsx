@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../../stores';
 import { ReadFailed } from '../ReadFailed';
-import { ChatTitlesRow } from './ChatTitlesRow';
 import { ProviderCard } from './ProviderCard';
 import styles from './ProvidersPage.module.css';
 import { providerAgents } from './providerView';
@@ -84,7 +83,6 @@ export function ProvidersPage() {
                     onRetry={() => void refresh()}
                 />
             )}
-            {providers.length > 0 && <ChatTitlesRow agents={providers} />}
             {providers.length === 0 ? (
                 <PanelEmptyState fill={false} label="The daemon lists no agents" />
             ) : (

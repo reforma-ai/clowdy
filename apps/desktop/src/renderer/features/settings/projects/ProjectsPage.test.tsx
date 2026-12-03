@@ -518,38 +518,51 @@ describe('ProjectsPage project', () => {
     it('saves the agent and Autopilot of new chats, keeps Last used as a choice of its own, and follows the app with Default', async () => {
         await open(FIXTURE_EMPTY_PROJECT_ID);
 
+        expect(container.textContent).not.toContain('Title provider');
         const settings = () => store.projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!.settings;
-        const radio = (group: string, label: string) =>
-            [...labelled(container, '[aria-labelledby]', group)!.querySelectorAll<HTMLElement>('[role="radio"]')].find(
-                item => item.textContent === label
-            )!;
-        const checked = (group: string) =>
-            labelled(container, '[aria-labelledby]', group)?.querySelector('[role="radio"][aria-checked="true"]')
-                ?.textContent;
+        const select = (group: string) => labelled<HTMLElement>(container, 'button', group)!;
+        const checked = (group: string) => select(group).textContent;
+        const choose = async (group: string, label: string) => {
+            const press = async (target: HTMLElement) =>
+                act(async () => {
+                    const pointer = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
+                    target.dispatchEvent(new PointerEvent('pointerdown', pointer));
+                    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+                    target.dispatchEvent(new PointerEvent('pointerup', pointer));
+                    target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+                    target.click();
+                });
+            await press(select(group));
+            await press(
+                [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+                    item => item.textContent === label
+                )!
+            );
+        };
 
         // Nothing saved is Default, for the agent and for the mode: the project follows Settings > Chat.
         expect([checked('Agent'), checked('Autopilot')]).toEqual(['Default', 'Default']);
 
-        await click(radio('Agent', 'Codex'));
+        await choose('Agent', 'Codex');
         await flush();
         expect(settings().engine).toBe('codex');
 
-        await click(radio('Autopilot', 'Off'));
+        await choose('Autopilot', 'Off');
         await flush();
         expect(settings().chatMode).toBe('default');
 
-        await click(radio('Agent', 'Last used'));
+        await choose('Agent', 'Last used');
         await flush();
         expect(settings().engine).toBe(LAST_USED);
         expect(settings().chatMode).toBe('default');
 
-        await click(radio('Autopilot', 'Last used'));
+        await choose('Autopilot', 'Last used');
         await flush();
         expect(settings().chatMode).toBe(LAST_USED);
         expect([checked('Agent'), checked('Autopilot')]).toEqual(['Last used', 'Last used']);
 
-        await click(radio('Agent', 'Default'));
-        await click(radio('Autopilot', 'Default'));
+        await choose('Agent', 'Default');
+        await choose('Autopilot', 'Default');
         await flush();
         expect(settings()).not.toHaveProperty('engine');
         expect(settings()).not.toHaveProperty('chatMode');
@@ -952,7 +965,7 @@ describe('ProjectsPage project', () => {
         expect(container.textContent).not.toContain('Add folders');
         expect(container.textContent).not.toContain('Remove space');
         expect(container.textContent).not.toContain('Upload');
-        expect(labelled(container, '[aria-labelledby]', 'Agent')).not.toBeNull();
+        expect(labelled(container, 'button', 'Agent')).not.toBeNull();
     });
 
     it('says so when the folders could not be checked', async () => {
