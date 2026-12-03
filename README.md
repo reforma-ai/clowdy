@@ -5,8 +5,8 @@
   </picture>
   <h1>Clowdy</h1>
   <p>Pronounced “cloudy” /ˈklaʊdi/</p>
-  <p><strong>Clowdy is an open-source Agentic Development Environment (ADE).</strong></p>
-  <p>A desktop workspace for building software with coding agents, Git, tasks and your project files together.</p>
+  <p><strong>The best desktop workspace for building software with agents.</strong></p>
+  <p>Clowdy is an open-source Agentic Development Environment (ADE) that brings your agents, code, Git, tasks and documents together.</p>
   <p>Works with Claude Code, Codex, Cursor, Kimi Code, Qwen Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi.</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
 </div>
@@ -56,41 +56,41 @@ Install and sign in to a supported coding agent, then open Clowdy. Add a Space w
 
 ## What makes Clowdy different
 
-### An interface you'll enjoy working in
+### A workspace worthy of the work
 
-Inspired by Linear, Clowdy keeps navigation fast and interactions consistent. Use keyboard shortcuts to move between chats, tasks, files and changes without losing your place.
+Building software with agents should feel as good as the software you want to build. Inspired by Linear, Clowdy keeps navigation fast and interactions consistent. Move between chats, tasks, files and changes with keyboard shortcuts, without losing your place.
 
-### Your favorite agents, together
+### Your agents. Your choice.
 
-Choose the agent that suits each task without moving between applications, and hand a conversation to another agent when you need a different perspective.
+Bring the agents you already use and choose the right one for each task. Work with them in the same workspace, then hand a conversation to another agent when you want a different perspective. Your existing installations and subscriptions come with you.
 
-### Git and worktrees done right
+### Give every agent room to work
 
-Clowdy replaces your Git client. Review diffs and commits, create branches, merge changes and work with pull requests in the app.
+Run parallel work in separate worktrees, with each chat connected to its own place in your repository. See which changes belong to which conversation and bring them together when they're ready.
 
-Chats are connected to repositories and worktrees, so you can see which code belongs to which conversation. Run work in parallel while keeping changes separate and easy to review.
+Clowdy replaces your Git client: review diffs and commits, create branches, merge changes and work with pull requests without leaving the app.
 
-### Everything in its place
+### Your entire project, within reach
 
-Spaces bring the repositories and folders for a project or area of work together, even when they live in different locations. Browse and edit files, open terminals in a chat's worktree, and use Quick Search to find chats, documents, files and code.
+Bring the repositories and folders for a project together in a Space, even when they live in different locations. Browse and edit files, open a terminal in a chat's worktree, and search across chats, documents, files and code.
 
-For agent-first development, Clowdy replaces IDEs like VS Code and WebStorm: browse and edit files, run commands, and review changes without switching apps.
+For agent-first development, Clowdy replaces IDEs like VS Code and WebStorm: the code, commands and changes you need are right next to the agents doing the work.
 
-### From individual agents to coordinated execution
+### One goal. A team of agents.
 
-Give an agent a goal and let it delegate independent pieces to child threads, each with its own agent, context and, when needed, worktree. One agent can implement a change while another reviews it. Open any thread to follow its work or talk to the agent directly; each reports back to the parent.
+Give an agent a goal and let it delegate independent work to child threads, each with its own agent, context and, when needed, worktree. One can build while another reviews. Each reports back to the parent, and you can open any thread to follow along or step in.
 
-Turn **Autopilot** off when you want to weigh in on significant decisions, or on when you want the agent to proceed independently and involve you when needed. You can steer a running agent or queue a follow-up message.
+Turn **Autopilot** off to weigh in on significant decisions, or on to let agents proceed independently and involve you when needed. Steer a running agent or queue a follow-up whenever you have something to add.
 
-### Tasks are part of the development process
+### Know where the work stands
 
-Tasks live alongside the agents doing the work. They help preserve context, keep work focused and coordinate dependencies as a larger goal moves forward. Agents and people can work with the same tasks, checklists and comments.
+Tasks live alongside the agents doing the work. You and your agents share the same tasks, checklists and comments, with dependencies to keep larger efforts moving in order.
 
-Follow progress on the Kanban board, then open the relevant task or conversation when you want more detail instead of checking every chat for updates.
+Follow progress on the Kanban board and open a task or conversation when you want the details. The context stays with the work.
 
-### Built for spec-driven development
+### Give good ideas a place to grow
 
-Keep specifications, research, plans and technical documents close to the work they guide. The dedicated Docs view gathers documents across your Space, and tasks can link to the files behind them.
+Keep specifications, research, plans and technical documents close to the work they guide. The Docs view gathers documents across your Space, and tasks link to the files behind them, so decisions stay accessible as the work moves forward.
 
 Clowdy is not tied to one framework. Briefback is particularly well integrated, with support for its plans, research and workflow. The Docs view also recognizes documents from Spec Kit, OpenSpec and Kiro, alongside Clowdy's own documents.
 
