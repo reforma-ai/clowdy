@@ -16,7 +16,7 @@ import type { Transport } from '../../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const toasts = vi.hoisted(() => ({ error: vi.fn<(options: { message: string }) => void>() }));
+const toasts = vi.hoisted(() => ({ error: vi.fn<(options: { message: string }) => void>(), success: vi.fn() }));
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
@@ -88,6 +88,7 @@ function withAgent(id: string, change: (agent: AgentInfo) => void) {
 
 beforeEach(() => {
     toasts.error.mockClear();
+    toasts.success.mockClear();
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -309,7 +310,7 @@ describe('the cards', () => {
         expect(button(card('Codex'), 'Open installation guide')?.getAttribute('href')).toBe(
             'https://example.org/setup'
         );
-        expect(card('Codex').textContent).toContain('selected environment');
+        expect(card('Codex').textContent).not.toContain('Install in the selected environment');
         const command = vi.spyOn(store, 'command');
         await press(button(card('Codex'), 'Check again'));
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
@@ -347,7 +348,8 @@ describe('the cards', () => {
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'cursor')?.status).toBe('ready'));
         await draw();
-        expect(card('Cursor').textContent).toContain('Installed');
+        expect(toasts.success).toHaveBeenCalledWith(expect.objectContaining({ title: 'Cursor' }));
+        await vi.waitFor(() => expect(document.querySelector('[data-modal="provider-update-cursor"]')).toBeNull());
     });
 
     it('shows what the installer prints while it runs', async () => {
@@ -403,7 +405,8 @@ describe('the cards', () => {
             expect(store.agents.find(agent => agent.id === 'codex')?.maintenance?.state).toBe('done')
         );
         await draw();
-        expect(card('Codex').textContent).toContain('Updated from 0.166.0 to 0.172.0');
+        expect(toasts.success).toHaveBeenCalledWith({ title: 'Codex', message: 'Updated from 0.166.0 to 0.172.0' });
+        await vi.waitFor(() => expect(document.querySelector('[data-modal="provider-update-codex"]')).toBeNull());
         expect(card('Codex').textContent).toContain('v0.172.0');
         expect(button(card('Codex'), 'Update available')).toBeUndefined();
     });
@@ -1555,5 +1558,189 @@ describe('Node.js for the clients npm installs', () => {
 
         expect(button(container, 'Install Node.js')).toBeUndefined();
         expect(container.textContent).not.toContain('Node.js');
+    });
+});
+
+describe('install and update operations', () => {
+    const modal = (id: string) => document.querySelector(`[data-modal="provider-update-${id}"]`);
+    /** A fixture with its data at hand, so a test can say what the daemon reports and when. */
+    function fixture(id: string, change: (agent: AgentInfo) => void) {
+        const data = createFixtureData();
+        const agent = data.agents.find(candidate => candidate.id === id)!;
+
+        change(agent);
+
+        return { agent, base: new FixtureTransport({ data }) };
+    }
+    const updatable = (change: (agent: AgentInfo) => void = () => undefined) =>
+        fixture('codex', agent => {
+            agent.canUpdate = true;
+            agent.updateCommand = 'codex update';
+            agent.release = { state: 'available', latestVersion: '0.172.0' };
+            change(agent);
+        });
+    /** A transport whose `agent.maintain` waits for `release()`, then runs on `base`, then `after`: the window of an operation can be looked at before the daemon takes the command. */
+    function held(base: FixtureTransport, after?: (action: 'install' | 'update') => void) {
+        let release = () => {};
+        const gate = new Promise<void>(resolve => (release = resolve));
+        const transport = overrideTransport(base, {
+            command: async input => {
+                if (input.type !== 'agent.maintain') return base.command(input);
+                await gate;
+                const result = await base.command(input);
+
+                after?.(input.action);
+
+                return result;
+            },
+        });
+
+        return { transport, release };
+    }
+    const maintenanceOf = (id: string) => store.agents.find(agent => agent.id === id)?.maintenance;
+
+    it('does not take the result of an earlier update for its own, and closes with the version once its own ends', async () => {
+        const { agent, base } = updatable(codex => {
+            codex.maintenance = { state: 'done', action: 'update', message: 'Updated from 0.100.0 to 0.166.0' };
+        });
+        const { transport, release } = held(base);
+        await start(transport);
+        await press(button(card('Codex'), 'Update available'));
+        // The agents are fetched as new objects, so the old result looks new until the daemon has taken the command.
+        await act(async () => store.refreshAgents());
+        await draw();
+        expect(toasts.success).not.toHaveBeenCalled();
+        expect(modal('codex')).not.toBeNull();
+        expect(modal('codex')?.textContent).not.toContain('Updated from 0.100.0 to 0.166.0');
+        expect(modal('codex')?.textContent).toContain('Updating…');
+        expect(agent.maintenance?.state).toBe('done');
+        await act(async () => release());
+        await vi.waitFor(() => expect(maintenanceOf('codex')?.message).toBe('Updated from 0.166.0 to 0.172.0'));
+        await draw();
+        expect(toasts.success).toHaveBeenCalledTimes(1);
+        expect(toasts.success).toHaveBeenCalledWith({ title: 'Codex', message: 'Updated from 0.166.0 to 0.172.0' });
+        await vi.waitFor(() => expect(modal('codex')).toBeNull());
+    });
+
+    it('keeps the window open with the failure, and the next attempt does not show it', async () => {
+        const { agent, base } = updatable();
+        let fail = true;
+        const { transport, release } = held(base, action => {
+            if (fail) agent.maintenance = { state: 'failed', action, message: 'Error: EACCES' };
+        });
+        await start(transport);
+        await press(button(card('Codex'), 'Update available'));
+        await act(async () => release());
+        await vi.waitFor(() => expect(maintenanceOf('codex')?.state).toBe('failed'));
+        await draw();
+        expect(toasts.success).not.toHaveBeenCalled();
+        expect(modal('codex')).not.toBeNull();
+        expect(modal('codex')?.textContent).toContain('Error: EACCES');
+        expect(modal('codex')?.textContent).not.toContain('Updating…');
+        expect(card('Codex').textContent).toContain('Error: EACCES');
+
+        fail = false;
+        await press(button(card('Codex'), 'Update available'));
+        await draw();
+        expect(modal('codex')?.textContent).not.toContain('Error: EACCES');
+        await vi.waitFor(() => expect(maintenanceOf('codex')?.state).toBe('done'));
+        await draw();
+        expect(toasts.success).toHaveBeenCalledTimes(1);
+        await vi.waitFor(() => expect(modal('codex')).toBeNull());
+    });
+
+    it('starts an operation once when the button is pressed twice', async () => {
+        const { base } = updatable();
+        const { transport, release } = held(base);
+        await start(transport);
+        const command = vi.spyOn(transport, 'command');
+        const update = button(card('Codex'), 'Update available')!;
+        await act(async () => {
+            update.click();
+            update.click();
+        });
+        await act(async () => release());
+        await vi.waitFor(() => expect(maintenanceOf('codex')?.state).toBe('done'));
+        await draw();
+        expect(command.mock.calls.filter(([input]) => input.type === 'agent.maintain')).toHaveLength(1);
+        expect(toasts.success).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets the output of a failed operation be opened again after its window was closed', async () => {
+        const { base } = updatable(codex => {
+            codex.maintenance = { state: 'failed', action: 'update', message: 'Error: EACCES', log: 'rename failed' };
+        });
+        await start(base);
+        expect(modal('codex')).toBeNull();
+        await press(button(card('Codex'), 'Show output'));
+        await vi.waitFor(() => expect(modal('codex')).not.toBeNull());
+        expect(modal('codex')?.textContent).toContain('Update Codex');
+        expect(modal('codex')?.textContent).toContain('rename failed');
+        expect(modal('codex')?.textContent).toContain('Error: EACCES');
+        expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it('closes with a toast when an operation it opened from the running status ends', async () => {
+        const { agent, base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update', log: 'Downloading' };
+        });
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        expect(modal('codex')).not.toBeNull();
+        agent.maintenance = { state: 'done', action: 'update', message: 'Updated from 0.166.0 to 0.172.0' };
+        await act(async () => store.refreshAgents());
+        await draw();
+        expect(toasts.success).toHaveBeenCalledWith({ title: 'Codex', message: 'Updated from 0.166.0 to 0.172.0' });
+        await vi.waitFor(() => expect(modal('codex')).toBeNull());
+    });
+
+    it('says the installed version when the daemon gives none', async () => {
+        const { agent, base } = fixture('cursor', cursor => {
+            cursor.status = 'missing';
+            cursor.canInstall = true;
+            delete cursor.path;
+        });
+        const { transport, release } = held(base, () => {
+            agent.maintenance = { state: 'done', action: 'install' };
+            agent.status = 'ready';
+            agent.version = '2.1.325';
+            agent.canInstall = false;
+        });
+        await start(transport);
+        await press(button(card('Cursor'), 'Install'));
+        expect(modal('cursor')?.textContent).toContain('Install Cursor');
+        expect(modal('cursor')?.textContent).toContain('Installing…');
+        await act(async () => release());
+        await vi.waitFor(() =>
+            expect(store.agents.find(candidate => candidate.id === 'cursor')?.version).toBe('2.1.325')
+        );
+        await draw();
+        expect(toasts.success).toHaveBeenCalledWith({ title: 'Cursor', message: 'Installed 2.1.325' });
+    });
+});
+
+describe('the Install button', () => {
+    const missing = () =>
+        withAgent('codex', agent => {
+            agent.status = 'missing';
+            agent.canInstall = true;
+            agent.installGuide = 'https://example.org/setup';
+            delete agent.path;
+            delete agent.signIn;
+            delete agent.usage;
+        });
+
+    it('is called Install, with a menu of the installation guide and Check again, and no hint under the row', async () => {
+        await start(missing());
+        expect(button(card('Codex'), 'Install')).toBeDefined();
+        expect(button(card('Codex'), 'Open installation guide')).toBeUndefined();
+        expect(card('Codex').textContent).not.toContain('Install in the selected environment');
+        await press(button(card('Codex'), 'More installation actions'));
+        const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+        expect(items.map(item => item.textContent?.trim())).toEqual(['Open installation guide', 'Check again']);
+        expect(items[0]!.getAttribute('href')).toBe('https://example.org/setup');
+        const command = vi.spyOn(store, 'command');
+        await press(items[1]);
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
     });
 });
