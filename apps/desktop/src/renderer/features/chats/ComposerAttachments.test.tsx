@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TransportError } from '../../daemon/transport';
+import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { Composer } from './Composer';
 import { filesOf, setFiles } from './composerFiles';
@@ -87,6 +88,12 @@ const editor = () => (field() as HTMLElement & { editor: Editor }).editor;
 const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 const tiles = () => [...container.querySelectorAll('[data-slot="attachments"] > *')];
 
+function drag(type: string, transfer: DataTransfer, clientX = 0): DragEvent {
+    const event = new DragEvent(type, { bubbles: true, cancelable: true, clientX });
+    Object.defineProperties(event, { dataTransfer: { value: transfer }, clientX: { value: clientX } });
+    return event;
+}
+
 async function pick(...files: File[]) {
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
 
@@ -119,6 +126,17 @@ afterEach(() => {
     container.remove();
     setFiles(chat.id, []);
 });
+
+function transfer(): DataTransfer {
+    const data = new Map<string, string>();
+    return {
+        types: [ATTACHMENT_DRAG_TYPE],
+        setData: (type: string, value: string) => data.set(type, value),
+        getData: (type: string) => data.get(type) ?? '',
+        effectAllowed: 'all',
+        dropEffect: 'none',
+    } as unknown as DataTransfer;
+}
 
 describe('Composer files', () => {
     it('keeps the daemon file if its removal cannot be saved', async () => {
@@ -205,6 +223,49 @@ describe('Composer files', () => {
         await mount();
         expect(filesOf(chat.id).map(file => file.attachment?.id)).toEqual(['a-first.txt', 'a-later.txt']);
         expect(sent).toHaveLength(1);
+    });
+
+    it('keeps a reordered pending upload in order after reopening and sending', async () => {
+        let finish!: (attachment: Attachment) => void;
+        const slow = new File(['a'], 'slow.txt', { type: 'text/plain' });
+        uploads.mockImplementationOnce(
+            () =>
+                new Promise<Attachment>(resolve => {
+                    finish = resolve;
+                })
+        );
+        await mount();
+        await pick(slow, new File(['bb'], 'fast.txt', { type: 'text/plain' }));
+        const data = transfer();
+        const [first, second] = tiles();
+        await act(async () => {
+            first.dispatchEvent(drag('dragstart', data));
+            second.dispatchEvent(drag('drop', data, 1));
+            finish(sentFile(slow, 'a-slow.txt'));
+        });
+        await act(async () => root.render(null));
+        await mount();
+        await act(async () => button('Send')!.click());
+        expect(sent[0]).toMatchObject({ attachmentIds: ['a-fast.txt', 'a-slow.txt'] });
+    });
+
+    it('copies a dragged attachment to another project without removing the original', async () => {
+        await mount(accepted, { projectId: 'p-copy-one' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        const data = transfer();
+        act(() => tiles()[0].dispatchEvent(drag('dragstart', data)));
+        await mount(accepted, { projectId: 'p-copy-two' });
+        await act(async () => {
+            container.querySelector('[data-chat-composer]')!.dispatchEvent(drag('drop', data));
+        });
+        expect([
+            filesOf('@new-chat:p-copy-one').map(file => file.name),
+            filesOf('@new-chat:p-copy-two').map(file => file.name),
+            deletions.mock.calls,
+        ]).toEqual([['one.txt'], ['one.txt'], []]);
+        expect(uploads.mock.calls.map(call => call[0])).toEqual(['p-copy-one', 'p-copy-two']);
+        setFiles('@new-chat:p-copy-one', []);
+        setFiles('@new-chat:p-copy-two', []);
     });
 
     it('uploads what is picked at once and shows a tile for each', async () => {

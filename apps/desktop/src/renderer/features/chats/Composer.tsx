@@ -9,8 +9,9 @@ import {
 } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
-import { type MouseEvent, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { type DragEvent, type MouseEvent, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
+import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
 import { folderById } from '../agents/agentTree';
@@ -869,6 +870,56 @@ export function Composer({
         field.current?.focus();
     };
 
+    const dropAttachment = (event: DragEvent<HTMLDivElement>) => {
+        if (draftLocked || !event.dataTransfer.types.includes(ATTACHMENT_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        let source: { key: string; fileKey: string; projectId: ProjectId };
+        try {
+            source = JSON.parse(event.dataTransfer.getData(ATTACHMENT_DRAG_TYPE));
+        } catch {
+            return;
+        }
+        if (
+            !source ||
+            typeof source.key !== 'string' ||
+            typeof source.fileKey !== 'string' ||
+            typeof source.projectId !== 'string'
+        )
+            return;
+        const file = filesOf(source.key).find(item => item.key === source.fileKey);
+        if (!file) return;
+        if (source.key === key) {
+            const target = (event.target as Element).closest<HTMLElement>('[data-composer-file]');
+            const targetKey = target?.dataset.composerFile;
+            if (!target || !targetKey || targetKey === file.key) return;
+            const current = filesOf(key);
+            const remaining = current.filter(item => item.key !== file.key);
+            const index = remaining.findIndex(item => item.key === targetKey);
+            if (index < 0) return;
+            const rect = target.getBoundingClientRect();
+            remaining.splice(index + (event.clientX >= rect.left + rect.width / 2 ? 1 : 0), 0, file);
+            setFiles(key, remaining);
+            start?.journal?.setAttachments?.(remaining.flatMap(item => (item.attachment ? [item.attachment] : [])));
+            return;
+        }
+        const copy = async () => {
+            try {
+                const blob =
+                    file.source ??
+                    (file.attachment && (await root.transport.getAttachment(source.projectId, file.attachment.id)));
+                if (!blob) {
+                    toast.error({ message: `Could not copy ${file.name}` });
+                    return;
+                }
+                attach.add([new File([blob], file.name, { type: file.mediaType })]);
+            } catch {
+                toast.error({ message: `Could not copy ${file.name}` });
+            }
+        };
+        void copy();
+    };
+
     // A press on the card's own space puts the caret in the text, as in any input; the controls keep their presses.
     // A press inside the model list bubbles here through its portal without being on the card: it is the list's own.
     const focusField = (event: MouseEvent) => {
@@ -883,7 +934,19 @@ export function Composer({
     return (
         // `contents` keeps the box where it stands in the page; hidden, it takes no room.
         <div hidden={hidden} style={hidden ? undefined : { display: 'contents' }}>
-            <div ref={box} className={styles.surface} data-chat-composer data-message-composer={!editMode || undefined}>
+            <div
+                ref={box}
+                className={styles.surface}
+                data-chat-composer
+                data-message-composer={!editMode || undefined}
+                onDragOver={event => {
+                    if (!draftLocked && event.dataTransfer.types.includes(ATTACHMENT_DRAG_TYPE)) {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'copy';
+                    }
+                }}
+                onDrop={dropAttachment}
+            >
                 <div className={styles.message}>
                     {chat && !editMode && (
                         <ComposerQueue chat={chat} busy={busy} running={running} onEdit={editQueued} />
@@ -909,6 +972,20 @@ export function Composer({
                                 {attach.files.map(file => (
                                     <PreviewableAttachment
                                         key={file.key}
+                                        data-composer-file={file.key}
+                                        draggable={!draftLocked}
+                                        onDragStart={event => {
+                                            const projectId = chat?.projectId ?? start?.projectId;
+                                            if (!projectId) {
+                                                event.preventDefault();
+                                                return;
+                                            }
+                                            event.dataTransfer.setData(
+                                                ATTACHMENT_DRAG_TYPE,
+                                                JSON.stringify({ key, fileKey: file.key, projectId })
+                                            );
+                                            event.dataTransfer.effectAllowed = 'copyMove';
+                                        }}
                                         data={{
                                             id: file.key,
                                             filename: file.name,
