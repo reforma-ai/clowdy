@@ -90,6 +90,7 @@ export function useComposerFiles(
                 return;
             }
             for (const file of added) void upload(file.key, file.source!, targetKey);
+            return { key: targetKey, files: added };
         },
         [key, upload, setHasFiles, resolveKey]
     );
