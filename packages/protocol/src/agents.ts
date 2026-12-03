@@ -92,12 +92,15 @@ export interface AgentInfo {
     overrides?: AgentOverrides;
 }
 
-export type AgentMaintenance =
-    /** `message`: what the program printed last, while it runs. */
+export type AgentMaintenance = {
+    /** Recent update output, with terminal controls removed and bounded by the daemon. */
+    log?: string;
+} /** `message`: what the program printed last, while it runs. */ & (
     | { state: 'running'; action: 'install' | 'update'; message?: string }
     /** `message`: what an installation or an update of the person's own copy came to: the version (`Installed 2.1.325`), its change (`Updated from 2.1.312 to 2.1.320`), or the CLI's own words. */
     | { state: 'done'; action: 'install' | 'update'; message?: string }
-    | { state: 'failed'; action: 'install' | 'update'; message: string };
+    | { state: 'failed'; action: 'install' | 'update'; message: string }
+);
 
 /**
  * The Node.js a Clowdy-made copy of a client is installed with (npm runs on it, and the client starts with `node`), as the selected environment has it. The person's own wins where it

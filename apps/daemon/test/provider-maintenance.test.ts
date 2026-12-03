@@ -82,6 +82,22 @@ describe('managed client maintenance', () => {
         s.maintenance.stop();
     });
 
+    test('retains bounded update output for the update window', async () => {
+        const s = setup();
+        s.maintenance.start('codex', 'install');
+        await s.settle();
+        s.setLatest('1.1.0');
+        const npm = join(s.bin, 'npm');
+        const installer = readFileSync(npm, 'utf8');
+        writeFileSync(npm, installer.replace('prefix="$3"', 'printf "first line\\nsecond line\\n"\nprefix="$3"'), {
+            mode: 0o755,
+        });
+        s.maintenance.start('codex', 'update');
+        const updated = await s.settle();
+        expect(updated.maintenance).toMatchObject({ state: 'done', log: 'first line\nsecond line\n' });
+        s.maintenance.stop();
+    });
+
     test('releases an interrupted update with inherited pipes and permits a retry', async () => {
         const s = setup();
         const npm = join(s.bin, 'npm');

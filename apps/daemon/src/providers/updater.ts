@@ -24,6 +24,17 @@ const TAIL_CHARS = 400;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences are the point
 const ESCAPES = /\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\u001B\[[0-9;?]*[ -/]*[@-~]|\u001B[@-Z\\-_]/g;
 
+/** Recent output for the update window, without terminal control sequences. */
+export function outputLog(output: string): string {
+    return (
+        output
+            .replace(ESCAPES, '')
+            // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal control characters from untrusted output
+            .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')
+            .slice(-4096)
+    );
+}
+
 /** A progress bar redraws one line with carriage returns: only what it ended on says anything. */
 const lastRedraw = (line: string): string =>
     line

@@ -24,7 +24,15 @@ import {
     nodeNeededMessage,
     withNodeFirst,
 } from './node-runtime';
-import { installCommand, outputTail, runInstaller, runUpdater, SECRET_NAMES, updateCommand } from './updater';
+import {
+    installCommand,
+    outputLog,
+    outputTail,
+    runInstaller,
+    runUpdater,
+    SECRET_NAMES,
+    updateCommand,
+} from './updater';
 
 import type { AgentInfo, AgentMaintenance, AgentNode, AgentNodeJob } from '@clowdy/protocol';
 import type { AgentRegistry } from '../engine/acp/registry';
@@ -180,8 +188,7 @@ export class Maintenance {
         this.output.set(id, kept);
         const job = this.jobs.get(id);
         const message = outputTail(kept.text);
-        if (job?.state !== 'running' || !message || message === job.message || Date.now() - kept.announcedAt < 1000)
-            return;
+        if (job?.state !== 'running' || !message || Date.now() - kept.announcedAt < 1000) return;
         kept.announcedAt = Date.now();
         this.jobs.set(id, { state: 'running', action, message });
         this.announce();
@@ -285,11 +292,17 @@ export class Maintenance {
                     canUpdate: true,
                 }),
             ...(ownUpdate && { canUpdate: true, updateCommand: updateCommand(provider, info.path) }),
-            ...(job && { maintenance: job }),
+            ...(job && {
+                maintenance: {
+                    ...job,
+                    ...(job.action === 'update' &&
+                        this.output.get(info.id)?.text && { log: outputLog(this.output.get(info.id)!.text) }),
+                },
+            }),
             // Only a client that npm installs or updates needs Node.js to be put in place: a vendor's script brings its own.
             ...(info.node &&
                 (owned || (!info.path && this.installMode(provider) === 'managed')) && {
-                    node: this.nodeView(info, info.node),
+                    node: this.nodeView(info.node),
                 }),
         };
     }
@@ -301,16 +314,10 @@ export class Maintenance {
         );
     }
 
-    /** What the registry found of the Node.js, with the action for it: offered where it is needed, not while it runs or until the list looks again after it ran. */
-    private nodeView(info: AgentInfo, node: AgentNode): AgentNode {
-        const job = this.nodeJob;
-        const settling = job?.state === 'running' || (job?.state === 'done' && !this.registry.isCurrent(info));
-
-        return {
-            ...node,
-            ...(node.state !== 'ready' && !settling && this.nodeInstallable() && { canInstall: true }),
-            ...(job && { job }),
-        };
+    /** Report the selected environment without offering to install Node.js. */
+    private nodeView(node: AgentNode): AgentNode {
+        const { canInstall: _canInstall, ...view } = node;
+        return { ...view, ...(this.nodeJob && { job: this.nodeJob }) };
     }
 
     /**
@@ -478,7 +485,8 @@ export class Maintenance {
                 ],
                 dir,
                 env,
-                5 * 60_000
+                5 * 60_000,
+                action === 'update' ? text => this.progress(id, action, text) : undefined
             );
             if (installed.code !== 0)
                 throw new Error('Installation failed. Check network access and npm, then try again');
@@ -600,7 +608,8 @@ export class Maintenance {
         args: string[],
         cwd: string,
         env: Record<string, string>,
-        timeout: number
+        timeout: number,
+        onOutput?: (text: string) => void
     ): Promise<{ code: number | null; output: string }> {
         if (this.stopped) return Promise.reject(new Error('Installation interrupted'));
         return new Promise((resolve, reject) => {
@@ -622,7 +631,9 @@ export class Maintenance {
             signal.addEventListener('abort', cancel, { once: true });
             if (signal.aborted) cancel();
             const collect = (data: Buffer) => {
-                if (output.length < 4096) output += data.toString().slice(0, 4096 - output.length);
+                const text = data.toString();
+                onOutput?.(text);
+                if (output.length < 4096) output += text.slice(0, 4096 - output.length);
             };
             child.stdout?.on('data', collect);
             child.stderr?.on('data', collect);
