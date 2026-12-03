@@ -1,0 +1,117 @@
+{
+  "program": "/tmp/clowdy-provider-trial/data/provider-clients/copilot/30a8da8b-bf95-44c5-8221-cd3d37ca9a6c/node_modules/.bin/copilot",
+  "args": [
+    "--acp"
+  ],
+  "cwd": "/tmp/clowdy-provider-trial/empty",
+  "steps": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "clowdy",
+          "title": "Clowdy",
+          "version": "0"
+        }
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": 1,
+          "agentCapabilities": {
+            "auth": {
+              "logout": {}
+            },
+            "loadSession": true,
+            "mcpCapabilities": {
+              "http": true,
+              "sse": true
+            },
+            "promptCapabilities": {
+              "image": true,
+              "audio": false,
+              "embeddedContext": true
+            },
+            "sessionCapabilities": {
+              "close": {},
+              "list": {}
+            }
+          },
+          "agentInfo": {
+            "name": "Copilot",
+            "title": "Copilot",
+            "version": "1.0.119"
+          },
+          "authMethods": [
+            {
+              "id": "copilot-login",
+              "name": "Log in with Copilot CLI",
+              "description": "Run `copilot login` in the terminal",
+              "_meta": {
+                "terminal-auth": {
+                  "command": "/private/tmp/clowdy-provider-trial/data/provider-clients/copilot/30a8da8b-bf95-44c5-8221-cd3d37ca9a6c/node_modules/@github/copilot-darwin-arm64/copilot",
+                  "args": [
+                    "login"
+                  ],
+                  "label": "Copilot Login"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "notifications": []
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "/tmp/clowdy-provider-trial/empty",
+        "mcpServers": []
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "error": {
+          "code": -32000,
+          "message": "Authentication required"
+        }
+      },
+      "notifications": []
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "none",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Say hello"
+          }
+        ]
+      },
+      "res": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "error": {
+          "code": -32602,
+          "message": "Session none not found",
+          "data": {
+            "sessionId": "none"
+          }
+        }
+      },
+      "notifications": []
+    }
+  ],
+  "notifications": [],
+  "stderr": ""
+}
