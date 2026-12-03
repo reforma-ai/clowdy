@@ -245,6 +245,20 @@ describe('the corner at the top of the rail', () => {
         }
     });
 
+    it('leans further toward a more distant pointer on the chrome and returns over content', async () => {
+        await draw(<Rail />);
+        const rail = container.querySelector('[data-mascot-chrome]')!;
+        const mascot = container.querySelector<SVGSVGElement>('[data-expression] svg')!;
+        act(() => rail.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 45, clientY: 0 })));
+        expect(mascot.style.transform).toBe('rotate(1deg)');
+        act(() => rail.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 450, clientY: 0 })));
+        expect(mascot.style.transform).toBe('rotate(10deg)');
+        act(() =>
+            container.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 450, clientY: 0 }))
+        );
+        expect(mascot.style.transform).toBe('rotate(0deg)');
+    });
+
     it('reacts to activity across chats, pointer proximity and a completion', async () => {
         act(() => {
             store.activity.chats.clear();

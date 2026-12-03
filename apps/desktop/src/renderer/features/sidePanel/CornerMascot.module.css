@@ -14,6 +14,7 @@
     top: -13px;
     overflow: visible;
     transform-origin: 50% 50%;
+    transition: transform 180ms ease-out;
 }
 
 .cloud {
@@ -122,6 +123,10 @@
     }
 }
 @media (prefers-reduced-motion: reduce) {
+    .host svg {
+        transform: none !important;
+        transition: none;
+    }
     .openEyes,
     .host[data-expression='working'] .openEyes,
     .host[data-expression='working'] .brows {

@@ -94,9 +94,15 @@ export const CornerMascot = observer(function CornerMascot() {
             setNear(overChrome);
             const scale = overChrome ? (Math.min(distance / 60, 1) * 2.5) / (distance || 1) : 0;
             face.current.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
+            if (svg.current) {
+                const direction = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : Math.sign(dy);
+                const tilt = overChrome ? direction * Math.min(distance / 45, 16) : 0;
+                svg.current.style.transform = `rotate(${tilt}deg)`;
+            }
         };
         const reset = () => {
             if (face.current) face.current.style.transform = '';
+            if (svg.current) svg.current.style.transform = '';
             setNear(false);
         };
         const leave = (event: PointerEvent) => {
