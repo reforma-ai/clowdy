@@ -44,6 +44,7 @@ export const kimi: Provider = {
     // "Auto-approve everything") are older than the CLI's own names: its `--help`, its guide and its ACP reference say `yolo` is Ask When Needed (routine edits and commands run on
     // their own, risky actions, sensitive files and questions still ask) and `auto` is Never Ask (everything is decided without asking). The presets follow those; no turn could be run to see
     // which is right, so `strictMode` makes a CLI that offers no such mode refuse to start instead of running on another one. `plan` is left out.
+    // Because the two readings of `yolo` disagree, the default stays `ask` (Kimi's `default` mode) until a signed-in session shows what `yolo` does with a risky command.
     permissions: {
         presets: [
             {
@@ -53,7 +54,7 @@ export const kimi: Provider = {
             { id: 'auto', description: 'Runs routine edits and commands itself, asks before risky actions' },
             { id: 'full', description: 'Never asks, and Clowdy allows everything it still asks about' },
         ],
-        default: 'auto',
+        default: 'ask',
         apply: preset =>
             preset === 'ask'
                 ? { mode: 'default', strictMode: true, answer: 'ask' }

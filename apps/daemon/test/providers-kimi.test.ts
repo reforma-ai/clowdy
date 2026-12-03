@@ -95,7 +95,7 @@ describe('Kimi Code as a provider', () => {
         const s = setup();
 
         s.signIn();
-        s.set('start-mode', 'yolo');
+        s.set('start-mode', 'default');
 
         const engine = new AcpEngine('kimi', { registry: s.registry, bridge: new ToolBridge() });
         const events = await collect(
@@ -106,9 +106,9 @@ describe('Kimi Code as a provider', () => {
         expect(s.log().filter(line => line.startsWith('set '))).toEqual([]);
     });
 
-    test('offers three presets and starts on `auto`; the modes of ask and auto are required, not guessed', () => {
+    test('offers three presets and starts on `ask`; the modes of ask and auto are required, not guessed', () => {
         expect(kimi.permissions?.presets.map(preset => preset.id)).toEqual(['ask', 'auto', 'full']);
-        expect(kimi.permissions?.default).toBe('auto');
+        expect(kimi.permissions?.default).toBe('ask');
         // A CLI that no longer offers the mode fails the start instead of running on another one.
         expect(kimi.permissions?.apply('ask')).toMatchObject({ mode: 'default', strictMode: true });
         expect(kimi.permissions?.apply('auto')).toMatchObject({ mode: 'yolo', strictMode: true });
