@@ -314,46 +314,43 @@
 .sparks {
     position: absolute;
     z-index: 1;
-    left: 6px;
-    top: 5px;
-    width: 16px;
-    height: 25px;
+    left: 4px;
+    top: 2px;
+    width: 28px;
+    height: 36px;
     pointer-events: none;
 }
 .sparks span {
     position: absolute;
-    left: 4px;
-    bottom: 2px;
-    width: 3px;
-    height: 3px;
-    border-radius: 1px;
-    background: var(--color-primary);
+    left: 17px;
+    bottom: 1px;
+    color: var(--color-primary);
+    font: 600 9px / 1 monospace;
     opacity: 0;
 }
-.sparks span + span {
-    left: 11px;
-    width: 2px;
-    height: 4px;
-}
 .host[data-expression='working'] .sparks span {
-    animation: spark 5s ease-in-out infinite;
+    animation: coding-symbol 3.6s linear infinite;
 }
-.host[data-expression='working'] .sparks span + span {
-    animation-delay: -2.5s;
+.host[data-expression='working'] .sparks span:nth-child(2) {
+    animation-delay: -1.2s;
 }
-@keyframes spark {
-    0%,
-    20%,
-    100% {
+.host[data-expression='working'] .sparks span:nth-child(3) {
+    animation-delay: -2.4s;
+}
+@keyframes coding-symbol {
+    0% {
         opacity: 0;
-        transform: translateY(0);
+        transform: translate(0, 0);
     }
-    35% {
-        opacity: 0.75;
+    15% {
+        opacity: 0.85;
     }
     70% {
+        opacity: 0.65;
+    }
+    100% {
         opacity: 0;
-        transform: translateY(-9px);
+        transform: translate(-14px, -26px);
     }
 }
 @media (prefers-reduced-motion: reduce) {

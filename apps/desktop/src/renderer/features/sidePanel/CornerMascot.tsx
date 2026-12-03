@@ -5,6 +5,9 @@ import { useRootStore } from '../../stores';
 import styles from './CornerMascot.module.css';
 import { colors, shapes, useMascotAppearance } from './mascotAppearance';
 
+const codingSymbols = ['<', '!', '/', '~', '$', '&', '*', '#', '(', ')', '>'];
+const randomSymbol = () => codingSymbols[Math.floor(Math.random() * codingSymbols.length)];
+
 export const CornerMascot = observer(function CornerMascot() {
     const appearance = useMascotAppearance();
     const root = useRootStore();
@@ -30,6 +33,7 @@ export const CornerMascot = observer(function CornerMascot() {
     const startTimer = useRef<number | undefined>(undefined);
     const svg = useRef<SVGSVGElement>(null);
     const pokeMotion = useRef<HTMLDivElement>(null);
+    const [symbols, setSymbols] = useState(() => Array.from({ length: 3 }, randomSymbol));
     const [near, setNear] = useState(false);
     const [watchingComposer, setWatchingComposer] = useState(false);
     const [highLoad, setHighLoad] = useState(false);
@@ -304,8 +308,16 @@ export const CornerMascot = observer(function CornerMascot() {
                 </svg>
             </div>
             <div className={styles.sparks} aria-hidden="true">
-                <span />
-                <span />
+                {symbols.map((symbol, index) => (
+                    <span
+                        key={index}
+                        onAnimationIteration={() =>
+                            setSymbols(previous => previous.map((value, i) => (i === index ? randomSymbol() : value)))
+                        }
+                    >
+                        {symbol}
+                    </span>
+                ))}
             </div>
             <div ref={pokeMotion} className={styles.pokeMotion} aria-hidden="true">
                 <div className={styles.loadLean}>
@@ -391,11 +403,10 @@ export const CornerMascot = observer(function CornerMascot() {
                     target?.getAnimations().forEach(animation => animation.cancel());
                     target?.animate(
                         [
-                            { transform: 'translateX(0)' },
-                            { transform: 'translateX(-2px)' },
-                            { transform: 'translateX(2px)' },
-                            { transform: 'translateX(-1px)' },
-                            { transform: 'translateX(0)' },
+                            { transform: 'rotate(0deg) scale(1)' },
+                            { transform: 'rotate(-3deg) scale(0.96)' },
+                            { transform: 'rotate(1deg) scale(0.99)' },
+                            { transform: 'rotate(0deg) scale(1)' },
                         ],
                         { duration: 350, easing: 'ease-in-out' }
                     );
