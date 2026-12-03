@@ -428,7 +428,7 @@ export class AcpSession implements EngineSession {
             args: agent.args,
             cwd: this.options.cwd,
             env: withCli(
-                buildAgentEnv({ daemonEnv: this.deps.env, path, scrub: agent.scrub, set: agent.env }),
+                buildAgentEnv({ daemonEnv: this.deps.env, path, set: agent.env }),
                 this.access?.cli,
                 this.deps.shim
             ),

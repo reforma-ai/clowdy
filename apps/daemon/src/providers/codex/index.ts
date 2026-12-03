@@ -83,7 +83,6 @@ export const codex: Provider = {
             chatTitleSetting('Codex'),
             commitMessageSetting('Codex'),
         ],
-        scrub: [/^OPENAI_API_KEY$/, /^CODEX_API_KEY$/],
         login: 'codex login',
     },
     ...codexAccount,

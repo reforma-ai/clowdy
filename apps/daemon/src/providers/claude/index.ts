@@ -86,6 +86,8 @@ export const claude: Provider = {
         compact: '/compact',
         // Anthropic keeps a cached prompt for an hour (the owner's figure of 2026-11-28).
         promptCacheTtlMs: 60 * 60_000,
+        // A coding plan or an own endpoint is these two variables (the GLM plan's address as the example).
+        envExample: 'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=your-key',
         // `claude-agent-acp@0.107.0` forks at an exact assistant message (the SDK's `forkSession` with `upToMessageId`), inclusive. Checked through the daemon
         // on 2026-11-20 against the pin: `.briefback/message-actions/research/real-checks.md`.
         fork: true,
@@ -150,8 +152,6 @@ export const claude: Provider = {
                 effect: on => ({ env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: on ? null : 'false' } }),
             },
         ],
-        // A stray key in the daemon's environment would move billing off the user's subscription; a key the user wants goes in the agent's `env`.
-        scrub: [/^ANTHROPIC_API_KEY$/, /^ANTHROPIC_AUTH_TOKEN$/, /^CLAUDE_CODE_OAUTH_TOKEN$/],
         login: 'claude auth login',
         // Hide tools that need a terminal and Claude's native Workflow tool; Clowdy provides its own workflows.
         sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } } },

@@ -76,7 +76,6 @@ export const antigravity: Provider = {
         launch: { kind: 'binary', args: ['acp', '--process-per-session'] },
         // In a terminal: it prints the Google link, then asks for the code the page shows.
         login: 'agy acp --login',
-        scrub: [/^GEMINI_API_KEY$/i, /^GOOGLE_API_KEY$/i],
     },
     permissions: {
         presets: [

@@ -153,7 +153,7 @@ export function ProviderAdvanced({ agent, commands }: SettingsProps) {
                     <Textarea
                         variant="bordered"
                         size="sm"
-                        placeholder="KEY=VALUE"
+                        placeholder={agent.envExample ?? 'KEY=VALUE\nANOTHER_KEY=VALUE'}
                         rows={3}
                         value={env}
                         isInvalid={Boolean(envError)}

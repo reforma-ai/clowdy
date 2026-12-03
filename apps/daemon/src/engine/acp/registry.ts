@@ -9,6 +9,7 @@ import { clientPermissions } from '../../providers/permissions';
 import { AGENT_ID, commitMessageSetting } from './catalog';
 import { Discovery } from './discovery';
 import { buildAgentEnv } from './env';
+import { SecretBox } from './secretBox';
 
 import type {
     AgentInfo,
@@ -45,8 +46,6 @@ export interface ResolvedAgent {
     args: string[];
     /** Variables to start it with, after the user's own environment. */
     env: Record<string, string>;
-    /** Variables it must not inherit. */
-    scrub: RegExp[];
     login?: string;
     /** The ACP version the engine speaks to it: `AgentSpec.protocol`, and `v1` for a custom agent. */
     protocol: AgentProtocol;
@@ -106,6 +105,7 @@ export class AgentRegistry {
     private now: () => number;
     private runtime: () => Promise<string | undefined>;
     private file?: string;
+    private box?: SecretBox;
     private dataDir?: string;
     private platform: NodeJS.Platform;
     private providers: readonly Provider[];
@@ -136,6 +136,7 @@ export class AgentRegistry {
         if (options.dataDir) {
             this.dataDir = options.dataDir;
             this.file = join(options.dataDir, 'agents.json');
+            this.box = new SecretBox(join(options.dataDir, 'agents.key'));
             this.stored = this.load(this.file);
         }
     }
@@ -269,7 +270,7 @@ export class AgentRegistry {
 
         return {
             program: agent.program,
-            env: buildAgentEnv({ daemonEnv, path: await this.path(), scrub: agent.scrub, set: agent.env }),
+            env: buildAgentEnv({ daemonEnv, path: await this.path(), set: agent.env }),
         };
     }
 
@@ -545,7 +546,6 @@ export class AgentRegistry {
                     command: program,
                     args: entry.agent.args,
                     env: { ...entry.agent.env, ...override.env },
-                    scrub: [],
                     protocol: 'v1',
                     promptSuggestions: settingValue(PROMPT_SUGGESTIONS_SETTING, override),
                     ...(entry.agent.elicitation && { elicitation: true }),
@@ -572,7 +572,6 @@ export class AgentRegistry {
             promptSuggestions: settingValue(PROMPT_SUGGESTIONS_SETTING, override),
             id: spec.id,
             name: spec.name,
-            scrub: spec.scrub ?? [],
             login: spec.login,
             protocol: spec.protocol ?? 'v1',
             ...(spec.elicitation && { elicitation: true }),
@@ -662,6 +661,7 @@ export class AgentRegistry {
             ...(spec?.login && { login: spec.login }),
             ...(spec?.compact && { canCompact: true }),
             ...(spec?.promptCacheTtlMs !== undefined && { promptCacheTtlMs: spec.promptCacheTtlMs }),
+            ...(spec?.envExample && { envExample: spec.envExample }),
             settings: settingsOf(spec, override),
             ...(this.gitTextProviders().includes(entry.id) && {
                 gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
@@ -680,7 +680,7 @@ export class AgentRegistry {
 
     private load(file: string): Stored {
         try {
-            return parseStored(JSON.parse(readFileSync(file, 'utf8')), this.specs);
+            return this.opened(parseStored(JSON.parse(readFileSync(file, 'utf8')), this.specs));
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
                 console.warn(
@@ -690,6 +690,63 @@ export class AgentRegistry {
 
             return { agents: [], overrides: {} };
         }
+    }
+
+    /** What the file holds, with the values of every agent's environment opened. A value that cannot be opened is left out, with a warning that names it and not what it was. */
+    private opened(stored: Stored): Stored {
+        for (const [id, override] of Object.entries(stored.overrides)) {
+            if (!override.env) {
+                continue;
+            }
+
+            const env: Record<string, string> = {};
+
+            for (const [name, value] of Object.entries(override.env)) {
+                const opened = this.box?.open(value);
+
+                if (opened === undefined) {
+                    console.warn(
+                        `[clowdy] ${name} of ${id} could not be opened and is ignored: set it again in the agent's Environment`
+                    );
+                } else {
+                    env[name] = opened;
+                }
+            }
+
+            if (Object.keys(env).length > 0) {
+                override.env = env;
+            } else {
+                delete override.env;
+            }
+        }
+
+        return stored;
+    }
+
+    /** What is written: the values of every agent's environment sealed, the rest as it is. */
+    private sealed(): Stored {
+        const box = this.box;
+
+        if (!box) {
+            return this.stored;
+        }
+
+        return {
+            ...this.stored,
+            overrides: Object.fromEntries(
+                Object.entries(this.stored.overrides).map(([id, override]) => [
+                    id,
+                    override.env
+                        ? {
+                              ...override,
+                              env: Object.fromEntries(
+                                  Object.entries(override.env).map(([name, value]) => [name, box.seal(value)])
+                              ),
+                          }
+                        : override,
+                ])
+            ),
+        };
     }
 
     /** Applies a change and writes it. A change that cannot be written is not kept in memory either. */
@@ -714,8 +771,8 @@ export class AgentRegistry {
         }
 
         mkdirSync(dirname(this.file), { recursive: true });
-        // A write that dies half-way must not leave a file nobody can read. The file may hold keys the user gave an agent.
-        writeFileSync(`${this.file}.tmp`, JSON.stringify(this.stored, null, 2), { mode: 0o600 });
+        // A write that dies half-way must not leave a file nobody can read. The file holds keys the user gave an agent, sealed (`SecretBox`).
+        writeFileSync(`${this.file}.tmp`, JSON.stringify(this.sealed(), null, 2), { mode: 0o600 });
         renameSync(`${this.file}.tmp`, this.file);
     }
 }

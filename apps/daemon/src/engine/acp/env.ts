@@ -12,7 +12,7 @@ export interface AgentEnvInput {
     daemonEnv: Env;
     /** The search path the agent gets: the login shell's, so what the user installed is found. */
     path: string;
-    /** Variables that must not reach this agent: its provider's keys, so billing never silently leaves the login. */
+    /** Variables that must not reach this process: the secret names kept from a script of the internet. An agent's own environment is never scrubbed. */
     scrub?: RegExp[];
     /** Variables the agent is always started with, after the rest. */
     set?: Record<string, string>;
