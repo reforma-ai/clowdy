@@ -12,7 +12,8 @@ export const qwen: Provider = {
     installGuide: 'https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/',
     updateGuide: 'https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/',
     // Clowdy's own copy comes from npm, installed with `--ignore-scripts`. The package has no script of its own; one optional dependency, `@qwen-code/audio-capture` (voice input in the
-    // TUI), has an `install` script that the install skips, so that feature is missing from the copy, and `qwen --acp` does not use it. `package.json` says `node >=22.0.0`.
+    // TUI), has an `install` script that the install skips (the package ships its prebuilds; whether voice input works without the script was not checked, and `qwen --acp` has no use for it).
+    // `package.json` says `node >=22.0.0`.
     managedNpm: { package: '@qwen-code/qwen-code', binary: 'qwen', minNode: '22.0.0' },
     async latestRelease(fetcher, signal) {
         const response = await fetcher('https://registry.npmjs.org/@qwen-code%2fqwen-code/latest', { signal });

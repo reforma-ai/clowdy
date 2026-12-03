@@ -25,13 +25,13 @@ export const kimi: Provider = {
     },
     // `kimi update` (alias `upgrade`, its `--help`: "Upgrade Kimi Code to the latest version") for the copy the person installed. Without `--yes` it asks first, and on a
     // terminal-less run it only prints the command to type and exits 0 (read in `handleUpgrade` of 2.8.1), so the button needs it. The CLI knows how it was installed: a native
-    // install replaces itself, an npm global one runs `npm install -g`, any other prints the command and installs nothing. It has no check that downloads nothing.
+    // install replaces itself, an npm global one runs `npm install -g`, any other prints the command and installs nothing. It has no check that changes nothing, so the card's newest release is npm's `latest`.
     updater: { args: ['update', '--yes'] },
-    // Where the vendor's own installer puts the program (`$HOME/.kimi-code/bin/kimi`), found without the folder being on the search path of a terminal that was open before.
     spec: {
         id: 'kimi',
         name: 'Kimi Code',
         programs: ['kimi'],
+        // Where the vendor's own installer puts the program (`$HOME/.kimi-code/bin/kimi`), found even before that folder is on the search path of a terminal.
         installDirs: ['.kimi-code/bin'],
         launch: { kind: 'binary', args: ['acp'] },
         login: 'kimi login',
