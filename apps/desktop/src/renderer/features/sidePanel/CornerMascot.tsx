@@ -289,6 +289,7 @@ export const CornerMascot = observer(function CornerMascot() {
         <div
             ref={host}
             className={styles.host}
+            data-working={working || undefined}
             data-high-load={highLoad || undefined}
             data-default-color={appearance.color === 'Default' || undefined}
             data-expression={

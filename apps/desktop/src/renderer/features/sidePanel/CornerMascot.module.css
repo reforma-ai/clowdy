@@ -294,7 +294,7 @@
     font: 600 9px / 1 monospace;
     opacity: 0;
 }
-.host[data-expression='working'] .sparks > span,
+.host[data-working] .sparks > span,
 .host[data-expression='sleeping'] .sparks > span {
     animation: coding-symbol 3.6s ease-out infinite;
 }
@@ -334,7 +334,7 @@
     .host[data-expression='working'][data-high-load] .loadLean {
         transform: none;
     }
-    .host[data-expression='working'] .sparks > span,
+    .host[data-working] .sparks > span,
     .host[data-expression='sleeping'] .sparks > span {
         animation: none;
     }
