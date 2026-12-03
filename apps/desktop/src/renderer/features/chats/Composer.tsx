@@ -890,7 +890,11 @@ export function Composer({
                     )}
 
                     {/* The field is the keyboard way in; this only gives the mouse the whole card. */}
-                    <div className={styles.main} onMouseDown={focusField}>
+                    <div
+                        className={styles.main}
+                        data-has-toggle={canCollapse || collapsed || undefined}
+                        onMouseDown={focusField}
+                    >
                         {replyTo && !editMode && (
                             <ReplyCard
                                 message={replyTo}
@@ -971,22 +975,22 @@ export function Composer({
                                 // Files before text, as the zone around the page does: a file copied in Finder also puts its name on the clipboard as text.
                                 onPasteFiles={pasted}
                             />
-                            {(canCollapse || collapsed) && (
-                                <Button
-                                    className={styles.collapse}
-                                    variant="filling"
-                                    color="secondary"
-                                    size="xs"
-                                    iconOnly
-                                    aria-label={collapsed ? 'Expand composer' : 'Collapse composer'}
-                                    aria-expanded={!collapsed}
-                                    tooltip={collapsed ? 'Expand composer' : 'Collapse composer'}
-                                    onPress={() => setCollapsed(value => !value)}
-                                >
-                                    {collapsed ? <ExpandAll /> : <CollapseAll />}
-                                </Button>
-                            )}
                         </div>
+                        {(canCollapse || collapsed) && (
+                            <Button
+                                className={styles.collapse}
+                                variant="filling"
+                                color="secondary"
+                                size="xs"
+                                iconOnly
+                                aria-label={collapsed ? 'Expand composer' : 'Collapse composer'}
+                                aria-expanded={!collapsed}
+                                tooltip={collapsed ? 'Expand composer' : 'Collapse composer'}
+                                onPress={() => setCollapsed(value => !value)}
+                            >
+                                {collapsed ? <CollapseAll /> : <ExpandAll />}
+                            </Button>
+                        )}
 
                         <div className={styles.row}>
                             <div className={styles.start}>
