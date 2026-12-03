@@ -2873,6 +2873,18 @@ export class FixtureTransport implements Transport {
 
                 return ok({ provider: command.provider });
             }
+            case 'agents.setChatTitleProvider': {
+                const writers = data.agents.filter(agent => agent.chatTitles);
+
+                if (command.provider !== null && !writers.some(agent => agent.id === command.provider))
+                    return fail('invalid', 'The selected agent cannot write chat titles');
+
+                for (const agent of writers) agent.chatTitles = { selected: agent.id === command.provider };
+
+                this.#agentsChanged();
+
+                return ok({ provider: command.provider });
+            }
             case 'agent.maintain': {
                 const agent = data.agents.find(candidate => candidate.id === command.id);
                 if (!agent || (command.action === 'install' ? !agent.canInstall : !agent.canUpdate))

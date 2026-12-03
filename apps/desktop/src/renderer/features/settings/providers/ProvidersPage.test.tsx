@@ -87,6 +87,105 @@ afterEach(() => {
     store.dispose();
 });
 
+/** The section of the page that chooses who writes chat titles. */
+const chatTitles = () =>
+    [...container.querySelectorAll('section')].find(
+        section => section.querySelector('h2')?.textContent === 'Chat titles'
+    )!;
+const chatTitleSelect = () => chatTitles().querySelector<HTMLSelectElement>('select')!;
+/** What the select offers: the hidden form select also holds an empty option, which is no choice. */
+const chatTitleOptions = () => [...chatTitleSelect().options].filter(option => option.value !== '');
+const chooseChatTitles = (value: string) =>
+    act(async () => {
+        const select = chatTitleSelect();
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+describe('the chat titles row', () => {
+    it('is the first thing on the page, one sentence with no period, and starts on the first words of the message', async () => {
+        await start();
+
+        expect(chatTitles().textContent).toContain(
+            'The first message of a chat that its agent does not name itself is sent to this provider to write a short title'
+        );
+        expect(chatTitles().textContent).not.toMatch(/title\./);
+        expect(chatTitleSelect().value).toBe('$first-words');
+        expect(chatTitleOptions().map(option => [option.value, option.textContent])).toEqual([
+            ['$first-words', 'First words of the message'],
+            ['claude', 'Claude Code'],
+            ['codex', 'Codex'],
+            ['cursor', 'Cursor'],
+        ]);
+        // It comes before the cards.
+        expect(
+            chatTitles().compareDocumentPosition(card('Claude Code')) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+    });
+
+    it('offers only the providers that can write a title', async () => {
+        await start(
+            withAgent('codex', agent => {
+                delete agent.chatTitles;
+            })
+        );
+
+        expect(chatTitleOptions().map(option => option.value)).toEqual(['$first-words', 'claude', 'cursor']);
+    });
+
+    it('sends the choice to the daemon, shows it chosen, and goes back to the first words', async () => {
+        await start();
+        await chooseChatTitles('cursor');
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'cursor')?.chatTitles).toEqual({ selected: true })
+        );
+        await draw();
+
+        expect(store.agents.filter(agent => agent.chatTitles?.selected).map(agent => agent.id)).toEqual(['cursor']);
+        expect(chatTitleSelect().value).toBe('cursor');
+
+        await chooseChatTitles('$first-words');
+        await vi.waitFor(() => expect(store.agents.some(agent => agent.chatTitles?.selected)).toBe(false));
+        await draw();
+
+        expect(chatTitleSelect().value).toBe('$first-words');
+    });
+
+    it('says why the chosen provider cannot write a title yet, and keeps its choice', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.chatTitles = { selected: true };
+                agent.signIn = { status: 'signed-out', checkedAt: 1 };
+            })
+        );
+
+        expect(chatTitleSelect().value).toBe('codex');
+        expect(chatTitles().textContent).toContain(
+            'Codex is not signed in, so these chats keep the first words of the message'
+        );
+    });
+
+    it('tells the person when the daemon refuses, and the choice stays as it was', async () => {
+        const refused = { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } } as const;
+
+        await start(overrideTransport(transport, { command: async () => refused }));
+        await chooseChatTitles('claude');
+        await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
+        await draw();
+
+        expect(chatTitleSelect().value).toBe('$first-words');
+    });
+
+    it('is not a switch on any card: a provider has no chat titles switch of its own', async () => {
+        await start();
+
+        for (const name of ['Claude Code', 'Codex', 'Cursor']) {
+            expect(named(card(name), 'input', 'Chat titles')).toBeNull();
+            expect(card(name).textContent).not.toContain('Chat titles');
+        }
+    });
+});
+
 describe('the cards', () => {
     it('has one card each for Claude, Codex and Cursor, with who is signed in and the plan', async () => {
         await start();
