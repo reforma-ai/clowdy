@@ -1128,6 +1128,24 @@ describe('merging branches from the sync menu', () => {
         ).toMatchObject({ head: { name: 'clowdy/ab12cd34' }, upstream: { ahead: 0 } });
     });
 
+    it('uses the automatic sync result returned with the merge', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        const apply = transport.branchMergeGit.bind(transport);
+        const merge = vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (...args) => {
+            const result = await apply(...args);
+            return args[2].action === 'merge' && result.state === 'done'
+                ? { ...result, sync: { state: 'done', branch: result.target, pulled: 0, pushed: true } }
+                : result;
+        });
+        const sync = vi.spyOn(transport, 'syncGit');
+        await open('Merge into main worktree…');
+        await press(button('Merge'));
+        await settle();
+        expect(merge.mock.calls[1]?.[2]).toMatchObject({ action: 'merge', autoSync: true });
+        expect(sync).not.toHaveBeenCalled();
+        expect(dialog()).toBeNull();
+    });
+
     it('opens the current main worktree branch directly', async () => {
         await start({
             gitWrites: { clean: true, remote: 'level' },

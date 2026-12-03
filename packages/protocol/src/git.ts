@@ -715,6 +715,8 @@ export type GitBranchMergeRequest =
     | (GitBranchMergeSelection & { action: 'preview' })
     | (GitBranchMergeSelection & {
           action: 'merge';
+          /** Continue sync in the daemon even if the desktop disconnects. */
+          autoSync?: boolean;
           sourceCommit: string;
           targetCommit: string;
           expectedMode?: GitBranchMergePreview['mode'];
@@ -744,7 +746,13 @@ export interface GitBranchMergePreview {
 
 export type GitBranchMergeResult =
     | GitBranchMergePreview
-    | { state: 'done'; target: string; commit: string; canPush: boolean }
+    | {
+          state: 'done';
+          target: string;
+          commit: string;
+          canPush: boolean;
+          sync?: GitSyncResult | { state: 'failed'; message: string; hint?: string };
+      }
     | {
           state: 'conflicts';
           target: string;
