@@ -104,6 +104,11 @@ export class ProvidersService {
         this.maintenance.start(id, action);
     }
 
+    /** Installs a Node.js of Clowdy's own for the environment (`Maintenance.startNode`); progress shows in `AgentInfo.node.job`. */
+    installNode(): void {
+        this.maintenance.startNode();
+    }
+
     /** Starts the agent's own login for the person; progress shows in `signInSession`. */
     signIn(id: string): void {
         this.logins.start(id);

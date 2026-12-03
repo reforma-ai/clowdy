@@ -16,9 +16,17 @@ import { join } from 'node:path';
 import { parseVersion } from '../engine/acp/discovery';
 import { buildAgentEnv } from '../engine/acp/env';
 import { killTree } from '../process/kill';
+import {
+    highestMinNode,
+    installNodeYourself,
+    installPrivateNode,
+    NEEDS_NODE_AND_NPM,
+    nodeNeededMessage,
+    withNodeFirst,
+} from './node-runtime';
 import { installCommand, outputTail, runInstaller, runUpdater, SECRET_NAMES, updateCommand } from './updater';
 
-import type { AgentInfo, AgentMaintenance } from '@clowdy/protocol';
+import type { AgentInfo, AgentMaintenance, AgentNode, AgentNodeJob } from '@clowdy/protocol';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Provider } from './types';
 
@@ -105,6 +113,10 @@ export class Maintenance {
     /** The copy (`path` and version) an update left as it was, because its CLI said there was nothing newer for it. */
     private upToDate = new Map<string, string>();
 
+    /** The install of the private Node.js: one job for the whole environment, not one per client (`startNode`). */
+    private nodeJob?: AgentNodeJob;
+    private nodeDoneAt?: number;
+
     /**
      * How a missing client is installed: Clowdy's own copy from npm where the package allows it, else the vendor's own installer. `undefined` where neither can run
      * (a platform Clowdy does not install on, a setting that forbids the managed copy and no vendor installer).
@@ -138,7 +150,7 @@ export class Maintenance {
             program: info.path,
             env: buildAgentEnv({
                 daemonEnv: process.env,
-                path: await this.registry.path(),
+                path: await this.registry.pathFor(id),
                 set: info.overrides?.env,
             }),
         };
@@ -217,6 +229,13 @@ export class Maintenance {
             this.ownDone.delete(info.id);
         }
 
+        if (
+            this.nodeJob?.state === 'done' &&
+            this.nodeDoneAt !== undefined &&
+            this.now() - this.nodeDoneAt > KEEP_DONE_MS
+        )
+            this.nodeJob = undefined;
+
         // A list obtained before publication must never be paired with the completed job.
         if (
             job?.state === 'done' &&
@@ -264,7 +283,77 @@ export class Maintenance {
                 }),
             ...(ownUpdate && { canUpdate: true, updateCommand: updateCommand(provider, info.path) }),
             ...(job && { maintenance: job }),
+            ...(info.node && { node: this.nodeView(info, info.node) }),
         };
+    }
+
+    /** Whether Clowdy can put a Node.js of its own on this machine: where it installs the clients' npm copies at all, with a data folder to keep it in. */
+    private nodeInstallable(): boolean {
+        return (
+            !!this.dataDir && ['darwin', 'linux'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch)
+        );
+    }
+
+    /** What the registry found of the Node.js, with the action for it: offered where it is needed, not while it runs or until the list looks again after it ran. */
+    private nodeView(info: AgentInfo, node: AgentNode): AgentNode {
+        const job = this.nodeJob;
+        const settling = job?.state === 'running' || (job?.state === 'done' && !this.registry.isCurrent(info));
+
+        return {
+            ...node,
+            ...(node.state !== 'ready' && !settling && this.nodeInstallable() && { canInstall: true }),
+            ...(job && { job }),
+        };
+    }
+
+    /**
+     * Installs a Node.js of Clowdy's own (`providers/node-runtime.ts`) for the whole environment: one job, whichever card's page asked, answered at once; its state is `AgentInfo.node.job`
+     * on every client that needs a Node.js. It is the fallback: where the person has a Node.js that works for a client, theirs is the one used.
+     */
+    startNode(): void {
+        const minimum = highestMinNode([...this.providers.values()].map(provider => provider.managedNpm?.minNode));
+
+        if (process.platform === 'win32') throw new Error(installNodeYourself(minimum));
+
+        if (!this.nodeInstallable()) throw new Error('Automatic installation is not supported in this environment');
+
+        if (this.nodeJob?.state === 'running') throw new Error('Node.js is already being installed');
+
+        this.nodeDoneAt = undefined;
+        this.nodeJob = { state: 'running' };
+        this.announce();
+        void this.runNode(minimum).catch(error => {
+            if (this.stopped) return;
+
+            this.nodeJob = { state: 'failed', message: error instanceof Error ? error.message : String(error) };
+            this.announce();
+        });
+    }
+
+    private async runNode(minimum: string): Promise<void> {
+        const { version } = await installPrivateNode({
+            dataDir: this.dataDir!,
+            fetcher: this.fetcher,
+            signal: this.stopper.signal,
+            platform: process.platform,
+            arch: process.arch,
+            minimum,
+            path: await this.registry.path(),
+            onProgress: message => {
+                if (this.stopped) return;
+
+                this.nodeJob = { state: 'running', message };
+                this.announce();
+            },
+        });
+
+        if (this.stopped) throw new Error('The installation was interrupted');
+
+        // Every client that starts with `node` is read again: it may run now.
+        this.registry.refresh();
+        this.nodeJob = { state: 'done', message: `Installed Node.js ${version}` };
+        this.nodeDoneAt = this.now();
+        this.announce();
     }
 
     start(id: string, action: 'install' | 'update'): void {
@@ -338,24 +427,13 @@ export class Maintenance {
             const order = newest[0]! - installed[0]! || newest[1]! - installed[1]! || newest[2]! - installed[2]!;
             if (order <= 0) throw new Error('No newer stable release is available');
         }
-        const path = await this.registry.path();
+        // The person's own Node.js and npm where they work for this client, else Clowdy's own (`startNode`) goes in front of them.
+        const choice = await this.registry.node(spec.minNode, true, true);
+        if (choice.source === 'none') throw new Error(nodeNeededMessage(choice, spec.minNode));
+        const path = withNodeFirst(choice, await this.registry.path());
         if (this.stopped) throw new Error('Installation interrupted');
         const npm = Bun.which('npm', { PATH: path });
-        if (!npm) throw new Error('Install Node.js and npm in the selected environment, then try again');
-        if (spec.minNode) {
-            const node = Bun.which('node', { PATH: path });
-            if (!node) throw new Error(`Install Node.js ${spec.minNode} or newer in the selected environment`);
-            const result = await this.runProcess(node, ['--version'], tmpdir(), { PATH: path, HOME: tmpdir() }, 10_000);
-            const installed = stableParts(parseVersion(result.output));
-            const minimum = stableParts(spec.minNode);
-            if (
-                result.code !== 0 ||
-                !installed ||
-                !minimum ||
-                (installed[0]! - minimum[0]! || installed[1]! - minimum[1]! || installed[2]! - minimum[2]!) < 0
-            )
-                throw new Error(`Install Node.js ${spec.minNode} or newer in the selected environment`);
-        }
+        if (!npm) throw new Error(NEEDS_NODE_AND_NPM);
         const root = join(this.dataDir!, 'provider-clients', id);
         const name = randomUUID();
         const dir = join(root, name);

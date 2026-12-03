@@ -568,6 +568,11 @@ export const commandSchema = z.discriminatedUnion('type', [
         id: z.string().min(1),
         action: z.enum(['install', 'update']),
     }),
+    /**
+     * Installs a Node.js of Clowdy's own from nodejs.org into the daemon's data folder, for an environment that has none or one too old for a client's npm install (`AgentInfo.node`). One job
+     * for the whole environment, not one per client: answers at once, the progress is `AgentNode.job`. Refused while it runs and where it cannot (Windows).
+     */
+    z.object({ ...base, type: z.literal('agents.installNode') }),
     /** Stops a sign-in in progress. */
     z.object({ ...base, type: z.literal('agent.cancelSignIn'), id: z.string().min(1) }),
     /** Removes an agent that was added; the built-in ones can only be switched off. */

@@ -33,6 +33,7 @@ export const agentsHandlers: Pick<
     | 'agent.remove'
     | 'agents.refresh'
     | 'agent.maintain'
+    | 'agents.installNode'
     | 'agent.signIn'
     | 'agent.cancelSignIn'
     | 'agents.setCommitMessageProvider'
@@ -82,6 +83,14 @@ export const agentsHandlers: Pick<
             throw invalid(error instanceof Error ? error.message : String(error));
         }
         return { id };
+    },
+    'agents.installNode': services => {
+        try {
+            services.providers.installNode();
+        } catch (error) {
+            throw invalid(error instanceof Error ? error.message : String(error));
+        }
+        return {};
     },
     'agent.signIn': (services, { id }) => {
         try {
