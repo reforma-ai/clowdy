@@ -18,7 +18,21 @@
     border: var(--spacing-1) solid var(--color-surface-border);
     box-shadow: var(--shadow-xl);
     overflow-wrap: anywhere;
+    animation: appear var(--transition-duration-fast) ease-out;
     @ruleset typography-text-sm;
+}
+
+@keyframes appear {
+    from {
+        opacity: 0;
+        transform: translateY(var(--spacing-xs));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .card {
+        animation: none;
+    }
 }
 
 .title {
@@ -32,7 +46,6 @@
 
 .description {
     max-height: 4lh;
-    overflow-y: auto;
     white-space: pre-wrap;
     color: var(--color-secondary-muted-text);
 }

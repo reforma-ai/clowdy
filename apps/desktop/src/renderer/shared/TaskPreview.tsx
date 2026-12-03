@@ -1,3 +1,4 @@
+import { Scrollable } from '@clowdy/components/Scrollable';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useOverlayPosition } from 'react-aria';
 import { createPortal } from 'react-dom';
@@ -34,6 +35,10 @@ export function TaskPreview({
         cancel();
         setOpen(true);
     };
+    const scheduleShow = () => {
+        cancel();
+        if (!open) timer.current = setTimeout(() => setOpen(true), 500);
+    };
     const hide = () => {
         cancel();
         timer.current = setTimeout(() => {
@@ -51,7 +56,7 @@ export function TaskPreview({
             className={styles.anchor}
             onPointerEnter={() => {
                 hovered.current = true;
-                show();
+                scheduleShow();
             }}
             onPointerLeave={() => {
                 hovered.current = false;
@@ -112,16 +117,17 @@ export function TaskPreview({
                     >
                         <p className={styles.title}>{title}</p>
                         {description?.trim() && (
-                            <div
-                                className={styles.description}
-                                role="region"
-                                data-description=""
-                                // biome-ignore lint/a11y/noNoninteractiveTabindex: The scrollable description needs keyboard scrolling.
-                                tabIndex={0}
-                                aria-label="Task description"
-                            >
-                                {description}
-                            </div>
+                            <Scrollable className={styles.description} edgeFade>
+                                <div
+                                    role="region"
+                                    data-description=""
+                                    // biome-ignore lint/a11y/noNoninteractiveTabindex: The scrollable description needs keyboard scrolling.
+                                    tabIndex={0}
+                                    aria-label="Task description"
+                                >
+                                    {description}
+                                </div>
+                            </Scrollable>
                         )}
                     </div>,
                     document.body

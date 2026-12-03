@@ -31,16 +31,27 @@ it('keeps the description open as the pointer moves onto it and closes after lea
     await act(async () =>
         host.querySelector('span')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
     );
+    expect(document.querySelector('[role="region"]')).toBeNull();
+    await act(async () => {
+        vi.advanceTimersByTime(300);
+        host.querySelector('span')!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+        vi.advanceTimersByTime(500);
+    });
+    expect(document.querySelector('[role="region"]')).toBeNull();
+    await act(async () =>
+        host.querySelector('span')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    );
+    await act(async () => vi.advanceTimersByTime(500));
     const region = document.querySelector<HTMLElement>('[role="region"]')!;
     expect(region.textContent).toBe('First line\nSecond line');
     await act(async () => {
         host.querySelector('span')!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
-        region.parentElement!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        region.closest('[id]')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
         vi.advanceTimersByTime(300);
     });
     expect(document.body.contains(region)).toBe(true);
     await act(async () => {
-        region.parentElement!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+        region.closest('[id]')!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
         vi.advanceTimersByTime(300);
     });
     expect(document.body.contains(region)).toBe(false);
