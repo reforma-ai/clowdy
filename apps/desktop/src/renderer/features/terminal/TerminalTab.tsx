@@ -152,7 +152,11 @@ function TerminalBar({
     return (
         <TabStrip
             aria-label="Terminals"
-            end={<ClosePanelButton />}
+            end={
+                <div className={styles.close}>
+                    <ClosePanelButton />
+                </div>
+            }
             afterTabs={
                 <Button
                     className={styles.add}

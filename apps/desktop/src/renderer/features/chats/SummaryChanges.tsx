@@ -219,7 +219,7 @@ export function SummaryChanges({
     }
 
     return (
-        <SummaryGroup title="Workspace" summary={git.place.workspace ? 'Worktree' : 'Main folder'}>
+        <SummaryGroup title="Workspace" summary={git.place.workspace ? 'Worktree' : 'Main worktree'}>
             <div
                 onKeyDown={event => {
                     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
