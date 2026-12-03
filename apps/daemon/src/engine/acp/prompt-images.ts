@@ -1,6 +1,5 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { basename } from 'node:path';
 import { MAX_ATTACHMENTS_PER_MESSAGE } from '@clowdy/protocol';
 
 import { safeImageDimensions } from '../../imageDimensions';
@@ -72,7 +71,7 @@ export async function promptImages(
         if (!image) continue;
         total += file.size;
         count++;
-        content.push({ type: 'text', text: `Attached image: ${basename(file.path)}` }, image);
+        content.push({ type: 'text', text: `Attached image (attachment path: ${JSON.stringify(file.path)})` }, image);
     }
     return content;
 }

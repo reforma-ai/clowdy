@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../stores';
 import { Markdown } from './Markdown';
+import { AttachmentReferences } from './markdown/AttachmentReferences';
 import { type StreamLinks, StreamLinksContext } from './StreamLinks';
 
 // A file chip knows the project's folders, so the text is drawn inside a window that has a project selected.
@@ -133,6 +134,27 @@ describe('Markdown', () => {
         expect(out).toContain('data-streamdown="code-block"');
         expect(out).not.toContain('data-streamdown="code-block-header"');
         expect(out).toContain('aria-label="Copy code"');
+    });
+
+    it('renders attachment references only in the context of their message', () => {
+        const text = 'See `attachment:att_first:Image 1`';
+        const render = (files: { id: string; name: string; mediaType: string; size: number }[]) =>
+            renderToStaticMarkup(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={{}}>
+                        <AttachmentReferences value={files}>
+                            <Markdown text={text} fromPerson />
+                        </AttachmentReferences>
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            );
+        expect(render([{ id: 'att_first', name: 'photo.png', mediaType: 'image/png', size: 1 }])).toContain(
+            'title="photo.png"'
+        );
+        expect(render([{ id: 'att_other', name: 'photo.png', mediaType: 'image/png', size: 1 }])).toContain(
+            'Image 1 unavailable'
+        );
+        expect(html(text)).toContain('data-streamdown="inline-code"');
     });
 
     describe('chips', () => {

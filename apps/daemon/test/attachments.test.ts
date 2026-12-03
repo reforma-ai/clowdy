@@ -326,7 +326,9 @@ describe('chat.send with files', () => {
         const file = await attach(h, project.id, 'screenshot.png', bytes(128), 'image/png');
         h.ok('chat.send', { chatId: chat.id, text: 'Look at this', attachmentIds: [file.id], mode: 'steer' });
         await waitFor(() => engine.steered.length === 1, 'the steer to be sent');
-        expect(engine.steeredFiles[0]).toEqual([{ path: pathOf(h, file), mediaType: 'image/png', size: 128 }]);
+        expect(engine.steeredFiles[0]).toEqual([
+            { id: file.id, path: pathOf(h, file), mediaType: 'image/png', size: 128 },
+        ]);
     });
     test("the stream shows the person's text and the files; the agent gets the text and a list of where they are", async () => {
         const { h, engine, project, chat } = await setup();
@@ -356,13 +358,33 @@ describe('chat.send with files', () => {
         );
         expect(readFileSync(pathOf(h, shot)).length).toBe(214 * 1024);
         expect(engine.turns[0].files).toEqual([
-            { path: pathOf(h, shot), mediaType: 'image/png', size: shot.size },
-            { path: pathOf(h, log), mediaType: 'text/plain', size: log.size },
+            { id: shot.id, path: pathOf(h, shot), mediaType: 'image/png', size: shot.size },
+            { id: log.id, path: pathOf(h, log), mediaType: 'text/plain', size: log.size },
         ]);
 
         // The files now belong to the chat and its run.
         expect(rowOf(h, shot.id)).toMatchObject({ chat_id: chat.id, run_id: runId });
         expect(rowOf(h, log.id)).toMatchObject({ chat_id: chat.id, run_id: runId });
+    });
+
+    test('inline references resolve only to the files on this message, even with duplicate names', async () => {
+        const { h, engine, project, chat } = await setup();
+        const first = await attach(h, project.id, 'same.png', bytes(12), 'image/png');
+        const second = await attach(h, project.id, 'same.png', bytes(15), 'image/png');
+        const other = await attach(h, project.id, 'other.png', bytes(16), 'image/png');
+        const text = `Compare \`attachment:${second.id}:Image 1\` with \`attachment:${other.id}:Image 2\``;
+        const { runId } = h.ok('chat.send', {
+            chatId: chat.id,
+            text,
+            attachmentIds: [first.id, second.id],
+        });
+
+        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
+        expect(userItems(h, runId)).toEqual([{ kind: 'user', text, attachments: [first, second] }]);
+        expect(engine.turns[0].prompt).toContain(
+            `Compare Image 1 (attachment path: ${JSON.stringify(pathOf(h, second))}) with Image 2 (attachment unavailable)`
+        );
+        expect(engine.turns[0].prompt).not.toContain(pathOf(h, other));
     });
 
     test('a message to a busy orchestrator keeps its files while it waits, and its turn carries the same text and list', async () => {
@@ -394,7 +416,9 @@ describe('chat.send with files', () => {
         expect(engine.turns[1].prompt).toBe(
             withAttribution(`Why does it fail?\n\nAttached files:\n- @${pathOf(h, file)} (text/plain, 2 KB)`)
         );
-        expect(engine.turns[1].files).toEqual([{ path: pathOf(h, file), mediaType: file.mediaType, size: file.size }]);
+        expect(engine.turns[1].files).toEqual([
+            { id: file.id, path: pathOf(h, file), mediaType: file.mediaType, size: file.size },
+        ]);
         expect(
             userItems(h, runId)
                 .filter(body => body.kind === 'user')
@@ -422,7 +446,7 @@ describe('chat.send with files', () => {
         restarted.ok('chat.sendQueued', { chatId: chat.id, itemId: queued!.id });
         await waitFor(() => engine.turns.length === 1, 'the queued message after restart');
         expect(engine.turns[0].files).toEqual([
-            { path: pathOf(restarted, file), mediaType: 'image/png', size: file.size },
+            { id: file.id, path: pathOf(restarted, file), mediaType: 'image/png', size: file.size },
         ]);
     });
 
@@ -443,7 +467,9 @@ describe('chat.send with files', () => {
                 `Use this spec\n\nAttached files:\n- @${pathOf(h, file)} (application/pdf, 1.5 KB)`
             ),
         });
-        expect(engine.turns[1].files).toEqual([{ path: pathOf(h, file), mediaType: file.mediaType, size: file.size }]);
+        expect(engine.turns[1].files).toEqual([
+            { id: file.id, path: pathOf(h, file), mediaType: file.mediaType, size: file.size },
+        ]);
     });
 
     test('files alone make a message: the stream item has empty text and the agent gets only the list', async () => {
@@ -917,6 +943,17 @@ describe('names, types and the message block', () => {
         );
         expect(messageWithFiles('', files)).toBe(
             'Attached files:\n- @"/data/a b/shot.png" (image/png, 2 KB)\n- @/data/c/x.log (text/plain, 10 B)'
+        );
+    });
+
+    test('leaves attachment-shaped examples inside fenced code intact', () => {
+        const text = '```md\n`attachment:att_missing:Image 1`\n```';
+        expect(messageWithFiles(text, [])).toBe(text);
+    });
+
+    test('an inline reference without its attachment is unavailable', () => {
+        expect(messageWithFiles('See `attachment:att_missing:Attachment 1`', [])).toBe(
+            'See Attachment 1 (attachment unavailable)'
         );
     });
 });

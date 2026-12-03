@@ -6,6 +6,7 @@ import { isPicture } from '../shared/pictures';
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
 import { MessageActions, type MessageActionsConfig } from './MessageActions';
+import { AttachmentReferences } from './markdown/AttachmentReferences';
 import { personMarkdown } from './personMarkdown';
 import { StreamLinksContext } from './StreamLinks';
 import { SwipeHint } from './SwipeHint';
@@ -46,7 +47,11 @@ export function UserBubble({ text, attachments, at, actions, turn, animateEntry 
     }, [animateEntry]);
     const { taskOfKey, skillOfName, attachmentBlob } = use(StreamLinksContext);
     const previews = useAttachmentPreviews(attachments);
-    const body = <Markdown text={personMarkdown(text, { taskOfKey, skillOfName })} fromPerson />;
+    const body = (
+        <AttachmentReferences value={attachments ?? []}>
+            <Markdown text={personMarkdown(text, { taskOfKey, skillOfName })} fromPerson />
+        </AttachmentReferences>
+    );
     // A swipe is the Reply button's other way in: it needs the same handler and words.
     const swipes = Boolean(actions?.onReply && actions.swipeToReply && text.trim() !== '');
     const row = useSwipeReply<HTMLDivElement>({ enabled: swipes, onReply: () => actions?.onReply?.(text) });
