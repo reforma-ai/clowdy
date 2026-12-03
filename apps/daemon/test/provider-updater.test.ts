@@ -570,7 +570,7 @@ describe('which providers update themselves', () => {
         cursor: 'cursor-agent update',
         copilot: 'copilot update',
         pi: 'pi update --self',
-        hermes: 'hermes update',
+        hermes: 'hermes update --yes',
     };
 
     test.each(Object.entries(commands))('%s runs `%s`', (id, command) => {

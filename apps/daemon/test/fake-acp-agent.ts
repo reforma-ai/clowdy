@@ -129,7 +129,7 @@ const LEVEL_NAMES: Record<string, string> = { xhigh: 'Extra high' };
  * The options an agent reports: the model, and with `FAKE_ACP_EFFORT=1` a reasoning level that follows the model (as Claude's and Codex's do).
  * `FAKE_ACP_EFFORT=thinking` puts another `thought_level` option, with values of its own, in front of it (as Cursor's `thinking` is).
  */
-const modelOptions = (model: string, effort = 'high', mode = 'default') => [
+const allOptions = (model: string, effort: string, mode: string) => [
     {
         id: 'model',
         name: 'Model',
@@ -223,6 +223,12 @@ const modelOptions = (model: string, effort = 'high', mode = 'default') => [
               ]
             : []),
 ];
+
+/** `FAKE_ACP_NO_MODEL=1`: an agent that has no provider yet, which reports every option but the model (Hermes with nothing to run on). */
+const modelOptions = (model: string, effort = 'high', mode = 'default') =>
+    allOptions(model, effort, mode).filter(
+        option => process.env.FAKE_ACP_NO_MODEL !== '1' || option.category !== 'model'
+    );
 
 const sessionOptions = () =>
     process.env.FAKE_ACP_LEGACY_MODELS === '1'

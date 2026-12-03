@@ -35,12 +35,14 @@ export function parseSignInOutput(output: string): { url?: string; code?: string
     // A terminal hyperlink names its target apart from its text: the last one is the one on screen.
     const hyperlinks = [...output.matchAll(OSC_LINK)].map(match => match[1]!);
     const plain = output.replace(ESCAPES, '');
-    const printed = [...plain.matchAll(URL_IN_TEXT)]
+    const links = [...plain.matchAll(URL_IN_TEXT)]
         .map(match => match[0].replace(/[.,;:)\]]+$/, ''))
-        .find(link => !LOOPBACK.test(link));
-    const url = hyperlinks.at(-1) ?? printed;
+        .filter(link => !LOOPBACK.test(link));
     // Not inside a link: its ids and states have the shape of a code too.
     const code = /\b[A-Z0-9]{4,5}-[A-Z0-9]{4,5}\b/.exec(plain.replace(URL_IN_TEXT, ' '))?.[0];
+    // A program that names its portal first and the page for the code after (`Portal: https://portal.example.com`, `Open: https://portal.example.com/approve?user_code=ABCD-1234`) means the page with the code.
+    const printed = (code && links.find(link => link.includes(code))) || links[0];
+    const url = hyperlinks.at(-1) ?? printed;
 
     return {
         ...(url && { url }),
