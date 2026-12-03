@@ -157,7 +157,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             (agent.release?.state === 'unknown' ||
                                 agent.release?.state === 'current' ||
                                 agent.release?.state === 'checking') && (
-                                <Text as="span" variant="xs" color="secondary">
+                                <Text as="span" variant="xs" color="secondary" className={styles.checkUpdates}>
                                     <Button
                                         variant="inline"
                                         isPending={rescanning || agent.release?.state === 'checking'}

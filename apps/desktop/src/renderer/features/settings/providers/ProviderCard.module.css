@@ -30,7 +30,7 @@
 
 .title {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     flex-wrap: wrap;
     gap: var(--spacing-md);
     min-width: 0;
@@ -38,6 +38,11 @@
 
 .version {
     flex-shrink: 0;
+}
+
+.checkUpdates {
+    display: inline-flex;
+    align-items: center;
 }
 
 .actions {
