@@ -84,7 +84,7 @@ import type { ClipboardFile } from '../../../shared/bridge';
 import type { ReplyMessage } from '../../stream/MessageActions';
 
 /** What a press on the card's empty parts must leave alone: the controls, which take the press themselves. */
-const CONTROLS = 'button, [role="button"], [role="combobox"], [contenteditable="true"], a, input';
+const CONTROLS = 'button, [role="button"], [role="combobox"], [contenteditable="true"], [draggable="true"], a, input';
 
 /** The height of one line of the field in px, as the card sets it (`--spacing-20`): the field's own minimum is counted in px. */
 const LINE_HEIGHT = 20;

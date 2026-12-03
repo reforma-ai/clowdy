@@ -57,6 +57,10 @@
         }
     }
 
+    .attachment[draggable='true'] {
+        -webkit-user-drag: element;
+    }
+
     @media (hover: hover) {
         .attachment.pressable {
             transition:
