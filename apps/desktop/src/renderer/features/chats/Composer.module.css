@@ -65,10 +65,6 @@
     max-height: calc(4 * var(--spacing-20));
 }
 
-.fieldBox[data-has-toggle] .field :global([contenteditable='true']) {
-    padding-inline-end: var(--spacing-32);
-}
-
 .collapse {
     position: absolute;
     inset-block-start: var(--spacing-sm);

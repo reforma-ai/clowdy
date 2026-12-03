@@ -269,7 +269,7 @@ export function Composer({
             const contentHeight = editor.scrollHeight;
             if (minimum) editor.style.setProperty('min-height', minimum, priority);
             else editor.style.removeProperty('min-height');
-            const long = contentHeight > lineHeight * 4 + 1;
+            const long = contentHeight >= lineHeight * 8 - 1;
             setCanCollapse(long);
             if (!long) setCollapsed(false);
         };
@@ -1023,12 +1023,7 @@ export function Composer({
                             </div>
                         )}
 
-                        <div
-                            ref={fieldBox}
-                            className={styles.fieldBox}
-                            data-collapsed={collapsed || undefined}
-                            data-has-toggle={canCollapse || collapsed || undefined}
-                        >
+                        <div ref={fieldBox} className={styles.fieldBox} data-collapsed={collapsed || undefined}>
                             <RichInput
                                 ref={field}
                                 disabled={draftLocked}

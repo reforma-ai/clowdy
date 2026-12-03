@@ -172,9 +172,29 @@ afterEach(() => {
 });
 
 describe('Composer', () => {
+    it('offers collapse from eight rendered lines, not six or seven', async () => {
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{} as DOMRect] as unknown as DOMRectList);
+        const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(120);
+        await mount(accepted);
+        type('Six lines');
+        await act(async () => {});
+        expect(button('Collapse composer')).toBeNull();
+
+        height.mockReturnValue(140);
+        type(' Seven');
+        await act(async () => {});
+        expect(button('Collapse composer')).toBeNull();
+
+        height.mockReturnValue(160);
+        type(' Eight');
+        await act(async () => {});
+        expect(button('Collapse composer')).not.toBeNull();
+        vi.restoreAllMocks();
+    });
+
     it('collapses a long draft and restores it without changing the text', async () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{} as DOMRect] as unknown as DOMRectList);
-        vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(120);
+        vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(160);
         await mount(accepted);
         type('A long draft');
         await act(async () => {});
@@ -191,7 +211,7 @@ describe('Composer', () => {
 
     it('removes the collapse control after a collapsed draft becomes short', async () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{} as DOMRect] as unknown as DOMRectList);
-        const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(120);
+        const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(160);
         await mount(accepted);
         type('A long draft');
         await act(async () => {});
@@ -211,7 +231,7 @@ describe('Composer', () => {
     it('measures the draft without counting the editor minimum height', async () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{} as DOMRect] as unknown as DOMRectList);
         vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
-            return this.style.minHeight === '0px' ? (this.textContent ? 120 : 20) : 200;
+            return this.style.minHeight === '0px' ? (this.textContent ? 160 : 20) : 200;
         });
         await mount(accepted);
         field().style.minHeight = '200px';
