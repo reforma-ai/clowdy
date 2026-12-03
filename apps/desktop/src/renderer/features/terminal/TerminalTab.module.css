@@ -9,7 +9,8 @@
 }
 
 /* The same distance from the right edge as the file manager's button at the end of its tab strip. */
-.add {
+.add,
+.close {
     flex: none;
     margin-inline-end: var(--spacing-6);
 }
