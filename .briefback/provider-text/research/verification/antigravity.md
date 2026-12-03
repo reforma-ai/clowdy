@@ -1,8 +1,8 @@
 # Antigravity
 
-Verdict: **unchecked for a live answer, wire-level pass.** A custom agent with no tools and our own system prompt is possible and was seen on the wire. The hosted model itself answered HTTP 503 `No capacity available for model gemini-4-hydrogen-<level> on the server` to every real call in this pass (all four levels, about 00:42 to 00:55 local time on 2026-12-03), so no real answer, no real parse and no real time were observed. The candidate below is a recipe on paper plus the wire proof, not a recipe that ran end to end on the owner's login.
+Verdict: **unchecked for a live answer, wire-level pass.** A custom agent with no tools and our own system prompt is possible and was seen on the wire. The hosted model itself answered HTTP 503 `No capacity available for model gemini-4-hydrogen-<level> on the server` to every real call in this pass (all four levels, from about 00:42 to 01:10 local time on 2026-12-03; the account offers only these four, which an invalid `--model` lists), so no real answer, no real parse and no real time were observed. The candidate below is a recipe on paper plus the wire proof, not a recipe that ran end to end on the owner's login.
 
-`agy` 1.5.22, macOS. Real calls on the owner's login that reached the model: 7, all ended in 503 retries (none answered). Stand-in runs (no model, no login): 14. Harmless text only.
+`agy` 1.5.22, macOS. Real calls on the owner's login that reached the model: 8, all ended in 503 retries (none answered). Stand-in runs (no model, no login): 14. Harmless text only.
 
 ## The candidate recipe
 
@@ -60,7 +60,7 @@ The stand-in is a tiny Bun server (a copy of what the Copilot and Hermes pages u
 
 ## What I could not check
 
-- Any answer from the real model: 503 for `gemini-4-hydrogen-high` (default), `-xhigh`, `-medium`, `-low`, on 7 calls, including one with the candidate recipe. So: no real parse, no real time, no real check that `date` and a file write are refused (on the wire there is no `run_command` or `write_file` in the request, so the model has no way to call them).
+- Any answer from the real model: 503 for `gemini-4-hydrogen-high` (default), `-xhigh`, `-medium`, `-low`, on 8 calls, including two with the candidate recipe. So: no real parse, no real time, no real check that `date` and a file write are refused (on the wire there is no `run_command` or `write_file` in the request, so the model has no way to call them).
 - Whether the hosted route builds the same request as the direct route (same CLI, but not compared).
 - Hooks, plugins, and whether `--settings` has a key that turns MCP off.
 - The 30 s budget: the default of the CLI is to retry a 503 for as long as the print timeout allows (it retried 6 times in 90 s before my timer killed it).
@@ -68,4 +68,4 @@ The stand-in is a tiny Bun server (a copy of what the Copilot and Hermes pages u
 
 ## Temp folders and leftovers
 
-Removed by me: the seven conversations of the real calls (`agy conversations clean --yes`) and their `brain/<id>` folders. Left: `log/cli-*.log` files (the CLI's own, rotating), `implicit/*.pb`, and `cache/last_conversations.json` entries for `/tmp/ptv/work/a1`, `a8` and `a13` (my temp folders, which I delete).
+Removed by me: the eight conversations of the real calls (`agy conversations clean --yes <id>`, explicit ids only) and their `brain/<id>` folders, and the three entries of my temp folders in `cache/last_conversations.json` (a file my first run created; it is now `{}`). Left: `log/cli-*.log` files (the CLI's own, rotating) and `implicit/*.pb`. Four conversations that were in the list when I started (from `acp-worker` logs, i.e. the app's own ACP sessions) were gone by 01:09; I ran no `clean` that could match them.
