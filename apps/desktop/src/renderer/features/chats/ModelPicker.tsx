@@ -500,8 +500,19 @@ function ModelList({
         : shown
           ? noteOf(shown)
           : undefined;
-    const defaultSelected =
-        shown && shown.id === choice.engine && !choice.model && rows.length === 0 && note && !note.busy;
+    // A remembered model that is not currently listed must be clearable even while discovery is pending or other models are available.
+    const missingChoice = choice.model !== undefined && held.model === undefined;
+    // A picker with choices of its own (a delegation role keeps only a model, and clears it with "Use default" or "Inherit orchestrator") has no "provider default": its pick would be ignored.
+    const defaultProvider = alternatives
+        ? undefined
+        : shown
+          ? (shown.id === choice.engine && missingChoice) || (main.length === 0 && note && !note.busy)
+              ? shown
+              : undefined
+          : recentView && missingChoice
+            ? held.provider
+            : undefined;
+    const defaultSelected = defaultProvider && defaultProvider.id === choice.engine && !choice.model;
     const selected =
         held.provider && held.model && (recentView || held.provider.id === shown?.id)
             ? rowKey(held.provider.id, held.model.id)
@@ -540,8 +551,8 @@ function ModelList({
     }, [flyoutOpen]);
 
     const pickKey = (key: unknown) => {
-        if (key === 'default-provider' && shown) {
-            onPickDefault(shown);
+        if (key === 'default-provider' && defaultProvider) {
+            onPickDefault(defaultProvider);
 
             return;
         }
@@ -633,7 +644,7 @@ function ModelList({
                         <Text className={styles.noteText}>No available provider</Text>
                     </div>
                 )}
-                <Show when={main.length > 0 || (shown !== undefined && note !== undefined && !note.busy)}>
+                <Show when={main.length > 0 || defaultProvider !== undefined}>
                     {/* One list per provider: the rows of another provider would otherwise be matched to the key the old list had focused, and Tab would land on its last row. */}
                     <ListBox
                         key={shown?.id ?? RECENT_TAB}
@@ -652,14 +663,15 @@ function ModelList({
                         }}
                     >
                         <For each={main}>{entry => renderRow(entry)}</For>
-                        {shown && main.length === 0 && note && !note.busy && (
+                        {defaultProvider && (
                             <ListBoxItem
                                 id="default-provider"
-                                data-engine={shown.id}
+                                data-engine={defaultProvider.id}
                                 text="Use provider default"
-                                icon={<ProviderIcon agentId={shown.id} size={16} aria-hidden="true" />}
+                                aria-label={recentView ? `Use provider default, ${defaultProvider.name}` : undefined}
+                                icon={<ProviderIcon agentId={defaultProvider.id} size={16} aria-hidden="true" />}
                                 endAffix={
-                                    choice.engine === shown.id && !choice.model ? (
+                                    choice.engine === defaultProvider.id && !choice.model ? (
                                         <Check aria-hidden="true" />
                                     ) : undefined
                                 }

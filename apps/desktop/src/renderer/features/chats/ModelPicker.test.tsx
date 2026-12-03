@@ -721,6 +721,170 @@ describe('the reasoning levels', () => {
 });
 
 describe('when the models are not there', () => {
+    it.each([
+        ['unavailable', { state: 'unavailable', models: [] } as AgentModels],
+        ['empty', { state: 'ok', models: [] } as AgentModels],
+        ['other models', models(['another'])],
+    ])('clears a remembered model when discovery returns %s', async (_scenario, answer) => {
+        await setup(
+            { engine: 'cursor', model: 'retired', effort: 'high' },
+            {
+                change: data => {
+                    data.agentModels.cursor = answer;
+                },
+            },
+            ['cursor']
+        );
+        await openList();
+
+        await press(optionNamed('Use provider default'));
+
+        expect(picks).toEqual([{ engine: 'cursor' }]);
+    });
+
+    it('clears a remembered model while discovery is still running', async () => {
+        await setup(
+            { engine: 'cursor', model: 'retired' },
+            { read: () => new Promise<AgentModels>(() => undefined), preload: false },
+            ['cursor']
+        );
+        await openList();
+
+        await press(optionNamed('Use provider default'));
+
+        expect(picks).toEqual([{ engine: 'cursor' }]);
+    });
+
+    it('offers the default beside the rows of the provider whose model is not listed, and on no other provider', async () => {
+        await setup({ engine: 'claude', model: 'retired', effort: 'high' });
+        await openList();
+
+        expect(texts(options())).toContain('Use provider default');
+        expect(options().length).toBeGreaterThan(2);
+        expect(options().filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([]);
+
+        await press(tabNamed('Codex'));
+
+        expect(texts(options())).not.toContain('Use provider default');
+
+        // A model of the list is still an ordinary pick, with its level.
+        await press(optionNamed('GPT-6 Sol'));
+
+        expect(picks).toHaveLength(1);
+        expect(picks[0]).toMatchObject({ engine: 'codex', model: 'gpt-6-sol' });
+    });
+
+    it('does not offer the default for a model that is listed, once a late list has come', async () => {
+        const arrive: (() => void)[] = [];
+        const read = (_agentId: string, fixture: AgentModels) =>
+            new Promise<AgentModels>(resolve => {
+                arrive.push(() => resolve(fixture));
+            });
+
+        await setup(opus, { read, preload: false });
+        await openList();
+
+        expect(texts(options())).toEqual(['Use provider default']);
+
+        await act(async () => arrive.forEach(resolve => resolve()));
+        await draw();
+
+        expect(texts(options())).not.toContain('Use provider default');
+        expect(options().filter(option => option.getAttribute('aria-selected') === 'true')).toHaveLength(1);
+    });
+
+    it('keeps the default beside a failed read and its Retry, and after the retry brings other models', async () => {
+        let fail = true;
+        const read = async (agentId: string, fixture: AgentModels) => {
+            if (fail && agentId === 'codex') throw new Error('The daemon is away');
+
+            return fixture;
+        };
+
+        await setup({ engine: 'codex', model: 'retired', effort: 'high' }, { read });
+        await openList();
+
+        const note = () => listLayer().querySelector<HTMLElement>('[data-provider="codex"]')!;
+
+        expect(note().textContent).toContain('The daemon is away');
+        expect(texts(options())).toEqual(['Use provider default']);
+
+        fail = false;
+        await press(note().querySelector('button'));
+        await draw();
+
+        expect(listLayer().querySelector('[class*="note"]')).toBeNull();
+        expect(texts(options())).toContain('GPT-6 Sol');
+        expect(texts(options())).toContain('Use provider default');
+
+        await press(optionNamed('Use provider default'));
+
+        expect(picks).toEqual([{ engine: 'codex' }]);
+    });
+
+    it('offers no provider default to a picker that has choices of its own (a role that saves only a model)', async () => {
+        const choices: string[] = [];
+
+        // As the delegation settings hold it: a saved model that the provider no longer lists, and "Use default" / "Inherit orchestrator" to clear it.
+        await setup({ engine: 'claude', model: 'retired', effort: 'high' });
+        props = {
+            ...props,
+            alternatives: {
+                options: [
+                    { id: 'default', label: 'Use default' },
+                    { id: 'inherit', label: 'Inherit orchestrator' },
+                ],
+                onPick: id => choices.push(id),
+            },
+        };
+        await draw();
+        await open();
+
+        expect(options().length).toBeGreaterThan(2);
+        expect(texts(options())).not.toContain('Use provider default');
+
+        // An agent that lists nothing offers none either: its note and Retry are all it has.
+        await setup(
+            { engine: 'cursor', model: 'retired' },
+            {
+                change: data => {
+                    data.agentModels.cursor = { state: 'unavailable', models: [], detail: 'Cursor is not signed in' };
+                },
+            },
+            ['cursor']
+        );
+        props = {
+            ...props,
+            alternatives: {
+                options: [{ id: 'inherit', label: 'Inherit orchestrator' }],
+                onPick: id => choices.push(id),
+            },
+        };
+        await draw();
+
+        expect(texts(options())).not.toContain('Use provider default');
+        expect(listLayer().textContent).toContain('Cursor is not signed in');
+    });
+
+    it('checks the default once it is the choice of a provider that lists nothing', async () => {
+        await setup(
+            { engine: 'cursor' },
+            {
+                change: data => {
+                    data.agentModels.cursor = { state: 'unavailable', models: [], detail: 'Cursor is not signed in' };
+                },
+            },
+            ['cursor']
+        );
+        await openList();
+
+        const row = optionNamed('Use provider default');
+
+        expect(row.getAttribute('aria-selected')).toBe('true');
+        await press(row);
+        expect(picks).toEqual([]);
+    });
+
     it('shows the model by its id, or "Model", with a small spinner while the list is read, and the list area spins too', async () => {
         const read = vi.fn(() => new Promise<AgentModels>(() => undefined));
 
@@ -741,7 +905,7 @@ describe('when the models are not there', () => {
         expect(tabs()).toHaveLength(3);
         expect(listLayer().querySelectorAll('[role="status"]')).toHaveLength(1);
         expect(listLayer().textContent).toContain('Reading the models…');
-        expect(options()).toEqual([]);
+        expect(texts(options())).toEqual(['Use provider default']);
 
         await setup({ engine: 'claude' }, { read, preload: false });
 
@@ -1399,7 +1563,7 @@ describe('the recent models tab', () => {
         await openList();
 
         expect(selectedTab()).toEqual(['Recent models']);
-        expect(options()).toEqual([]);
+        expect(texts(options())).toEqual(['Use provider default']);
         expect(listLayer().textContent).toContain('Reading the models…');
     });
 
@@ -1409,8 +1573,37 @@ describe('the recent models tab', () => {
         await openList();
 
         expect(selectedTab()).toEqual(['Recent models']);
-        expect(options()).toEqual([]);
+        expect(texts(options())).toEqual(['Use provider default']);
         expect(listLayer().textContent).toContain('Recent models are not available');
+        await press(optionNamed('Use provider default'));
+        expect(picks).toEqual([{ engine: 'claude' }]);
+    });
+
+    it('offers the default under the recent models that are listed when the model in force is not', async () => {
+        rememberRecent(['claude', 'retired'], ['codex', 'gpt-6-sol'], ['claude', 'opus']);
+        await setup({ engine: 'claude', model: 'retired', effort: 'high' });
+        await openList();
+
+        expect(selectedTab()).toEqual(['Recent models']);
+        expect(texts(options())).toEqual(['GPT-6 Sol', 'Opus 5.5', 'Use provider default']);
+        expect(optionNamed('Use provider default').getAttribute('aria-label')).toBe(
+            'Use provider default, Claude Code'
+        );
+        expect(checked()).toEqual([]);
+
+        await press(optionNamed('Use provider default'));
+
+        expect(picks).toEqual([{ engine: 'claude' }]);
+    });
+
+    it('still picks a recent model while the default is offered', async () => {
+        rememberRecent(['claude', 'retired'], ['codex', 'gpt-6-sol']);
+        await setup({ engine: 'claude', model: 'retired', effort: 'high' });
+        await openList();
+        await press(optionNamed('GPT-6 Sol'));
+
+        expect(picks).toHaveLength(1);
+        expect(picks[0]).toMatchObject({ engine: 'codex', model: 'gpt-6-sol' });
     });
 
     it('shows its name as a tooltip when it is reached with the keyboard', async () => {
