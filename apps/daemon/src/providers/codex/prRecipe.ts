@@ -3,10 +3,10 @@ import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
 import { runProgram } from '../../process/run';
-import { PullRequestDescriptionError } from '../prDescription';
+import { PullRequestDescriptionError } from '../descriptionError';
 
-import type { GenerateTarget } from '../generate';
 import type { ComparisonInput } from '../prDescription';
+import type { GenerateTarget } from '../recipe';
 
 /** Reads newline-delimited events without retaining the command output from earlier tool calls. */
 class CodexEvents {

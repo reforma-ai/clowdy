@@ -4,9 +4,9 @@ import { join } from 'node:path';
 
 import { runProgram } from '../process/run';
 import { CHAT_TITLE_INSTRUCTIONS } from './chatTitle';
-import { GenerateFailure } from './generate';
+import { GenerateFailure } from './recipe';
 
-import type { PrepareContext, Prepared, Recipe } from './generate';
+import type { PrepareContext, Prepared, Recipe } from './recipe';
 
 const INSTRUCTIONS = 'You write git commit messages. Reply with the single line asked for, nothing else.';
 

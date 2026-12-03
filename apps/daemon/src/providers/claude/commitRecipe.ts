@@ -1,4 +1,4 @@
-import type { Recipe } from '../generate';
+import type { Recipe } from '../recipe';
 
 const INSTRUCTIONS = 'You write git commit messages. Reply with the single line asked for, nothing else.';
 
