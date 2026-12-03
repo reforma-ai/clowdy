@@ -111,6 +111,7 @@
 
 .waitingNotice > :first-child {
     min-width: min(100%, 18rem);
+    white-space: pre-line;
 }
 
 .countdown {
