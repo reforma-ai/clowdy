@@ -30,6 +30,7 @@ export const CornerMascot = observer(function CornerMascot() {
     const startTimer = useRef<number | undefined>(undefined);
     const svg = useRef<SVGSVGElement>(null);
     const [near, setNear] = useState(false);
+    const [watchingComposer, setWatchingComposer] = useState(false);
     const [highLoad, setHighLoad] = useState(false);
     const [starting, setStarting] = useState(false);
     const [celebrating, setCelebrating] = useState(false);
@@ -169,29 +170,67 @@ export const CornerMascot = observer(function CornerMascot() {
                 svg.current.style.transform = `rotate(${tilt}deg)`;
             }
         };
+        let pointer: { x: number; y: number; overChrome: boolean } | undefined;
+        let focused: Element | null = null;
+        let windowFocused = document.hasFocus();
+        const update = () => {
+            const editor = document.activeElement;
+            focused =
+                windowFocused &&
+                editor instanceof Element &&
+                editor.matches('[contenteditable="true"]') &&
+                editor.closest('[data-message-composer]')
+                    ? editor
+                    : null;
+            setWatchingComposer(!!focused);
+            if (focused) {
+                const rect = focused.getBoundingClientRect();
+                track(rect.left + rect.width / 2, rect.top + rect.height / 2, true);
+            } else if (pointer) {
+                track(pointer.x, pointer.y, pointer.overChrome);
+            } else {
+                reset();
+            }
+        };
         let native = false;
         let generation = 0;
         const move = (event: PointerEvent) => {
             native = false;
             generation++;
-            track(
-                event.clientX,
-                event.clientY,
-                event.target instanceof Element && !!event.target.closest('[data-mascot-chrome]')
-            );
+            pointer = {
+                x: event.clientX,
+                y: event.clientY,
+                overChrome: event.target instanceof Element && !!event.target.closest('[data-mascot-chrome]'),
+            };
+            update();
         };
         const reset = () => {
             if (face.current) face.current.style.transform = '';
             if (svg.current) svg.current.style.transform = '';
             setNear(false);
         };
+        const blur = () => {
+            windowFocused = false;
+            pointer = undefined;
+            native = false;
+            generation++;
+            update();
+        };
+        const focus = () => {
+            windowFocused = true;
+            update();
+        };
         const leave = (event: PointerEvent) => {
-            if (!event.relatedTarget) reset();
+            if (!event.relatedTarget) {
+                pointer = undefined;
+                update();
+            }
         };
         let stopped = false;
         let pending = false;
         const interval = window.setInterval(() => {
-            if (!window.desktop?.titlePointer || pending) return;
+            update();
+            if (!windowFocused || !window.desktop?.titlePointer || pending) return;
             pending = true;
             const requested = generation;
             void window.desktop
@@ -200,10 +239,12 @@ export const CornerMascot = observer(function CornerMascot() {
                     if (stopped || requested !== generation) return;
                     if (point) {
                         native = true;
-                        track(point.x, point.y, true);
+                        pointer = { x: point.x, y: point.y, overChrome: true };
+                        update();
                     } else if (native) {
                         native = false;
-                        reset();
+                        pointer = undefined;
+                        update();
                     }
                 })
                 .catch(() => {})
@@ -211,15 +252,21 @@ export const CornerMascot = observer(function CornerMascot() {
                     pending = false;
                 });
         }, 100);
+        document.addEventListener('focusin', update);
+        document.addEventListener('focusout', update);
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerout', leave);
-        window.addEventListener('blur', reset);
+        window.addEventListener('blur', blur);
+        window.addEventListener('focus', focus);
         return () => {
             stopped = true;
             window.clearInterval(interval);
+            document.removeEventListener('focusin', update);
+            document.removeEventListener('focusout', update);
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerout', leave);
-            window.removeEventListener('blur', reset);
+            window.removeEventListener('blur', blur);
+            window.removeEventListener('focus', focus);
         };
     }, []);
 
@@ -233,7 +280,7 @@ export const CornerMascot = observer(function CornerMascot() {
                     ? 'happy'
                     : starting
                       ? 'starting'
-                      : near
+                      : near || watchingComposer
                         ? 'curious'
                         : attention
                           ? 'waiting'
