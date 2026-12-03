@@ -385,7 +385,7 @@ function WaitingNotice({ message, until }: { message: string; until?: number }) 
             <AlertDescription>{elapsed ? 'Usage limit reached, waiting to continue' : message}</AlertDescription>
             {remaining && (
                 <AlertAction className={styles.countdown} aria-live="off">
-                    <Chip tone="warning" size="sm">{`Continue in ${remaining}`}</Chip>
+                    <Chip shape="pill" size="sm">{`Continue in ${remaining}`}</Chip>
                 </AlertAction>
             )}
         </Alert>
