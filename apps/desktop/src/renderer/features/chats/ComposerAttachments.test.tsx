@@ -288,6 +288,46 @@ describe('Composer files', () => {
         expect(sent[0]).toMatchObject({ attachmentIds: ['a-fast.txt', 'a-slow.txt'] });
     });
 
+    it('sends a dropped reference to the same file after reordering and reopening', async () => {
+        uploads.mockImplementation(async (_projectId: string, file: File) =>
+            sentFile(file, file.name === 'first.txt' ? 'att_first' : 'att_second')
+        );
+        await mount();
+        await pick(
+            new File(['a'], 'first.txt', { type: 'text/plain' }),
+            new File(['bb'], 'second.txt', { type: 'text/plain' })
+        );
+        const reference = transfer();
+        await act(async () => {
+            tiles()[0].dispatchEvent(drag('dragstart', reference));
+            field().dispatchEvent(drag('drop', reference));
+        });
+        const reorder = transfer();
+        await act(async () => {
+            tiles()[0].dispatchEvent(drag('dragstart', reorder));
+            tiles()[1].dispatchEvent(drag('drop', reorder, 1));
+        });
+        await act(async () => root.render(null));
+        await mount();
+        await act(async () => button('Send')!.click());
+        expect(sent[0]).toMatchObject({
+            text: '`attachment:att_first:Attachment 1`',
+            attachmentIds: ['att_second', 'att_first'],
+        });
+    });
+
+    it('removes the reference when its attachment is removed', async () => {
+        await mount();
+        await pick(new File(['a'], 'first.txt', { type: 'text/plain' }));
+        const reference = transfer();
+        await act(async () => {
+            tiles()[0].dispatchEvent(drag('dragstart', reference));
+            field().dispatchEvent(drag('drop', reference));
+        });
+        await act(async () => button('Remove first.txt')!.click());
+        expect([filesOf(chat.id).length, editor().getText().trim()]).toEqual([0, '']);
+    });
+
     it('copies a dragged attachment to another project without removing the original', async () => {
         await mount(accepted, { projectId: 'p-copy-one' });
         await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));

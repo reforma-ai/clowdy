@@ -5,6 +5,7 @@ import { SkillChip } from '../../../features/chats/MentionChip';
 import { currentPlace } from '../../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../../stores';
 import { StreamLinksContext } from '../../StreamLinks';
+import { AttachmentReference, AttachmentReferences } from '../AttachmentReferences';
 import { ChatReferenceChip } from '../ChatReferenceChip';
 import { ClipboardChip } from '../ClipboardChip';
 import { chipLabelFromPath } from '../chipPath';
@@ -23,7 +24,10 @@ type StreamdownInlineCodeProps = ComponentProps<'code'> & ExtraProps;
 export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     const { children, ...rest } = sanitizeStreamdownProps(props);
     const { taskOfKey, skillOfName, chatOfId } = use(StreamLinksContext);
+    const attachments = use(AttachmentReferences);
     const text = children?.toString() ?? '';
+    if (attachments && /^attachment:[a-zA-Z0-9_-]+:(?:Image|Attachment) [1-9][0-9]*$/.test(text))
+        return <AttachmentReference text={text} />;
     const chat = text.startsWith('chat:') ? chatOfId?.(text.slice(5)) : undefined;
 
     if (chat) {
