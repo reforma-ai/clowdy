@@ -14,6 +14,7 @@
     top: -13px;
     overflow: visible;
     transform-origin: 50% 50%;
+    transition: transform 180ms ease-out;
 }
 
 .cloud {
@@ -101,13 +102,13 @@
     0%,
     75%,
     100% {
-        opacity: 0;
-        transform: translateY(0);
+        opacity: 1;
+        transform: translateY(2px);
     }
     80%,
     88% {
-        opacity: 1;
-        transform: translateY(2px);
+        opacity: 0;
+        transform: translateY(0);
     }
 }
 @keyframes blink {
@@ -122,13 +123,17 @@
     }
 }
 @media (prefers-reduced-motion: reduce) {
+    .host svg {
+        transform: none !important;
+        transition: none;
+    }
     .openEyes,
     .host[data-expression='working'] .openEyes,
     .host[data-expression='working'] .brows {
         animation: none;
     }
     .host[data-expression='working'] .brows {
-        opacity: 0;
+        opacity: 1;
     }
     .face {
         transform: none !important;
