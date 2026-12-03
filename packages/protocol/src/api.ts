@@ -207,6 +207,8 @@ export const ROUTES = {
     briefbackUpdate: '/v1/skills/briefback/update',
     agents: '/v1/agents',
     agentModels: (agentId: string) => `/v1/agents/${encodeURIComponent(agentId)}/models`,
+    /** `POST` opens a terminal with the agent's sign-in command typed and run (`AgentInfo.canSignInInTerminal`); see `terminals.ts`. */
+    agentSignInTerminal: (agentId: string) => `/v1/agents/${encodeURIComponent(agentId)}/sign-in-terminal`,
     shutdown: '/v1/shutdown',
 } as const;
 

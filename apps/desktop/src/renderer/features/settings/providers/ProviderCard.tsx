@@ -8,7 +8,7 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 
-import { AccountLine, AccountNotice, SignInAction, SignInPanel } from './Account';
+import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
 import styles from './ProviderCard.module.css';
 import { ProviderIcon } from './ProviderIcon';
 import { PermissionPresets, ProviderAdvanced, ProviderSettings } from './ProviderSettings';
@@ -256,6 +256,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                     </Text>
                 )}
                 <SignInPanel agent={agent} commands={commands} className={styles.signIn} />
+                <SignInTerminalPanel agent={agent} commands={commands} className={styles.signIn} />
             </SettingsLayout.Block>
 
             {usage && (

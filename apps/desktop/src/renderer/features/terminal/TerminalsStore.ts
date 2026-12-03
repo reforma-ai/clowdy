@@ -56,13 +56,18 @@ export class TerminalsStore {
     sessions: TerminalSession[] = [];
     /** The terminal each place shows, by `projectId/folderId` or `projectId/workspaceId`; the last one made when a place has not chosen. */
     chosen = new Map<string, string>();
+    /** The terminal each agent's sign-in runs in on this host (`startSignIn`), by agent id: the Providers page shows it in the agent's card, and finds it again when it comes back. */
+    signIns = new Map<string, TerminalSession>();
     error = '';
     readonly #loaded = new Map<ProjectId, Promise<void>>();
     /** The shells being made for a place with none, keyed as `chosen` is, so two asks at once make one. */
     readonly #starting = new Map<string, Promise<TerminalSession | undefined>>();
 
     constructor(
-        readonly transport: Pick<Transport, 'listTerminals' | 'createTerminal' | 'closeTerminal' | 'openTerminal'>
+        readonly transport: Pick<
+            Transport,
+            'listTerminals' | 'createTerminal' | 'createSignInTerminal' | 'closeTerminal' | 'openTerminal'
+        >
     ) {
         makeAutoObservable<TerminalsStore, 'transport'>(this, { transport: false });
     }
@@ -170,6 +175,36 @@ export class TerminalsStore {
         }
     }
 
+    /**
+     * Opens the terminal of an agent's sign-in on this host (`Transport.createSignInTerminal`): the daemon types the login command and runs it, and the terminal ends with it.
+     * One at a time for an agent: the one it has is returned while it still runs. Resolves `undefined` when none could be made (`error` says why).
+     */
+    async startSignIn(agentId: string): Promise<TerminalSession | undefined> {
+        const held = this.signIns.get(agentId);
+
+        if (held?.isRunning) return held;
+
+        try {
+            const info = await this.transport.createSignInTerminal(agentId, FIRST_SIZE);
+
+            return runInAction(() => {
+                this.error = '';
+
+                const session = this.#adopt(info);
+
+                this.signIns.set(agentId, session);
+
+                return session;
+            });
+        } catch (error) {
+            runInAction(() => {
+                this.error = errorMessage(error);
+            });
+
+            return undefined;
+        }
+    }
+
     /** Ends the shell and forgets it. */
     async close(session: TerminalSession): Promise<void> {
         this.forget(session);
@@ -188,6 +223,8 @@ export class TerminalsStore {
         session.view?.dispose();
         session.view = undefined;
         this.sessions = this.sessions.filter(candidate => candidate !== session);
+
+        for (const [agentId, held] of this.signIns) if (held === session) this.signIns.delete(agentId);
     }
 
     /** Ends every view and forgets everything. */
@@ -195,6 +232,7 @@ export class TerminalsStore {
         for (const session of this.sessions) session.view?.dispose();
 
         this.sessions = [];
+        this.signIns.clear();
         this.chosen.clear();
         this.#loaded.clear();
         this.#starting.clear();
