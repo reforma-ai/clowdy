@@ -38,6 +38,17 @@ afterEach(() => {
 });
 
 describe('AppearancePage', () => {
+    it('defaults to star and maps the removed cloud to flower', () => {
+        const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+        expect(button('Star').getAttribute('aria-pressed')).toBe('true');
+        act(() => {
+            localStorage.setItem('clowdy:mascot-appearance', JSON.stringify({ shape: 'Cloud', color: 'Pink' }));
+            window.dispatchEvent(new Event('storage'));
+        });
+        expect(button('Flower').getAttribute('aria-pressed')).toBe('true');
+        expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
+    });
+
     it('persists mascot choices and restores them when reopened', () => {
         const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
         act(() => {
