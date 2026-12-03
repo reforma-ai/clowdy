@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { commitMessageSetting } from '../engine/acp/catalog';
 import { failedRead, openedSession } from './acp-options';
 import { RpcError } from './appserver';
+import { copilotModels } from './copilot-models';
 import { copilotCommitRecipe, copilotTitleRecipe } from './copilot-text';
 import { pullRequestFrom } from './pullRequestRecipe';
 
@@ -67,9 +68,13 @@ async function copilotRead(context: ProbeContext): Promise<ProviderRead> {
  * (one request, "0.28 AI Credits" by its own `/usage`) was run through a throwaway daemon, as the owner asked for no more: `Bash` ran `wc -l notes.md fruit.txt` and answered, with no permission
  * request under Manual (`allow_all` off), so a request itself was not seen; the context reported was 20,406 of 272,000 tokens.
  *
+ * Models (`copilot-models.ts`): a real-home `session/new` advertises a `model` option (on 1.0.120 with the one account tried, `auto` twice, as current), which is the list, because it is also what
+ * a chat's model is applied with. An empty `COPILOT_HOME` and cache did not (no `model` option, and the SDK's `models.list` answered no models), so the read cannot be isolated as the sign-in
+ * read is, and it leaves a session in the person's Copilot home each time it opens one. The list is the CLI's own, with no catalog of ours. A chat's model that the session no longer advertises is
+ * rejected by the engine instead of silently using a different model (`strictModelSelection`), also when a session is resumed: one that does not list its models cannot show that it runs the model that
+ * is selected now. `session/load` was not observed to repeat the model option, and if a version leaves it out, a chat with a selected model cannot continue on it.
+ *
  * What the CLI does not allow, and why:
- * - A model list. `session/new` opened with no `model` option on an account whose plan has Auto only, and `/model` without an argument answers "only available in the
- *   interactive CLI"; the model is a launch flag (`--model`, `COPILOT_MODEL`), which the person can put in the agent's variables. No `models` is declared.
  * - A sign-in read. Nothing answers "who is signed in" except `session/new`, and every `session/new` leaves a `session-state/<id>` folder in the person's Copilot
  *   home, even with no prompt and after `session/close`: a read on every refresh of the card would litter it. A signed-out Copilot refuses `session/new` with
  *   `-32000 Authentication required`, which a run reports as "not signed in" with the command below.
@@ -99,6 +104,7 @@ export const copilot: Provider = {
     // enter code XXXX-XXXX` (run to that line and stopped, nobody entered the code). The browser flow is its default on a desktop and was not run: it opens a browser.
     login: { args: ['login', '--device-code'] },
     read: copilotRead,
+    models: copilotModels,
     freshMs: 10 * 60_000,
     // Writes commit messages, pull request descriptions and chat titles with Copilot's own choice of model, in a home of its own, with no tool (`copilot-text.ts`).
     gitTextPriority: 6,
@@ -115,6 +121,7 @@ export const copilot: Provider = {
         settings: [commitMessageSetting('GitHub Copilot CLI', false, TEXT_COST)],
         // Copilot treats every ACP client as automation unless it says otherwise (`copilot help acp`); Clowdy is driven by a person.
         clientMeta: { 'github.com/copilot': { interactive: true } },
+        strictModelSelection: true,
         // `/compact` is an advertised command that the CLI runs itself, without a model call: on an empty session it answers "Nothing to compact". Compacting a real conversation needs a model call and was not seen.
         compact: '/compact',
         // `/rename` sends `session_info_update` with the title. Copilot also names a session by itself after the first message, from the start of it: with Clowdy's system prompt in front of the

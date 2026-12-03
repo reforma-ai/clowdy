@@ -102,6 +102,12 @@ export interface AgentSpec {
     isolation?: { env: string; dir: string; platforms: NodeJS.Platform[] };
     /** The `_meta` of the client capabilities in `initialize`: what this agent needs to hear to offer its full options (Cursor lists a model's effort only to a client that says it can show one). */
     clientMeta?: Record<string, unknown>;
+    /**
+     * Refuse a run, before its prompt, when it names a model that the session does not advertise: a new session and a resumed one alike, since a session that does not list its models cannot show
+     * that it runs the model that is selected now (the person may have changed it since the last turn). A run that names no model is not affected. The cost is an agent whose resume answer leaves out
+     * its model option: a chat with a selected model cannot continue on it.
+     */
+    strictModelSelection?: boolean;
     /** Provider-specific ACP v1 child-session wire extension. */
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** Cancel provider-specific requests that cannot be represented faithfully by Clowdy's approval UI. */

@@ -392,7 +392,7 @@ export class V1Layer implements ProtocolLayer {
                 agent: agent.name,
                 options: selectsOf(configOptions),
                 model: options.model,
-                strictModel: options.strictModel,
+                strictModel: options.strictModel || agent.strictModelSelection,
                 effort: options.effort,
                 mode: agent.permission.mode,
                 strictMode: agent.permission.strictMode,
