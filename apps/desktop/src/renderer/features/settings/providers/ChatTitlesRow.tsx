@@ -61,18 +61,18 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
                 (problem || ownModel || cost) && (
                     <>
                         {problem && (
-                            <Text variant="sm" color="secondary">
+                            <Text as="p" variant="sm" color="secondary">
                                 {problem}, so these chats keep the first words of the message
                             </Text>
                         )}
                         {ownModel && (
-                            <Text variant="sm" color="secondary">
+                            <Text as="p" variant="sm" color="secondary">
                                 {selected?.name} sends the message to the model you set up in it, which keeps it on this
                                 machine only if that model runs here
                             </Text>
                         )}
                         {cost && (
-                            <Text variant="sm" color="secondary">
+                            <Text as="p" variant="sm" color="secondary">
                                 {cost}
                             </Text>
                         )}

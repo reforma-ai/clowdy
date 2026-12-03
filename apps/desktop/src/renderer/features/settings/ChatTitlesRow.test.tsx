@@ -173,6 +173,51 @@ describe('the chat titles row', () => {
         expect(chatTitles().textContent).not.toContain('the model you set up');
     });
 
+    it('keeps each notice of the chosen provider on a line of its own', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.chatTitles = { selected: true, ownModel: true };
+                agent.signIn = { status: 'signed-out', checkedAt: 1 };
+                agent.textNote = 'Each chat title counts as one premium request';
+            })
+        );
+
+        const lines = [...chatTitles().querySelectorAll('p')].map(line => line.textContent);
+
+        expect(lines).toEqual([
+            'Codex is not signed in, so these chats keep the first words of the message',
+            'Codex sends the message to the model you set up in it, which keeps it on this machine only if that model runs here',
+            'Each chat title counts as one premium request',
+        ]);
+    });
+
+    it('says the agents could not be read in the title row, and reads them again on Try again', async () => {
+        let down = true;
+        const base = overrideTransport(transport, {
+            getAgents: async () => {
+                if (down) throw new Error('Daemon down');
+
+                return transport.getAgents();
+            },
+        });
+
+        await start(base);
+
+        expect(chatTitles().textContent).toContain('Title provider');
+        expect(chatTitles().textContent).toContain('The agents could not be loaded. Daemon down');
+        expect(chatTitleSelect()).toBeUndefined();
+
+        down = false;
+        await act(async () => {
+            [...chatTitles().querySelectorAll('button')].find(button => button.textContent === 'Try again')!.click();
+        });
+        await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
+        await draw();
+
+        expect(chatTitleSelect().value).toBe('$first-words');
+        expect(chatTitles().textContent).not.toContain('could not be loaded');
+    });
+
     it('tells the person when the daemon refuses, and the choice stays as it was', async () => {
         const refused = { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } } as const;
 

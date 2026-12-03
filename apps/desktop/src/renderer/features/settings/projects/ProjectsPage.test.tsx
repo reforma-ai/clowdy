@@ -110,6 +110,23 @@ const memoryStorage = () => {
     };
 };
 
+const select = (group: string) => labelled<HTMLElement>(container, 'button', group)!;
+const press = (target: HTMLElement) =>
+    act(async () => {
+        const pointer = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
+        target.dispatchEvent(new PointerEvent('pointerdown', pointer));
+        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        target.dispatchEvent(new PointerEvent('pointerup', pointer));
+        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        target.click();
+    });
+const option = (label: string) =>
+    [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === label)!;
+const choose = async (group: string, label: string) => {
+    await press(select(group));
+    await press(option(label));
+};
+
 async function flush() {
     await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -520,25 +537,7 @@ describe('ProjectsPage project', () => {
 
         expect(container.textContent).not.toContain('Title provider');
         const settings = () => store.projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!.settings;
-        const select = (group: string) => labelled<HTMLElement>(container, 'button', group)!;
         const checked = (group: string) => select(group).textContent;
-        const choose = async (group: string, label: string) => {
-            const press = async (target: HTMLElement) =>
-                act(async () => {
-                    const pointer = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
-                    target.dispatchEvent(new PointerEvent('pointerdown', pointer));
-                    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-                    target.dispatchEvent(new PointerEvent('pointerup', pointer));
-                    target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-                    target.click();
-                });
-            await press(select(group));
-            await press(
-                [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
-                    item => item.textContent === label
-                )!
-            );
-        };
 
         // Nothing saved is Default, for the agent and for the mode: the project follows Settings > Chat.
         expect([checked('Agent'), checked('Autopilot')]).toEqual(['Default', 'Default']);
@@ -566,6 +565,34 @@ describe('ProjectsPage project', () => {
         await flush();
         expect(settings()).not.toHaveProperty('engine');
         expect(settings()).not.toHaveProperty('chatMode');
+    });
+
+    it('keeps a saved agent that is gone or unavailable chosen on the project, and Default still clears it', async () => {
+        await open(FIXTURE_EMPTY_PROJECT_ID);
+
+        const settings = () => store.projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!.settings;
+        const save = async (engine: string) => {
+            await store.command({ type: 'project.update', projectId: FIXTURE_EMPTY_PROJECT_ID, settings: { engine } });
+            await flush();
+        };
+
+        await save('removed-agent');
+        expect(select('Agent').textContent).toBe('removed-agent');
+
+        act(() => {
+            store.agents.find(agent => agent.id === 'codex')!.status = 'missing';
+        });
+        await save('codex');
+        expect(select('Agent').textContent).toBe('Codex');
+
+        await choose('Agent', 'Default');
+        await flush();
+        expect(settings()).not.toHaveProperty('engine');
+        expect(select('Agent').textContent).toBe('Default');
+
+        await press(select('Agent'));
+        expect(option('Codex').getAttribute('aria-disabled')).toBe('true');
+        expect(option('Default')).toBeDefined();
     });
 
     it('confirms with the counts before removing, and leaves the page when the project is gone', async () => {

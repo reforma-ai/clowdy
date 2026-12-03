@@ -126,12 +126,15 @@ export function ChatPage() {
                 {agents.length > 0 ? (
                     <ChatTitlesRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
                 ) : status === 'failed' ? (
-                    <SettingsLayout.Row title="Title provider">
-                        <ReadFailed
-                            message={`The agents could not be loaded. ${error}`}
-                            onRetry={() => void refresh()}
-                        />
-                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Title provider"
+                        footer={
+                            <ReadFailed
+                                message={`The agents could not be loaded. ${error}`}
+                                onRetry={() => void refresh()}
+                            />
+                        }
+                    />
                 ) : (
                     <SettingsLayout.Row
                         title="Title provider"
