@@ -1191,7 +1191,7 @@ describe('the usage', () => {
         }
     });
 
-    it('says why there is nothing to show, and shows the last reading when a new one failed', async () => {
+    it('hides empty usage and shows the last reading when a new one failed', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.usage = {
@@ -1202,7 +1202,7 @@ describe('the usage', () => {
             })
         );
 
-        expect(card('Codex').textContent).toContain('there are no plan limits');
+        expect(card('Codex').querySelector('section[aria-label="Usage"]')).toBeNull();
         expect(card('Codex').querySelector('[role="progressbar"]')).toBeNull();
 
         act(() => reactRoot.unmount());
@@ -1219,7 +1219,7 @@ describe('the usage', () => {
         expect(card('Claude Code').querySelector('[data-stale]')).toBeNull();
     });
 
-    it('asks the person to sign in when the daemon has no limits and no words on why', async () => {
+    it('hides usage when no limits are available', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
@@ -1227,7 +1227,7 @@ describe('the usage', () => {
             })
         );
 
-        expect(card('Codex').textContent).toContain('Sign in to see your limits');
+        expect(card('Codex').querySelector('section[aria-label="Usage"]')).toBeNull();
     });
 });
 

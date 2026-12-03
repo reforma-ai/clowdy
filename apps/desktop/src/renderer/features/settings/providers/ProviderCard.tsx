@@ -402,7 +402,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 </DialogLayout>
             </Dialog>
 
-            {usage && (
+            {usage && usage.windows.length > 0 && (
                 <SettingsLayout.Block>
                     <UsageBlock usage={usage} />
                 </SettingsLayout.Block>
