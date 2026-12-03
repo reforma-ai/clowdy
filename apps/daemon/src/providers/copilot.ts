@@ -71,8 +71,8 @@ async function copilotRead(context: ProbeContext): Promise<ProviderRead> {
  * Models (`copilot-models.ts`): a real-home `session/new` advertises a `model` option (on 1.0.120 with the one account tried, `auto` twice, as current), which is the list, because it is also what
  * a chat's model is applied with. An empty `COPILOT_HOME` and cache did not (no `model` option, and the SDK's `models.list` answered no models), so the read cannot be isolated as the sign-in
  * read is, and it leaves a session in the person's Copilot home each time it opens one. The list is the CLI's own, with no catalog of ours. A chat's model that the session no longer advertises is
- * rejected by the engine instead of silently using a different model (`strictModelSelection`), also when a session is resumed: one that does not list its models cannot show that it runs the model that
- * is selected now. `session/load` was not observed to repeat the model option, and if a version leaves it out, a chat with a selected model cannot continue on it.
+ * rejected by the engine instead of silently using a different model (`strictModelSelection`). When a resumed session omits its model list, the engine attempts to set the model and proceeds only if the
+ * returned option confirms it. An empty real session could not be loaded after closing, so this fallback has not been verified on a real resumed conversation.
  *
  * What the CLI does not allow, and why:
  * - A sign-in read. Nothing answers "who is signed in" except `session/new`, and every `session/new` leaves a `session-state/<id>` folder in the person's Copilot
@@ -122,6 +122,9 @@ export const copilot: Provider = {
         // Copilot treats every ACP client as automation unless it says otherwise (`copilot help acp`); Clowdy is driven by a person.
         clientMeta: { 'github.com/copilot': { interactive: true } },
         strictModelSelection: true,
+        // On a resumed session that lists no models, a change of this option is tried and believed only when its answer shows the model (`AgentSpec.resumeModelConfigId`). The id is the one the 1.0.119 probe set; the advertised option's own id
+        // was not recorded from the real 1.0.120 session, and an option with another id is never confirmed, so the chat is refused rather than put on the wrong model.
+        resumeModelConfigId: 'model',
         // `/compact` is an advertised command that the CLI runs itself, without a model call: on an empty session it answers "Nothing to compact". Compacting a real conversation needs a model call and was not seen.
         compact: '/compact',
         // `/rename` sends `session_info_update` with the title. Copilot also names a session by itself after the first message, from the start of it: with Clowdy's system prompt in front of the

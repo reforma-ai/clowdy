@@ -11,6 +11,7 @@ import { collect, quietDiscovery, rig, textOf } from './acp-helpers';
 import { cleanTempDirs, tempDir } from './helpers';
 
 import type { ConfigChange, SelectOption } from '../src/engine/acp/conversation';
+import type { ResolvedAgent } from '../src/engine/acp/registry';
 
 const AGENT = 'https://agentclientprotocol.com/protocol/session-modes#agent';
 afterAll(cleanTempDirs);
@@ -152,12 +153,17 @@ describe('GitHub Copilot CLI provider', () => {
                 env,
                 resume,
                 prompt = 'hello',
+                permission,
+                settings,
             }: {
                 strict?: boolean;
                 protocol?: 'v1' | 'v2';
                 env?: Record<string, string>;
                 resume?: string;
                 prompt?: string;
+                permission?: ResolvedAgent['permission'];
+                /** The model settings the agent has, in place of Copilot's. */
+                settings?: Pick<ResolvedAgent, 'strictModelSelection' | 'resumeModelConfigId'>;
             } = {}
         ) {
             const candidate = rig({ protocol, agentEnv: env });
@@ -165,8 +171,19 @@ describe('GitHub Copilot CLI provider', () => {
             candidate.registry.resolve = async id => {
                 const result = await resolve(id);
 
-                return result.ok && strict
-                    ? { ...result, agent: { ...result.agent, strictModelSelection: copilot.spec.strictModelSelection } }
+                return result.ok
+                    ? {
+                          ...result,
+                          agent: {
+                              ...result.agent,
+                              ...(strict &&
+                                  (settings ?? {
+                                      strictModelSelection: copilot.spec.strictModelSelection,
+                                      resumeModelConfigId: copilot.spec.resumeModelConfigId,
+                                  })),
+                              ...(permission && { permission }),
+                          },
+                      }
                     : result;
             };
 
@@ -228,6 +245,108 @@ describe('GitHub Copilot CLI provider', () => {
                 error: undefined,
                 answered: true,
             });
+        });
+
+        test('continues a resumed session with no listed models only when the change confirms the requested model', async () => {
+            const env = { FAKE_ACP_NO_MODEL: '1', FAKE_ACP_RESUME: 'load', FAKE_ACP_CONFIRM_HIDDEN_MODEL: '1' };
+            const confirmed = await run('smart', { env, resume: 'old', prompt: 'choice' });
+            expect(confirmed.error).toBeUndefined();
+            expect(JSON.parse(confirmed.text)).toMatchObject({ model: 'smart' });
+
+            const unavailable = await run('retired', { env, resume: 'old' });
+            expect(unavailable.error).toMatchObject({ message: expect.stringContaining('"retired"') });
+            expect(unavailable.answered).toBe(false);
+        });
+
+        test('applies permissions from the options returned after confirming a resumed model', async () => {
+            const result = await run('smart', {
+                env: {
+                    FAKE_ACP_NO_OPTIONS: '1',
+                    FAKE_ACP_RESUME: 'load',
+                    FAKE_ACP_CONFIRM_HIDDEN_MODEL: '1',
+                    FAKE_ACP_COPILOT: '1',
+                },
+                permission: { preset: 'full', mode: 'on', answer: 'allow' },
+                resume: 'old',
+                prompt: 'choice',
+            });
+            expect(result.error).toBeUndefined();
+            expect(JSON.parse(result.text)).toMatchObject({ model: 'smart', mode: 'on' });
+        });
+
+        test('keeps the options of the resumed session that the answer to that change leaves out', async () => {
+            // The session lists its permission policy but not its models; the answer to the change lists only the model.
+            const result = await run('smart', {
+                env: {
+                    FAKE_ACP_NO_MODEL: '1',
+                    FAKE_ACP_RESUME: 'load',
+                    FAKE_ACP_CONFIRM_HIDDEN_MODEL: 'model-only',
+                    FAKE_ACP_COPILOT: '1',
+                },
+                permission: { preset: 'full', mode: 'on', answer: 'allow' },
+                resume: 'old',
+                prompt: 'choice',
+            });
+
+            expect(result.error).toBeUndefined();
+            expect(JSON.parse(result.text)).toMatchObject({ model: 'smart', mode: 'on' });
+        });
+
+        test('holds the agent to the model only where the run is strict about it', async () => {
+            const env = { FAKE_ACP_NO_MODEL: '1', FAKE_ACP_RESUME: 'load', FAKE_ACP_CONFIRM_HIDDEN_MODEL: 'noop' };
+            // The change is not even tried without strict selection: the session goes on as it is, as any other provider's does.
+            const lax = await run('smart', {
+                env,
+                resume: 'old',
+                settings: { resumeModelConfigId: 'model' },
+            });
+
+            expect(lax.error).toBeUndefined();
+            expect(lax.answered).toBe(true);
+            // The same agent with strict selection is refused.
+            expect((await run('smart', { env, resume: 'old' })).error).toBeDefined();
+        });
+
+        test('does not take the answer to that change for the model unless the answer says so', async () => {
+            const hidden = { FAKE_ACP_NO_MODEL: '1', FAKE_ACP_RESUME: 'load' };
+            // The agent acknowledges the change and stays on `fast` (what Copilot did with a value it does not list), and its answer shows it.
+            const ignored = await run('smart', {
+                env: { ...hidden, FAKE_ACP_CONFIRM_HIDDEN_MODEL: 'noop' },
+                resume: 'old',
+            });
+            // The agent refuses the value: the run says what it says for any model that is not offered, not the agent's words.
+            const refused = await run('retired', {
+                env: { ...hidden, FAKE_ACP_CONFIRM_HIDDEN_MODEL: 'reject' },
+                resume: 'old',
+            });
+            // The agent answers with no options at all, or without the model option.
+            const silent = await run('smart', { env: hidden, resume: 'old' });
+
+            for (const [result, model] of [
+                [ignored, 'smart'],
+                [refused, 'retired'],
+                [silent, 'smart'],
+            ] as const) {
+                expect(result.error).toMatchObject({
+                    message: expect.stringContaining(`does not offer the selected model "${model}"`),
+                });
+                expect(result.answered).toBe(false);
+            }
+        });
+
+        test('tries that change on a resumed session only: a new session that lists no models is refused', async () => {
+            const env = { FAKE_ACP_NO_MODEL: '1', FAKE_ACP_CONFIRM_HIDDEN_MODEL: '1' };
+
+            expect((await run('smart', { env })).error).toMatchObject({
+                message: expect.stringContaining('does not offer the selected model "smart"'),
+            });
+            // An agent without the setting does not try it on a resumed one either.
+            const withoutSetting = await run('smart', {
+                env: { ...env, FAKE_ACP_RESUME: 'load' },
+                resume: 'old',
+                strict: false,
+            });
+            expect(withoutSetting.error).toBeUndefined();
         });
 
         test('puts a resumed session on the model that is selected now, and leaves a run that names none alone', async () => {
@@ -300,6 +419,7 @@ describe('Copilot model discovery', () => {
         const registry = new AgentRegistry({ discovery: quietDiscovery({ PATH: context.dir, HOME: context.dir }) });
         const result = await registry.resolve('copilot');
         expect(result.ok && result.agent.strictModelSelection).toBe(true);
+        expect(result.ok && result.agent.resumeModelConfigId).toBe('model');
     });
     test('deduplicates the current Auto model returned by the real-home ACP session', async () => {
         const context = modelProbe({

@@ -37,6 +37,9 @@ import type { SelectOption, SteerRequest, SteerResponse } from './conversation';
 import type { LayerHost, ProtocolLayer } from './layer';
 import type { ResolvedAgent } from './registry';
 
+/** JSON-RPC's "invalid params": what an agent answers to a value it does not take. */
+const INVALID_PARAMS = -32602;
+
 /** What the client tells an agent it can do in `initialize`. The probe sends the same, so it shows the options a run gets. */
 export const clientCapabilities = (
     agent: Pick<ResolvedAgent, 'clientMeta' | 'elicitation'>,
@@ -388,11 +391,50 @@ export class V1Layer implements ProtocolLayer {
             this.sessionId = id;
             yield { type: 'session', sessionId: id };
 
+            let selections = selectsOf(configOptions);
+            const strictModel = options.strictModel || agent.strictModelSelection;
+            // A resumed session that lists no models cannot show which model it runs: where the run holds the agent to the model it names, that model is set and the answer must show it.
+            if (
+                strictModel &&
+                resumed &&
+                options.model &&
+                agent.resumeModelConfigId &&
+                !selections.some(option => option.category === 'model') &&
+                !legacyModels?.choices.length
+            ) {
+                // An acknowledgement alone is not proof: Copilot has accepted unknown values without changing its model.
+                const answer = await request(
+                    connection.agent.request(methods.agent.session.setConfigOption, {
+                        sessionId: id,
+                        configId: agent.resumeModelConfigId,
+                        value: options.model,
+                    })
+                ).catch((error: unknown) => {
+                    if (error instanceof RequestError && error.code === INVALID_PARAMS) return undefined;
+                    throw error;
+                });
+                const returned = selectsOf(answer?.configOptions);
+                const model = returned.find(
+                    option => option.id === agent.resumeModelConfigId && option.category === 'model'
+                );
+                const wanted = options.model.toLowerCase();
+                // The option is on the model, and that model is one of its own choices (an agent that takes any value shows it as current without listing it).
+                if (
+                    !model?.choices.some(
+                        choice => choice.value === model.currentValue && choice.value.toLowerCase() === wanted
+                    )
+                ) {
+                    throw new Error(`${agent.name} does not offer the selected model "${options.model}"`);
+                }
+                // Use the returned permissions and effort options too, preserving any unchanged options omitted from the reply.
+                selections = [...returned, ...selections.filter(option => !returned.some(row => row.id === option.id))];
+            }
+
             await applyChoices({
                 agent: agent.name,
-                options: selectsOf(configOptions),
+                options: selections,
                 model: options.model,
-                strictModel: options.strictModel || agent.strictModelSelection,
+                strictModel,
                 effort: options.effort,
                 mode: agent.permission.mode,
                 strictMode: agent.permission.strictMode,

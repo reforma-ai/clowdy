@@ -105,9 +105,15 @@ export interface AgentSpec {
     /**
      * Refuse a run, before its prompt, when it names a model that the session does not advertise: a new session and a resumed one alike, since a session that does not list its models cannot show
      * that it runs the model that is selected now (the person may have changed it since the last turn). A run that names no model is not affected. The cost is an agent whose resume answer leaves out
-     * its model option: a chat with a selected model cannot continue on it.
+     * its model option: a chat with a selected model cannot continue on it, unless `resumeModelConfigId` can confirm the model.
      */
     strictModelSelection?: boolean;
+    /**
+     * ACP v1 only, on a resumed session whose answer lists no models (no model option and no legacy models), for an agent with `strictModelSelection`: the id of the config option to set to the
+     * selected model. The run goes on only when the answer to that change shows an option of that id and category `model` that is on the selected model and lists it. Anything else (no option, another
+     * model, a refusal of the value) ends the run before its prompt, as a model that is not offered does. A new session and an agent without this are not affected.
+     */
+    resumeModelConfigId?: string;
     /** Provider-specific ACP v1 child-session wire extension. */
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** Cancel provider-specific requests that cannot be represented faithfully by Clowdy's approval UI. */
