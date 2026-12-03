@@ -202,7 +202,7 @@ describe('ConversationView, the live line', () => {
             stream: await streamOf('r-na-02'),
         });
 
-        const message = "I've hit the Claude usage limit, I'll continue at 14:00";
+        const message = "I've hit the Claude usage limit.\nI'll pick this up again at 14:00";
 
         expect(text()).toContain(message);
         expect(text()).not.toContain('Waiting for a free slot');
@@ -218,7 +218,7 @@ describe('ConversationView, the live line', () => {
             stream: await streamOf('r-na-02'),
         });
 
-        const message = "I've hit the Claude usage limit, I'll continue at 14:00";
+        const message = "I've hit the Claude usage limit.\nI'll pick this up again at 14:00";
 
         expect(text()).toContain(message);
         expect(container.querySelector('[role="status"][data-color="warning"]')?.textContent).toContain(message);

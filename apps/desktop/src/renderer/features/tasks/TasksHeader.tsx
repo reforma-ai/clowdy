@@ -7,6 +7,7 @@ import { Archive, Columns, Layers, List, Plus } from '@clowdy/icons/14';
 
 import { CommandHotkey, commandHint, commandTooltip } from '../../hotkeys';
 import { SCREEN_TITLE } from '../../shared';
+import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { FilterPopover } from './FilterPopover';
 import styles from './TasksHeader.module.css';
 
@@ -205,6 +206,7 @@ export function TasksHeader({
                         {inTask ? 'Sub-task' : 'Task'}
                     </Button>
                 )}
+                <ClosePanelButton />
             </div>
         </header>
     );

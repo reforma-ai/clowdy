@@ -30,7 +30,7 @@ const NO_ITEMS: StreamItem[] = [];
 function usageLimitMessage(reason: string): string {
     return reason.replace(
         /^(.+?) is at its usage limit until (.+?)(?:; this run continues then)?$/,
-        (_, engine: string, time: string) => `I've hit the ${engine} usage limit, I'll continue at ${time}`
+        (_, engine: string, time: string) => `I've hit the ${engine} usage limit.\nI'll pick this up again at ${time}`
     );
 }
 

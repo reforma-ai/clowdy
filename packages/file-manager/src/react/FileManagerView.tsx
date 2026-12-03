@@ -52,6 +52,8 @@ export interface FileManagerViewProps {
     sidebarWidth?: number;
     /** The width the sidebar has landed on after a drag or a key press of the person's. */
     onSidebarWidthChange?: (width: number) => void;
+    /** Host action at the right edge of the view. */
+    end?: ReactNode;
     className?: string;
 }
 
@@ -77,6 +79,7 @@ export const FileManagerView = observer(function FileManagerView({
     onSidebarWidthChange,
     onSidebarToggle,
     className,
+    end,
 }: FileManagerViewProps) {
     const sidebar = usePanelRef();
     const explorer = useRef<ExplorerHandle>(null);
@@ -164,7 +167,12 @@ export const FileManagerView = observer(function FileManagerView({
                             manager={manager}
                             displayPath={displayPath}
                             editorExtensions={editorExtensions}
-                            toolbar={!shown && toggle && <SidebarToggle open={false} onPress={toggle} />}
+                            toolbar={
+                                <>
+                                    {toggle && <SidebarToggle open={shown} onPress={toggle} />}
+                                    {!shown && end}
+                                </>
+                            }
                         />
                     </ResizablePanel>
 
@@ -178,9 +186,7 @@ export const FileManagerView = observer(function FileManagerView({
                                         scoped={scope ? { query: scopeQuery, onChange: setScopeQuery } : undefined}
                                         onSubmit={() => explorer.current?.openFirstMatch()}
                                     />
-                                    <PanelHeader.Actions>
-                                        {toggle && <SidebarToggle open onPress={toggle} />}
-                                    </PanelHeader.Actions>
+                                    <PanelHeader.Actions>{end}</PanelHeader.Actions>
                                 </PanelHeader>
                                 <PanelTab>
                                     <Explorer
