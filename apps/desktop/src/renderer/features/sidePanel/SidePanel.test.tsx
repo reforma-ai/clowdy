@@ -158,17 +158,73 @@ describe('the corner at the top of the rail', () => {
         expect(sizeButton()).toBeNull();
     });
 
-    it('keeps the top of the rail empty with and without a project', async () => {
+    it('shows a decorative mascot at the top with and without a project', async () => {
         await draw(<Rail />);
-
-        expect(container.firstElementChild?.firstElementChild?.className).toMatch(/corner/);
-        expect(container.firstElementChild?.firstElementChild?.childElementCount).toBe(0);
-
+        expect(container.querySelector('[data-expression][aria-hidden="true"] svg')).not.toBeNull();
         await withoutProjects();
         await draw(<Rail />);
+        expect(container.querySelector('[data-expression][aria-hidden="true"] svg')).not.toBeNull();
+    });
 
-        expect(container.firstElementChild?.firstElementChild?.className).toMatch(/corner/);
-        expect(container.firstElementChild?.firstElementChild?.childElementCount).toBe(0);
+    it('reacts to activity across chats, pointer proximity and a completion', async () => {
+        act(() => {
+            store.activity.chats.clear();
+            store.activity.runs.clear();
+            store.activity.chats.set('mascot-a', {
+                id: 'mascot-a',
+                projectId: FIXTURE_PROJECT_ID,
+                title: 'A',
+                orchestratorRunId: 'mascot-run-a',
+            });
+            store.activity.chats.set('mascot-b', {
+                id: 'mascot-b',
+                projectId: FIXTURE_PROJECT_ID,
+                title: 'B',
+                orchestratorRunId: 'mascot-run-b',
+            });
+            store.activity.runs.set('mascot-run-a', {
+                id: 'mascot-run-a',
+                projectId: FIXTURE_PROJECT_ID,
+                rootRunId: 'mascot-run-a',
+                chatId: 'mascot-a',
+                name: 'A',
+                summary: 'A',
+                status: 'running',
+            });
+            store.activity.runs.set('mascot-run-b', {
+                id: 'mascot-run-b',
+                projectId: FIXTURE_PROJECT_ID,
+                rootRunId: 'mascot-run-b',
+                chatId: 'mascot-b',
+                name: 'B',
+                summary: 'B',
+                status: 'waiting_user',
+            });
+        });
+        await draw(<Rail />);
+        const mascot = container.querySelector<HTMLElement>('[data-expression]')!;
+        expect(mascot.dataset.expression).toBe('waiting');
+        act(() => {
+            const waiting = store.activity.runs.get('mascot-run-b')!;
+            store.activity.runs.set(waiting.id, { ...waiting, status: 'completed' });
+            const chat = store.activity.chats.get('mascot-b')!;
+            store.activity.chats.set(chat.id, { ...chat, completion: { id: 'finished-b', at: 42, runId: waiting.id } });
+        });
+        expect(mascot.dataset.expression).toBe('happy');
+        act(() => window.dispatchEvent(new PointerEvent('pointermove', { clientX: 0, clientY: 0 })));
+        expect(mascot.dataset.expression).toBe('curious');
+        act(() => window.dispatchEvent(new Event('blur')));
+        expect(mascot.dataset.expression).toBe('happy');
+        act(() => {
+            const chat = store.activity.chats.get('mascot-b')!;
+            store.activity.chats.set(chat.id, { ...chat, completion: undefined });
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 1850));
+        });
+        expect(mascot.dataset.expression).toBe('working');
+        act(() => store.activity.runs.clear());
+        expect(mascot.dataset.expression).toBe('sleeping');
     });
 });
 
