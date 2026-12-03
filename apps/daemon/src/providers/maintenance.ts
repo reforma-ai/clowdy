@@ -283,7 +283,11 @@ export class Maintenance {
                 }),
             ...(ownUpdate && { canUpdate: true, updateCommand: updateCommand(provider, info.path) }),
             ...(job && { maintenance: job }),
-            ...(info.node && { node: this.nodeView(info, info.node) }),
+            // Only a client that npm installs or updates needs Node.js to be put in place: a vendor's script brings its own.
+            ...(info.node &&
+                (owned || (!info.path && this.installMode(provider) === 'managed')) && {
+                    node: this.nodeView(info, info.node),
+                }),
         };
     }
 
