@@ -290,7 +290,13 @@ export const CornerMascot = observer(function CornerMascot() {
             }
             aria-hidden="true"
         >
-            <svg ref={svg} viewBox="0 0 100 100">
+            <div className={styles.dream}>
+                <svg viewBox="0 0 24 20">
+                    <path d="M5 16a3 3 0 0 1-.3-6 5 5 0 0 1 9.3-2 3.8 3.8 0 1 1 3.2 8Z" />
+                    <path d="M9 10h3l-3 3h3 M14 6h2.5L14 8.5h2.5" />
+                </svg>
+            </div>
+            <svg ref={svg} className={styles.mascot} viewBox="0 0 100 100">
                 {/* Cloud shape adapted from DiceBear Shape Face, CC0 1.0. */}
                 <path
                     className={styles.cloud}
