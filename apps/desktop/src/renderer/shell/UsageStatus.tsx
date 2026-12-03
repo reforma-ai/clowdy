@@ -171,7 +171,7 @@ function UsageBadge({ agent, now }: { agent: AgentInfo; now: number }) {
                     <span className={styles.figures}>
                         <span>{`${windowPercent(reading)}%`}</span>
                         {reading.resetsAt !== undefined && (
-                            <Text color={color === 'danger' ? 'inherit' : 'secondary'}>
+                            <Text className={styles.reset} color={color === 'danger' ? 'inherit' : 'secondary'}>
                                 {formatRemaining(reading.resetsAt - now)}
                             </Text>
                         )}
@@ -296,7 +296,12 @@ function UsageBadges({ providers }: { providers: readonly AgentInfo[] }) {
     const { isRefreshing, refresh } = useUsageRefresh(root);
 
     return (
-        <div className={styles.group} role="group" aria-label="Plan usage of the providers">
+        <div
+            className={styles.group}
+            data-compact={providers.length >= 4 || undefined}
+            role="group"
+            aria-label="Plan usage of the providers"
+        >
             <For each={providers}>
                 {agent => (
                     <PopoverTrigger key={agent.id}>
