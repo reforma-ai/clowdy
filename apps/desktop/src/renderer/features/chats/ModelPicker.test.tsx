@@ -24,7 +24,12 @@ vi.hoisted(() => {
  * hand after a list changes, as the observer does in the app.
  */
 
-const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
+const NAMES: Record<string, string> = {
+    claude: 'Claude Code',
+    codex: 'Codex',
+    cursor: 'Cursor',
+    hermes: 'Hermes Agent',
+};
 const opus: ModelChoice = { engine: 'claude', model: 'opus', effort: 'high' };
 
 let container: HTMLDivElement;
@@ -760,6 +765,62 @@ describe('when the models are not there', () => {
 
         expect(trigger().textContent).toBe('Opus 5.5High');
         expect(trigger().querySelector('[role="status"]')).toBeNull();
+    });
+
+    it('shows a Hermes list that comes late: its timeout and Retry, then readable names that pick the exact ids', async () => {
+        // What the daemon answers for Hermes: the names are made readable there, the ids are Hermes's own.
+        const list: AgentModels = {
+            state: 'ok',
+            models: [
+                ['anthropic:claude-opus-5-5', 'Anthropic: Claude Opus 5.5'],
+                ['anthropic:claude-sonnet-5-5', 'Anthropic: Claude Sonnet 5.5'],
+                ['anthropic:claude-opus-4-20250514', 'Anthropic: Claude Opus 4 (2025-05-14)'],
+            ].map(([id, name]) => ({ id: id!, name: name! })),
+        };
+        const arrivals: ((answer: AgentModels) => void)[] = [];
+        const read = (agentId: string, fixture: AgentModels) =>
+            agentId === 'hermes'
+                ? new Promise<AgentModels>(resolve => arrivals.push(resolve))
+                : Promise.resolve(fixture);
+
+        await setup(opus, { read, preload: false }, ['claude', 'hermes']);
+        await openList();
+        await press(tabNamed('Hermes Agent'));
+
+        // Nothing has come yet: the list says so, and shows no row.
+        expect(listLayer().textContent).toContain('Reading the models…');
+        expect(options()).toEqual([]);
+
+        // The first read ended at the daemon's deadline.
+        await act(async () => arrivals[0]!({ state: 'error', models: [], detail: 'Hermes did not answer in time' }));
+        await draw();
+
+        const note = listLayer().querySelector<HTMLElement>('[data-provider="hermes"]')!;
+
+        expect(note.textContent).toContain('Hermes did not answer in time');
+        expect(texts(options())).toEqual(['Use provider default']);
+
+        await press(note.querySelector('button'));
+        await draw();
+
+        expect(arrivals).toHaveLength(2);
+        expect(listLayer().textContent).toContain('Reading the models…');
+
+        await act(async () => arrivals[1]!(list));
+        await draw();
+
+        expect(listLayer().querySelector('[class*="note"]')).toBeNull();
+        expect(texts(options())).toEqual(list.models.map(model => model.name));
+
+        // The pick carries Hermes's own id, and the pill reads the readable name once the chat holds it.
+        await press(optionNamed('Anthropic: Claude Opus 4 (2025-05-14)'));
+
+        expect(picks).toEqual([{ engine: 'hermes', model: 'anthropic:claude-opus-4-20250514' }]);
+
+        props = { ...props, choice: picks[0] };
+        await draw();
+
+        expect(trigger().textContent).toBe('Anthropic: Claude Opus 4 (2025-05-14)');
     });
 
     it('says why a list failed, with Retry, and asks again on it', async () => {

@@ -1,7 +1,7 @@
 import { commitMessageSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 import { failedRead, modelsOf, openedOptions, optionOf } from './acp-options';
-import { RpcError } from './appserver';
+import { RpcError, RpcTimeout } from './appserver';
 import { hermesCommitRecipe, hermesTitleRecipe } from './hermes-text';
 import { pullRequestFrom } from './pullRequestRecipe';
 
@@ -76,6 +76,54 @@ export const providersOf = (names: string[]): string[] =>
     [...new Set(names.flatMap(name => (name.includes(' · ') ? [name.split(' · ')[0]!.trim()] : [])))].filter(
         provider => provider !== 'Auto'
     );
+
+/**
+ * `Anthropic · claude-opus-5-5` (the row Hermes names `<Provider> · <model>`) as `Anthropic: Claude Opus 5.5`, and a dated one such as `claude-sonnet-4-5-20250929` as
+ * `Claude Sonnet 4.5 (2025-09-29)`: the date stays, so two rows of one model never read alike. The version is one or two digits, so a date is never taken for a minor version. Any other name
+ * is left as Hermes spelled it, and the id of the row is never touched.
+ */
+function modelName(name: string): string {
+    const match =
+        /^(.*?) · claude-(opus|sonnet|haiku|fable)-(\d{1,2})(?:-(\d{1,2}))?(?:-(\d{4})(\d{2})(\d{2}))?$/i.exec(name);
+
+    if (!match) return name;
+
+    const [, provider, family, major, minor, year, month, day] = match;
+    const version = `${major}${minor ? `.${minor}` : ''}`;
+
+    return `${provider}: Claude ${family!.charAt(0).toUpperCase()}${family!.slice(1).toLowerCase()} ${version}${year ? ` (${year}-${month}-${day})` : ''}`;
+}
+
+/**
+ * The models of a session `hermes acp` opens with no prompt. A Hermes that did not answer within `timeoutMs` says so,
+ * and the catalog does not keep that answer: the next open of the picker, or its Retry, asks again.
+ */
+export async function hermesModels(context: ProbeContext, timeoutMs = OPEN_TIMEOUT_MS): Promise<AgentModels> {
+    try {
+        const models = modelsOf(await openedOptions(context, ['acp'], timeoutMs));
+
+        return models
+            ? {
+                  state: 'ok',
+                  models: models.map(model => ({ ...model, name: modelName(model.name) })),
+                  fetchedAt: context.now(),
+              }
+            : {
+                  state: 'error',
+                  models: [],
+                  detail: 'Hermes has no provider yet: run hermes model in a terminal and pick one',
+              };
+    } catch (error) {
+        return {
+            state: 'error',
+            models: [],
+            detail:
+                error instanceof RpcError || error instanceof RpcTimeout
+                    ? failedRead(error, 'Hermes')
+                    : 'Hermes did not list its models',
+        };
+    }
+}
 
 /** The account limits of Hermes's provider, from `hermes usage`: no session and no model call, a request to the provider's own usage service. Never rejects. */
 async function readUsage(context: ProbeContext): Promise<AgentUsage> {
@@ -170,25 +218,7 @@ export const hermes: Provider = {
             };
         }
     },
-    async models(context: ProbeContext): Promise<AgentModels> {
-        try {
-            const models = modelsOf(await openedOptions(context, ['acp'], OPEN_TIMEOUT_MS));
-
-            return models
-                ? { state: 'ok', models, fetchedAt: context.now() }
-                : {
-                      state: 'error',
-                      models: [],
-                      detail: 'Hermes has no provider yet: run hermes model in a terminal and pick one',
-                  };
-        } catch (error) {
-            return {
-                state: 'error',
-                models: [],
-                detail: error instanceof RpcError ? failedRead(error, 'Hermes') : 'Hermes did not list its models',
-            };
-        }
-    },
+    models: context => hermesModels(context),
     // Writes commit messages, pull request descriptions and chat titles with the model and the login of the person's own Hermes, with no tool (`hermes-text.ts`): their `config.yaml` is still read, and a
     // session is written to their database and removed with `hermes sessions delete`. A gateway of Hermes's own may be started and stops by itself.
     gitTextPriority: 7,
