@@ -303,77 +303,83 @@ export const CornerMascot = observer(function CornerMascot() {
                     <path d="M9 10h3l-3 3h3 M14 6h2.5L14 8.5h2.5" />
                 </svg>
             </div>
+            <div className={styles.sparks} aria-hidden="true">
+                <span />
+                <span />
+            </div>
             <div ref={pokeMotion} className={styles.pokeMotion} aria-hidden="true">
-                <svg ref={svg} className={styles.mascot} viewBox="0 0 100 100">
-                    {/* Cloud shape adapted from DiceBear Shape Face, CC0 1.0. */}
-                    <path
-                        className={styles.cloud}
-                        d={shapes[appearance.shape]}
-                        style={{ fill: colors[appearance.color] || undefined }}
-                    />
-                    <g transform="translate(-4 4)">
-                        <g ref={face} className={styles.face}>
-                            <g className={styles.openEyes}>
-                                <ellipse cx="40" cy="48" rx="3" ry="4" />
-                                <ellipse cx="60" cy="48" rx="3" ry="4" />
+                <div className={styles.loadLean}>
+                    <svg ref={svg} className={styles.mascot} viewBox="0 0 100 100">
+                        {/* Cloud shape adapted from DiceBear Shape Face, CC0 1.0. */}
+                        <path
+                            className={styles.cloud}
+                            d={shapes[appearance.shape]}
+                            style={{ fill: colors[appearance.color] || undefined }}
+                        />
+                        <g transform="translate(-4 4)">
+                            <g ref={face} className={styles.face}>
+                                <g className={styles.openEyes}>
+                                    <ellipse cx="40" cy="48" rx="3" ry="4" />
+                                    <ellipse cx="60" cy="48" rx="3" ry="4" />
+                                </g>
+                                <g
+                                    className={styles.closedEyes}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="3"
+                                    strokeLinecap="round"
+                                >
+                                    <path d="M36 47q4 6 8 0 M56 47q4 6 8 0" />
+                                </g>
+                                <g
+                                    className={styles.squint}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="3"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                >
+                                    <path d="M35 44l7 4-7 4 M65 44l-7 4 7 4" />
+                                </g>
+                                <g
+                                    className={styles.brows}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                >
+                                    <path d="M36 42l8 1 M56 43l8-1" />
+                                </g>
+                                <path
+                                    className={styles.startMouth}
+                                    d="M47 60h6"
+                                    stroke="currentColor"
+                                    strokeWidth="3"
+                                    strokeLinecap="round"
+                                />
+                                <path
+                                    className={styles.workingSmile}
+                                    d="M46 59q4 4 8-1"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="3"
+                                    strokeLinecap="round"
+                                />
+                                <path
+                                    className={styles.waveMouth}
+                                    d="M44 59q2-3 4 0t4 0 4 0"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2.5"
+                                    strokeLinecap="round"
+                                />
+                                <circle className={styles.smallMouth} cx="50" cy="59" r="2.5" />
+                                <ellipse className={styles.openMouth} cx="50" cy="59" rx="3" ry="4" />
+                                <path className={styles.happyMouth} d="M44 57h12a6 6 0 0 1-12 0" />
                             </g>
-                            <g
-                                className={styles.closedEyes}
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="3"
-                                strokeLinecap="round"
-                            >
-                                <path d="M36 47q4 6 8 0 M56 47q4 6 8 0" />
-                            </g>
-                            <g
-                                className={styles.squint}
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="3"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                            >
-                                <path d="M35 44l7 4-7 4 M65 44l-7 4 7 4" />
-                            </g>
-                            <g
-                                className={styles.brows}
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                            >
-                                <path d="M36 42l8 1 M56 43l8-1" />
-                            </g>
-                            <path
-                                className={styles.startMouth}
-                                d="M47 60h6"
-                                stroke="currentColor"
-                                strokeWidth="3"
-                                strokeLinecap="round"
-                            />
-                            <path
-                                className={styles.workingSmile}
-                                d="M46 59q4 4 8-1"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="3"
-                                strokeLinecap="round"
-                            />
-                            <path
-                                className={styles.waveMouth}
-                                d="M44 59q2-3 4 0t4 0 4 0"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2.5"
-                                strokeLinecap="round"
-                            />
-                            <circle className={styles.smallMouth} cx="50" cy="59" r="2.5" />
-                            <ellipse className={styles.openMouth} cx="50" cy="59" rx="3" ry="4" />
-                            <path className={styles.happyMouth} d="M44 57h12a6 6 0 0 1-12 0" />
                         </g>
-                    </g>
-                </svg>
+                    </svg>
+                </div>
             </div>
             <button
                 type="button"
