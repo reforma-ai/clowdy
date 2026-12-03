@@ -83,7 +83,7 @@ describe('shared agent settings', () => {
         const providers = [...PROVIDERS, additional];
         const reg = new AgentRegistry({ discovery: discovery(), dataDir, providers });
         reg.setCommitMessageProvider('other');
-        expect(() => reg.setCommitMessageProvider('hermes')).toThrow(AgentRegistryError);
+        expect(() => reg.setCommitMessageProvider('kimi')).toThrow(AgentRegistryError);
         const reloaded = new AgentRegistry({ discovery: discovery(), dataDir, providers });
         expect(reloaded.gitTextProviders()).toEqual([
             'codex',
@@ -93,6 +93,7 @@ describe('shared agent settings', () => {
             'pi',
             'grok',
             'copilot',
+            'hermes',
             'other',
         ]);
         expect(reloaded.setting('other', 'commitMessage')).toBe(true);
@@ -964,6 +965,7 @@ describe('AgentRegistry', () => {
                 'opencode',
                 'copilot',
                 'grok',
+                'hermes',
                 'pi',
             ]);
             expect(
@@ -977,13 +979,14 @@ describe('AgentRegistry', () => {
                 opencode: { selected: false, ownModel: true },
                 copilot: { selected: false },
                 grok: { selected: false },
+                hermes: { selected: false, ownModel: true },
                 pi: { selected: false, ownModel: true },
             });
 
             reg.setChatTitleProvider('cursor');
             expect(await choice()).toEqual(['cursor']);
             // Nobody else can be chosen, and a refused choice changes nothing.
-            expect(() => reg.setChatTitleProvider('hermes')).toThrow(AgentRegistryError);
+            expect(() => reg.setChatTitleProvider('antigravity')).toThrow(AgentRegistryError);
             expect(() => reg.setChatTitleProvider('nobody')).toThrow(AgentRegistryError);
             expect(reg.chatTitleProvider()).toBe('cursor');
 
@@ -1008,7 +1011,7 @@ describe('AgentRegistry', () => {
             mkdirSync(dataDir);
             writeFileSync(
                 join(dataDir, 'agents.json'),
-                JSON.stringify({ agents: [], overrides: {}, chatTitleProvider: 'hermes' })
+                JSON.stringify({ agents: [], overrides: {}, chatTitleProvider: 'antigravity' })
             );
             console.warn = (...args) => void warned.push(args);
 

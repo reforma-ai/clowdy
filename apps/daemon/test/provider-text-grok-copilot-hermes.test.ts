@@ -674,3 +674,186 @@ withStandIn('what Copilot says of being signed in, which the choosers need', () 
         expect(read1.signIn.detail).toBe('Could not start Copilot');
     });
 });
+
+const hermesResult = (fields: Record<string, unknown>) =>
+    JSON.stringify({ type: 'result', session_id: '__ID__', tokens: { input: 900, output: 16 }, ...fields });
+
+/** What `hermes chat --format stream-json` printed for a run that answered (`__ID__` is the session the stand-in made). */
+const HERMES_ANSWER = [
+    JSON.stringify({ type: 'system', subtype: 'init', model: '', session_id: '' }),
+    JSON.stringify({ type: 'text', text: 'Fix Settings' }),
+    JSON.stringify({ type: 'text', text: ' Login Redirect' }),
+    hermesResult({ exit_code: 0, text: 'Fix Settings Login Redirect' }),
+].join('\n');
+
+/**
+ * A stand-in `hermes`. `chat` records how it was called, its environment and what it was given, adds a session to the stand-in's database (`db`: `id|workspace|source`, with the folder it ran in),
+ * and prints `answer` with `__ID__` replaced by that session's id, exiting with `code`; `sleep` makes it wait first, as a run that does not end in time. `sessions list` and `sessions delete`
+ * work on the database as Hermes's do (the list takes `--workspace NEEDLE`, matched against the path) and are recorded.
+ */
+function standInHermes(answer = HERMES_ANSWER, { code = 0, sleep = 0 }: { code?: number; sleep?: number } = {}) {
+    const stand = standIn('hermes', () => [
+        'if [ "$1" = "sessions" ] && [ "$2" = "list" ]; then',
+        '  echo "$@" >> "$dir/list-calls"',
+        '  needle=""; previous=""',
+        '  for arg in "$@"; do [ "$previous" = "--workspace" ] && needle="$arg"; previous="$arg"; done',
+        '  echo "Preview  Workspace  Last Active  Src  ID"',
+        '  echo "------------------------------------"',
+        '  while IFS="|" read -r id workspace source; do',
+        '    case "$workspace" in *"$needle"*) printf "%s  %s  just now  %s  %s\\n" "<message> hi" "$(basename "$workspace")" "$source" "$id";; esac',
+        '  done < "$dir/db"',
+        '  exit 0',
+        'fi',
+        'if [ "$1" = "sessions" ] && [ "$2" = "delete" ]; then',
+        '  echo "$@" >> "$dir/delete-calls"',
+        '  grep -v "^$4|" "$dir/db" > "$dir/db.next"; mv "$dir/db.next" "$dir/db"',
+        '  echo "Deleted session \'$4\'."',
+        '  exit 0',
+        'fi',
+        'echo run >> "$dir/count"',
+        ': > "$dir/argv"',
+        'for arg in "$@"; do printf \'%s\\n\' "$arg" >> "$dir/argv"; done',
+        'cat > "$dir/stdin"',
+        'pwd -P > "$dir/cwd"',
+        'ls -A | wc -l | tr -d " " > "$dir/cwd-entries"',
+        'printenv HERMES_EPHEMERAL_SYSTEM_PROMPT > "$dir/system-prompt"',
+        'printenv HERMES_HOME > "$dir/hermes-home"',
+        'id="local-$$-0123456789abcdef"',
+        'echo "$id|$(pwd -P)|oneshot" >> "$dir/db"',
+        sleep > 0 ? `sleep ${sleep}` : ':',
+        'sed "s/__ID__/$id/" "$dir/answer"',
+        `exit ${code}`,
+    ]);
+
+    writeFileSync(join(stand.dir, 'answer'), answer);
+    // A session of the person's own, in another place, which no run of ours may touch.
+    writeFileSync(join(stand.dir, 'db'), 'local-mine-0123456789|/Users/person/project|cli\n');
+
+    return stand;
+}
+
+withStandIn('Hermes writes text', () => {
+    const env = () => ({
+        PATH: process.env.PATH ?? '',
+        HOME: join(root, 'person'),
+        HERMES_HOME: join(root, 'person', '.hermes'),
+    });
+
+    test('runs `hermes chat` with the toolset that has no tool, our instruction added to its own, and no rule files, in the person own Hermes', async () => {
+        const hermes = standInHermes();
+        const answer = await generation(hermes.program, env()).run('hermes', 'Files changed: a.ts', {
+            kind: 'commitMessage',
+        });
+
+        expect(answer).toBe('Fix Settings Login Redirect');
+        expect(lines(hermes.read('argv'))).toEqual([
+            'chat',
+            '--query-file',
+            '-',
+            '--format',
+            'stream-json',
+            '-t',
+            'bot_room',
+            '--ignore-rules',
+        ]);
+        expect(hermes.read('stdin')).toBe('Files changed: a.ts');
+        expect(hermes.read('system-prompt').trim()).toBe(
+            'You are a plain text writer, not a coding agent. You have no tools, no files and no shell. You write git commit messages. Reply with the single line asked for, nothing else.'
+        );
+        // Their home, where their provider and login are, not one of ours; a working folder that is empty and gone afterwards.
+        expect(hermes.read('hermes-home').trim()).toBe(env().HERMES_HOME);
+        expect(hermes.read('cwd-entries').trim()).toBe('0');
+        expect(existsSync(hermes.read('cwd').trim())).toBe(false);
+        // `--safe-mode` and `--ignore-user-config` would drop the instruction.
+        expect(hermes.read('argv')).not.toMatch(/safe-mode|ignore-user-config/);
+    });
+
+    test('removes the session the run made, by the id of its result and with Hermes own command, and no other', async () => {
+        const hermes = standInHermes();
+
+        await generation(hermes.program, env()).run('hermes', 'x');
+
+        const calls = lines(hermes.read('delete-calls'));
+
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toMatch(/^sessions delete --yes local-\d+-0123456789abcdef$/);
+        // The id was in the result, so the list was not asked; the person's own session is as it was.
+        expect(existsSync(join(hermes.dir, 'list-calls'))).toBe(false);
+        expect(hermes.read('db')).toBe('local-mine-0123456789|/Users/person/project|cli\n');
+    });
+
+    test('writes a chat title and a pull request description with their own instructions', async () => {
+        const hermes = standInHermes();
+
+        await generation(hermes.program, env()).run('hermes', '<message>\nhi\n</message>', { kind: 'chatTitle' });
+
+        expect(hermes.read('system-prompt')).toContain('You write titles for chats.');
+
+        writeFileSync(
+            join(hermes.dir, 'answer'),
+            hermesResult({ exit_code: 0, text: '```json\n{"title":"T","body":"B"}\n```' })
+        );
+
+        const written = await describePullRequest('hermes', 'Diff of a branch', {
+            program: hermes.program,
+            env: env(),
+        });
+
+        expect(JSON.parse(written)).toEqual({ title: 'T', body: 'B' });
+        expect(hermes.read('system-prompt')).toContain('Write pull request descriptions.');
+    });
+
+    test('is a failure with a sentence that says whose setup it ran in, and nothing of what Hermes printed, when it did not answer', async () => {
+        const failed = standInHermes(
+            hermesResult({ exit_code: 1, error: 'HTTP 404: model THE-PERSONS-MODEL-NAME', text: '' }),
+            { code: 1 }
+        );
+        const refused = await failure(generation(failed.program, env()).run('hermes', 'x'));
+
+        expect(refused.reason).toBe('failed');
+        expect(refused.hint).toContain('your own Hermes setup');
+        expect(refused.hint).toContain('reads your config.yaml');
+        expect(refused.hint).toContain('may start its gateway, which stops by itself after ten idle minutes');
+        expect(`${refused.hint}${refused.message}`).not.toContain('THE-PERSONS-MODEL-NAME');
+        // The session of a run that failed is removed too.
+        expect(lines(failed.read('delete-calls'))).toHaveLength(1);
+
+        const unreadable = standInHermes('not events at all');
+
+        expect((await failure(generation(unreadable.program, env()).run('hermes', 'x'))).hint).toBe(refused.hint);
+
+        // A result with exit code 0 under a process that failed is no answer either.
+        const exited = standInHermes(HERMES_ANSWER, { code: 2 });
+
+        expect((await failure(generation(exited.program, env()).run('hermes', 'x'))).hint).toBe(refused.hint);
+    });
+
+    test('finds the session of a run that did not end in time by the folder it ran in, and removes that one only', async () => {
+        const slow = standInHermes(HERMES_ANSWER, { sleep: 20 });
+        const refused = await failure(generation(slow.program, env(), { timeoutMs: 1500 }).run('hermes', 'x'));
+
+        expect(refused.reason).toBe('timed_out');
+
+        const listed = lines(slow.read('list-calls'));
+
+        expect(listed).toHaveLength(1);
+        expect(listed[0]).toMatch(/^sessions list --all --workspace clowdy-generate-\w+$/);
+        expect(lines(slow.read('delete-calls'))).toHaveLength(1);
+        expect(slow.read('db')).toBe('local-mine-0123456789|/Users/person/project|cli\n');
+    });
+
+    test('is a provider the choosers list after Copilot, which writes with the model the person set up in it and says so where it says what is sent', () => {
+        const hermes = provider('hermes');
+
+        expect(hermes.gitTextPriority).toBe(7);
+        expect(hermes.ownModel).toBe(true);
+        expect([hermes.commitMessage, hermes.chatTitle].map(capability => capability?.kind)).toEqual([
+            'process',
+            'process',
+        ]);
+        expect(hermes.pullRequest?.kind).toBe('comparison');
+        expect(hermes.spec.settings?.[0]?.description).toBe(
+            'Send the changed files to the model Hermes Agent is set up with to write commit messages'
+        );
+    });
+});

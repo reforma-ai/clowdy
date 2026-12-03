@@ -1,6 +1,9 @@
+import { commitMessageSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 import { failedRead, modelsOf, openedOptions, optionOf } from './acp-options';
 import { RpcError } from './appserver';
+import { hermesCommitRecipe, hermesTitleRecipe } from './hermes-text';
+import { pullRequestFrom } from './pullRequestRecipe';
 
 import type { AgentModels, AgentUsage, AgentUsageWindow } from '@clowdy/protocol';
 import type { ProbeContext, Provider, ProviderRead, UpdateCheck } from './types';
@@ -186,11 +189,19 @@ export const hermes: Provider = {
             };
         }
     },
+    // Writes commit messages, pull request descriptions and chat titles with the model and the login of the person's own Hermes, with no tool (`hermes-text.ts`): their `config.yaml` is still read, and a
+    // session is written to their database and removed with `hermes sessions delete`. A gateway of Hermes's own may be started and stops by itself.
+    gitTextPriority: 7,
+    ownModel: true,
+    commitMessage: { kind: 'process', recipe: hermesCommitRecipe },
+    chatTitle: { kind: 'process', recipe: hermesTitleRecipe },
+    pullRequest: pullRequestFrom(hermesCommitRecipe),
     spec: {
         id: 'hermes',
         name: 'Hermes Agent',
         programs: ['hermes'],
         launch: { kind: 'binary', args: ['acp'] },
+        settings: [commitMessageSetting('Hermes Agent', true)],
         // `hermes login` still exists but says it is deprecated; `hermes model` is what the ACP page and Hermes's own "not connected" message name.
         login: 'hermes model',
         // `/compress` is an advertised command that Hermes runs itself, without a model call: on an empty session it answers `No changes from compression: 0 messages`.
