@@ -18,7 +18,7 @@ import { TerminalHost } from '../../terminal/TerminalHost';
 import { TerminalSession } from '../../terminal/TerminalsStore';
 import { useTerminalsStore } from '../../terminal/useTerminalsStore';
 import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
-import { acceptOperation, currentOperation, operationWatch, showOperation, stopOperation } from './operationWatch';
+import { acceptOperation, currentOperation, dropOperation, operationWatch, showOperation } from './operationWatch';
 import styles from './ProviderCard.module.css';
 import { ProviderIcon } from './ProviderIcon';
 import { PermissionPresets, ProviderAdvanced, ProviderSettings } from './ProviderSettings';
@@ -80,6 +80,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
             if (watch) {
                 watch.notify = undefined;
                 watch.onAccepted = undefined;
+                watch.onDropped = undefined;
                 showOperation(watch, agentRef.current, false);
             }
         };
@@ -91,10 +92,14 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
             setOperation(current => (current ? { ...current, watching: false } : current));
             if (success) setShowUpdate(false);
         };
+        watch.onDropped = () => {
+            setOperation(undefined);
+            setShowUpdate(false);
+        };
     };
     const begin = (action: Action, accepted: boolean) => {
         const id = ++operationId.current;
-        const watch = operationWatch(root, agent, action, false);
+        const watch = operationWatch(root, agent, action);
         attach(watch);
         setOperation({ id, action, accepted, watching: true });
         setShowUpdate(true);
@@ -108,13 +113,8 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
         const { watch } = begin(action, false);
         const taken = await commands.maintain(action);
         starting.current = false;
-        if (taken) {
-            acceptOperation(root, agent.id, watch);
-        } else {
-            stopOperation(root, agent.id, watch);
-            setOperation(undefined);
-            setShowUpdate(false);
-        }
+        if (taken) acceptOperation(root, agent.id, watch);
+        else dropOperation(root, agent.id, watch);
     };
     const open = () => {
         const watch = currentOperation(root, agent.id);

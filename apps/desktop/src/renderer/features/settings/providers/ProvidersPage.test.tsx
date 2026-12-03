@@ -1763,6 +1763,22 @@ describe('install and update operations', () => {
         expect(toasts.error).toHaveBeenCalledWith({ title: 'Codex', message: 'Update failed' });
     });
 
+    it('stops watching and says so when the daemon no longer knows the operation', async () => {
+        const { agent, base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update' };
+        });
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        expect(modal('codex')).not.toBeNull();
+        delete agent.maintenance;
+        await act(async () => store.refreshAgents());
+        await draw();
+        expect(toasts.error).toHaveBeenCalledWith({ title: 'Codex', message: 'Update did not finish' });
+        await vi.waitFor(() => expect(modal('codex')).toBeNull());
+        expect(button(card('Codex'), 'Update available')).toBeDefined();
+        expect(button(card('Codex'), 'Updating')).toBeUndefined();
+    });
+
     it('removes the background notice and stops watching when the root is disposed', async () => {
         const { agent, base } = updatable(codex => {
             codex.maintenance = { state: 'running', action: 'update' };
@@ -1779,13 +1795,16 @@ describe('install and update operations', () => {
 
     it('does not resume watching when the store is disposed during a pending start', async () => {
         const { agent, base } = updatable();
-        const { transport, release } = held(base);
+        let started = false;
+        const { transport, release } = held(base, () => {
+            started = true;
+        });
         await start(transport);
         await press(button(card('Codex'), 'Update available'));
         await act(async () => reactRoot.render(<></>));
         store.dispose();
         await act(async () => release());
-        await vi.waitFor(() => expect(maintenanceOf('codex')?.state).toBe('running'));
+        await vi.waitFor(() => expect(started).toBe(true));
         agent.maintenance = { state: 'done', action: 'update' };
         await act(async () => store.refreshAgents());
         expect(toasts.queue.close).toHaveBeenCalledWith('progress');
@@ -1832,6 +1851,32 @@ describe('install and update operations', () => {
         await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
         expect(toasts.queue.close).toHaveBeenCalledWith('progress');
         expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it('closes a reopened window when its start is refused after the page was shown again', async () => {
+        const { base } = updatable();
+        let release = () => {};
+        const gate = new Promise<void>(resolve => (release = resolve));
+        const refused = overrideTransport(base, {
+            command: async input => {
+                if (input.type !== 'agent.maintain') return base.command(input);
+                await gate;
+                return { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } };
+            },
+        });
+        await start(refused);
+        await press(button(card('Codex'), 'Update available'));
+        await act(async () => reactRoot.render(<></>));
+        await draw();
+        await press(button(card('Codex'), 'Updating'));
+        expect(modal('codex')).not.toBeNull();
+        await act(async () => release());
+        await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
+        await draw();
+        await vi.waitFor(() => expect(modal('codex')).toBeNull());
+        expect(button(card('Codex'), 'Update available')).toBeDefined();
+        await press(button(card('Codex'), 'Update available'));
+        expect(modal('codex')).not.toBeNull();
     });
 
     it('does not report a refusal after the root store is disposed', async () => {

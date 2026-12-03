@@ -11,6 +11,8 @@ type Watch = {
     visible: boolean;
     notify?: (success: boolean) => void;
     onAccepted?: () => void;
+    /** The operation ended with nothing to show (the daemon refused the start, or lost its record): whichever card shows the window drops it. */
+    onDropped?: () => void;
     progress?: string;
     dispose?: () => void;
     unregister?: () => void;
@@ -38,14 +40,13 @@ function progress(watch: Watch, agent: AgentInfo) {
     }
 }
 
-export function operationWatch(root: RootStore, agent: AgentInfo, action: Action, accepted: boolean): Watch {
+export function operationWatch(root: RootStore, agent: AgentInfo, action: Action): Watch {
     const map = entries(root);
     const current = map.get(agent.id);
     if (current) return current;
     const watch: Watch = { action, accepted: false, visible: true };
     map.set(agent.id, watch);
     watch.unregister = root.onDispose(() => stopOperation(root, agent.id, watch));
-    if (accepted) acceptOperation(root, agent.id, watch);
     return watch;
 }
 
@@ -60,8 +61,17 @@ export function stopOperation(root: RootStore, id: string, watch: Watch) {
     watch.unregister?.();
     watch.notify = undefined;
     watch.onAccepted = undefined;
+    watch.onDropped = undefined;
     if (watch.progress) toast.queue.close(watch.progress);
     entries(root).delete(id);
+}
+
+/** Ends a watch that has no result to report, and tells the card that shows its window, which may not be the one that sent the command. */
+export function dropOperation(root: RootStore, id: string, watch: Watch) {
+    if (entries(root).get(id) !== watch) return;
+    const dropped = watch.onDropped;
+    stopOperation(root, id, watch);
+    dropped?.();
 }
 
 export function acceptOperation(root: RootStore, id: string, watch: Watch) {
@@ -69,15 +79,18 @@ export function acceptOperation(root: RootStore, id: string, watch: Watch) {
     watch.accepted = true;
     watch.onAccepted?.();
     const check = (agent: AgentInfo | undefined) => {
-        const result = agent?.maintenance;
-        if (
-            root.agentsStatus !== 'ready' ||
-            !agent ||
-            !result ||
-            result.action !== watch.action ||
-            result.state === 'running'
-        )
+        if (root.agentsStatus !== 'ready' || !agent) return;
+        const result = agent.maintenance;
+        // The daemon starts an operation's record before it answers the command and keeps it after the end, so none left means the daemon was replaced meanwhile: the watch must not block the card for good.
+        if (!result) {
+            dropOperation(root, id, watch);
+            toast.error({
+                title: agent.name,
+                message: watch.action === 'update' ? 'Update did not finish' : 'Installation did not finish',
+            });
             return;
+        }
+        if (result.action !== watch.action || result.state === 'running') return;
         const notify = watch.notify;
         stopOperation(root, id, watch);
         if (result.state === 'failed') {
