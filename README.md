@@ -4,8 +4,10 @@
     <img src="assets/icon-dark.svg" alt="Clowdy logo" width="96" height="96">
   </picture>
   <h1>Clowdy</h1>
+  <p>Pronounced “cloudy” /ˈklaʊdi/</p>
   <p><strong>Clowdy is an open-source Agentic Development Environment (ADE).</strong></p>
   <p>A desktop workspace for building software with coding agents, Git, tasks and your project files together.</p>
+  <p>Works with Claude Code, Codex, Cursor, Kimi Code, Qwen Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi.</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
 </div>
 
@@ -39,7 +41,7 @@ Install and sign in to a supported coding agent, then open Clowdy. Add a Space w
 
 | Feature | Description | Status |
 | --- | --- | --- |
-| Unified Agent Experience | Work with Claude Code, Codex and Cursor through a consistent interface. | Available |
+| Unified Agent Experience | Work with [supported agents](#supported-agents) through a consistent interface. | Available |
 | Git Management | Manage commits, diffs, branches, merges and pull requests without leaving the app. | Available |
 | Worktree Management | Organize parallel development with connected chats, worktrees and repositories. | Available |
 | Spaces | Group repositories, projects and working contexts into separate Spaces. | Available |
@@ -60,7 +62,7 @@ Inspired by Linear, Clowdy keeps navigation fast and interactions consistent. Us
 
 ### Your favorite agents, together
 
-Choose the agent that suits each task without moving between applications. Work with Claude Code, Codex and Cursor in the same workspace, and hand a conversation to another agent when you need a different perspective.
+Choose the agent that suits each task without moving between applications, and hand a conversation to another agent when you need a different perspective.
 
 ### Git and worktrees done right
 
@@ -103,7 +105,7 @@ These features are not available yet:
 
 ## Supported agents
 
-Clowdy currently supports **Claude Code, Codex and Cursor**. To request another agent, [open an issue](https://github.com/reforma-ai/clowdy/issues/new).
+Clowdy supports **Claude Code, Codex, Cursor, Kimi Code, Qwen Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent and Pi**. To request another agent, [open an issue](https://github.com/reforma-ai/clowdy/issues/new).
 
 Clowdy connects to locally installed agents through the Agent Client Protocol (ACP), using adapters where needed. Bring your existing agent installation and account or subscription; provider capabilities vary. You can also register a custom ACP agent through the daemon.
 
