@@ -728,11 +728,19 @@ export function RichInput({
             getDoc: () => (editor?.getJSON() as ComposerDoc) ?? emptyComposerDoc(),
             getPlainText: () =>
                 docToPlainText((editor?.getJSON() as ComposerDoc) ?? emptyComposerDoc(), getBridge().serializeMention),
-            insertMentions: (attrs: readonly ComposerMentionAttrs[], point?: { x: number; y: number }) => {
-                if (!editor || attrs.length === 0) {
-                    return;
-                }
-
+            positionAtPoint: point => {
+                if (!editor) return undefined;
+                const rect = editor.view.dom.getBoundingClientRect();
+                if (point.x < rect.left || point.x > rect.right || point.y < rect.top || point.y > rect.bottom)
+                    return undefined;
+                return editor.view.posAtCoords({ left: point.x, top: point.y })?.pos;
+            },
+            insertMentions: (
+                attrs: readonly ComposerMentionAttrs[],
+                point?: { x: number; y: number },
+                position?: number
+            ) => {
+                if (!editor || attrs.length === 0) return;
                 const rect = editor.view.dom.getBoundingClientRect();
                 const inside =
                     point &&
@@ -740,9 +748,9 @@ export function RichInput({
                     point.x <= rect.right &&
                     point.y >= rect.top &&
                     point.y <= rect.bottom;
-                const dropPos = inside ? editor.view.posAtCoords({ left: point.x, top: point.y })?.pos : undefined;
+                const dropPos =
+                    position ?? (inside ? editor.view.posAtCoords({ left: point.x, top: point.y })?.pos : undefined);
                 const pos = clamp(1, dropPos ?? lastPosRef.current, editor.state.doc.content.size);
-
                 editor.chain().insertContentAt(pos, attrs.flatMap(mentionNodes)).focus().run();
                 rememberPos(editor);
             },

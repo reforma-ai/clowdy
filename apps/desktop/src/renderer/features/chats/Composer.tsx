@@ -10,7 +10,16 @@ import {
 } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
-import { type DragEvent, type MouseEvent, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import {
+    type DragEvent,
+    type MouseEvent,
+    type Ref,
+    useEffect,
+    useImperativeHandle,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react';
 
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { isPicture } from '../../shared/pictures';
@@ -294,8 +303,10 @@ export function Composer({
     // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
     const key = editMode?.draftKey ?? chat?.id ?? start?.draftKey ?? newChatDraftKey(start?.projectId);
     const activeKey = useRef<string | undefined>(key);
-    useEffect(() => {
+    const keyEpoch = useRef(0);
+    useLayoutEffect(() => {
         activeKey.current = key;
+        keyEpoch.current++;
         return () => {
             if (activeKey.current === key) activeKey.current = undefined;
         };
@@ -906,23 +917,33 @@ export function Composer({
             return;
         const file = filesOf(source.key).find(item => item.key === source.fileKey);
         if (!file) return;
+        const element = event.target as Element;
+        const inText = Boolean(element.closest('[contenteditable="true"]'));
+        const point = { x: event.clientX, y: event.clientY };
+        const input = field.current;
+        const docAtDrop = input && JSON.stringify(input.getDoc());
+        const epochAtDrop = keyEpoch.current;
+        const dropPosition = inText ? input?.positionAtPoint(point) : undefined;
+        const insertReference = (copied: DraftFile, dropPoint?: { x: number; y: number }, position?: number) => {
+            const editor = field.current;
+            if (!editor) return;
+            const kind = isPicture(copied.mediaType) ? 'Image' : 'Attachment';
+            const existing = docMentions(editor.getDoc()).filter(mention => mention.kind === 'attachment');
+            const same = existing.find(mention => mention.id === copied.key);
+            const numbers = existing.flatMap(mention => {
+                const match = new RegExp(`^${kind} (\\d+)$`).exec(mention.label);
+                return match ? [Number(match[1])] : [];
+            });
+            const label = same?.label ?? `${kind} ${Math.max(0, ...numbers) + 1}`;
+            editor.insertMentions(
+                [{ id: copied.key, label, kind: 'attachment', trigger: '', data: { title: copied.name } }],
+                dropPoint,
+                position
+            );
+        };
         if (source.key === key) {
-            const element = event.target as Element;
-            if (element.closest('[contenteditable="true"]')) {
-                const kind = isPicture(file.mediaType) ? 'Image' : 'Attachment';
-                const existing = docMentions(field.current?.getDoc() ?? doc).filter(
-                    mention => mention.kind === 'attachment'
-                );
-                const same = existing.find(mention => mention.id === file.key);
-                const numbers = existing.flatMap(mention => {
-                    const match = new RegExp(`^${kind} (\\d+)$`).exec(mention.label);
-                    return match ? [Number(match[1])] : [];
-                });
-                const label = same?.label ?? `${kind} ${Math.max(0, ...numbers) + 1}`;
-                field.current?.insertMentions(
-                    [{ id: file.key, label, kind: 'attachment', trigger: '', data: { title: file.name } }],
-                    { x: event.clientX, y: event.clientY }
-                );
+            if (inText) {
+                insertReference(file, point);
                 return;
             }
             const target = element.closest<HTMLElement>('[data-composer-file]');
@@ -947,7 +968,41 @@ export function Composer({
                     toast.error({ message: `Could not copy ${file.name}` });
                     return;
                 }
-                attach.add([new File([blob], file.name, { type: file.mediaType })]);
+                // The same composer can be reused for another chat while the source is being read.
+                if (
+                    activeKey.current !== key ||
+                    keyEpoch.current !== epochAtDrop ||
+                    !fieldBox.current?.isConnected ||
+                    box.current?.closest('[hidden]') ||
+                    field.current !== input
+                )
+                    return;
+                const added = attach.add([new File([blob], file.name, { type: file.mediaType })]);
+                const copied = added?.files[0];
+                // Let the file-store update render before changing the controlled document.
+                await new Promise(resolve => setTimeout(resolve, 0));
+                const sameDraft = activeKey.current === key && keyEpoch.current === epochAtDrop;
+                // Creating a new-chat journal changes its key once, but keeps the same composer and draft.
+                const newJournal =
+                    added &&
+                    added.key !== key &&
+                    activeKey.current === added.key &&
+                    keyEpoch.current === epochAtDrop + 1;
+                if (
+                    (!sameDraft && !newJournal) ||
+                    !fieldBox.current?.isConnected ||
+                    box.current?.closest('[hidden]') ||
+                    field.current !== input
+                )
+                    return;
+                if (inText && copied && filesOf(added.key).some(candidate => candidate.key === copied.key)) {
+                    // If the person edited while the copy was loading, use the current caret instead of stale coordinates.
+                    insertReference(
+                        copied,
+                        undefined,
+                        JSON.stringify(input?.getDoc()) === docAtDrop ? dropPosition : undefined
+                    );
+                }
             } catch {
                 toast.error({ message: `Could not copy ${file.name}` });
             }
