@@ -58,7 +58,9 @@ export function SummaryContent({
     const base = state.kind === 'repository' && state.status.base.state === 'ready' ? state.status.base : undefined;
     const generation = git.facts?.generation;
     const { folder, workspace } = git.place;
-    const key = `${project.id}/${folder.id}/${workspace?.id ?? ''}/${base?.mergeBase ?? ''}/${generation ?? ''}`;
+    const head = state.kind === 'repository' ? state.status.head : undefined;
+    const headKey = head?.kind === 'detached' ? head.commit : head?.name;
+    const key = JSON.stringify([project.id, folder.id, workspace?.id, head?.kind, headKey, base?.mergeBase]);
     const [read, setRead] = useState<{ key: string; changes: GitChanges | null }>();
     useEffect(() => {
         if (!base) return;
@@ -70,12 +72,15 @@ export function SummaryContent({
                 if (active) setRead({ key, changes });
             })
             .catch(() => {
-                if (active) setRead({ key, changes: null });
+                if (active)
+                    setRead(previous =>
+                        previous?.key === key && previous.changes ? previous : { key, changes: null }
+                    );
             });
         return () => {
             active = false;
         };
-    }, [root, project.id, folder.id, workspace?.id, key]);
+    }, [root, project.id, folder.id, workspace?.id, key, generation]);
     const answer = read?.key === key ? read.changes : undefined;
     const changes =
         answer && answer.isRepository && answer.baseState === 'ready' && answer.from === base?.mergeBase
