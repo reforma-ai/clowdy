@@ -117,9 +117,16 @@ export function RemoteMenu({
     const [baseOpen, setBaseOpen] = useState(false);
     const detailId = useId();
     const status = facts.status.value;
+    const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
+    const destination = facts.key.workspaceId && checkoutBranch !== current ? checkoutBranch : undefined;
     const normalView = syncButton(status, remote.running, now, remote.syncPhase);
+    const mergePrimary = normalView?.kind === 'fetch' && !!destination && current !== undefined;
     const view: SyncView | undefined =
-        facts.changingBase && normalView ? { kind: 'running', label: 'Changing base' } : normalView;
+        facts.changingBase && normalView
+            ? { kind: 'running', label: 'Changing base' }
+            : mergePrimary && normalView
+              ? { ...normalView, label: 'Merge into main worktree…', action: undefined }
+              : normalView;
 
     const failure = remote.failure;
     useEffect(() => {
@@ -142,14 +149,14 @@ export function RemoteMenu({
     const { running, notice } = remote;
     const creating = facts.creatingPullRequest;
     const off =
-        running === undefined && !facts.changingBase && (creating || view.action === undefined || facts.switching);
+        running === undefined &&
+        !facts.changingBase &&
+        (creating || (!mergePrimary && view.action === undefined) || facts.switching);
     const offHint = creating
         ? 'A pull request is being created'
         : facts.switching
           ? 'The branch is being changed'
           : view.title;
-    const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
-    const destination = facts.key.workspaceId && checkoutBranch !== current ? checkoutBranch : undefined;
     const hasOrigin = status?.isRepository === true && status.origin;
     const updateBlocked = !hasOrigin || facts.switching || creating || remote.isPending('update');
     const tip = off || running !== undefined ? undefined : view.title;
@@ -221,7 +228,8 @@ export function RemoteMenu({
                 tooltipPlacement="bottom"
                 onPress={() => {
                     if (creating || facts.switching || facts.changingBase) return;
-                    if (view.action === 'sync') sync();
+                    if (mergePrimary) run('merge-into-checkout');
+                    else if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);
                 }}
                 isMenuDisabled={creating || facts.changingBase}

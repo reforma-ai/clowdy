@@ -718,7 +718,7 @@ describe('the sync button in the sidebar', () => {
         ]);
     });
 
-    it('follows Push with Update and syncs the update before recommending Fetch', async () => {
+    it('follows Push with Update and recommends the main worktree merge after syncing', async () => {
         await start({ gitWrites: { clean: true, remote: 'ahead' } });
         const sync = vi.spyOn(transport, 'syncGit');
         const applySync = transport.syncGit.bind(transport);
@@ -760,7 +760,7 @@ describe('the sync button in the sidebar', () => {
         release.resolve();
         await settle();
         expect(syncButton()).toBe(primary);
-        expect(primary.getAttribute('aria-label')).toBe('Fetch origin');
+        expect(primary.getAttribute('aria-label')).toBe('Merge into main worktree…');
         expect(await read()).toMatchObject({ upstream: { ahead: 0 }, base: { behind: 0 } });
         expect(alert()).toBeNull();
     });
@@ -1222,6 +1222,24 @@ describe('merging branches from the sync menu', () => {
         expect(sync.mock.calls[0]?.[2]).toMatchObject({ branch: 'next', destination: true });
         await act(async () => reply.resolve({ state: 'done', branch: 'next', pulled: 0, pushed: true }));
         await settle();
+    });
+
+    it('offers the main worktree merge as the primary action when fetch is the fallback', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
+                model.facts.status.value = { ...current, base: { ...current.base, behind: 0 } };
+            })
+        );
+        expect(syncButton().getAttribute('aria-label')).toBe('Merge into main worktree…');
+        await openMenu();
+        expect(isOff('Fetch origin')).toBe(false);
+        await press(dropdown());
+        await press(syncButton());
+        await settle();
+        expect(heading()).toBe('Merge clowdy/ab12cd34 into main');
     });
 
     it('reads the checkout branch again when the shortcut is pressed', async () => {
