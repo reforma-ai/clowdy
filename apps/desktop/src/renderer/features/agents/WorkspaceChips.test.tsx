@@ -209,7 +209,7 @@ describe('the control', () => {
     });
 
     it.each([
-        ['main checkout', undefined, 'Working in space folder~/car-rental'],
+        ['main checkout', undefined, 'Working in main worktree~/car-rental'],
         [
             'existing worktree',
             'clowdy/ab12cd34',
