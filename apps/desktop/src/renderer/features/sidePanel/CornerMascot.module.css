@@ -31,7 +31,9 @@
 .brows,
 .smallMouth,
 .openMouth,
-.happyMouth {
+.happyMouth,
+.workingSmile,
+.squint {
     transition:
         opacity 180ms ease,
         transform 180ms ease;
@@ -41,7 +43,9 @@
 .closedEyes,
 .brows,
 .openMouth,
-.happyMouth {
+.happyMouth,
+.workingSmile,
+.squint {
     opacity: 0;
     transform: scale(0.8);
 }
@@ -49,7 +53,8 @@
     animation: blink 6s infinite;
 }
 .host[data-expression='sleeping'] .openEyes,
-.host[data-expression='happy'] .openEyes {
+.host[data-expression='happy'] .openEyes,
+.host[data-expression='starting'] .openEyes {
     opacity: 0;
     transform: scaleY(0.2);
     animation: none;
@@ -58,12 +63,14 @@
 .host[data-expression='happy'] .closedEyes,
 .host[data-expression='working'] .brows,
 .host[data-expression='waiting'] .openMouth,
-.host[data-expression='happy'] .happyMouth {
+.host[data-expression='happy'] .happyMouth,
+.host[data-expression='starting'] .squint {
     opacity: 1;
     transform: scale(1);
 }
 .host[data-expression='waiting'] .smallMouth,
-.host[data-expression='happy'] .smallMouth {
+.host[data-expression='happy'] .smallMouth,
+.host[data-expression='starting'] .smallMouth {
     opacity: 0;
     transform: scale(0.8);
 }
@@ -76,6 +83,38 @@
 }
 .host[data-expression='working'] .brows {
     animation: concentrate 11s ease-in-out infinite;
+}
+.host[data-expression='working'] .workingSmile {
+    animation: working-smile 17s ease-in-out infinite;
+}
+.host[data-expression='working'] .smallMouth {
+    animation: working-mouth 17s ease-in-out infinite;
+}
+@keyframes working-smile {
+    0%,
+    77%,
+    96%,
+    100% {
+        opacity: 0;
+        transform: scale(0.8);
+    }
+    81%,
+    92% {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+@keyframes working-mouth {
+    0%,
+    77%,
+    96%,
+    100% {
+        opacity: 1;
+    }
+    81%,
+    92% {
+        opacity: 0;
+    }
 }
 @keyframes reading {
     0%,
@@ -129,7 +168,9 @@
     }
     .openEyes,
     .host[data-expression='working'] .openEyes,
-    .host[data-expression='working'] .brows {
+    .host[data-expression='working'] .brows,
+    .host[data-expression='working'] .workingSmile,
+    .host[data-expression='working'] .smallMouth {
         animation: none;
     }
     .host[data-expression='working'] .brows {
@@ -144,7 +185,9 @@
     .brows,
     .smallMouth,
     .openMouth,
-    .happyMouth {
+    .happyMouth,
+    .workingSmile,
+    .squint {
         transition: none;
     }
 }

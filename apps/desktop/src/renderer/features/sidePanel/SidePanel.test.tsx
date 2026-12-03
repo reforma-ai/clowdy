@@ -211,6 +211,7 @@ describe('the corner at the top of the rail', () => {
         try {
             await draw(<Rail />);
             expect(animate).not.toHaveBeenCalled();
+            vi.useFakeTimers();
             await act(async () =>
                 runInAction(() => {
                     const run = store.activity.runs.get('start-run-b')!;
@@ -218,6 +219,7 @@ describe('the corner at the top of the rail', () => {
                 })
             );
             expect(animate).toHaveBeenCalledTimes(1);
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('starting');
             await act(async () =>
                 runInAction(() => {
                     const run = store.activity.runs.get('start-run-b')!;
@@ -238,7 +240,33 @@ describe('the corner at the top of the rail', () => {
                 })
             );
             expect(animate).toHaveBeenCalledTimes(2);
+            await act(async () => vi.advanceTimersByTime(550));
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('working');
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    const chat = store.activity.chats.get('start-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'succeeded' });
+                    store.activity.chats.set(chat.id, {
+                        ...chat,
+                        completion: { id: 'start-b-finished', at: 42, runId: run.id },
+                    });
+                })
+            );
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('happy');
+            await act(async () =>
+                runInAction(() => {
+                    const run = store.activity.runs.get('start-run-b')!;
+                    store.activity.runs.set(run.id, { ...run, status: 'queued' });
+                })
+            );
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('happy');
+            await act(async () => vi.advanceTimersByTime(550));
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('happy');
+            await act(async () => vi.advanceTimersByTime(3450));
+            expect(container.querySelector<HTMLElement>('[data-expression]')?.dataset.expression).toBe('working');
         } finally {
+            vi.useRealTimers();
             media.mockRestore();
             if (previous) Object.defineProperty(SVGElement.prototype, 'animate', previous);
             else Reflect.deleteProperty(SVGElement.prototype, 'animate');
