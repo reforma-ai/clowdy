@@ -35,6 +35,7 @@ export const agentsHandlers: Pick<
     | 'agent.maintain'
     | 'agent.signIn'
     | 'agent.cancelSignIn'
+    | 'agent.submitSignInCode'
     | 'agents.setCommitMessageProvider'
     | 'agents.setSharedSetting'
 > = {
@@ -89,6 +90,20 @@ export const agentsHandlers: Pick<
         } catch (error) {
             if (error instanceof SignInError) {
                 throw error.kind === 'conflict' ? conflict(error.message) : invalid(error.message);
+            }
+
+            throw error;
+        }
+
+        return { id };
+    },
+    // The code is a secret: the answer is the agent's id and nothing else, and the errors here are the service's own words, which never quote it.
+    'agent.submitSignInCode': (services, { id, code }) => {
+        try {
+            services.providers.submitSignInCode(id, code);
+        } catch (error) {
+            if (error instanceof SignInError) {
+                throw invalid(error.message);
             }
 
             throw error;

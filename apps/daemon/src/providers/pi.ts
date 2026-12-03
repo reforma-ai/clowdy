@@ -49,6 +49,8 @@ export const pi: Provider = {
                 toolCall.rawInput.method === 'select'
             ),
     },
+    // Pi's sign-in is a menu inside the program (`/login`, one entry for each vendor), and `pi auth login <provider>` refuses to run without a terminal: a terminal on the host runs `pi`.
+    terminalLogin: { args: [] },
     // Pi supports multiple credentials and extensions. A file's presence cannot establish which model will work.
     read: async () => ({
         signIn: {

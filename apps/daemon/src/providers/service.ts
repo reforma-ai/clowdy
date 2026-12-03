@@ -13,8 +13,6 @@ import type { ProbeContext, Provider } from './types';
 const FRESH_MS = 90_000;
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
-/** Shown under a signed-out agent whose only login asks for a code to be pasted back, on a server (`Provider.login.headless: false`). */
-const PASTE_CODE_NOTE = 'Signing in asks for a code to paste back, which only a terminal on the server can take';
 
 /** How long a read that failed `failures` times in a row waits before the next one: 30 s, 60 s, up to 5 min. */
 const retryDelay = (failures: number) => Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (failures - 1));
@@ -113,6 +111,11 @@ export class ProvidersService {
         this.logins.cancel(id);
     }
 
+    /** Hands the code the person pasted to the program of the agent's sign-in (`LoginSessions.submitCode`); the code goes nowhere else. */
+    submitSignInCode(id: string, code: string): void {
+        this.logins.submitCode(id, code);
+    }
+
     /** Ends what runs for the agents (logins and reads), for when the daemon stops. */
     stop(): void {
         this.stopper.abort();
@@ -128,7 +131,11 @@ export class ProvidersService {
             const provider = this.providers.get(info.id);
 
             // A provider with no reader and no login has nothing to add to what the registry found.
-            if (!provider || (!provider.read && !provider.login) || info.status !== 'ready') {
+            if (
+                !provider ||
+                (!provider.read && !provider.login && !provider.terminalLogin) ||
+                info.status !== 'ready'
+            ) {
                 return info;
             }
 
@@ -137,15 +144,13 @@ export class ProvidersService {
             const entry = this.entries.get(info.id);
             const signInSession = this.logins.get(info.id);
             const canSignIn = signInArgs(provider, this.headless) !== undefined;
-            // A login the card cannot run here still has a place: a terminal. Say why, next to the command the card shows for it.
-            const signIn =
-                provider.login && !canSignIn && entry?.signIn?.status === 'signed-out'
-                    ? { ...entry.signIn, detail: PASTE_CODE_NOTE }
-                    : entry?.signIn;
+            const signIn = entry?.signIn;
 
             return {
                 ...info,
                 canSignIn,
+                // A login the card cannot run has a place on the host: a terminal with the command typed.
+                ...(!canSignIn && provider.terminalLogin && { canSignInInTerminal: true }),
                 ...(signInSession && { signInSession }),
                 ...(signIn && { signIn }),
                 ...(entry?.usage && { usage: entry.usage }),

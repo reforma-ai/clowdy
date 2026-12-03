@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -31,6 +31,12 @@ function program(name: string, body: string): string {
     return path;
 }
 
+/** A login that waits for a code on its standard input, as Claude Code's does. */
+const PASTE_LOGIN = {
+    args: ['auth', 'login'],
+    pasteCode: { prompt: /paste code here/i, hint: 'the code the page shows' },
+};
+
 const info = (): AgentInfo => ({
     id: 'claude',
     name: 'Claude Code',
@@ -45,8 +51,16 @@ function rig(
     body: string,
     {
         login = { args: ['auth', 'login'] },
+        terminalLogin,
         ...options
-    }: { loginTimeoutMs?: number; announce?: () => void; headless?: boolean; login?: Provider['login'] } = {}
+    }: {
+        loginTimeoutMs?: number;
+        announce?: () => void;
+        headless?: boolean;
+        /** `null`: the provider has no login the daemon can run. */
+        login?: Provider['login'] | null;
+        terminalLogin?: Provider['terminalLogin'];
+    } = {}
 ) {
     const marker = join(root, 'signed-in');
     const announced: number[] = [];
@@ -60,7 +74,8 @@ function rig(
     } as unknown as AgentRegistry;
     const provider: Provider = {
         ...testSpec('claude'),
-        login,
+        ...(login && { login }),
+        ...(terminalLogin && { terminalLogin }),
         read: async () => ({
             signIn: { status: (await Bun.file(marker).exists()) ? 'signed-in' : 'signed-out' },
             usage: { state: 'unavailable', windows: [] },
@@ -163,22 +178,44 @@ describe('the sign-in of each provider on a server (run in a container with no a
         });
     });
 
-    test('Codex signs in with its device-code flow there and Claude Code only from a terminal', () => {
+    test('Codex signs in with its device-code flow there, Claude Code and Antigravity with a code pasted back', () => {
         const provider = (id: string) => PROVIDERS.find(candidate => candidate.spec.id === id);
 
         expect(signInArgs(provider('codex'), false)).toEqual(['login']);
         expect(signInArgs(provider('codex'), true)).toEqual(['login', '--device-auth']);
+        // The same program on a machine with a browser and on a server: there the redirect finishes it, here the person pastes the code the page shows.
         expect(signInArgs(provider('claude'), false)).toEqual(['auth', 'login', '--claudeai']);
-        expect(signInArgs(provider('claude'), true)).toBeUndefined();
+        expect(signInArgs(provider('claude'), true)).toEqual(['auth', 'login', '--claudeai']);
+        expect(signInArgs(provider('antigravity'), true)).toEqual(['acp', '--login']);
         // Logins that print a code or poll are the same everywhere.
-        for (const id of ['cursor', 'kimi', 'copilot', 'grok', 'hermes']) {
+        for (const id of ['cursor', 'kimi', 'copilot', 'grok', 'hermes', 'claude', 'antigravity']) {
             expect(signInArgs(provider(id), true)).toEqual(signInArgs(provider(id), false));
             expect(signInArgs(provider(id), true)).toBeDefined();
         }
-        // The others have no login to run on any machine.
-        for (const id of ['opencode', 'antigravity', 'pi']) {
+        // Pi and OpenCode have a login only a terminal runs.
+        for (const id of ['opencode', 'pi']) {
             expect(signInArgs(provider(id), true)).toBeUndefined();
+            expect(provider(id)?.terminalLogin).toBeDefined();
         }
+    });
+
+    test('names what each paste-code login prints when it waits (Claude Code 2.1.335, Antigravity 1.5.22, run with no account)', () => {
+        const claude = PROVIDERS.find(candidate => candidate.spec.id === 'claude')!.login!.pasteCode!;
+        const agy = PROVIDERS.find(candidate => candidate.spec.id === 'antigravity')!.login!.pasteCode!;
+
+        expect(claude.prompt.test('Opening browser to sign in…\nPaste code here if prompted > ')).toBe(true);
+        expect(claude.prompt.test('Opening browser to sign in…')).toBe(false);
+        expect(
+            agy.prompt.test(
+                'Then paste the authorization code, or the full URL of the page you land on, and press Enter:'
+            )
+        ).toBe(true);
+        // The link Antigravity prints, whose redirect is a page of Google's.
+        expect(
+            parseSignInOutput(
+                'Open this link in a browser to log in with Google:\nhttps://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=abc\n'
+            ).url
+        ).toStartWith('https://accounts.google.com/o/oauth2/v2/auth?');
     });
 });
 
@@ -301,26 +338,27 @@ describe('signing in', () => {
         expect(await args(false)).toBe('ran with login');
     });
 
-    test('a login that needs a pasted code is refused on a server, and the card says why', async () => {
-        const login = { args: ['auth', 'login'], headless: false as const };
-        const server = rig('exit 0', { login, headless: true });
+    test('a login that takes a pasted code runs on a server too, and the card has no note about a terminal', async () => {
+        const server = rig('exit 0', { login: PASTE_LOGIN, headless: true });
 
         server.service.decorate([info()]);
         await new Promise(resolve => setTimeout(resolve, 50));
 
-        expect(() => server.service.signIn('claude')).toThrow('terminal on the server');
-        expect(server.service.decorate([info()])[0]).toMatchObject({
-            canSignIn: false,
-            signIn: { status: 'signed-out', detail: expect.stringContaining('only a terminal on the server') },
-        });
+        const [agent] = server.service.decorate([info()]);
 
-        const mac = rig('exit 0', { login, headless: false });
+        expect(agent).toMatchObject({ canSignIn: true, signIn: { status: 'signed-out' } });
+        expect(agent!.canSignInInTerminal).toBeUndefined();
+        expect(agent!.signIn?.detail).toBeUndefined();
+    });
 
-        mac.service.decorate([info()]);
-        await new Promise(resolve => setTimeout(resolve, 50));
+    test('an agent whose login only a terminal runs gets the terminal offer, not a button', async () => {
+        const { service, until } = rig('exit 0', { login: null, terminalLogin: { args: ['auth', 'login'] } });
 
-        expect(mac.service.decorate([info()])[0]).toMatchObject({ canSignIn: true, signIn: { status: 'signed-out' } });
-        expect(mac.service.decorate([info()])[0]!.signIn?.detail).toBeUndefined();
+        service.decorate([info()]);
+        await until(() => service.decorate([info()])[0]!.signIn !== undefined);
+
+        expect(service.decorate([info()])[0]).toMatchObject({ canSignIn: false, canSignInInTerminal: true });
+        expect(() => service.signIn('claude')).toThrow('cannot sign in');
     });
 
     test('says so when the agent has no login to run or is not installed', async () => {
@@ -352,5 +390,202 @@ describe('signing in', () => {
             message: expect.stringContaining('not installed'),
         });
         expect(session()).toBeUndefined();
+    });
+});
+
+describe('a login that waits for a code pasted back', () => {
+    /** Claude Code's way: a link, the prompt, one line from standard input. A code that starts with `good` signs in; the program writes what it read to `received`. */
+    const asking = (extra = '') =>
+        `echo "If the browser didn't open, visit: https://claude.ai/oauth/authorize?id=abc"
+printf 'Paste code here if prompted > '
+read code
+echo "$code" > "${root}/received"
+case "$code" in good*) touch "$MARKER"; exit 0;; esac
+${extra}echo "Invalid code: $code" >&2
+exit 1`;
+    const received = async () => (await Bun.file(join(root, 'received')).text()).trim();
+
+    test('shows the box once the program asks, writes the pasted line to its standard input, and reads the account when it ends well', async () => {
+        const { service, session, until, announced } = rig(asking(), { login: PASTE_LOGIN, headless: true });
+
+        service.decorate([info()]);
+        service.signIn('claude');
+        await until(() => session()?.pasteCode !== undefined);
+
+        expect(session()).toMatchObject({
+            step: 'waiting',
+            url: 'https://claude.ai/oauth/authorize?id=abc',
+            pasteCode: { hint: 'the code the page shows' },
+        });
+        expect(session()?.pasteCode?.sent).toBeUndefined();
+
+        service.submitSignInCode('claude', 'good-placeholder-1');
+
+        expect(session()?.pasteCode).toEqual({ hint: 'the code the page shows', sent: true });
+
+        await until(() => session()?.step === 'done');
+        await until(() => service.decorate([info()])[0]!.signIn?.status === 'signed-in');
+
+        expect(await received()).toBe('good-placeholder-1');
+        expect(session()).toMatchObject({ step: 'done' });
+        // Nothing waits for a code any more.
+        expect(session()?.pasteCode).toBeUndefined();
+        expect(service.decorate([info()])[0]!.signIn?.status).toBe('signed-in');
+        expect(announced.length).toBeGreaterThan(2);
+        expect(() => service.submitSignInCode('claude', 'good-placeholder-2')).toThrow('not waiting for a code');
+    });
+
+    test('shows no box before the program printed what it waits for, and refuses a code until then', async () => {
+        const { service, session, until } = rig('sleep 0.4; echo "Paste code here if prompted >"; read code; exit 0', {
+            login: PASTE_LOGIN,
+        });
+
+        service.signIn('claude');
+        await until(() => session()?.step === 'waiting');
+
+        expect(session()?.pasteCode).toBeUndefined();
+        expect(() => service.submitSignInCode('claude', 'good-placeholder-1')).toThrow('not waiting for a code');
+
+        await until(() => session()?.pasteCode !== undefined);
+
+        expect(session()?.pasteCode).toEqual({ hint: 'the code the page shows' });
+        service.cancelSignIn('claude');
+        await until(() => session()?.step === 'cancelled');
+    });
+
+    test('a program that has no code to wait for gets no box and takes no code', async () => {
+        const { service, session, until } = rig(
+            'echo "Visit https://claude.ai/login?x=1 and enter ABCD-1234"; sleep 30'
+        );
+
+        service.signIn('claude');
+        await until(() => session()?.code !== undefined);
+
+        expect(session()?.pasteCode).toBeUndefined();
+        expect(() => service.submitSignInCode('claude', 'good-placeholder-1')).toThrow('not waiting for a code');
+        service.cancelSignIn('claude');
+        await until(() => session()?.step === 'cancelled');
+    });
+
+    test('a program that ends before the code is pasted ends the sign-in, and a late code is refused', async () => {
+        const { service, session, until } = rig(
+            'echo "If the browser didn\'t open, visit: https://claude.ai/oauth/authorize?id=abc"; echo "Login failed: the link expired" >&2; exit 1',
+            { login: PASTE_LOGIN }
+        );
+
+        service.signIn('claude');
+        await until(() => session()?.step === 'failed');
+
+        expect(session()).toMatchObject({ step: 'failed', message: 'Login failed: the link expired' });
+        expect(session()?.pasteCode).toBeUndefined();
+        expect(() => service.submitSignInCode('claude', 'good-placeholder-1')).toThrow('not waiting for a code');
+    });
+
+    test('a second code can be pasted while the program still waits, and the sign-in ends with the one that was right', async () => {
+        const { service, session, until } = rig(
+            `echo "visit https://claude.ai/oauth/authorize?id=abc"
+while true; do
+    printf 'Paste code here if prompted > '
+    read code || exit 1
+    echo "$code" >> "${root}/received"
+    case "$code" in good*) touch "$MARKER"; exit 0;; esac
+    echo "That code did not work" >&2
+done`,
+            { login: PASTE_LOGIN }
+        );
+
+        service.signIn('claude');
+        await until(() => session()?.pasteCode !== undefined);
+        service.submitSignInCode('claude', 'wrong-placeholder');
+        await until(() => existsSync(join(root, 'received')));
+        service.submitSignInCode('claude', 'good-placeholder-2');
+        await until(() => session()?.step === 'done');
+
+        expect(await Bun.file(join(root, 'received')).text()).toBe('wrong-placeholder\ngood-placeholder-2\n');
+        expect(session()?.step).toBe('done');
+    });
+
+    test('refuses an empty code, more than one line, and a code for an agent that has no sign-in running', async () => {
+        const { service, session, until } = rig(asking(), { login: PASTE_LOGIN });
+
+        expect(() => service.submitSignInCode('claude', 'good-placeholder-1')).toThrow('not waiting for a code');
+
+        service.signIn('claude');
+        await until(() => session()?.pasteCode !== undefined);
+
+        expect(() => service.submitSignInCode('claude', 'good-one\ngood-two')).toThrow('one line');
+        expect(() => service.submitSignInCode('claude', 'good-one\rgood-two')).toThrow('one line');
+
+        service.cancelSignIn('claude');
+        await until(() => session()?.step === 'cancelled');
+        // Nothing reached the program.
+        expect(existsSync(join(root, 'received'))).toBe(false);
+    });
+
+    test('the pasted code is in no session, no message, no log: not even when the program prints it back', async () => {
+        const secret = 'good-SECRET-0123456789abcdef';
+        const logged: unknown[][] = [];
+        const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(method =>
+            spyOn(console, method).mockImplementation((...args: unknown[]) => void logged.push(args))
+        );
+        const snapshots: string[] = [];
+
+        try {
+            // The program fails and quotes what it was given, twice: on its error line and in an address of its own.
+            const { service, session, until } = rig(
+                `echo "visit https://claude.ai/oauth/authorize?id=abc"
+printf 'Paste code here if prompted > '
+read code
+echo "Request: https://claude.ai/oauth/token?code=$code&grant=1"
+echo "Invalid code: $code" >&2
+exit 1`,
+                { login: PASTE_LOGIN, announce: () => void 0 }
+            );
+            const snapshot = () => snapshots.push(JSON.stringify(service.decorate([info()])));
+
+            service.signIn('claude');
+            await until(() => session()?.pasteCode !== undefined);
+            snapshot();
+            service.submitSignInCode('claude', secret);
+            snapshot();
+            await until(() => session()?.step === 'failed');
+            snapshot();
+
+            expect(session()).toMatchObject({ step: 'failed', message: 'Invalid code: [code]' });
+            // The address the program printed back is the link now, with the code hidden.
+            expect(session()?.url).not.toContain(secret);
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
+
+        expect(snapshots).toHaveLength(3);
+        expect(snapshots.join('\n')).not.toContain(secret);
+        expect(JSON.stringify(logged)).not.toContain(secret);
+    });
+
+    test('hides the parts of a pasted address too, as the program may quote one alone', async () => {
+        const secret = 'ABCDEFGH12345678';
+        const address = `https://antigravity.google/oauth-callback?code=${secret}&state=xyz`;
+        const { service, session, until } = rig(
+            `echo "Open this link: https://accounts.google.com/o/oauth2/auth?x=1"
+printf 'Then paste the authorization code or URL: '
+read url
+echo "Could not exchange ${secret}" >&2
+exit 1`,
+            {
+                login: {
+                    args: ['acp', '--login'],
+                    pasteCode: { prompt: /paste the authorization code/i, hint: 'the code' },
+                },
+            }
+        );
+
+        service.signIn('claude');
+        await until(() => session()?.pasteCode !== undefined);
+        service.submitSignInCode('claude', address);
+        await until(() => session()?.step === 'failed');
+
+        expect(session()?.message).toEndWith('Could not exchange [code]');
+        expect(JSON.stringify(service.decorate([info()]))).not.toContain(secret);
     });
 });

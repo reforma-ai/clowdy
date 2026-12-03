@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { PERMISSION_PRESETS } from './agents';
+import { MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
 import {
     LAST_USED,
@@ -570,6 +570,16 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     /** Stops a sign-in in progress. */
     z.object({ ...base, type: z.literal('agent.cancelSignIn'), id: z.string().min(1) }),
+    /**
+     * Hands the program of a running sign-in the code the person pasted (`AgentSignInSession.pasteCode`), on its standard input. The code is a secret: the daemon writes it to the program
+     * and keeps it nowhere (no log, event, answer or error carries it). Refused when the agent has no sign-in running that waits for a code.
+     */
+    z.object({
+        ...base,
+        type: z.literal('agent.submitSignInCode'),
+        id: z.string().min(1),
+        code: z.string().trim().min(1).max(MAX_SIGN_IN_CODE_CHARS),
+    }),
     /** Removes an agent that was added; the built-in ones can only be switched off. */
     z.object({ ...base, type: z.literal('agent.remove'), id: z.string().min(1) }),
     /** Looks for the agents' programs again, for after the user installed one, and reads accounts and usage anew. */

@@ -93,6 +93,9 @@ export const opencode: Provider = {
         // (`sessionCapabilities.title`), so with the setting off OpenCode still makes its title and the chat keeps the first words of its message.
         settings: [chatTitleSetting('OpenCode')],
     },
+    // `opencode auth login` asks which integration and method in a menu (`opencode auth login <integration> --method <id>` skips the menu; the wizard needs a terminal), so the
+    // card opens a terminal on the host with it typed.
+    terminalLogin: { args: ['auth', 'login'] },
     models: openCodeModels,
     // OpenCode runs a shell command, an edit or a fetch without asking unless something tells it to ask: its own default (no rules) raised no request. `ask` tells it
     // (`OPENCODE_ASK_CONFIG`) and Clowdy puts what it asks to the person. `full` starts it as the person set it up and answers what it still asks with allow, so a rule

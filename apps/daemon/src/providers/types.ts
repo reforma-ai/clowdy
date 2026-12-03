@@ -97,6 +97,14 @@ export interface ProviderInstaller {
     explainFailure?(output: string): string | undefined;
 }
 
+/** How a login that waits for a pasted code looks from outside: when it is waiting, and what the person is asked for. */
+export interface PasteCodeLogin {
+    /** What the program prints when it waits for the code (`Paste code here if prompted >`), matched against its output without escape sequences. Without a match the box shows once the link is printed. */
+    prompt: RegExp;
+    /** What the person is asked to paste, in words that fit after "Paste": `the code the page shows`. */
+    hint: string;
+}
+
 /**
  * Everything the daemon knows about one agent and everything it asks of the agent's vendor, in one object in one module (`providers/<id>.ts`, or
  * `providers/<id>/index.ts` when it has parts), named in `PROVIDERS` (`builtin.ts`), the only registration. An agent whose vendor has nothing to
@@ -172,11 +180,24 @@ export interface Provider {
     login?: {
         args: string[];
         /**
-         * What a daemon on a server runs instead: the vendor's device-code login (`codex login --device-auth`), which prints a link and a code that any browser can finish. `false` for a
-         * login that only works with a code pasted back into the program, which the card has no field for: the card then offers no button and the person signs in from a terminal.
-         * Absent when `args` already work there (the login prints a code to enter, or the program polls for the answer).
+         * What a daemon on a server runs instead: the vendor's device-code login (`codex login --device-auth`), which prints a link and a code that any browser can finish.
+         * Absent when `args` already work there (the login prints a code to enter, or the program polls for the answer, or it takes a pasted code: `pasteCode`).
          */
-        headless?: string[] | false;
+        headless?: string[];
+        /**
+         * The login prints a link, then waits on its standard input for a code the page shows (Claude Code, Antigravity): the card gets a box for it, and what is pasted goes to the
+         * program's standard input. That is the only way to finish such a login on a server. A secret: the daemon never keeps it, and the program's own output is cleaned of it
+         * before the card sees a word.
+         */
+        pasteCode?: PasteCodeLogin;
+    };
+    /**
+     * A login the card cannot run (Pi's is a menu inside the program, OpenCode's a wizard) that a terminal on the host can: the card offers Sign in in terminal, which opens one with
+     * the program and these arguments already typed. Only for an agent with no `login` here, or none that works on this host.
+     */
+    terminalLogin?: {
+        /** The arguments after the agent's program, as a person would type them; none is a program that opens its own menu (`pi`). */
+        args: readonly string[];
     };
     /** How long a read is reused when it did not fail; the service's own default when absent. */
     freshMs?: number;

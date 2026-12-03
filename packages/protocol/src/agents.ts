@@ -56,6 +56,11 @@ export interface AgentInfo {
     usage?: AgentUsage;
     /** Whether the daemon can run the agent's login for the person (`agent.signIn`). */
     canSignIn?: boolean;
+    /**
+     * Whether the agent has a login the daemon cannot run for the person but a terminal on this host can (Pi, OpenCode): the card offers a button that opens one, with the login
+     * command already typed (`POST /v1/agents/:id/sign-in-terminal`). Absent when `canSignIn` is true or the agent has no login of its own.
+     */
+    canSignInInTerminal?: boolean;
     /** Whether the agent has a command that compacts its conversation, which `chat.compact` runs (Claude and Codex have one). */
     canCompact?: boolean;
     /**
@@ -155,9 +160,22 @@ export interface AgentSignInSession {
     code?: string;
     /** What happened, for a person: how it failed, or that it was cancelled. */
     message?: string;
+    /**
+     * Set while the program waits for a code the person pastes back (`agent.submitSignInCode`): the page the link opens shows the code and nothing else can finish the login, which is
+     * what a server needs, where the browser is on another machine. It says what to paste, never what was pasted: a code is a secret and no event, message or session carries one.
+     */
+    pasteCode?: {
+        /** What the person is asked to paste, in words that fit after "Paste": `the code the page shows`. */
+        hint: string;
+        /** At least one code was handed to the program; it has not ended yet, and another may be pasted. */
+        sent?: boolean;
+    };
     /** Epoch milliseconds the session started. */
     startedAt: number;
 }
+
+/** The longest text a sign-in accepts as a pasted code: a one-time code, or the address of the page the person landed on, which carries it. */
+export const MAX_SIGN_IN_CODE_CHARS = 4096;
 
 /**
  * The permission presets a person picks from: a closed vocabulary, so the settings read the same for every agent. A provider offers the subset
