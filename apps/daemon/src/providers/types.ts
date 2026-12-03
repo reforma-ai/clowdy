@@ -1,7 +1,7 @@
 import type { AgentAccount, AgentModels, AgentUsage, PermissionPresetId, SignInStatus } from '@clowdy/protocol';
 import type { AgentSpec, SettingEffect } from '../engine/acp/catalog';
-import type { GenerateTarget, Recipe } from './generate';
 import type { ComparisonInput } from './prDescription';
+import type { GenerateTarget, Recipe } from './recipe';
 
 /** What a probe needs to look at one agent: the user's program and the environment a run of it would get. */
 export interface ProbeContext {

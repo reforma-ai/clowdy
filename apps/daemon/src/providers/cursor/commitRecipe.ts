@@ -1,7 +1,7 @@
-import { GenerateFailure } from '../generate';
+import { GenerateFailure } from '../recipe';
 import { CursorGenerationError, generateWithCursor } from './generate';
 
-import type { GenerateTarget } from '../generate';
+import type { GenerateTarget } from '../recipe';
 
 /** A run of Cursor for a piece of text: the instructions come first in the prompt, since a run of Cursor has no system prompt of its own to put them in. */
 export const cursorText =
