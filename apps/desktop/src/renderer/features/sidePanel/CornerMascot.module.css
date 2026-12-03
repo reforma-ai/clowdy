@@ -10,8 +10,8 @@
     position: absolute;
     width: 69px;
     height: 69px;
-    right: -16.5px;
-    top: -16.5px;
+    right: -14.5px;
+    top: -18.5px;
     overflow: visible;
     transform-origin: 50% 50%;
     transition: transform 180ms ease-out;
@@ -19,6 +19,9 @@
 
 .cloud {
     fill: var(--color-primary-a40);
+}
+:global(.dark) .host[data-default-color] .cloud {
+    fill: var(--color-primary);
 }
 .face {
     fill: #231a36;
@@ -231,53 +234,6 @@
     animation: none;
 }
 
-.dream {
-    position: absolute;
-    z-index: 1;
-    left: 1px;
-    top: 3px;
-    width: 21px;
-    height: 18px;
-    opacity: 0;
-    transition: opacity 180ms ease;
-}
-.dream svg {
-    display: block;
-    width: 100%;
-    height: 100%;
-    overflow: visible;
-}
-.dream path:first-child {
-    fill: var(--color-primary);
-}
-.dream path:last-child {
-    fill: none;
-    stroke: #231a36;
-    stroke-width: 1.2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-}
-.host[data-expression='sleeping'] .dream {
-    opacity: 0.8;
-    animation: dream-float 4s ease-in-out infinite;
-}
-@keyframes dream-float {
-    0%,
-    100% {
-        transform: translateY(0);
-    }
-    50% {
-        transform: translateY(2px);
-    }
-}
-@media (prefers-reduced-motion: reduce) {
-    .dream,
-    .host[data-expression='sleeping'] .dream {
-        animation: none;
-        transition: none;
-    }
-}
-
 .pokeMotion {
     position: absolute;
     inset: 0;
@@ -285,6 +241,7 @@
 }
 .poke {
     position: absolute;
+    z-index: 2;
     top: 0;
     right: 0;
     width: 34px;
@@ -320,22 +277,35 @@
     height: 36px;
     pointer-events: none;
 }
-.sparks span {
+.sparks > span {
     position: absolute;
-    left: 17px;
+    left: 18px;
     bottom: 1px;
-    color: var(--color-primary);
+    color: #231a36;
+    text-shadow:
+        -1px -1px 0 #fff,
+        1px -1px 0 #fff,
+        -1px 1px 0 #fff,
+        1px 1px 0 #fff;
     font: 600 9px / 1 monospace;
     opacity: 0;
 }
-.host[data-expression='working'] .sparks span {
-    animation: coding-symbol 3.6s linear infinite;
+.host[data-expression='working'] .sparks > span,
+.host[data-expression='sleeping'] .sparks > span {
+    animation: coding-symbol 3.6s ease-out infinite;
 }
-.host[data-expression='working'] .sparks span:nth-child(2) {
+.host[data-expression] .sparks > span:nth-child(2) {
     animation-delay: -1.2s;
 }
-.host[data-expression='working'] .sparks span:nth-child(3) {
+.host[data-expression] .sparks > span:nth-child(3) {
     animation-delay: -2.4s;
+}
+.sleepSymbol,
+.host[data-expression='sleeping'] .codingSymbol {
+    display: none;
+}
+.host[data-expression='sleeping'] .sleepSymbol {
+    display: inline;
 }
 @keyframes coding-symbol {
     0% {
@@ -360,7 +330,15 @@
     .host[data-expression='working'][data-high-load] .loadLean {
         transform: none;
     }
-    .host[data-expression='working'] .sparks span {
+    .host[data-expression='working'] .sparks > span,
+    .host[data-expression='sleeping'] .sparks > span {
         animation: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .host[data-expression='sleeping'] .sparks > span:first-child {
+        opacity: 1;
+        transform: translate(-5px, -15px);
     }
 }

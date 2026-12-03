@@ -287,6 +287,7 @@ export const CornerMascot = observer(function CornerMascot() {
             ref={host}
             className={styles.host}
             data-high-load={highLoad || undefined}
+            data-default-color={appearance.color === 'Default' || undefined}
             data-expression={
                 celebrating
                     ? 'happy'
@@ -301,12 +302,6 @@ export const CornerMascot = observer(function CornerMascot() {
                             : 'sleeping'
             }
         >
-            <div className={styles.dream} aria-hidden="true">
-                <svg viewBox="0 0 24 20">
-                    <path d="M5 16a3 3 0 0 1-.3-6 5 5 0 0 1 9.3-2 3.8 3.8 0 1 1 3.2 8Z" />
-                    <path d="M9 10h3l-3 3h3 M14 6h2.5L14 8.5h2.5" />
-                </svg>
-            </div>
             <div className={styles.sparks} aria-hidden="true">
                 {symbols.map((symbol, index) => (
                     <span
@@ -315,14 +310,14 @@ export const CornerMascot = observer(function CornerMascot() {
                             setSymbols(previous => previous.map((value, i) => (i === index ? randomSymbol() : value)))
                         }
                     >
-                        {symbol}
+                        <span className={styles.codingSymbol}>{symbol}</span>
+                        <span className={styles.sleepSymbol}>{index === 1 ? 'Z' : 'z'}</span>
                     </span>
                 ))}
             </div>
             <div ref={pokeMotion} className={styles.pokeMotion} aria-hidden="true">
                 <div className={styles.loadLean}>
                     <svg ref={svg} className={styles.mascot} viewBox="0 0 100 100">
-                        {/* Cloud shape adapted from DiceBear Shape Face, CC0 1.0. */}
                         <path
                             className={styles.cloud}
                             d={shapes[appearance.shape]}
@@ -338,7 +333,7 @@ export const CornerMascot = observer(function CornerMascot() {
                                     className={styles.closedEyes}
                                     fill="none"
                                     stroke="currentColor"
-                                    strokeWidth="3"
+                                    strokeWidth="4.5"
                                     strokeLinecap="round"
                                 >
                                     <path d="M36 47q4 6 8 0 M56 47q4 6 8 0" />
