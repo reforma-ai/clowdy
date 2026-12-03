@@ -6,9 +6,10 @@ import { useEffect, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../../stores';
 import { ReadFailed } from '../ReadFailed';
+import { NodeNotice } from './NodeNotice';
 import { ProviderCard } from './ProviderCard';
 import styles from './ProvidersPage.module.css';
-import { providerAgents } from './providerView';
+import { nodeNotice, providerAgents } from './providerView';
 
 /** How often the page asks for the agents while it is open; the daemon reads again only what is older than its own freshness. */
 const POLL_MS = 60_000;
@@ -21,6 +22,7 @@ export function ProvidersPage() {
     const { agents, status, error, refresh } = useAgents();
     const root = useRootStore();
     const providers = providerAgents(agents);
+    const node = nodeNotice(providers);
     const updatable = providers.filter(
         agent =>
             agent.enabled &&
@@ -108,6 +110,7 @@ export function ProvidersPage() {
                     }
                 >
                     <div className={styles.cards}>
+                        {node && <NodeNotice notice={node} />}
                         {providers.map(agent => (
                             <ProviderCard key={agent.id} agent={agent} />
                         ))}

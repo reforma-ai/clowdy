@@ -2913,6 +2913,26 @@ export class FixtureTransport implements Transport {
                 }, 100);
                 return ok({ id: command.id });
             }
+            case 'agents.installNode': {
+                const waiting = data.agents.filter(candidate => candidate.node);
+                if (waiting.some(candidate => candidate.node?.job?.state === 'running'))
+                    return fail('invalid', 'Node.js is already being installed');
+                for (const candidate of waiting)
+                    candidate.node = { ...candidate.node!, job: { state: 'running', message: 'Downloading Node.js' } };
+                this.#agentsChanged();
+                setTimeout(() => {
+                    for (const candidate of waiting) {
+                        const { canInstall: _offered, found: _found, ...node } = candidate.node!;
+                        candidate.node = {
+                            ...node,
+                            state: 'ready',
+                            job: { state: 'done', message: 'Installed Node.js 24.12.0' },
+                        };
+                    }
+                    this.#agentsChanged();
+                }, 100);
+                return ok();
+            }
             case 'agent.signIn':
                 return this.#startSignIn(command.id);
             case 'agent.cancelSignIn':

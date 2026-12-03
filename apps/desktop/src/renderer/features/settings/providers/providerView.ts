@@ -1,4 +1,4 @@
-import type { AgentInfo, AgentSignInSession, AgentUsageWindow } from '@clowdy/protocol';
+import type { AgentInfo, AgentNode, AgentNodeJob, AgentSignInSession, AgentUsageWindow } from '@clowdy/protocol';
 
 /** The daemon's registered agents, in the order it returns them. */
 export function providerAgents(agents: readonly AgentInfo[]): AgentInfo[] {
@@ -238,4 +238,59 @@ export function parseEnv(text: string): ParsedEnv {
     }
 
     return { ok: true, env };
+}
+
+/** What the Providers page says of the Node.js the selected environment needs, which is one thing for the environment (see `AgentNode`). */
+export interface NodeNotice {
+    /** Which clients wait for it and why; absent when the notice only reports the install that ran. */
+    text?: string;
+    /** Whether the Install Node.js button is offered now. */
+    canInstall: boolean;
+    job?: AgentNodeJob;
+}
+
+/** `Pi`, `Pi and Kimi Code`, `Pi, Kimi Code and Codex`, `Pi, Kimi Code and 2 more`. */
+function namesOf(names: readonly string[]): string {
+    if (names.length <= 3)
+        return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
+    return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+}
+
+/** What a client that npm installs says it needs, as a phrase for its own card: `Needs Node.js 22.19.0 or newer, and this environment has 18.19.1`. */
+export function nodeNeed(node: AgentNode): string {
+    return `Needs Node.js${node.required ? ` ${node.required} or newer` : ''}, and this environment has ${node.state === 'old' && node.found ? node.found : 'none'}`;
+}
+
+/**
+ * The clients Clowdy installs or updates with npm that the environment cannot serve (`agent.node.state` is not `ready`), as one notice with one action, and the install that
+ * ran or runs. Nothing when no client waits for a Node.js and no install shows.
+ */
+export function nodeNotice(agents: readonly AgentInfo[]): NodeNotice | undefined {
+    const waiting = agents.filter(
+        agent =>
+            agent.node &&
+            agent.node.state !== 'ready' &&
+            (agent.canInstall || (agent.canUpdate && !agent.updateCommand))
+    );
+    const job = agents.find(agent => agent.node?.job)?.node?.job;
+
+    if (waiting.length === 0 && !job) return undefined;
+
+    const required = waiting
+        .map(agent => agent.node?.required)
+        .filter((version): version is string => !!version)
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+        .at(-1);
+    const found = waiting.find(agent => agent.node?.state === 'old' && agent.node.found)?.node?.found;
+    const names = namesOf(waiting.map(agent => agent.name));
+    const verb = waiting.length === 1 ? 'needs' : 'need';
+
+    return {
+        ...(waiting.length > 0 && {
+            text: `${names} ${verb} Node.js${required ? ` ${required} or newer` : ''}, and this environment has ${found ?? 'none'}`,
+        }),
+        canInstall: waiting.some(agent => agent.node?.canInstall),
+        ...(job && { job }),
+    };
 }

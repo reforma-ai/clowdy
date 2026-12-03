@@ -12,7 +12,7 @@ import { AccountLine, AccountNotice, SignInAction, SignInPanel } from './Account
 import styles from './ProviderCard.module.css';
 import { ProviderIcon } from './ProviderIcon';
 import { PermissionPresets, ProviderAdvanced, ProviderSettings } from './ProviderSettings';
-import { isSignInRunning } from './providerView';
+import { isSignInRunning, nodeNeed } from './providerView';
 import { UsageBlock } from './UsageBlock';
 import { RefreshUsageButton } from './UsageRows';
 import { useAgentCommands } from './useAgentCommands';
@@ -44,6 +44,9 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
         !!agent.updateCommand &&
         agent.maintenance?.state !== 'running' &&
         (!agent.release || agent.release.state === 'unknown');
+    // Installing it needs a Node.js the environment lacks: the page offers Install Node.js once for all, so the button waits for it instead of failing.
+    const waitsForNode = !!agent.canInstall && !!agent.node && agent.node.state !== 'ready';
+    const nodeFixable = waitsForNode && (!!agent.node?.canInstall || agent.node?.job?.state === 'running');
     const settings =
         agent.settings?.filter(
             setting => ![COMMIT_MESSAGE_SETTING_ID, 'subagents', 'promptSuggestions'].includes(setting.id)
@@ -141,6 +144,8 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                                 color="primary"
                                 size="sm"
                                 isPending={commands.pending.has('maintain:install')}
+                                isDisabled={nodeFixable}
+                                disabledReason="Install Node.js first"
                                 onPress={() => void commands.maintain('install')}
                             >
                                 {agent.installLabel ?? 'Install'}
@@ -196,6 +201,11 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 </div>
 
                 <AccountNotice agent={agent} className={styles.signIn} />
+                {waitsForNode && agent.node && (
+                    <Text variant="xs" color="secondary" className={styles.signIn}>
+                        {nodeNeed(agent.node)}
+                    </Text>
+                )}
                 {agent.maintenanceNote && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         {agent.maintenanceNote}
