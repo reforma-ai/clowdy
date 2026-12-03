@@ -88,7 +88,6 @@ export function CommitList({
             ) : (
                 (empty ?? <SummaryNote>No branch commits</SummaryNote>)
             )}
-            {commits.length < total && <SummaryNote>Showing the most recent commits</SummaryNote>}
         </>
     );
 
