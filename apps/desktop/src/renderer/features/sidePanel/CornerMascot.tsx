@@ -127,26 +127,34 @@ export const CornerMascot = observer(function CornerMascot() {
                     className={styles.cloud}
                     d="M50 17a11.2 11.2 0 0 1 19.4 6.3 11.2 11.2 0 0 1 11.98 16.5 11.2 11.2 0 0 1 0 20.4A11.2 11.2 0 0 1 69.4 76.7 11.2 11.2 0 0 1 50 83a11.2 11.2 0 0 1-19.4-6.3 11.2 11.2 0 0 1-11.98-16.5 11.2 11.2 0 0 1 0-20.4A11.2 11.2 0 0 1 30.6 23.3 11.2 11.2 0 0 1 50 17"
                 />
-                <g ref={face} className={styles.face}>
-                    <g className={styles.openEyes}>
-                        <ellipse cx="40" cy="48" rx="3" ry="4" />
-                        <ellipse cx="60" cy="48" rx="3" ry="4" />
+                <g transform="translate(-4 4)">
+                    <g ref={face} className={styles.face}>
+                        <g className={styles.openEyes}>
+                            <ellipse cx="40" cy="48" rx="3" ry="4" />
+                            <ellipse cx="60" cy="48" rx="3" ry="4" />
+                        </g>
+                        <g
+                            className={styles.closedEyes}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="3"
+                            strokeLinecap="round"
+                        >
+                            <path d="M36 47q4 6 8 0 M56 47q4 6 8 0" />
+                        </g>
+                        <g
+                            className={styles.brows}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                        >
+                            <path d="M36 42l8 1 M56 43l8-1" />
+                        </g>
+                        <circle className={styles.smallMouth} cx="50" cy="59" r="2.5" />
+                        <ellipse className={styles.openMouth} cx="50" cy="59" rx="3" ry="4" />
+                        <path className={styles.happyMouth} d="M44 57h12a6 6 0 0 1-12 0" />
                     </g>
-                    <g
-                        className={styles.closedEyes}
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                    >
-                        <path d="M36 47q4 6 8 0 M56 47q4 6 8 0" />
-                    </g>
-                    <g className={styles.brows} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                        <path d="M36 42l8 1 M56 43l8-1" />
-                    </g>
-                    <circle className={styles.smallMouth} cx="50" cy="59" r="2.5" />
-                    <ellipse className={styles.openMouth} cx="50" cy="59" rx="3" ry="4" />
-                    <path className={styles.happyMouth} d="M44 57h12a6 6 0 0 1-12 0" />
                 </g>
             </svg>
         </div>
