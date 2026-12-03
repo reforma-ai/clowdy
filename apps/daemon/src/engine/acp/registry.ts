@@ -55,6 +55,8 @@ export interface ResolvedAgent {
     wakesOnBackgroundEnd?: boolean;
     /** The `_meta` of `session/new`, for the options its adapter reads. */
     sessionMeta?: Record<string, unknown>;
+    /** `AgentSpec.systemPromptMeta`: the `_meta` of the session requests that carries the system prompt, for an agent that takes it there. */
+    systemPromptMeta?: AgentSpec['systemPromptMeta'];
     /** The `_meta` of the client capabilities in `initialize` (see `AgentSpec.clientMeta`). */
     clientMeta?: Record<string, unknown>;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
@@ -577,6 +579,7 @@ export class AgentRegistry {
             ...(spec.elicitation && { elicitation: true }),
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
             sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
+            ...(spec.systemPromptMeta && { systemPromptMeta: spec.systemPromptMeta }),
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
             ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),

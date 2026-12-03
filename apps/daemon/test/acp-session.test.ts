@@ -643,6 +643,32 @@ eachProtocol('a turn on an ACP agent', protocol => {
         expect(JSON.parse(textOf(events).replace(/^(ok)+/, ''))).toBe('be brief\n\n---\n\nprompt');
     });
 
+    // ACP v1 only (`AgentSpec.systemPromptMeta`).
+    test.skipIf(protocol === 'v2')(
+        'an agent that takes the system prompt in the _meta of its session gets it there on a new session and on a resume, and not in front of the message',
+        async () => {
+            const rigged = use({
+                agentEnv: { FAKE_ACP_SYSTEM_PROMPT: '0' },
+                sessionMeta: { initial: true },
+                systemPromptMeta: text => ({ antigravity: { systemPrompt: { append: text } } }),
+            });
+            const heard = async (options: Parameters<Rig['start']>[1]) => {
+                const { session } = rigged.start('info', { systemPrompt: 'be brief', ...options });
+                const events = await collect(session);
+
+                await session.close();
+
+                return JSON.parse(textOf(events)) as { meta: unknown; systemPrompt?: string };
+            };
+            const meta = { initial: true, antigravity: { systemPrompt: { append: 'be brief' } } };
+
+            // `info` is the message itself: it was not put behind the system prompt, or the fake agent would have taken it for text.
+            expect(await heard({})).toMatchObject({ meta });
+            expect(await heard({ resumeSessionId: 'earlier-7' })).toMatchObject({ meta });
+            expect((await heard({})).systemPrompt).toBeUndefined();
+        }
+    );
+
     test("the agent gets the daemon's environment without its secrets or the provider keys of the agent", async () => {
         const env = {
             HOME: '/home/someone',
