@@ -69,8 +69,9 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         return Array.from(this.list);
     }
 
+    /** The modals on screen that a new one stacks on. One that is closing is on its way out: a window made now must not be anchored to it, or it closes with it. */
     static get visible() {
-        return this.opened.filter(m => !m.hidden && m.type !== 'sidebar');
+        return this.opened.filter(m => !m.hidden && !m.isClosing && m.type !== 'sidebar');
     }
 
     /** Top visible modal, excluding `child`. Used to nest window-type dialogs. */
@@ -1112,6 +1113,11 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             this.updatePosition();
         }
 
+        // The layout can close the modal on the spot (its anchor is gone or hidden). An opening animation that starts now replaces the closing one, and `close` never ends.
+        if (this.#closing) {
+            return;
+        }
+
         if (shouldAnimate && win) {
             overlay.style.opacity = String(isOverlayStyle ? 0.6 : 0);
             overlay.style.visibility = 'visible';
@@ -1241,7 +1247,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
         // Opened from another window, show it
         if (options.fromModal) {
-            options.fromModal.enable();
+            this.#returnToParent(options.fromModal);
 
             return;
         }
@@ -1766,9 +1772,11 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
     /**
      * Make window active
+     *
+     * @param {boolean} [focus] Take the focus too. Off when another modal is on top and has it.
      */
     @action
-    enable() {
+    enable({ focus = true }: { focus?: boolean } = {}) {
         const win = this.windowEl;
 
         if (win) {
@@ -1776,7 +1784,40 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         }
 
         this.disabled = false;
-        this.focus();
+
+        if (focus) {
+            this.focus();
+        }
+    }
+
+    /**
+     * Hands the window this one was opened from back to the person, as this one closes.
+     *
+     * Another modal may have been made meanwhile, while this one was still going away (its animation takes 150 ms):
+     * - one opened from the same window disabled it itself and enables it when it closes. Enabling it now would let Tab and Escape reach the window beneath it;
+     * - one that stands on top without being its child leaves the window enabled, as it was, but the focus stays where that one has it. What that one would give the focus back to
+     *   may be in this window, which is gone: the window beneath is the next place.
+     * With nothing else on top the window gets the focus back.
+     */
+    #returnToParent(parent: Modal) {
+        const list = Array.from(Modal.list);
+
+        if (list.some(modal => !modal.isClosing && modal.options.fromModal === parent)) {
+            return;
+        }
+
+        // The list is in the order the modals were made, which is the order they are stacked in.
+        const above = list
+            .slice(list.indexOf(parent) + 1)
+            .filter(modal => !modal.isClosing && !modal.hidden && modal.type !== 'sidebar');
+
+        for (const modal of above) {
+            if (modal.#prevActiveElement && this.overlay?.contains(modal.#prevActiveElement)) {
+                modal.#prevActiveElement = parent.overlay ?? null;
+            }
+        }
+
+        parent.enable({ focus: above.length === 0 });
     }
 
     /**

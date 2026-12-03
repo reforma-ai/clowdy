@@ -162,4 +162,43 @@ describe('a Modal closed before it opened', () => {
         expect(second).not.toBe(first);
         expect(Modal.opened).toContain(second);
     });
+
+    it('is not anchored to the window of the one that is closing, which would take it along when its window goes', async () => {
+        const first = Modal.create({ name: 'same', component: <p>One</p>, animate: true, type: 'window' });
+
+        await act(async () => sleep(50));
+
+        const closing = first.close(false);
+        const second = Modal.create({ name: 'same', component: <p>Two</p>, animate: true, type: 'window' });
+
+        expect(Modal.visible).not.toContain(first);
+        expect(second.options.fromModal).toBeFalsy();
+
+        await act(async () => closing);
+        await act(async () => sleep(500));
+
+        expect(Modal.opened).toEqual([second]);
+        expect(second.isClosing).toBe(false);
+    });
+
+    it('closes instead of sticking when its anchor is gone as it opens', async () => {
+        const events: string[] = [];
+        const anchor = document.createElement('div');
+
+        // Not in the document, so the window finds its anchor lost the moment it lays itself out. That closes it from inside `open`, which must not then start the opening animation: it would replace the closing one, and the window would stay for ever, half closed.
+        Modal.create({
+            component: <p>Content</p>,
+            animate: true,
+            type: 'window',
+            target: anchor,
+            onOpen: () => events.push('open'),
+            onClose: () => events.push('close'),
+        });
+
+        await act(async () => sleep(700));
+
+        expect(events).toEqual(['close']);
+        expect(Modal.opened).toHaveLength(0);
+        expect(document.querySelectorAll('[data-modal-root-container]')).toHaveLength(0);
+    });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Modal from './Modal';
 
@@ -77,5 +77,116 @@ describe('Modal focus', () => {
         await settle();
 
         expect(document.activeElement).not.toBe(opener);
+    });
+});
+
+describe('Modal stack while a sibling closes', () => {
+    const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+    const names = () => Modal.opened.filter(modal => !modal.isClosing).map(modal => modal.name);
+
+    function Content({ name, autoFocus = false }: { name: string; autoFocus?: boolean }) {
+        return (
+            <div>
+                <input aria-label={`${name} field`} />
+                {/* biome-ignore lint/a11y/noAutofocus: the test is about a dialog that focuses its button as it opens, as a confirmation does */}
+                <button type="button" autoFocus={autoFocus}>
+                    {name} button
+                </button>
+            </div>
+        );
+    }
+
+    beforeEach(() => {
+        // happy-dom has no layout, so every box is empty and a window anchored to another reads as lost. Give what is in the document a size.
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+            return this.isConnected ? new DOMRect(10, 10, 100, 100) : new DOMRect(0, 0, 0, 0);
+        });
+        vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+            return (this.isConnected ? [new DOMRect(10, 10, 100, 100)] : []) as unknown as DOMRectList;
+        });
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    /** `parent` is open, `sibling` was opened from it and is cancelled, and `child` is made while the sibling is still closing. */
+    async function stack(kind: 'window' | 'overlay', instant: boolean) {
+        const parent = Modal.create({ name: 'parent', component: <Content name="parent" />, animate: false });
+
+        await act(async () => sleep(80));
+
+        const sibling = Modal.create({ name: 'sibling', component: <Content name="sibling" />, animate: true });
+
+        await act(async () => sleep(400));
+        expect(sibling.options.fromModal).toBe(parent);
+
+        sibling.cancel();
+
+        const child = Modal.create({
+            name: 'child',
+            component: <Content name="child" autoFocus={instant} />,
+            animate: !instant,
+            type: kind,
+            shadow: kind === 'overlay',
+        });
+
+        // The sibling's closing ends 150 ms in; an animated child finishes opening after 200 ms.
+        await act(async () => sleep(700));
+
+        return { parent, child };
+    }
+
+    function pressEscape() {
+        (document.activeElement ?? document.body).dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+    }
+
+    for (const kind of ['window', 'overlay'] as const) {
+        for (const instant of [false, true]) {
+            it(`keeps the focus and the keys in a ${instant ? 'instant' : 'animated'} ${kind} made while its sibling closes`, async () => {
+                const { parent, child } = await stack(kind, instant);
+
+                expect(names()).toEqual(['parent', 'child']);
+                expect(child.overlay.contains(document.activeElement)).toBe(true);
+
+                if (kind === 'window') {
+                    // The window it opened from stays out of reach (Tab) while it is open.
+                    expect(child.options.fromModal).toBe(parent);
+                    expect(parent.disabled).toBe(true);
+                    expect(parent.windowEl?.hasAttribute('data-tab-disabled')).toBe(true);
+                }
+
+                // Escape goes to what has the focus: it closes the dialog on top and leaves the window beneath.
+                await act(async () => pressEscape());
+                await act(async () => sleep(500));
+
+                expect(names()).toEqual(['parent']);
+                expect(parent.overlay.contains(document.activeElement)).toBe(true);
+                expect(parent.disabled).toBe(false);
+                expect(parent.windowEl?.hasAttribute('data-tab-disabled')).toBe(false);
+            });
+        }
+    }
+
+    it('hands the window back, enabled and focused, when its child closes and nothing else is open', async () => {
+        const parent = Modal.create({ name: 'parent', component: <Content name="parent" />, animate: false });
+
+        await act(async () => sleep(80));
+
+        const child = Modal.create({ name: 'child', component: <Content name="child" />, animate: true });
+
+        await act(async () => sleep(400));
+
+        expect(parent.disabled).toBe(true);
+
+        await act(async () => child.cancel());
+        await act(async () => sleep(500));
+
+        expect(names()).toEqual(['parent']);
+        expect(parent.disabled).toBe(false);
+        expect(parent.windowEl?.hasAttribute('data-tab-disabled')).toBe(false);
+        expect(parent.overlay.contains(document.activeElement)).toBe(true);
     });
 });
