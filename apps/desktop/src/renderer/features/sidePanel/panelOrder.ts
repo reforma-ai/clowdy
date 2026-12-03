@@ -13,11 +13,11 @@ function normalized(value: unknown): SidePanelTab[] {
     if (Array.isArray(value)) {
         for (const item of value) {
             const tab = SIDE_PANEL_TABS.find(candidate => candidate === item);
-            if (tab && !order.includes(tab)) order.push(tab);
+            if (tab && tab !== 'sideChats' && !order.includes(tab)) order.push(tab);
         }
     }
     if (!order.includes('info')) order.unshift('info');
-    for (const tab of SIDE_PANEL_TABS) if (!order.includes(tab)) order.push(tab);
+    for (const tab of SIDE_PANEL_TABS) if (tab !== 'sideChats' && !order.includes(tab)) order.push(tab);
     return order;
 }
 

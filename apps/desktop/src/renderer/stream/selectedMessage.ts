@@ -7,6 +7,8 @@ const MESSAGE = '[data-message]';
 export interface SelectedText {
     /** The selection as it is drawn (`Selection.toString()`), trimmed. */
     text: string;
+    /** The stream item containing the selection, when the message has one. */
+    itemId?: string;
     /** The middle of the selection, across. */
     x: number;
     /** The top of its first line. */
@@ -18,7 +20,13 @@ export interface SelectedText {
 export function sameSelection(a: SelectedText | null, b: SelectedText | null): boolean {
     return (
         a === b ||
-        (a !== null && b !== null && a.text === b.text && a.x === b.x && a.above === b.above && a.below === b.below)
+        (a !== null &&
+            b !== null &&
+            a.text === b.text &&
+            a.itemId === b.itemId &&
+            a.x === b.x &&
+            a.above === b.above &&
+            a.below === b.below)
     );
 }
 
@@ -60,7 +68,8 @@ export function readSelection(scope: Element | null): SelectedText | null {
     const range = selection.getRangeAt(0);
 
     // The cheap test first: a selection somewhere else (the whole page, a long document) is turned into text only when it is a message's.
-    if (!messageHolding(range, scope)) return null;
+    const message = messageHolding(range, scope);
+    if (!message) return null;
 
     const text = selection.toString().trim();
 
@@ -75,7 +84,13 @@ export function readSelection(scope: Element | null): SelectedText | null {
 
     const box = range.getBoundingClientRect();
 
-    return { text, x: box.left + box.width / 2, above: first.top, below: last.bottom };
+    return {
+        text,
+        itemId: message.dataset.messageId,
+        x: box.left + box.width / 2,
+        above: first.top,
+        below: last.bottom,
+    };
 }
 
 /** A box on screen, in viewport pixels. */

@@ -1,7 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { Show } from '@clowdy/components/Show';
-import { EditPen, Reply } from '@clowdy/icons/14';
+import { EditPen, NewChat, Reply } from '@clowdy/icons/14';
 
 import { formatFullTime, formatMessageTime } from '../shared/time';
 import { ForkMenu } from './ForkMenu';
@@ -11,6 +11,8 @@ import styles from './MessageActions.module.css';
 export interface ReplyMessage {
     role: 'user' | 'assistant';
     text: string;
+    itemId?: string;
+    chatId?: string;
 }
 
 /** When a row shows: while the pointer or the focus is on its message, or all the time (the last message that has a row). Where the pointer cannot hover, it always shows. */
@@ -24,6 +26,7 @@ export interface MessageActionsConfig {
     show: MessageActionsShow;
     /** Reply: called with the message as it was written, to quote it in the message box. */
     onReply?: (text: string) => void;
+    onSideChat?: () => void;
     /** A long swipe to the left over the message, let go, does what the Reply button does (`useSwipeReply`); a message that has no Reply button has no swipe either. */
     swipeToReply?: boolean;
     /** Edit the message in place: drawn only where it is given (`StreamView` gives it to a message of the person's that the agent can rewrite the chat from, and to none while one is being edited). */
@@ -56,7 +59,7 @@ export interface MessageActionsProps {
  * pointer or the focus has to be on (see the stylesheet).
  */
 export function MessageActions({ text, at, align, actions }: MessageActionsProps) {
-    const { show, onReply, onEdit, onFork, forkState, onHandoff } = actions;
+    const { show, onReply, onSideChat, onEdit, onFork, forkState, onHandoff } = actions;
     const time = (
         <time className={styles.time} dateTime={new Date(at).toISOString()} title={formatFullTime(at)}>
             {formatMessageTime(at)}
@@ -82,6 +85,21 @@ export function MessageActions({ text, at, align, actions }: MessageActionsProps
                                 onPress={() => reply(text)}
                             >
                                 <Reply />
+                            </Button>
+                        )}
+                    </Show>
+                    <Show when={hasText && onSideChat}>
+                        {open => (
+                            <Button
+                                variant="filling"
+                                size="xs"
+                                iconOnly
+                                tooltip="Reply in side chat"
+                                tooltipPlacement="bottom"
+                                aria-label="Reply in side chat"
+                                onPress={open}
+                            >
+                                <NewChat />
                             </Button>
                         )}
                     </Show>

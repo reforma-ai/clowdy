@@ -44,5 +44,9 @@ export function isAppShortcut(
     // The panel's tabs (`sidePanelTabKeys`) are Ctrl+1 to 5 where Ctrl is the app's modifier.
     if (platform !== 'darwin' && !event.shiftKey && /^(?:Digit|Numpad)[0-5]$/.test(event.code)) return true;
 
-    return platform !== 'darwin' && event.shiftKey && (event.code === 'KeyB' || event.code === 'Enter');
+    return (
+        platform !== 'darwin' &&
+        event.shiftKey &&
+        (event.code === 'KeyB' || event.code === 'KeyE' || event.code === 'Enter')
+    );
 }

@@ -59,6 +59,12 @@ export type DelegationSettings = z.infer<typeof delegationSettingsSchema>;
 
 const actor = z.object({ kind: z.literal('user') });
 const queuedMode = z.enum(['steer', 'queue']);
+const replyReference = z.object({
+    chatId: z.string().min(1).max(200),
+    itemId: z.string().min(1).max(200),
+    role: z.enum(['user', 'assistant']),
+    text: z.string(),
+});
 const editorContext = z
     .object({
         path: z.string().min(1).max(8192),
@@ -297,6 +303,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
         mode: queuedMode.optional(),
         editorContext: editorContext.optional(),
+        reply: replyReference.optional(),
         handoffs: z
             .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
             .max(20)
@@ -353,6 +360,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         itemId: z.string(),
         text: z.string(),
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+        reply: replyReference.optional(),
         handoffs: z
             .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
             .max(20)

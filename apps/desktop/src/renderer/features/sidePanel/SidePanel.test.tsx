@@ -15,6 +15,7 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { SidePanelLayout } from './SidePanelLayout';
 import { SidePanelRail } from './SidePanelRail';
 
@@ -666,6 +667,24 @@ describe('the side panel of the window', () => {
 });
 
 describe('the rail of the side panel', () => {
+    it('restores the previous tool when side chats are undocked and the panel reopens', async () => {
+        const sideChats = sideChatsOf(store.selectedProjectId!);
+        act(() => {
+            sideChats.rememberPanelTab('terminal');
+            sideChats.setDocked(true);
+            ui().openSidePanelTab('sideChats');
+        });
+        await draw(<Frame />);
+        await press(container.querySelector<HTMLElement>('[aria-label="Undock side chats"]')!);
+
+        expect(sideChats.docked).toBe(false);
+        expect(ui().sidePanelOpen).toBe(false);
+        expect(ui().sidePanelTab).toBe('terminal');
+        act(() => ui().toggleSidePanel());
+        await settle();
+        expect(panel()?.textContent).toContain('The terminal');
+    });
+
     it('is there whether the panel is open or not, with an item for each tab, and none is current while the panel is shut', async () => {
         await draw(<Frame />);
 
@@ -749,9 +768,10 @@ describe('the rail of the side panel', () => {
             'Docs',
             'Terminal',
             'Tasks',
+            'Side chats',
             'Settings',
         ]);
-        expect(settingsItem()!.className).toMatch(/bottom/);
+        expect(items.find(button => button.textContent === 'Side chats')!.className).toMatch(/bottom/);
         expect(tab('Files')!.className).not.toMatch(/bottom/);
     });
 

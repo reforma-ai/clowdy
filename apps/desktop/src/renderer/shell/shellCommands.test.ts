@@ -3,6 +3,7 @@ import { observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SETTINGS_COMMAND, SETTINGS_KEYS } from '../features/settings/commands';
+import { sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { SIDE_PANEL_EXPAND_KEYS, SIDE_PANEL_KEYS, sidePanelTabKeys } from '../features/sidePanel';
 import { installDispatcher } from '../hotkeys/dispatcher';
 import { commandHint } from '../hotkeys/react';
@@ -452,6 +453,18 @@ describe('back and forward', () => {
 });
 
 describe('the keymap', () => {
+    it('toggles the floating side chats with the shortcut', () => {
+        const sideChats = sideChatsOf('p');
+        if (sideChats.visible) sideChats.toggle();
+        if (sideChats.docked) sideChats.setDocked(false);
+        if (sideChats.visible) sideChats.toggle();
+
+        press({ key: 'E', code: 'KeyE', metaKey: true, shiftKey: true });
+        expect(sideChats.visible).toBe(true);
+        press({ key: 'E', code: 'KeyE', metaKey: true, shiftKey: true });
+        expect(sideChats.visible).toBe(false);
+    });
+
     it('has no key conflicts and unique ids', () => {
         const probe = createRegistry('win32');
 
@@ -465,6 +478,7 @@ describe('the keymap', () => {
             'help.open',
             'settings.open',
             'chats.new',
+            'sideChats.toggle',
             'sidePanel.toggle',
             'sidePanel.expand',
             'sidePanel.terminal',

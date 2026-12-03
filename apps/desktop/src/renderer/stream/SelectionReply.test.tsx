@@ -20,13 +20,13 @@ const onReply = vi.fn();
  * A list of two messages, a third one outside the list's scope, and a field that is no message; `SelectionReply` watches the list. The row of actions
  * under a message is left out: it is `user-select: none`, which a browser leaves out of `Selection.toString()` and happy-dom does not.
  */
-function Page() {
+function Page({ onSideChat }: { onSideChat?: (itemId: string, text: string) => void }) {
     const list = useRef<HTMLDivElement>(null);
 
     return (
         <>
             <div ref={list} data-testid="list">
-                <div data-message="" data-testid="first">
+                <div data-message="" data-message-id="message-1" data-testid="first">
                     <p>First message, the first paragraph.</p>
                     <p>And a second paragraph.</p>
                 </div>
@@ -41,7 +41,7 @@ function Page() {
             <div contentEditable data-testid="field">
                 Words in the message box
             </div>
-            <SelectionReply scope={list} onReply={onReply} />
+            <SelectionReply scope={list} onReply={onReply} onSideChat={onSideChat} />
         </>
     );
 }
@@ -119,6 +119,20 @@ describe('SelectionReply', () => {
     });
 
     describe('when it is offered', () => {
+        it('starts a side chat with the selected text and its source message', async () => {
+            const open = vi.fn();
+            await act(async () => root.render(<Page onSideChat={open} />));
+            select(textOf('first'), 6, textOf('first'), 13);
+            await paint();
+
+            const button = [...toolbar()!.querySelectorAll('button')].find(item =>
+                item.textContent?.includes('Ask in side chat')
+            )!;
+            await act(async () => button.click());
+            expect(open).toHaveBeenCalledExactlyOnceWith('message-1', 'message');
+            expect(onReply).not.toHaveBeenCalled();
+        });
+
         it('shows a Reply button for words inside one message, once the frame is drawn', async () => {
             select(textOf('first'), 6, textOf('first'), 13);
 
@@ -475,6 +489,13 @@ describe('placeToolbar', () => {
 });
 
 describe('readSelection', () => {
+    it('identifies the message containing the selected text', async () => {
+        await act(async () => root.render(<Page />));
+        select(textOf('first'), 6, textOf('first'), 13);
+
+        expect(readSelection(part('list'))).toMatchObject({ text: 'message', itemId: 'message-1' });
+    });
+
     it('reads nothing without a list to look in', async () => {
         await act(async () => root.render(<Page />));
         select(textOf('first'), 6, textOf('first'), 13);

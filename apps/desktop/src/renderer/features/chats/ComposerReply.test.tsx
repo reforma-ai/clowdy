@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { Composer, type ComposerHandle } from './Composer';
+import { quoteIntoComposer, registerComposer } from './composerBridge';
 import { draftOf, editDraftKey, messageOf } from './composerDrafts';
 import { type DraftFile, setFiles } from './composerFiles';
 import { dropReplyQuote, replyQuoteOf, setReplyQuote } from './composerQuotes';
@@ -52,7 +53,7 @@ const chatOf = (id: string, engine?: string): Chat => ({
     ...(engine && { engine }),
 });
 
-type Page = { chat?: Chat; edit?: { draftKey: string; onSubmit?: () => void } };
+type Page = { chat?: Chat; simplified?: boolean; edit?: { draftKey: string; onSubmit?: () => void } };
 
 /** `answers` is what the daemon says to each command in turn (the last one repeats). */
 async function mount(page: Page = { chat }, ...answers: Array<CommandResult | Promise<CommandResult>>) {
@@ -72,7 +73,11 @@ async function mount(page: Page = { chat }, ...answers: Array<CommandResult | Pr
         command,
         transport,
         skillsRevision: 0,
-        selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
+        selectedProject: {
+            project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] },
+            taskList: [],
+            chats: new Map(),
+        },
         ...(await modelStore()),
     };
 
@@ -84,6 +89,7 @@ async function mount(page: Page = { chat }, ...answers: Array<CommandResult | Pr
                         handle = value;
                     }}
                     chat={page.chat}
+                    simplified={page.simplified}
                     run={undefined}
                     editMode={
                         page.edit && {
@@ -144,6 +150,27 @@ afterEach(() => {
 });
 
 describe('the card of a reply', () => {
+    it('keeps sending available without model and mode controls in the simplified composer', async () => {
+        await mount({ chat, simplified: true });
+        type('Question');
+        expect(container.querySelector('[aria-label="Select model"]')).toBeNull();
+        expect(container.textContent).not.toContain('Autopilot');
+        expect(sendButton().disabled).toBe(false);
+    });
+
+    it('leaves tool-panel actions directed at the main composer while a side chat is open', async () => {
+        const main = vi.fn();
+        const unregister = registerComposer(main);
+        try {
+            await mount({ chat, simplified: true });
+            expect(quoteIntoComposer('Selected file text')).toBe(true);
+            expect(main).toHaveBeenCalledExactlyOnceWith('Selected file text');
+            expect(messageOf(draftOf(chat.id))).toBe('');
+        } finally {
+            unregister();
+        }
+    });
+
     it('stands above the field with who wrote the message, the words and an X, and the draft stays empty', async () => {
         await mount();
         await reply(person);
@@ -257,6 +284,38 @@ describe('the card of a reply', () => {
 });
 
 describe('sending a reply', () => {
+    it('keeps the original source if the pending reply is refused', async () => {
+        let finish!: (result: CommandResult) => void;
+        const pending = new Promise<CommandResult>(resolve => {
+            finish = resolve;
+        });
+        await mount({ chat }, pending);
+        const original: ReplyMessage = { ...answer, chatId: 'source-chat', itemId: 'source-item' };
+        await reply(original);
+        type('Why?');
+        act(() => {
+            field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
+        await reply(person);
+        await act(async () => {
+            finish(refused);
+        });
+
+        expect(replyQuoteOf(chat.id)).toEqual(original);
+    });
+
+    it('sends the quoted message location with the reply', async () => {
+        await mount();
+        await reply({ role: 'assistant', text: 'Original', chatId: 'source-chat', itemId: 'source-item' });
+        type('Why?');
+        await pressEnter();
+
+        expect(sent[0]).toMatchObject({
+            text: '> Original\n\nWhy?',
+            reply: { role: 'assistant', text: 'Original', chatId: 'source-chat', itemId: 'source-item' },
+        });
+    });
+
     it('sends the quote, a blank line and what was typed, and the card is gone once it went', async () => {
         await mount();
         await reply(person);
@@ -340,7 +399,7 @@ describe('sending a reply', () => {
         expect(sent).toHaveLength(1);
         expect(cardWords()).toBe('Use the blue one');
         expect(editor().getText()).toContain('Why?');
-        expect(container.textContent).toContain('shot.txt');
+        expect(container.querySelector('[role="group"][aria-label="shot.txt"]')).not.toBeNull();
 
         // And the retry sends the same.
         await pressEnter();

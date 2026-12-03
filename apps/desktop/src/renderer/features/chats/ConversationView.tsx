@@ -37,7 +37,14 @@ function usageLimitMessage(reason: string): string {
 export interface ConversationViewProps
     extends Pick<
         StreamViewProps,
-        'scrollMemory' | 'messageActions' | 'editing' | 'forkedFrom' | 'emptyState' | 'errorAction'
+        | 'scrollMemory'
+        | 'messageActions'
+        | 'editing'
+        | 'forkedFrom'
+        | 'emptyState'
+        | 'errorAction'
+        | 'revealMessage'
+        | 'onMessageRevealed'
     > {
     /** The run the page shows: a chat's orchestrator (none before the first message), or a native sub-agent. */
     run: Run | undefined;

@@ -30,6 +30,19 @@ const bubble = (text: string) =>
     );
 
 describe('UserBubble', () => {
+    it('shows a linked reply separately from the message without duplicating the quoted text', () => {
+        const reply = { chatId: 'source-chat', itemId: 'source-item', role: 'assistant' as const, text: 'Original' };
+        const out = renderToStaticMarkup(
+            <StreamLinksContext value={{ hasChat: () => true, onOpenMessage: () => undefined }}>
+                <UserBubble text={'> Original\n\nWhy?'} reply={reply} at={0} />
+            </StreamLinksContext>
+        );
+
+        expect(out).toContain('Go to quoted message');
+        expect(out.match(/Original/g)).toHaveLength(1);
+        expect(out).toContain('Why?');
+    });
+
     it("keeps the line breaks of a message the daemon wrote in the person's name", () => {
         const out = bubble('Complete task CAR-1: Fix it\n\nDescription:\nfirst\nsecond');
 

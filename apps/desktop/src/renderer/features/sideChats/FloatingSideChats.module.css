@@ -1,0 +1,42 @@
+.window {
+    position: fixed;
+    z-index: var(--z-popover);
+    right: calc(var(--side-rail-width) + var(--spacing-sm));
+    bottom: var(--spacing-md);
+    display: flex;
+    max-width: calc(100vw - var(--side-rail-width) - var(--spacing-lg));
+    max-height: calc(100vh - var(--titlebar-trailing-height) - var(--spacing-lg));
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--plate-radius);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-float);
+}
+
+.top,
+.left,
+.corner {
+    position: absolute;
+    z-index: 1;
+    touch-action: none;
+}
+.top {
+    top: -4px;
+    left: 10px;
+    right: 0;
+    height: 8px;
+    cursor: ns-resize;
+}
+.left {
+    left: -4px;
+    top: 10px;
+    bottom: 0;
+    width: 8px;
+    cursor: ew-resize;
+}
+.corner {
+    left: -4px;
+    top: -4px;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+}

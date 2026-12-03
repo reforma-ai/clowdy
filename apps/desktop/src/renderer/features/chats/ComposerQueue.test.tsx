@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { Composer } from './Composer';
 import { filesOf } from './composerFiles';
+import { replyQuoteOf, setReplyQuote } from './composerQuotes';
 import { modelStore } from './modelTestKit';
 
 import type { Chat, CommandResult, QueuedMessage, Run, ThreadNotice } from '@clowdy/protocol';
@@ -176,6 +177,28 @@ describe('the queue in the composer', () => {
         expect(filesOf(chat.id)).toEqual([
             expect.objectContaining({ name: 'notes.txt', status: 'ready', attachment: notes }),
         ]);
+    });
+
+    it('restores a queued reply and its source when editing', async () => {
+        const reply = { chatId: 'source', itemId: 'message', role: 'assistant' as const, text: 'Original' };
+        const chat = chatWith([queued('q-1', '> Original\n\nWhy?', { reply })]);
+        await mount(chat);
+        await act(async () => previews()[0].click());
+
+        expect(sent).toEqual([{ type: 'chat.removeQueued', chatId: chat.id, itemId: 'q-1', keepFiles: true }]);
+        expect(replyQuoteOf(chat.id)).toEqual(reply);
+        expect(fieldText()).toBe('Why?');
+    });
+
+    it('keeps a queued reply in the queue when the composer already has a reply', async () => {
+        const reply = { chatId: 'source', itemId: 'message', role: 'assistant' as const, text: 'Original' };
+        const chat = chatWith([queued('q-1', '> Original\n\nWhy?', { reply })]);
+        setReplyQuote(chat.id, { chatId: 'other', itemId: 'other-message', role: 'user', text: 'Existing' });
+        await mount(chat);
+        await act(async () => previews()[0].click());
+
+        expect(sent).toEqual([]);
+        expect(replyQuoteOf(chat.id)?.text).toBe('Existing');
     });
 
     it('puts the words of an edited message in front of what is typed', async () => {

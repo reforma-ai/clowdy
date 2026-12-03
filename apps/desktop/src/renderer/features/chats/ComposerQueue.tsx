@@ -65,6 +65,8 @@ export interface ComposerQueueProps {
     running: boolean;
     /** Edit: the message has left the queue, and its words and files go back into the message box. */
     onEdit: (item: QueuedMessage) => void;
+    onBeforeEdit?: (item: QueuedMessage) => boolean;
+    onEditDone?: (item: QueuedMessage) => void;
 }
 
 /**
@@ -72,7 +74,7 @@ export interface ComposerQueueProps {
  * The up arrow steers or sends an item, and a steer says `Steering…` until the agent takes it. The head shows
  * actions at rest, and the other rows show them on hover or focus. Dragging reorders items of the same kind.
  */
-export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProps) {
+export function ComposerQueue({ chat, busy, running, onEdit, onBeforeEdit, onEditDone }: ComposerQueueProps) {
     const root = useRootStore();
     const [dropped, setDropped] = useState<DroppedOrder>();
     // Rows with an in-flight send read `Steering…` while the daemon responds.
@@ -115,15 +117,20 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
     };
 
     const edit = async (item: QueuedMessage) => {
+        if (onBeforeEdit && !onBeforeEdit(item)) return;
         // The files go back to the project unsent, so the message box can send them again.
-        const result = await perform(root, {
-            type: 'chat.removeQueued',
-            chatId: chat.id,
-            itemId: item.id,
-            keepFiles: true,
-        });
+        try {
+            const result = await perform(root, {
+                type: 'chat.removeQueued',
+                chatId: chat.id,
+                itemId: item.id,
+                keepFiles: true,
+            });
 
-        if (result.ok) onEdit(item);
+            if (result.ok) onEdit(item);
+        } finally {
+            onEditDone?.(item);
+        }
     };
 
     const remove = (item: QueuedMessage) =>

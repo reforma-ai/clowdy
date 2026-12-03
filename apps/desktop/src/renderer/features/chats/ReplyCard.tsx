@@ -12,7 +12,8 @@ export interface ReplyCardProps {
     /** Whose message it is, as the person reads it: `You`, or the agent's name. */
     who: string;
     /** The X: reply to nothing. */
-    onRemove: () => void;
+    onRemove?: () => void;
+    onOpen?: () => void;
     disabled?: boolean;
 }
 
@@ -20,28 +21,41 @@ export interface ReplyCardProps {
  * The message the box replies to, as a card above the field, where the files of a message are: an accent bar on its start, who wrote it, the words clamped to
  * three lines and an X. It is sent as a quote in front of what is typed; the words themselves stay out of the field, so the draft holds only what the person writes.
  */
-export function ReplyCard({ message, who, onRemove, disabled }: ReplyCardProps) {
+export function ReplyCard({ message, who, onRemove, onOpen, disabled }: ReplyCardProps) {
     return (
         <div className={styles.card} role="group" aria-label={`Replying to ${who}`}>
             <div className={styles.text}>
-                <Text variant="xs" weight="medium">
-                    {who}
-                </Text>
-                <p className={styles.quote}>{message.text}</p>
+                {onOpen ? (
+                    <button type="button" className={styles.open} onClick={onOpen} aria-label="Go to quoted message">
+                        <Text variant="xs" weight="medium">
+                            {who}
+                        </Text>
+                        <p className={styles.quote}>{message.text}</p>
+                    </button>
+                ) : (
+                    <>
+                        <Text variant="xs" weight="medium">
+                            {who}
+                        </Text>
+                        <p className={styles.quote}>{message.text}</p>
+                    </>
+                )}
             </div>
-            <Button
-                size="xs"
-                variant="filling"
-                color="secondary"
-                iconOnly
-                aria-label="Remove quote"
-                tooltip="Remove quote"
-                tooltipPlacement="bottom"
-                isDisabled={disabled}
-                onPress={onRemove}
-            >
-                <Close />
-            </Button>
+            {onRemove && (
+                <Button
+                    size="xs"
+                    variant="filling"
+                    color="secondary"
+                    iconOnly
+                    aria-label="Remove quote"
+                    tooltip="Remove quote"
+                    tooltipPlacement="bottom"
+                    isDisabled={disabled}
+                    onPress={onRemove}
+                >
+                    <Close />
+                </Button>
+            )}
         </div>
     );
 }
