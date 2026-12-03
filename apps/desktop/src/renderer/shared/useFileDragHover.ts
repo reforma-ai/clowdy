@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 
+import { ATTACHMENT_DRAG_TYPE } from './attachmentDrag';
+
 /** Open a destination only after a file has stayed over it, without taking the drop. */
 export function useFileDragHover(targetOf: (element: Element) => string | undefined, open: (key: string) => void) {
     const latest = useRef({ targetOf, open });
@@ -15,7 +17,9 @@ export function useFileDragHover(targetOf: (element: Element) => string | undefi
         };
         const over = (event: DragEvent) => {
             const next =
-                event.dataTransfer?.types.includes('Files') && event.target instanceof Element
+                (event.dataTransfer?.types.includes('Files') ||
+                    event.dataTransfer?.types.includes(ATTACHMENT_DRAG_TYPE)) &&
+                event.target instanceof Element
                     ? latest.current.targetOf(event.target)
                     : undefined;
             if (next === target) return;
