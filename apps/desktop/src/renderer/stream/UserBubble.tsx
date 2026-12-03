@@ -47,6 +47,10 @@ export function UserBubble({ text, attachments, at, actions, turn, animateEntry 
     }, [animateEntry]);
     const { taskOfKey, skillOfName, attachmentBlob } = use(StreamLinksContext);
     const previews = useAttachmentPreviews(attachments);
+    const gallery = (attachments ?? []).flatMap(attachment => {
+        const src = previews.get(attachment.id);
+        return src && isPicture(attachment.mediaType) ? [{ src, alt: attachment.name }] : [];
+    });
     const body = (
         <AttachmentReferences value={attachments ?? []}>
             <Markdown text={personMarkdown(text, { taskOfKey, skillOfName })} fromPerson />
@@ -67,6 +71,7 @@ export function UserBubble({ text, attachments, at, actions, turn, animateEntry 
                     {attachments?.map(attachment => (
                         <PreviewableAttachment
                             key={attachment.id}
+                            gallery={gallery}
                             data={{
                                 id: attachment.id,
                                 filename: attachment.name,

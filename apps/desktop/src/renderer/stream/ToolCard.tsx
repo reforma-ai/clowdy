@@ -5,7 +5,7 @@ import {
     CollapsibleTrigger,
     useCollapsible,
 } from '@clowdy/components/Collapsible';
-import { Lightbox } from '@clowdy/components/Lightbox';
+import { Lightbox, type LightboxImage } from '@clowdy/components/Lightbox';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
@@ -32,7 +32,7 @@ import {
 } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
-import { use, useEffect, useState } from 'react';
+import { use, useCallback, useEffect, useState } from 'react';
 
 import { useRootStore } from '../stores';
 import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';
@@ -234,12 +234,16 @@ export function ToolImage({
     index,
     thumbnail = false,
     viewed = false,
+    gallery,
+    onSourceChange,
 }: {
     image: ImageResult;
     item: StreamItem;
     index: number;
     thumbnail?: boolean;
     viewed?: boolean;
+    gallery?: readonly LightboxImage[];
+    onSourceChange?: (key: string, src?: string) => void;
 }) {
     const { transport } = useRootStore();
     const [src, setSrc] = useState<string>();
@@ -280,6 +284,12 @@ export function ToolImage({
         };
     }, [transport, item.runId, item.id, image.id, image.mimeType, attempt]);
 
+    const sourceKey = JSON.stringify([item.runId, item.id, image.id, index]);
+    useEffect(() => {
+        if (src && !failed) onSourceChange?.(sourceKey, src);
+        return () => onSourceChange?.(sourceKey);
+    }, [src, failed, sourceKey, onSourceChange]);
+
     if (failed && thumbnail)
         return (
             <button
@@ -310,7 +320,7 @@ export function ToolImage({
 
     if (thumbnail)
         return (
-            <Lightbox src={src} alt={`${viewed ? 'Viewed' : 'Generated'} image ${index + 1}`}>
+            <Lightbox src={src} alt={`${viewed ? 'Viewed' : 'Generated'} image ${index + 1}`} gallery={gallery}>
                 {open => (
                     <button
                         type="button"
@@ -329,12 +339,26 @@ export function ToolImage({
 
 function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem }) {
     const [expanded, setExpanded] = useState(false);
+    const [sources, setSources] = useState<Record<string, string>>({});
+    const onSourceChange = useCallback((key: string, src?: string) => {
+        setSources(current => {
+            if (current[key] === src) return current;
+            const next = { ...current };
+            if (src) next[key] = src;
+            else delete next[key];
+            return next;
+        });
+    }, []);
     const running = call.state === 'running';
     const failed = call.state === 'error' || Boolean(call.imageError);
     const revised =
         typeof call.output === 'string' ? /^Revised prompt:\s*([\s\S]+)$/i.exec(call.output.trim())?.[1] : undefined;
     const prompt = revised?.trim() || firstString(call.input, ['prompt', 'description'])?.trim();
     const images = call.images ?? [];
+    const gallery = images.flatMap((image, index) => {
+        const src = sources[JSON.stringify([item.runId, item.id, image.id, index])];
+        return src ? [{ src, alt: `Generated image ${index + 1}` }] : [];
+    });
     const title = running
         ? 'Generating image'
         : failed
@@ -358,9 +382,16 @@ function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem 
                             <div
                                 className={styles.thumbnailSlot}
                                 style={{ '--i': index } as CSSProperties}
-                                key={`${image.id}-${index}`}
+                                key={JSON.stringify([item.runId, item.id, image.id, index])}
                             >
-                                <ToolImage image={image} item={item} index={index} thumbnail />
+                                <ToolImage
+                                    image={image}
+                                    item={item}
+                                    index={index}
+                                    thumbnail
+                                    gallery={gallery}
+                                    onSourceChange={onSourceChange}
+                                />
                             </div>
                         ))
                     ) : (

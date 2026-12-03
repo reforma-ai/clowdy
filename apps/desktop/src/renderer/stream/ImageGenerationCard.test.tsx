@@ -106,11 +106,14 @@ describe('image generation', () => {
         store.dispose();
     });
 
-    it('shows a generated image as an accessible preview in a completed turn', async () => {
+    it('opens a gallery of generated images in a completed turn', async () => {
         const body = {
             ...(item.body as Extract<StreamItem['body'], { kind: 'tool' }>),
             state: 'done' as const,
-            images: [{ id: 'image', mimeType: 'image/png' as const }],
+            images: [
+                { id: 'image', mimeType: 'image/png' as const },
+                { id: 'image2', mimeType: 'image/png' as const },
+            ],
         };
         const completed = { ...item, body };
         const answer: StreamItem = {
@@ -123,7 +126,7 @@ describe('image generation', () => {
         expect(streamBlocks([completed, answer], false)).toContainEqual({ kind: 'item', item: completed });
         const transport = new FixtureTransport();
         vi.spyOn(transport, 'getToolImage').mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
-        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:image');
+        vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:image').mockReturnValueOnce('blob:image2');
         vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
         const store = new RootStore(transport);
         const container = document.createElement('div');
@@ -142,7 +145,58 @@ describe('image generation', () => {
         await act(async () =>
             container.querySelector<HTMLButtonElement>('button[aria-label="View generated image 1"]')!.click()
         );
-        expect(document.querySelector('[role="dialog"] img')?.getAttribute('src')).toBe('blob:image');
+        expect(document.querySelectorAll('[data-slot="lightbox-thumb"]')).toHaveLength(2);
+        await act(async () =>
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+        );
+        expect(document.querySelectorAll('[data-slot="lightbox-thumb"]')[1]?.getAttribute('aria-current')).toBe('true');
+        act(() => root.unmount());
+        container.remove();
+        store.dispose();
+    });
+
+    it('updates an open gallery as generated images load and are replaced', async () => {
+        const body = {
+            ...(item.body as Extract<StreamItem['body'], { kind: 'tool' }>),
+            state: 'done' as const,
+            images: [
+                { id: 'image', mimeType: 'image/png' as const },
+                { id: 'image2', mimeType: 'image/png' as const },
+            ],
+        };
+        let resolveSecond!: (blob: Blob) => void;
+        const second = new Promise<Blob>(resolve => {
+            resolveSecond = resolve;
+        });
+        const third = new Promise<Blob>(() => {});
+        const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getToolImage').mockImplementation(async (_run, _item, id) =>
+            id === 'image' ? new Blob(['first'], { type: 'image/png' }) : id === 'image2' ? second : third
+        );
+        vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second');
+        const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const store = new RootStore(transport);
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        const draw = (next: typeof body) =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <ToolCard call={next} item={item} />
+                </RootStoreProvider>
+            );
+        await act(async () => draw(body));
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label="View generated image 1"]')!.click()
+        );
+        expect(document.querySelectorAll('[data-slot="lightbox-thumb"]')).toHaveLength(0);
+
+        await act(async () => resolveSecond(new Blob(['second'], { type: 'image/png' })));
+        expect(document.querySelectorAll('[data-slot="lightbox-thumb"]')).toHaveLength(2);
+
+        await act(async () => draw({ ...body, images: [body.images[0]!, { id: 'image3', mimeType: 'image/png' }] }));
+        expect(document.querySelectorAll('[data-slot="lightbox-thumb"]')).toHaveLength(0);
+        expect(revoke).toHaveBeenCalledWith('blob:second');
         act(() => root.unmount());
         container.remove();
         store.dispose();

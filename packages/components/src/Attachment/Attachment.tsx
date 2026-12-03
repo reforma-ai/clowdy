@@ -7,7 +7,7 @@ import { Children, type ComponentProps, type HTMLAttributes, useState } from 're
 import { Button } from '../Button';
 import { FileIcon } from '../FileIcon';
 import { Image } from '../Image';
-import { Lightbox } from '../Lightbox';
+import { Lightbox, type LightboxImage } from '../Lightbox';
 import { ShimmerBlock } from '../Shimmer';
 import { Show } from '../Show';
 import { Text } from '../Text';
@@ -214,7 +214,7 @@ export function Attachment({
 }
 
 /** An {@link Attachment} whose image opens in a {@link Lightbox} on press. Other files render as a plain card. */
-export function PreviewableAttachment(props: AttachmentProps) {
+export function PreviewableAttachment({ gallery, ...props }: AttachmentProps & { gallery?: readonly LightboxImage[] }) {
     const src = imageSource(props.data);
 
     if (!src) {
@@ -222,7 +222,7 @@ export function PreviewableAttachment(props: AttachmentProps) {
     }
 
     return (
-        <Lightbox src={src} alt={attachmentLabel(props.data)}>
+        <Lightbox src={src} alt={attachmentLabel(props.data)} gallery={gallery}>
             {open => <Attachment {...props} onPress={open} />}
         </Lightbox>
     );
