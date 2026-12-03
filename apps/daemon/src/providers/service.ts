@@ -1,7 +1,7 @@
 import { homedir, tmpdir } from 'node:os';
 
 import { PROVIDERS } from './builtin';
-import { LoginSessions, signInArgs } from './login';
+import { LoginSessions, SignInError, signInArgs } from './login';
 import { Maintenance } from './maintenance';
 import { ReleaseChecks } from './releases';
 
@@ -13,8 +13,6 @@ import type { ProbeContext, Provider } from './types';
 const FRESH_MS = 90_000;
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
-/** Shown under a signed-out agent whose only login asks for a code to be pasted back, on a server (`Provider.login.headless: false`). */
-const PASTE_CODE_NOTE = 'Signing in asks for a code to paste back, which only a terminal on the server can take';
 
 /** How long a read that failed `failures` times in a row waits before the next one: 30 s, 60 s, up to 5 min. */
 const retryDelay = (failures: number) => Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (failures - 1));
@@ -104,6 +102,11 @@ export class ProvidersService {
         this.maintenance.start(id, action);
     }
 
+    /** Installs a Node.js of Clowdy's own for the environment (`Maintenance.startNode`); progress shows in `AgentInfo.node.job`. */
+    installNode(): void {
+        this.maintenance.startNode();
+    }
+
     /** Starts the agent's own login for the person; progress shows in `signInSession`. */
     signIn(id: string): void {
         this.logins.start(id);
@@ -111,6 +114,32 @@ export class ProvidersService {
 
     cancelSignIn(id: string): void {
         this.logins.cancel(id);
+    }
+
+    /** Hands the code the person pasted to the program of the agent's sign-in (`LoginSessions.submitCode`); the code goes nowhere else. */
+    submitSignInCode(id: string, code: string): void {
+        this.logins.submitCode(id, code);
+    }
+
+    /**
+     * The program and arguments of the login a terminal runs for the agent (`Provider.terminalLogin`): the agent's own program as the daemon resolved it (a copy Clowdy made is not on any
+     * `PATH`, so the terminal is typed its whole path), and what a person would type after it. Refused (`SignInError`) for an agent with no such login, or one that is not installed or is off.
+     */
+    async terminalLogin(id: string): Promise<{ program: string; args: readonly string[] }> {
+        const name = this.options.registry.nameOf(id);
+        const terminalLogin = this.providers.get(id)?.terminalLogin;
+
+        if (!terminalLogin) {
+            throw new SignInError('invalid', `${name} has no sign-in to run in a terminal`);
+        }
+
+        const target = await this.options.registry.probeTarget(id);
+
+        if (!target) {
+            throw new SignInError('invalid', `${name} is not installed or is switched off in Clowdy`);
+        }
+
+        return { program: target.program, args: terminalLogin.args };
     }
 
     /** Ends what runs for the agents (logins and reads), for when the daemon stops. */
@@ -128,7 +157,11 @@ export class ProvidersService {
             const provider = this.providers.get(info.id);
 
             // A provider with no reader and no login has nothing to add to what the registry found.
-            if (!provider || (!provider.read && !provider.login) || info.status !== 'ready') {
+            if (
+                !provider ||
+                (!provider.read && !provider.login && !provider.terminalLogin) ||
+                info.status !== 'ready'
+            ) {
                 return info;
             }
 
@@ -137,15 +170,13 @@ export class ProvidersService {
             const entry = this.entries.get(info.id);
             const signInSession = this.logins.get(info.id);
             const canSignIn = signInArgs(provider, this.headless) !== undefined;
-            // A login the card cannot run here still has a place: a terminal. Say why, next to the command the card shows for it.
-            const signIn =
-                provider.login && !canSignIn && entry?.signIn?.status === 'signed-out'
-                    ? { ...entry.signIn, detail: PASTE_CODE_NOTE }
-                    : entry?.signIn;
+            const signIn = entry?.signIn;
 
             return {
                 ...info,
                 canSignIn,
+                // A login the card cannot run has a place on the host: a terminal with the command typed.
+                ...(!canSignIn && provider.terminalLogin && { canSignInInTerminal: true }),
                 ...(signInSession && { signInSession }),
                 ...(signIn && { signIn }),
                 ...(entry?.usage && { usage: entry.usage }),

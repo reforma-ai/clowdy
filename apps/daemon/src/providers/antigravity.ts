@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs';
 
-import { chatTitleSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 import { failedRead, modelsOf, openedSession } from './acp-options';
 import { RpcError } from './appserver';
@@ -164,8 +163,8 @@ export function antigravityPlatform(
  * - A permission request has two options, `allow` and `deny` (Clowdy adds "always" itself). `default` asked for a shell command; `accept-edits` edited a file without asking and still asked
  *   for `date`; `auto` ran `date`, `uname -s` and even `rm fruit.txt` with no request. A run cancelled during `sleep 120` ended `cancelled`, and the next message resumed the same session.
  *
- * The sign-in is not one the card can run: `agy acp --login` prints a Google link (and tries to open it), then waits for the person to paste the authorization code or the page's
- * address on its standard input, which the card has no field for, so the card shows the command for a terminal and declares no `login`.
+ * The sign-in: `agy acp --login` prints a Google link (and tries to open it), then waits for the person to paste the authorization code or the page's address on its standard input
+ * (its redirect is a page of Google's, not this machine), so the card runs it with a box for the code on every host (`pasteCode`).
  */
 export const antigravity: Provider = {
     // The installer of the CLI page (`curl -fsSL https://antigravity.google/cli/install.sh | bash`; read and run on 2026-12-02 through the install button): it checks the download against the manifest's sha512,
@@ -174,6 +173,14 @@ export const antigravity: Provider = {
     installer: { url: 'https://antigravity.google/cli/install.sh', shell: 'bash' },
     // `agy update` ("Checking for updates... ✓ You are already on the latest version.", exit 0, 1.5.22); it has no separate check, so the vendor's list says whether one exists.
     updater: { args: ['update'] },
+    login: {
+        args: ['acp', '--login'],
+        // "Then paste the authorization code, or the full URL of the page you land on, and press Enter:" (1.5.22, 2026-12-02).
+        pasteCode: {
+            prompt: /paste the authorization code/i,
+            hint: 'the code, or the address of the page you land on',
+        },
+    },
     read: readAntigravity,
     models: antigravityModels,
     freshMs: 10 * 60_000,
@@ -206,8 +213,7 @@ export const antigravity: Provider = {
         compact: '/compact',
         // `session_info_update` carries a title Antigravity gives a session after the first message, and it reads the system prompt too: with Clowdy's in front of the first message the
         // titles were "Clowdy Desktop App Orchestrator Setup", with it as the system prompt "Clowdy Orchestrate Shell Date" for a prompt that ran `date` (a bare prompt got "Run Date Command In
-        // Shell"). So the switch is there and off: a chat keeps the first words of its first message until the person turns it on.
-        settings: [{ ...chatTitleSetting('Antigravity'), default: false }],
+        // Shell"). Its title is model-written, right after the first message, so the chat takes it unless it names Clowdy and the person's message does not (`namesClowdy`).
     },
     // The modes of `session/new`, each seen with a real command or edit: `default` asked for a command, `accept-edits` edited a file with no request and asked for `date`, `auto` ran
     // `date`, `uname -s` and `rm fruit.txt` with no request (the CLI's own text says it asks before irreversible actions; a plain `rm` of one file was not one). `plan` is left out.

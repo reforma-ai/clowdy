@@ -243,9 +243,12 @@ async function readUsage(context: ProbeContext): Promise<AgentUsage> {
 
 /** What the daemon reads of the account Claude Code is signed in with, and the vendor's own login. */
 export const claudeAccount = {
-    // On a server `claude auth login` prints a link and waits for the code its page shows on standard input ("Paste code here if prompted", run in a container with no account on
-    // 2.1.335 and stopped): the card has no field for it, so there it offers no button and the person signs in from a terminal.
-    login: { args: ['auth', 'login', '--claudeai'], headless: false },
+    // `claude auth login` prints a link and, because on a server its browser is not here, waits for the code the page shows on standard input ("Paste code here if prompted >", seen
+    // in a container with no account on 2.1.335). The card has a box for it; on a machine with a browser the redirect finishes the login and the box is not needed.
+    login: {
+        args: ['auth', 'login', '--claudeai'],
+        pasteCode: { prompt: /paste code here/i, hint: 'the code the page shows' },
+    },
     async read(context): Promise<ProviderRead> {
         const status = await runProgram(context.program, ['auth', 'status', '--json'], {
             env: context.env,

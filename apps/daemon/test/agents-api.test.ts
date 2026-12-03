@@ -329,4 +329,24 @@ describe('accounts, usage and sign-in over the API', () => {
         expect(refused).toMatchObject({ ok: false, error: { code: 'invalid' } });
         expect(h.ok('agent.cancelSignIn', { id: 'mine' })).toEqual({ id: 'mine' });
     });
+
+    test('refuses a pasted code when no sign-in waits for one, and the refusal does not quote it', async () => {
+        const { h } = await withReader();
+        const code = 'good-SECRET-0123456789';
+        const refused = h.send('agent.submitSignInCode', { id: 'mine', code });
+
+        expect(refused).toMatchObject({
+            ok: false,
+            error: { code: 'invalid', message: expect.stringContaining('not waiting') },
+        });
+        expect(JSON.stringify(refused)).not.toContain(code);
+        expect(h.send('agent.submitSignInCode', { id: 'mine', code: '   ' })).toMatchObject({
+            ok: false,
+            error: { code: 'invalid' },
+        });
+        expect(h.send('agent.submitSignInCode', { id: 'mine', code: 'x'.repeat(5000) })).toMatchObject({
+            ok: false,
+            error: { code: 'invalid' },
+        });
+    });
 });

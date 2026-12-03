@@ -26,6 +26,62 @@ async function setup() {
     };
 }
 
+describe('the terminal of a sign-in', () => {
+    const withTerminalLogin = () => {
+        const data = createFixtureData();
+
+        Object.assign(data.agents.find(agent => agent.id === 'cursor')!, {
+            canSignIn: false,
+            canSignInInTerminal: true,
+        });
+
+        return new FixtureTransport({ data });
+    };
+
+    it('opens the daemon terminal for the agent at the size of a first look, and keeps it apart from the shells of the places', async () => {
+        const transport = withTerminalLogin();
+        const store = new TerminalsStore(transport);
+        const open = vi.spyOn(transport, 'createSignInTerminal');
+        const session = await store.startSignIn('cursor');
+
+        expect(open).toHaveBeenCalledWith('cursor', { cols: 80, rows: 24 });
+        expect(session?.info).toMatchObject({ state: 'running', cwd: '/Users/dev/Clowdy/Personal' });
+        expect(store.signIns.get('cursor')).toBe(session);
+        // A shell of the personal space like the others, but none that a place has chosen.
+        expect(store.sessions).toContain(session);
+        expect(store.chosen.size).toBe(0);
+    });
+
+    it('hands back the one that still runs, makes another once it ended, and forgets it when it is closed', async () => {
+        const transport = withTerminalLogin();
+        const store = new TerminalsStore(transport);
+        const open = vi.spyOn(transport, 'createSignInTerminal');
+        const first = await store.startSignIn('cursor');
+
+        expect(await store.startSignIn('cursor')).toBe(first);
+        expect(open).toHaveBeenCalledOnce();
+
+        first!.update({ state: 'exited', exitCode: 0 });
+
+        const second = await store.startSignIn('cursor');
+
+        expect(second).not.toBe(first);
+        expect(open).toHaveBeenCalledTimes(2);
+
+        await store.close(second!);
+
+        expect(store.signIns.has('cursor')).toBe(false);
+    });
+
+    it('keeps what the daemon said when it refuses, and has no terminal then', async () => {
+        const store = new TerminalsStore(new FixtureTransport());
+
+        expect(await store.startSignIn('cursor')).toBeUndefined();
+        expect(store.error).toContain('has no sign-in to run in a terminal');
+        expect(store.signIns.size).toBe(0);
+    });
+});
+
 describe('TerminalsStore over a worktree', () => {
     const WORKSPACE = 'wks_ab12cd34';
     const FOLDER = 'fld_car_rental';

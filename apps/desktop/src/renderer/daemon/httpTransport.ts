@@ -634,6 +634,19 @@ export class HttpTransport implements Transport {
         return (await response.json()) as TerminalInfo;
     }
 
+    async createSignInTerminal(agentId: string, size: { cols: number; rows: number }): Promise<TerminalInfo> {
+        const route = ROUTES.agentSignInTerminal(agentId);
+        const response = await this.#fetch(this.#base + route, {
+            method: 'POST',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(size),
+        });
+
+        if (!response.ok) throw await refusal(response, route);
+
+        return (await response.json()) as TerminalInfo;
+    }
+
     async closeTerminal(terminalId: TerminalId): Promise<void> {
         const route = ROUTES.terminal(terminalId);
         const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });

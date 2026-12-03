@@ -108,17 +108,11 @@ describe('compacting an OpenCode chat', () => {
 });
 
 describe('what OpenCode names a chat', () => {
-    test('the chat title is a switch of its own, on by default', async () => {
+    test('OpenCode has no switch for its chat titles, and is not a provider that writes them', async () => {
         const info = (await registry().list()).find(agent => agent.id === 'opencode');
 
-        expect(info?.settings?.find(setting => setting.id === 'chatTitle')).toMatchObject({ value: true });
-    });
-
-    test('turning it off is read by the daemon alone', () => {
-        const reg = registry();
-
-        expect(reg.setting('opencode', 'chatTitle')).toBe(true);
-        reg.update('opencode', { settings: { chatTitle: false } });
-        expect(reg.setting('opencode', 'chatTitle')).toBe(false);
+        // It sends its title as `session_info_update` during the first turn, which the chat takes like any agent's.
+        expect(info?.settings?.map(setting => setting.id)).not.toContain('chatTitle');
+        expect(info?.chatTitles).toBeUndefined();
     });
 });

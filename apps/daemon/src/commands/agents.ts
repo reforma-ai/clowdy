@@ -33,9 +33,12 @@ export const agentsHandlers: Pick<
     | 'agent.remove'
     | 'agents.refresh'
     | 'agent.maintain'
+    | 'agents.installNode'
     | 'agent.signIn'
     | 'agent.cancelSignIn'
+    | 'agent.submitSignInCode'
     | 'agents.setCommitMessageProvider'
+    | 'agents.setChatTitleProvider'
     | 'agents.setSharedSetting'
 > = {
     'agent.add': (services, { id, name, command, args, env }) =>
@@ -75,6 +78,12 @@ export const agentsHandlers: Pick<
 
             return { provider };
         }),
+    'agents.setChatTitleProvider': (services, { provider }) =>
+        change(services, undefined, () => {
+            services.agents.setChatTitleProvider(provider);
+
+            return { provider };
+        }),
     'agent.maintain': (services, { id, action }) => {
         try {
             services.providers.maintain(id, action);
@@ -83,12 +92,34 @@ export const agentsHandlers: Pick<
         }
         return { id };
     },
+    'agents.installNode': services => {
+        try {
+            services.providers.installNode();
+        } catch (error) {
+            throw invalid(error instanceof Error ? error.message : String(error));
+        }
+        return {};
+    },
     'agent.signIn': (services, { id }) => {
         try {
             services.providers.signIn(id);
         } catch (error) {
             if (error instanceof SignInError) {
                 throw error.kind === 'conflict' ? conflict(error.message) : invalid(error.message);
+            }
+
+            throw error;
+        }
+
+        return { id };
+    },
+    // The code is a secret: the answer is the agent's id and nothing else, and the errors here are the service's own words, which never quote it.
+    'agent.submitSignInCode': (services, { id, code }) => {
+        try {
+            services.providers.submitSignInCode(id, code);
+        } catch (error) {
+            if (error instanceof SignInError) {
+                throw invalid(error.message);
             }
 
             throw error;

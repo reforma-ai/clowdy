@@ -2,12 +2,13 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { chatTitleSetting, commitMessageSetting } from '../../engine/acp/catalog';
+import { commitMessageSetting } from '../../engine/acp/catalog';
 import { modePermissions } from '../permissions';
 import { claudeAccount } from './account';
 import { claudeCommitRecipe } from './commitRecipe';
 import { claudeModels } from './models';
 import { claudePullRequest } from './prRecipe';
+import { claudeTitleRecipe } from './titleRecipe';
 
 import type { SettingEffect } from '../../engine/acp/catalog';
 import type { Provider } from '../types';
@@ -68,6 +69,7 @@ export const claude: Provider = {
     gitTextPriority: 1,
     pullRequest: { kind: 'comparison', run: claudePullRequest },
     commitMessage: { kind: 'process', recipe: claudeCommitRecipe },
+    chatTitle: { kind: 'process', recipe: claudeTitleRecipe },
     spec: {
         id: 'claude',
         name: 'Claude Code',
@@ -142,7 +144,6 @@ export const claude: Provider = {
                 default: false,
                 effect: on => ({ env: { CLAUDE_CODE_ARTIFACT: on ? '1' : '0' } }),
             },
-            chatTitleSetting('Claude Code'),
             commitMessageSetting('Claude Code'),
             {
                 id: 'promptSuggestions',

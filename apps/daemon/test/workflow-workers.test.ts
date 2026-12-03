@@ -1101,7 +1101,9 @@ describe('a worker is a thread of the origin that does not count as one', () => 
             'updatedAt',
         ]);
         expect(listing.threads[0].threadId).toBe(plain.threadId);
-        expect(turn?.prompt.startsWith('Follow clowdy:orchestrate.\n\n')).toBe(true);
+        expect(turn?.prompt.startsWith('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\n')).toBe(
+            true
+        );
         // Before the skills inlined after it, which name these commands themselves.
         const framed = turn?.systemPrompt?.split('<skill name=')[0];
 

@@ -35,7 +35,7 @@ function agy(body: string, env: Record<string, string> = {}): ProbeContext {
 const USAGE = 'Gemini Models\tWeekly Limit Remaining\t91%\t2026-12-10T00:45:50Z\n';
 
 describe('Antigravity provider', () => {
-    test('declares what was seen of agy and no sign-in the card cannot finish', () => {
+    test('declares what was seen of agy and a sign-in that takes the code pasted back', () => {
         expect(PROVIDERS).toContain(antigravity);
         expect(antigravity.spec).toMatchObject({
             programs: ['agy'],
@@ -43,9 +43,10 @@ describe('Antigravity provider', () => {
             login: 'agy acp --login',
             compact: '/compact',
         });
-        expect(antigravity.spec.settings?.map(setting => setting.id)).toContain('chatTitle');
-        // `agy acp --login` waits for the authorization code on its standard input, which the card has no field for.
-        expect(antigravity.login).toBeUndefined();
+        // Its title is model-written, right after the first message: it goes to the chat's checks, and it has no switch for it.
+        expect(antigravity.spec.settings?.map(setting => setting.id) ?? []).not.toContain('chatTitle');
+        // `agy acp --login` waits for the authorization code on its standard input: the card has a box for it.
+        expect(antigravity.login).toMatchObject({ args: ['acp', '--login'], pasteCode: { hint: expect.any(String) } });
         expect(updateCommand(antigravity)).toBe('agy update');
         expect(antigravity.models).toBeDefined();
     });

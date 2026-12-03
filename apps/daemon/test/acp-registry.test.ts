@@ -354,6 +354,7 @@ describe('AgentRegistry', () => {
             id: 'cursor',
             name: 'Cursor',
             gitTextPriority: 2,
+            chatTitles: { selected: false },
             custom: false,
             enabled: true,
             status: 'ready',
@@ -645,6 +646,7 @@ describe('AgentRegistry', () => {
             id: 'claude',
             name: 'Claude Code',
             gitTextPriority: 1,
+            chatTitles: { selected: false },
             custom: false,
             enabled: true,
             status: 'ready',
@@ -730,7 +732,6 @@ describe('AgentRegistry', () => {
                 subagents: true,
                 longContext: true,
                 artifacts: false,
-                chatTitle: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -810,7 +811,6 @@ describe('AgentRegistry', () => {
                 subagents: false,
                 longContext: false,
                 artifacts: true,
-                chatTitle: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -842,7 +842,6 @@ describe('AgentRegistry', () => {
                 subagents: false,
                 longContext: false,
                 artifacts: true,
-                chatTitle: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -858,7 +857,7 @@ describe('AgentRegistry', () => {
             });
         });
 
-        test('Codex lists memory and sub-agents next to its chat titles and commit messages, and turns the first two into config keys in one CODEX_CONFIG', async () => {
+        test('Codex lists memory and sub-agents next to its commit messages, and turns the first two into config keys in one CODEX_CONFIG', async () => {
             program('codex', 'codex-cli 0.166.0');
 
             const reg = registry();
@@ -866,7 +865,6 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg, 'codex')).toEqual({
                 memory: false,
                 subagents: true,
-                chatTitle: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -883,7 +881,6 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg, 'codex')).toEqual({
                 memory: true,
                 subagents: false,
-                chatTitle: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -901,31 +898,105 @@ describe('AgentRegistry', () => {
             expect((await start(reg, 'codex')).env.CODEX_CONFIG).toBe('{"model":"x"}');
         });
 
-        test('the chat titles of Claude Code and Codex are on, are read by the daemon alone, and an agent without them has none to read', async () => {
+        test('no provider has a switch for chat titles, and an old stored one is ignored without a word', async () => {
             program('claude', '2.1.325 (Claude Code)');
             program('codex', 'codex-cli 0.166.0');
 
-            const reg = registry();
+            const dataDir = join(root, 'old-chat-titles');
+            const warn = console.warn;
+            const warned: unknown[][] = [];
 
-            expect(reg.setting('claude', 'chatTitle')).toBe(true);
-            expect(reg.setting('codex', 'chatTitle')).toBe(true);
-            expect(reg.setting('cursor', 'chatTitle')).toBeUndefined();
-            expect(reg.setting('nobody', 'chatTitle')).toBeUndefined();
-            expect((await byId(reg, 'codex'))?.settings?.find(setting => setting.id === 'chatTitle')).toEqual({
-                id: 'chatTitle',
-                label: 'Chat titles',
-                description: 'Let Codex name a new chat from its first message',
-                value: true,
-                default: true,
+            mkdirSync(dataDir);
+            writeFileSync(
+                join(dataDir, 'agents.json'),
+                JSON.stringify({
+                    agents: [],
+                    overrides: {
+                        claude: { settings: { chatTitle: false, memory: true } },
+                        codex: { settings: { chatTitle: true } },
+                        opencode: { settings: { chatTitle: false } },
+                        hermes: { settings: { chatTitle: true } },
+                    },
+                })
+            );
+            console.warn = (...args) => void warned.push(args);
+
+            try {
+                const reg = registry(dataDir);
+
+                for (const info of await reg.list()) {
+                    expect(info.settings?.map(setting => setting.id)).not.toContain('chatTitle');
+                }
+
+                for (const id of ['claude', 'codex', 'cursor', 'opencode', 'hermes', 'nobody'])
+                    expect(reg.setting(id, 'chatTitle')).toBeUndefined();
+
+                // The other values of the same agent are kept, and the old key cannot be set again.
+                expect(reg.setting('claude', 'memory')).toBe(true);
+                expect(() => reg.update('claude', { settings: { chatTitle: true } })).toThrow(AgentRegistryError);
+                expect(warned).toEqual([]);
+            } finally {
+                console.warn = warn;
+            }
+        });
+
+        test('the chat title provider is one global choice that a restart keeps, offered to the providers that have a title recipe only', async () => {
+            const dataDir = join(root, 'chat-title-provider');
+            const reg = registry(dataDir);
+            const choice = async (reload = reg) =>
+                (await reload.list()).filter(info => info.chatTitles?.selected).map(info => info.id);
+
+            // The first words are the default: nothing leaves the chat's own provider.
+            expect(reg.chatTitleProvider()).toBeUndefined();
+            expect(reg.chatTitleProviders()).toEqual(['claude', 'codex', 'cursor']);
+            expect(
+                Object.fromEntries(
+                    (await reg.list()).map(info => [info.id, info.chatTitles]).filter(([, value]) => value)
+                )
+            ).toEqual({
+                claude: { selected: false },
+                codex: { selected: false },
+                cursor: { selected: false },
             });
 
-            const before = await start(reg);
+            reg.setChatTitleProvider('cursor');
+            expect(await choice()).toEqual(['cursor']);
+            // Nobody else can be chosen, and a refused choice changes nothing.
+            expect(() => reg.setChatTitleProvider('opencode')).toThrow(AgentRegistryError);
+            expect(() => reg.setChatTitleProvider('nobody')).toThrow(AgentRegistryError);
+            expect(reg.chatTitleProvider()).toBe('cursor');
 
-            reg.update('claude', { settings: { chatTitle: false } });
-            expect(reg.setting('claude', 'chatTitle')).toBe(false);
-            expect(reg.setting('codex', 'chatTitle')).toBe(true);
-            // Nothing about it reaches the agent: it starts as it did.
-            expect(await start(reg)).toEqual(before);
+            const restarted = registry(dataDir);
+
+            expect(restarted.chatTitleProvider()).toBe('cursor');
+            expect(await choice(restarted)).toEqual(['cursor']);
+            // It is not a switch of any card, and the commit message provider is a choice of its own.
+            expect(restarted.setting('cursor', 'commitMessage')).toBe(false);
+
+            restarted.setChatTitleProvider('claude');
+            expect(await choice(restarted)).toEqual(['claude']);
+            restarted.setChatTitleProvider(null);
+            expect(registry(dataDir).chatTitleProvider()).toBeUndefined();
+        });
+
+        test('a stored chat title provider that cannot write titles any more is the first words, without an error', () => {
+            const dataDir = join(root, 'stale-chat-title-provider');
+            const warn = console.warn;
+            const warned: unknown[][] = [];
+
+            mkdirSync(dataDir);
+            writeFileSync(
+                join(dataDir, 'agents.json'),
+                JSON.stringify({ agents: [], overrides: {}, chatTitleProvider: 'opencode' })
+            );
+            console.warn = (...args) => void warned.push(args);
+
+            try {
+                expect(registry(dataDir).chatTitleProvider()).toBeUndefined();
+                expect(warned).toEqual([]);
+            } finally {
+                console.warn = warn;
+            }
         });
 
         test('Git generation for the built-in providers is off and read by the daemon alone', async () => {

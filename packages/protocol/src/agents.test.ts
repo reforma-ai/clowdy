@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { COMMIT_MESSAGE_SETTING_ID, commitMessageAgent, writesCommitMessages } from './index';
+import { COMMIT_MESSAGE_SETTING_ID, chatTitleAgent, commitMessageAgent, writesCommitMessages } from './index';
 
 import type { AgentInfo } from './index';
 
@@ -29,6 +29,17 @@ describe('commitMessageAgent', () => {
         expect(commitMessageAgent([codex({ id: 'unsupported', gitTextPriority: undefined })])).toBeUndefined();
         expect(commitMessageAgent([codex({}, false)])).toBeUndefined();
         expect(commitMessageAgent([codex({ settings: undefined })])).toBeUndefined();
+    });
+});
+
+describe('chatTitleAgent', () => {
+    test('is the provider the daemon says is chosen, and none when the first words of the message are the choice', () => {
+        const claude = codex({ id: 'claude', chatTitles: { selected: false } });
+        const chosen = codex({ id: 'cursor', chatTitles: { selected: true } });
+
+        expect(chatTitleAgent([claude, chosen, codex({ id: 'opencode' })])).toBe(chosen);
+        expect(chatTitleAgent([claude, codex({ id: 'opencode' })])).toBeUndefined();
+        expect(chatTitleAgent([])).toBeUndefined();
     });
 });
 

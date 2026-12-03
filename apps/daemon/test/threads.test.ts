@@ -209,6 +209,32 @@ test('a thread result reaches its parent after both resume from a usage limit', 
     expect(chatOf(parent.chat.id).queuePaused).toBeUndefined();
     expect(chatOf(child.threadId).queuePaused).toBeUndefined();
 });
+
+test('a result arriving during the parent usage limit is delivered after recovery', async () => {
+    const { root, spawn, runOf, chatOf, noticesTo } = await setup({ timings: SHORT_TIMINGS });
+    const parent = await root('parent waiting for work', latch());
+    const gate = latch();
+    const child = await spawn(parent.run, 'independent child', answers(gate, 'finished'), { engine: 'claude' });
+    await spawn(parent.run, 'limit trigger', async function* ({ number, signal }) {
+        yield { type: 'session', sessionId: `s-${number}` };
+        yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 1500 };
+        await untilAborted(signal);
+    });
+
+    await waitFor(() => runOf(parent.chat.id).status === 'blocked', 'the parent to wait for the limit');
+    gate.release();
+    await waitFor(
+        () => chatOf(parent.chat.id).queue?.some(item => item.from?.kind === 'threadNotice') === true,
+        'the result to queue'
+    );
+    expect(chatOf(parent.chat.id).queuePaused).toBeUndefined();
+    await waitFor(
+        () => noticesTo(parent.chat.id).some(batch => batch.some(item => item.chatId === child.threadId)),
+        'the result to be delivered',
+        10000
+    );
+    expect(chatOf(parent.chat.id).queuePaused).toBeUndefined();
+});
 /** A turn's system prompt before the system skills inlined after it, which name `ask_user` and the like themselves. */
 const framed = (prompt: string | undefined) => prompt?.split('<skill name=')[0];
 /** What a thread's agent is told of its parent for these facts (the daemon's wording is not under test), with the base of its own worktree when it has one. */
@@ -479,7 +505,9 @@ describe('thread_spawn', () => {
             from: fromChat(parent.chat),
         });
         expect(turnOf('and report what you find')).toMatchObject({
-            prompt: withAttribution('Follow clowdy:orchestrate.\n\nLook into the cache\nand report what you find'),
+            prompt: withAttribution(
+                '<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nLook into the cache\nand report what you find'
+            ),
             model: 'big',
             effort: 'high',
         });
@@ -3437,7 +3465,7 @@ describe('thread_spawn with a worktree', () => {
         // The first turn never reached the agent, so the retry carries the brief as well as the message, with the first message's line in front.
         const retried = await waitFor(() => turnOf('Try again'), "the thread's agent to start");
 
-        expect(retried.prompt).toStartWith('Follow clowdy:orchestrate.');
+        expect(retried.prompt).toStartWith('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>');
         expect(retried.prompt).toContain('Rework the importer\n\n[Message from thread');
         expect(retried.cwd).toBe(path);
     });

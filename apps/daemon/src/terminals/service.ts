@@ -52,9 +52,10 @@ export class TerminalService {
     /**
      * Starts a shell in the folder, or below it at `request.path`. With a `place` (`resolvePlace`'s answer for the request's folder and workspace) that is a worktree, the
      * shell starts in the worktree and the terminal says so (`workspaceId`), in place of the folder's own checkout: a project's terminals are told apart by folder and
-     * workspace. The place is the caller's to have judged, as the folder lookup is here for a request without one.
+     * workspace. The place is the caller's to have judged, as the folder lookup is here for a request without one. `typed`, given the shell that was chosen, is the line the
+     * shell is to be typed (Enter included, in its own quoting) once it shows its prompt: what a button that opens a terminal for one command asks for.
      */
-    create(project: Project, request: TerminalCreate, place?: Place): TerminalInfo {
+    create(project: Project, request: TerminalCreate, place?: Place, typed?: (shell: Shell) => string): TerminalInfo {
         if (!isTerminalSize(request.cols, request.rows)) {
             throw invalid('The size of the terminal is not one a terminal can have');
         }
@@ -81,12 +82,15 @@ export class TerminalService {
         }
 
         const id = newId('trm');
+        const shell = (this.#options.shell ?? resolveShell)();
+        // Before anything is started: a line that cannot be typed safely refuses the terminal.
+        const line = typed?.(shell);
         const session = new TerminalSession(id, {
             projectId: project.id,
             folderId: folder.id,
             ...(place?.workspace && { workspaceId: place.workspace.id }),
             cwd: directoryIn(place?.path ?? folder.path, request.path, place?.workspace ? 'worktree' : 'folder'),
-            shell: (this.#options.shell ?? resolveShell)(),
+            shell,
             env: terminalEnvironment(this.#options.env?.() ?? process.env),
             cols: request.cols,
             rows: request.rows,
@@ -99,6 +103,10 @@ export class TerminalService {
             session.dispose();
 
             throw unavailable(`The shell could not be started: ${errorMessage(error)}`);
+        }
+
+        if (line !== undefined) {
+            session.typeWhenReady(line);
         }
 
         this.#sessions.set(session.id, session);

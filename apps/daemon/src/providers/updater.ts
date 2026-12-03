@@ -140,7 +140,7 @@ export function installCommand(provider: Provider): string | undefined {
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 
 /** Reads a body as text, giving up as soon as it is longer than `limit` bytes, whatever its headers said or whether it was compressed. */
-async function readLimited(response: Response, limit: number): Promise<string | undefined> {
+export async function readLimited(response: Response, limit: number): Promise<string | undefined> {
     const reader = response.body?.getReader();
 
     if (!reader) {

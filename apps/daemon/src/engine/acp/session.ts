@@ -103,6 +103,8 @@ export class AcpSession implements EngineSession {
     private promptWaiters: (() => void)[] = [];
     /** The runtime took a title the agent gave. */
     private titled = false;
+    /** The runtime was told that no title came (`SessionTitle.onSettled`). */
+    private settled = false;
     private tookTitle: () => void = () => undefined;
     private titleTaken = new Promise<void>(resolve => {
         this.tookTitle = resolve;
@@ -354,6 +356,25 @@ export class AcpSession implements EngineSession {
             lingerSignal.removeEventListener('abort', onAbort);
             prediction?.close();
             proc.stop();
+
+            if (!lingerSignal.aborted) this.settleTitle();
+        }
+    }
+
+    /** Tells the runtime, once, that the turn and the wait for a title are over and it took none: it may name the chat another way. */
+    private settleTitle(): void {
+        const { title } = this.options;
+
+        if (this.settled || this.titled || !title || !('onTitle' in title)) {
+            return;
+        }
+
+        this.settled = true;
+
+        try {
+            title.onSettled?.();
+        } catch (error) {
+            console.warn(`[clowdy] the end of the wait for a title was not taken: ${errorMessage(error)}`);
         }
     }
 
@@ -411,7 +432,7 @@ export class AcpSession implements EngineSession {
      * which can take a while the first time. Each start has an access of its own, so the process of a start that is over keeps none.
      */
     private async launch(agent: ResolvedAgent): Promise<AgentProcess | undefined> {
-        const path = await this.deps.registry.path();
+        const path = await this.deps.registry.pathFor(agent.id);
 
         if (this.signal.aborted) {
             return undefined;
@@ -521,6 +542,9 @@ export class AcpSession implements EngineSession {
                     void this.linger(proc);
                 } else {
                     proc.stop();
+
+                    // The next attempt, when there is one, is this turn's own.
+                    if (!restart) this.settleTitle();
                 }
             }
 

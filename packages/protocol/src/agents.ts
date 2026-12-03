@@ -44,6 +44,8 @@ export interface AgentInfo {
      */
     installCommand?: string;
     maintenance?: AgentMaintenance;
+    /** The Node.js an npm install of this client needs, as the selected environment has it. Present for the clients Clowdy installs with npm. */
+    node?: AgentNode;
     /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.8.0`. */
     launch: string;
     /** The package fetched on first start (an adapter), when there is one. Needs network once. */
@@ -56,6 +58,11 @@ export interface AgentInfo {
     usage?: AgentUsage;
     /** Whether the daemon can run the agent's login for the person (`agent.signIn`). */
     canSignIn?: boolean;
+    /**
+     * Whether the agent has a login the daemon cannot run for the person but a terminal on this host can (Pi, OpenCode): the card offers a button that opens one, with the login
+     * command already typed (`POST /v1/agents/:id/sign-in-terminal`). Absent when `canSignIn` is true or the agent has no login of its own.
+     */
+    canSignInInTerminal?: boolean;
     /** Whether the agent has a command that compacts its conversation, which `chat.compact` runs (Claude and Codex have one). */
     canCompact?: boolean;
     /**
@@ -71,6 +78,11 @@ export interface AgentInfo {
     settings?: AgentSetting[];
     /** Priority of a provider that supports Git text generation; lower is preferred for legacy multi-selection. */
     gitTextPriority?: number;
+    /**
+     * Present when the agent's provider can write the title of a chat: `selected` is whether the person chose it to name the chats whose own agent gives no title
+     * (`agents.setChatTitleProvider`). Absent for an agent that cannot.
+     */
+    chatTitles?: { selected: boolean };
     /** The permission presets the agent's provider offers and the person's choice among them. Every agent has them (an agent with no declaration of its own offers `ask` and `full`). */
     permissions?: AgentPermissions;
     /** What the person changed about how the agent starts: a program they chose, variables they added. Absent when nothing was changed. */
@@ -83,6 +95,30 @@ export type AgentMaintenance =
     /** `message`: what an installation or an update of the person's own copy came to: the version (`Installed 2.1.325`), its change (`Updated from 2.1.312 to 2.1.320`), or the CLI's own words. */
     | { state: 'done'; action: 'install' | 'update'; message?: string }
     | { state: 'failed'; action: 'install' | 'update'; message: string };
+
+/**
+ * The Node.js a Clowdy-made copy of a client is installed with (npm runs on it, and the client starts with `node`), as the selected environment has it. The person's own wins where it
+ * works; where it does not, `agents.installNode` puts one of Clowdy's own into the daemon's data folder. The same answer for every client of the environment, but for `required`.
+ */
+export interface AgentNode {
+    /** `ready`: a Node.js and npm that do (the person's own, or the private copy); `missing`: none; `old`: the one there is older than `required`. */
+    state: 'ready' | 'missing' | 'old';
+    /** The lowest Node.js version the client needs, when it names one. */
+    required?: string;
+    /** The version of the person's own Node.js, for `old`. */
+    found?: string;
+    /** Whether `agents.installNode` can run here. Absent where it cannot (Windows installs nothing for the client either). */
+    canInstall?: boolean;
+    /** The install of the private Node.js, one for the environment: the last or the running one. */
+    job?: AgentNodeJob;
+}
+
+export type AgentNodeJob =
+    /** `message`: what the install is doing (`Downloading Node.js 24.12.0`). */
+    | { state: 'running'; message?: string }
+    /** `message`: what was installed (`Installed Node.js 24.12.0`). */
+    | { state: 'done'; message?: string }
+    | { state: 'failed'; message: string };
 
 export type AgentRelease =
     | { state: 'checking' | 'unknown' }
@@ -155,9 +191,27 @@ export interface AgentSignInSession {
     code?: string;
     /** What happened, for a person: how it failed, or that it was cancelled. */
     message?: string;
+    /**
+     * Set while the program waits for a code the person pastes back (`agent.submitSignInCode`): the page the link opens shows the code and nothing else can finish the login, which is
+     * what a server needs, where the browser is on another machine. It says what to paste, never what was pasted: a code is a secret and no event, message or session carries one.
+     */
+    pasteCode?: {
+        /** What the person is asked to paste, in words that fit after "Paste": `the code the page shows`. */
+        hint: string;
+        /** At least one code was handed to the program; it has not ended yet, and another may be pasted. */
+        sent?: boolean;
+        /**
+         * What the program said last after it was handed a code, in its own words, with the code itself cleaned out of them: a program that does not like what it got (Claude Code
+         * says `That doesn't look like the full code`) prints it and goes on waiting, and without this the person would see nothing happen.
+         */
+        reply?: string;
+    };
     /** Epoch milliseconds the session started. */
     startedAt: number;
 }
+
+/** The longest text a sign-in accepts as a pasted code: a one-time code, or the address of the page the person landed on, which carries it. */
+export const MAX_SIGN_IN_CODE_CHARS = 4096;
 
 /**
  * The permission presets a person picks from: a closed vocabulary, so the settings read the same for every agent. A provider offers the subset
@@ -216,6 +270,11 @@ export function commitMessageAgent(agents: readonly AgentInfo[]): AgentInfo | un
                 agent.settings?.some(setting => setting.id === COMMIT_MESSAGE_SETTING_ID && setting.value)
         )
         .sort((a, b) => a.gitTextPriority! - b.gitTextPriority! || a.id.localeCompare(b.id))[0];
+}
+
+/** The provider the person chose to write the title of a chat whose own agent gives none, whether or not it is ready to. `undefined`: the first words of the message are the title. */
+export function chatTitleAgent(agents: readonly AgentInfo[]): AgentInfo | undefined {
+    return agents.find(agent => agent.chatTitles?.selected);
 }
 
 /**
