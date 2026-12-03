@@ -1,0 +1,157 @@
+import { TransportError } from '../../daemon/transport';
+
+import type { FolderGit, FolderId, FolderWorktrees, GitWorktree, ProjectId, ProjectSnapshot } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
+
+type Listener = () => void;
+interface Entry<T> {
+    value: T;
+    version: number;
+    listeners: Set<Listener>;
+    worktrees?: GitWorktree[];
+    worktreesVersion?: number;
+}
+
+/** Window-lifetime answers, separated by daemon and place. Later requests supersede earlier ones. */
+class Cache<T> {
+    private entries = new Map<string, Entry<T>>();
+    constructor(private initial: () => T) {}
+
+    entry(key: string): Entry<T> {
+        let entry = this.entries.get(key);
+        if (!entry) {
+            entry = { value: this.initial(), version: 0, listeners: new Set() };
+            this.entries.set(key, entry);
+        }
+        return entry;
+    }
+
+    subscribe(key: string, listener: Listener): () => void {
+        const entry = this.entry(key);
+        entry.listeners.add(listener);
+        return () => {
+            entry.listeners.delete(listener);
+            const idle = [...this.entries].filter(([, item]) => item.listeners.size === 0);
+            for (const [old] of idle.slice(0, Math.max(0, idle.length - 32))) this.entries.delete(old);
+        };
+    }
+
+    set(entry: Entry<T>, value: T) {
+        entry.value = value;
+        for (const listener of entry.listeners) listener();
+    }
+
+    current(key: string, entry: Entry<T>, version: number): boolean {
+        return this.entries.get(key) === entry && entry.version === version;
+    }
+}
+
+export type RepositoryRead =
+    | { status: 'loading'; worktrees?: GitWorktree[] }
+    | { status: 'failed'; reason: string }
+    | { status: 'ready'; git: FolderGit };
+
+export interface WorktreesRead {
+    folders?: FolderWorktrees[];
+    snapshot?: ProjectSnapshot;
+    failed: boolean;
+    refreshing: boolean;
+}
+
+export class WorktreeCache {
+    readonly repositories = new Cache<RepositoryRead>(() => ({ status: 'loading' }));
+    readonly projects = new Cache<WorktreesRead>(() => ({ failed: false, refreshing: false }));
+    private scheduledProjects = new Map<ProjectId, Promise<void>>();
+    private sequence = 0;
+    constructor(private transport: Transport) {}
+
+    async repository(projectId: ProjectId, folderId: FolderId) {
+        const key = JSON.stringify([projectId, folderId]);
+        const entry = this.repositories.entry(key);
+        const version = ++entry.version;
+        const sequence = ++this.sequence;
+        try {
+            const git = await this.transport.getFolderGit(projectId, folderId);
+            if (!this.repositories.current(key, entry, version)) return;
+            if (git.isRepository) {
+                if (sequence >= (entry.worktreesVersion ?? 0)) {
+                    entry.worktrees = git.worktrees;
+                    entry.worktreesVersion = sequence;
+                }
+                this.repositories.set(entry, {
+                    status: 'ready',
+                    git: { ...git, worktrees: entry.worktrees ?? git.worktrees },
+                });
+            } else this.repositories.set(entry, { status: 'ready', git });
+        } catch (error) {
+            if (!this.repositories.current(key, entry, version) || entry.value.status === 'ready') return;
+            const reason = error instanceof TransportError && error.status === 503 ? error.message : '';
+            if (this.repositories.current(key, entry, version))
+                this.repositories.set(entry, { status: 'failed', reason });
+        }
+    }
+
+    project(projectId: ProjectId): Promise<void> {
+        const scheduled = this.scheduledProjects.get(projectId);
+        if (scheduled) return scheduled;
+        const entry = this.projects.entry(projectId);
+        const version = ++entry.version;
+        const sequence = ++this.sequence;
+        this.projects.set(entry, { ...entry.value, refreshing: true });
+        // Several views react to the same mount, focus or change event. Start one read for that event;
+        // a later event still starts a newer read, even while this one is in flight.
+        const result = Promise.resolve().then(() => {
+            this.scheduledProjects.delete(projectId);
+            return this.readProject(projectId, entry, version, sequence);
+        });
+        this.scheduledProjects.set(projectId, result);
+        return result;
+    }
+
+    private async readProject(projectId: ProjectId, entry: Entry<WorktreesRead>, version: number, sequence: number) {
+        const [folders, snapshot] = await Promise.allSettled([
+            this.transport.getProjectWorktrees(projectId),
+            this.transport.getProjectSnapshot(projectId),
+        ]);
+        if (!this.projects.current(projectId, entry, version)) return;
+        if (folders.status === 'fulfilled') {
+            for (const folder of folders.value) {
+                if (!folder.isRepository) continue;
+                const key = JSON.stringify([projectId, folder.folderId]);
+                const repository = this.repositories.entry(key);
+                if (sequence < (repository.worktreesVersion ?? 0)) continue;
+                const worktrees = folder.worktrees
+                    .filter(row => !row.missing)
+                    .map(row => ({
+                        path: row.path,
+                        ...(row.branch !== undefined && { branch: row.branch }),
+                        head: row.head,
+                        main: row.main,
+                        dirty: row.changes > 0,
+                    }));
+                repository.worktrees = worktrees;
+                repository.worktreesVersion = sequence;
+                const read = repository.value;
+                if (read.status === 'loading') this.repositories.set(repository, { status: 'loading', worktrees });
+                else if (read.status === 'ready' && read.git.isRepository)
+                    this.repositories.set(repository, { status: 'ready', git: { ...read.git, worktrees } });
+            }
+        }
+        this.projects.set(entry, {
+            folders: folders.status === 'fulfilled' ? folders.value : entry.value.folders,
+            snapshot: snapshot.status === 'fulfilled' ? snapshot.value : entry.value.snapshot,
+            failed: folders.status === 'rejected' || snapshot.status === 'rejected',
+            refreshing: false,
+        });
+    }
+}
+
+const caches = new WeakMap<Transport, WorktreeCache>();
+export function worktreeCache(transport: Transport): WorktreeCache {
+    let cache = caches.get(transport);
+    if (!cache) {
+        cache = new WorktreeCache(transport);
+        caches.set(transport, cache);
+    }
+    return cache;
+}

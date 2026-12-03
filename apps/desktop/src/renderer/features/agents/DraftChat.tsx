@@ -9,6 +9,7 @@ import { Composer, type ComposerHandle } from '../chats/Composer';
 import { saveDraft } from '../chats/composerDrafts';
 import { useDraftSending } from '../chats/draftSending';
 import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
+import { refreshFolderGit } from '../openWith';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { openManageWorktrees } from '../worktrees';
 import { draftTarget, visibleChats } from './agentTree';
@@ -71,7 +72,9 @@ export function DraftChat({
     const repository = useFolderRepository(project.id, target.folder.id);
     const selected = ui.draftWorkspace;
     // The daemon validates an existing path. A stale listing must never send the first message to the main checkout instead.
-    const workspace = effectiveChoice(selected, repository) ?? (selected?.mode === 'existing' ? selected : undefined);
+    const workspace =
+        effectiveChoice(selected, repository) ??
+        (selected?.mode === 'existing' || selected?.mode === 'new' ? selected : undefined);
 
     // The branch of the folder's own checkout, when the person picked one: the daemon switches it as the chat is made.
     const mainBranch = useMainBranch(project.id, target.folder.id, workspace);
@@ -122,9 +125,11 @@ export function DraftChat({
 
     // The branch or base for a new worktree comes from the Git listing. An existing checkout is validated by path.
     const waiting =
-        selected !== null && selected.mode !== 'existing' && repository.status === 'loading'
-            ? "Wait until the folder's worktrees are read"
-            : undefined;
+        selected?.mode === 'new' && repository.status !== 'loading' && !effectiveChoice(selected, repository)
+            ? "Couldn't use a new worktree in this folder"
+            : selected !== null && selected.mode !== 'existing' && repository.status === 'loading'
+              ? "Wait until the folder's worktrees are read"
+              : undefined;
 
     // A project with no chat shows this page whether or not the store says the new-chat page is open (`resolveSelection`), and the store keeps what is chosen here (the folder, where it works, the
     // branch) only while the page is open: an empty project's first chat would otherwise ignore every pick of the pill. Opening it changes nothing the person sees.
@@ -222,6 +227,7 @@ export function DraftChat({
                                         />
                                     )}
                                     <WorkspaceChips
+                                        onOpen={() => refreshFolderGit(project.id, target.folder.id)}
                                         folders={folders}
                                         selectedFolderId={target.folder.id}
                                         missing={missing}

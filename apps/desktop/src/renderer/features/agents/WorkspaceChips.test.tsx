@@ -330,7 +330,7 @@ describe('the control', () => {
         vi.spyOn(transport, 'getFolderGit').mockReturnValue(new Promise<FolderGit>(() => undefined));
         await start({ transport });
         await draw(() => ui().setDraftWorkspace({ mode: 'existing', path: WORKTREE }));
-        const place = container.querySelector<HTMLElement>('[role="img"][aria-label="Where it runs: Worktree"]')!;
+        const place = container.querySelector<HTMLElement>('[aria-label="Where it runs: Worktree"]')!;
         expect(place.textContent).toBe('Worktree');
         await act(async () => {
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
@@ -1104,14 +1104,16 @@ describe('a folder that offers no worktree', () => {
         expect(await hint()).toBe("Couldn't read the folder's git");
     });
 
-    it('shows nothing while the daemon has not answered yet', async () => {
+    it('offers the main and new worktree while the list is loading', async () => {
         const transport = new FixtureTransport();
 
         vi.spyOn(transport, 'getFolderGit').mockReturnValue(new Promise<FolderGit>(() => undefined));
         await start({ transport });
 
-        expect(chip()).toBeNull();
-        expect(container.querySelector('[aria-label^="Where it runs"]')).toBeNull();
+        await press(chip()!);
+        expect(menuItem('Main worktree')).toBeTruthy();
+        expect(menuItem('New worktree').getAttribute('aria-disabled')).not.toBe('true');
+        expect(document.body.textContent).toContain('Loading available worktrees');
     });
 
     it('holds the first message while a choice that was made waits for the read, rather than send the chat to the folder itself, and lets it go once the read answers', async () => {
@@ -1164,7 +1166,7 @@ describe('a folder that offers no worktree', () => {
         expect(made(before)[0]?.workspace).toBeUndefined();
     });
 
-    it('sends the chat to the folder itself, whatever had been chosen, while the read does not bear the choice out', async () => {
+    it('does not send to the main folder when a selected new worktree becomes unavailable', async () => {
         const transport = new FixtureTransport();
         const read = vi.spyOn(transport, 'getFolderGit');
 
@@ -1177,14 +1179,14 @@ describe('a folder that offers no worktree', () => {
         act(() => void window.dispatchEvent(new Event('focus')));
         await settle();
 
-        expect(chip()).toBeNull();
+        expect(chip()).toBeTruthy();
 
         const before = new Set(store.selectedProject!.chats.keys());
 
         await send('Fix it');
 
-        expect(made(before)).toHaveLength(1);
-        expect(made(before)[0]?.workspace).toBeUndefined();
+        expect(made(before)).toHaveLength(0);
+        await chooseMode('Main worktree');
     });
 });
 
@@ -1508,7 +1510,8 @@ describe('the folder of the page', () => {
         await pickBase('dev');
 
         expect(ui().draftWorkspace).toEqual({ mode: 'new', base: 'dev' });
-        expect(read).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, 'fld_car_rental');
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(read).toHaveBeenLastCalledWith(FIXTURE_PROJECT_ID, 'fld_car_rental');
 
         await press(folderChip()!);
         await press(menuItem('car-rental-api'));
@@ -1530,8 +1533,7 @@ describe('the folder of the page', () => {
         await draw(() => ui().setDraftFolder(API.id));
 
         expect(folderChip()?.textContent).toBe('car-rental-api');
-        expect(line()).toContain('Reading Git…');
-        expect(chip()).toBeNull();
+        expect(chip()?.textContent).toBe('Main worktree');
         await press(folderChip()!);
         expect(menuItem('car-rental')).toBeDefined();
         expect(menuItems().some(row => row.hasAttribute('data-new-worktree'))).toBe(false);
