@@ -37,10 +37,17 @@ export function Dialog({
 
     const [instance, setInstance] = useState<ModalInstance | null>(null);
     const instanceRef = useRef(instance);
+    const isOpenRef = useRef(isOpen);
+    /** The close in progress was asked for by the parent (`isOpen` went false), not by the person (Escape, a click outside, the close button). */
+    const closedByParent = useRef(false);
 
     useLayoutEffect(() => {
         instanceRef.current = instance;
     }, [instance]);
+
+    useLayoutEffect(() => {
+        isOpenRef.current = isOpen;
+    }, [isOpen]);
 
     const resolvedComponent = children ?? component;
 
@@ -50,16 +57,29 @@ export function Dialog({
             component: resolvedComponent,
             reactHost: true,
             onOpen: modalInstance => {
-                setOpen(true);
+                // A controlled dialog exists because its parent said it is open. Saying so again once the opening animation ends is late: the parent may have closed it since,
+                // and the stale `true` would take that back.
+                if (!controlled) {
+                    setOpen(true);
+                }
+
                 _modalOptions.onOpen?.(modalInstance);
             },
             onClose: modalInstance => {
-                setOpen(false);
+                // The parent closed it and asked for it again while it was still going away: a new modal replaces this one, and the parent is not told it is closed.
+                const reopening = closedByParent.current && isOpenRef.current;
+
+                closedByParent.current = false;
+
+                if (!reopening) {
+                    setOpen(false);
+                }
+
                 setInstance(null);
                 _modalOptions.onClose?.(modalInstance);
             },
         }),
-        [_modalOptions, resolvedComponent, setOpen]
+        [_modalOptions, resolvedComponent, setOpen, controlled]
     );
 
     useLayoutEffect(() => {
@@ -78,6 +98,7 @@ export function Dialog({
 
     useLayoutEffect(() => {
         if (instance && !isOpen) {
+            closedByParent.current = true;
             void instance.close();
         }
     }, [isOpen, instance]);

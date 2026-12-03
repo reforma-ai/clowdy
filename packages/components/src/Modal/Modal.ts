@@ -103,8 +103,8 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             });
         }
 
-        // Check for duplicates before creating the actual instance
-        const modals: Array<Modal> = Array.from(this.list);
+        // Check for duplicates before creating the actual instance. A modal that is closing is on its way out and must not be taken for the one to reuse.
+        const modals: Array<Modal> = Array.from(this.list).filter(modal => !modal.isClosing);
 
         const name = opts.name || opts.id;
         const createOptions: Partial<ModalOptions> = { ...opts, name };
@@ -245,10 +245,21 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
     #prevActiveElement: HTMLElement | null = null;
     #scrollPositions: WeakMap<HTMLElement, { top: number; left: number }>;
     #targetWatchInterval: number | null = null;
+    /**
+     * Set the moment `close` starts. From then on the opening must not run: neither on the frame it was deferred to, nor at the end of an animation that `close` cut short.
+     * Both would bring a modal back that is going away, and an opening animation that starts after the closing one replaces it, so `close` would wait for ever.
+     */
+    #closing = false;
+    #closed?: Promise<void>;
 
     #resizeObserver!: ResizeObserver;
     #disposers: Array<() => void> = [];
     interactions: ModalInteractions;
+
+    /** Whether `close` has started. A modal that is closing is not found again by `create`. */
+    get isClosing(): boolean {
+        return this.#closing;
+    }
 
     /**
      * Set tab options based on active tab ID
@@ -484,6 +495,11 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         });
 
         requestAnimationFrame(() => {
+            // Closed before its first frame: there is nothing left to draw or to open.
+            if (this.#closing) {
+                return;
+            }
+
             // Need to show loader immediately when opening the window
             if (options.loading) {
                 this.setLoader();
@@ -1047,6 +1063,10 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
      * @param {type} isNew Description
      */
     async open(isNew = false) {
+        if (this.#closing) {
+            return;
+        }
+
         const { options } = this;
         const overlay = this.overlay;
         const win = this.windowEl;
@@ -1121,6 +1141,12 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             ];
 
             await Promise.all(animations);
+
+            // `close` started meanwhile: it owns the modal now.
+            if (this.#closing) {
+                return;
+            }
+
             complete();
         } else {
             complete();
@@ -1135,8 +1161,21 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
      * Close modal
      *
      * @param {boolean} [popstate] Need fire popstate event
+     *
+     * Closing twice does not run twice: the second call waits for the first one.
      */
-    async close(popstate = true, { restoreFocus = true }: CloseOptions = {}) {
+    close(popstate = true, closeOptions: CloseOptions = {}): Promise<void> {
+        if (this.#closing) {
+            return this.#closed ?? Promise.resolve();
+        }
+
+        this.#closing = true;
+        this.#closed = this.#close(popstate, closeOptions);
+
+        return this.#closed;
+    }
+
+    async #close(popstate: boolean, { restoreFocus = true }: CloseOptions) {
         const { options } = this;
 
         const isOverlayStyle = options.type === 'overlay';
