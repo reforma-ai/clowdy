@@ -3,6 +3,7 @@ import { makeAutoObservable, runInAction } from 'mobx';
 
 import { draftOf, messageOf, subscribeDrafts } from '../features/chats/composerDrafts';
 import { filesOf, subscribeDraftFiles } from '../features/chats/composerFiles';
+import { replyQuoteOf, subscribeReplyQuotes } from '../features/chats/composerQuotes';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 
 import type { ActivityChat, ActivityRun, ActivitySnapshot, ClowdyEvent, Project, ProjectId } from '@clowdy/protocol';
@@ -25,6 +26,9 @@ export interface ActivityEntry {
     completionId?: string;
     context?: boolean;
     depth?: number;
+    draft?: boolean;
+    draftOnly?: boolean;
+    newDraftId?: string;
 }
 
 export interface SpaceActivity {
@@ -56,6 +60,7 @@ export class ActivityStore {
     readonly #announcedCompletions = new Set<string>();
     readonly #unsubscribeDrafts: () => void;
     readonly #unsubscribeFiles: () => void;
+    readonly #unsubscribeQuotes: () => void;
 
     constructor(private readonly context: ActivityContext) {
         makeAutoObservable<ActivityStore, 'context'>(this, {
@@ -64,6 +69,7 @@ export class ActivityStore {
         const changed = () => runInAction(() => this.draftRevision++);
         this.#unsubscribeDrafts = subscribeDrafts(changed);
         this.#unsubscribeFiles = subscribeDraftFiles(changed);
+        this.#unsubscribeQuotes = subscribeReplyQuotes(changed);
     }
 
     get status(): 'loading' | 'ready' | 'unavailable' {
@@ -190,7 +196,7 @@ export class ActivityStore {
         };
 
         for (const chat of chats) {
-            const run = chat.orchestratorRunId && this.runs.get(chat.orchestratorRunId);
+            const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
             const space = byProject.get(chat.projectId);
             if (!run || !space) continue;
             if (!isTerminalRunStatus(run.status)) markAncestors(chat, false);
@@ -228,9 +234,23 @@ export class ActivityStore {
                 });
         }
         for (const chat of chats) {
-            const run = chat.orchestratorRunId && this.runs.get(chat.orchestratorRunId);
+            const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
             const space = byProject.get(chat.projectId);
-            const draft = messageOf(draftOf(chat.id)) !== '' || filesOf(chat.id).length > 0;
+            const draft = messageOf(draftOf(chat.id)) !== '' || filesOf(chat.id).length > 0 || !!replyQuoteOf(chat.id);
+            if (space && draft) {
+                const existing = space.entries.find(entry => entry.kind === 'chat' && entry.chatId === chat.id);
+                if (existing) existing.draft = true;
+                else
+                    space.entries.push({
+                        id: run?.id ?? `chat:${chat.id}`,
+                        chatId: chat.id,
+                        title: chat.title,
+                        kind: 'chat',
+                        engine: chat.engine ?? run?.engine,
+                        draft: true,
+                        draftOnly: true,
+                    });
+            }
             if (
                 space &&
                 run &&
@@ -297,6 +317,7 @@ export class ActivityStore {
         for (const space of spaces) {
             space.working = space.entries.some(
                 entry =>
+                    !entry.draftOnly &&
                     (!entry.unread ||
                         (entry.intermediateReply && !!this.runs.get(entry.id) && working(this.runs.get(entry.id)!))) &&
                     !entry.attention
@@ -361,6 +382,7 @@ export class ActivityStore {
                     if (current && node.entry.attention && node.entry.kind === 'chat') askingInside.add(current);
                     if (
                         current &&
+                        !node.entry.draftOnly &&
                         (!node.entry.unread || node.entry.intermediateReply) &&
                         (!node.entry.attention || node.entry.kind === 'subagent')
                     )
@@ -389,6 +411,35 @@ export class ActivityStore {
             }
             for (const key of included) emit(key, 0);
             space.entries = ordered;
+            for (const draft of this.context.projectUi(space.projectId).newChatDrafts.drafts) {
+                if (
+                    !messageOf(draft.doc) &&
+                    !draft.files?.length &&
+                    !draft.hasFiles &&
+                    !draft.reply &&
+                    !draft.firstMessage &&
+                    !draft.operation &&
+                    !draft.attachments?.length
+                )
+                    continue;
+                const existing =
+                    draft.createdChat &&
+                    space.entries.find(entry => entry.kind === 'chat' && entry.chatId === draft.createdChat?.id);
+                if (existing) {
+                    existing.draft = true;
+                    existing.newDraftId = draft.id;
+                    continue;
+                }
+                space.entries.push({
+                    id: `draft:${draft.id}`,
+                    chatId: draft.createdChat?.id ?? '',
+                    newDraftId: draft.id,
+                    title: draft.createdChat?.title || messageOf(draft.doc).split('\n')[0] || 'New chat',
+                    kind: 'chat',
+                    draft: true,
+                    draftOnly: true,
+                });
+            }
         }
         return spaces;
     }
@@ -399,6 +450,7 @@ export class ActivityStore {
                 total +
                 space.entries.filter(
                     entry =>
+                        !entry.draftOnly &&
                         (!entry.unread ||
                             (entry.intermediateReply &&
                                 !!this.runs.get(entry.id) &&
@@ -412,6 +464,10 @@ export class ActivityStore {
 
     get unreadTotal(): number {
         return this.spaces.reduce((total, space) => total + space.entries.filter(entry => entry.unread).length, 0);
+    }
+
+    get draftTotal(): number {
+        return this.spaces.reduce((total, space) => total + space.entries.filter(entry => entry.draft).length, 0);
     }
 
     get attentionTotal(): number {
@@ -454,5 +510,6 @@ export class ActivityStore {
     dispose(): void {
         this.#unsubscribeDrafts();
         this.#unsubscribeFiles();
+        this.#unsubscribeQuotes();
     }
 }

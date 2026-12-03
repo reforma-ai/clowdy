@@ -11,6 +11,8 @@ import type { ActivityEntry } from '../stores/ActivityStore';
 
 const state = vi.hoisted(() => ({
     store: {
+        selectProject: vi.fn((_id: string, options: { after: () => void }) => options.after()),
+        ui: { closeSettings: vi.fn(), forProject: vi.fn(() => ({ openDraftId: state.openDraftId })) },
         projects: [
             { id: 'one', name: 'Clowdy' },
             { id: 'two', name: 'Reforma' },
@@ -20,6 +22,7 @@ const state = vi.hoisted(() => ({
             total: 3,
             unreadTotal: 0,
             attentionTotal: 0,
+            draftTotal: 0,
             chats: new Map(),
             runs: new Map(),
             spaces: [
@@ -44,6 +47,7 @@ const state = vi.hoisted(() => ({
             markSeen: vi.fn(),
         },
     },
+    openDraftId: vi.fn(),
 }));
 
 vi.mock('../stores', () => ({ useRootStore: () => state.store }));
@@ -60,6 +64,9 @@ beforeEach(() => {
     state.store.activity.total = 3;
     state.store.activity.unreadTotal = 0;
     state.store.activity.attentionTotal = 0;
+    state.store.activity.draftTotal = 0;
+    state.openDraftId.mockClear();
+    state.store.selectProject.mockClear();
     state.store.activity.runs.clear();
     state.store.activity.markSeen.mockClear();
     state.store.activity.open.mockClear();
@@ -71,6 +78,33 @@ afterEach(() => {
 });
 
 describe('agent activity in the title band', () => {
+    it('opens a draft in another space even when no agent is active', async () => {
+        state.store.activity.total = 0;
+        state.store.activity.draftTotal = 1;
+        const entries = state.store.activity.spaces[1].entries as ActivityEntry[];
+        const original = entries.splice(0, entries.length, {
+            id: 'draft:one',
+            chatId: '',
+            newDraftId: 'one',
+            title: 'Unsent',
+            kind: 'chat',
+            draft: true,
+            draftOnly: true,
+        });
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+            const row = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+                item.textContent?.includes('Unsent')
+            )!;
+            expect(row.querySelector('[aria-label="Draft"]')).not.toBeNull();
+            await act(async () => row.click());
+            expect(state.store.selectProject).toHaveBeenCalledWith('two', expect.anything());
+            expect(state.openDraftId).toHaveBeenCalledWith('one');
+        } finally {
+            entries.splice(0, entries.length, ...original);
+        }
+    });
     it('shows a question and marks its parent as waiting', async () => {
         state.store.activity.total = 0;
         state.store.activity.attentionTotal = 1;
