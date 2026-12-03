@@ -736,12 +736,13 @@ describe('the rail of the side panel', () => {
         expect(ui().sidePanelOpen).toBe(true);
     });
 
-    it('has the panel tabs first and Settings at the bottom', async () => {
+    it('has the mascot before the panel tabs and Settings at the bottom', async () => {
         await draw(<Frame />);
 
         const items = [...container.querySelectorAll<HTMLButtonElement>('button')];
 
-        expect(items.map(button => button.textContent)).toEqual([
+        expect(items.map(button => button.textContent || button.getAttribute('aria-label'))).toEqual([
+            'Poke mascot',
             'Info',
             'Files',
             'Changes',
@@ -773,13 +774,17 @@ describe('the rail of the side panel', () => {
         expect(settingsItem()!.getAttribute('aria-current')).toBeNull();
     });
 
-    it('is drawn where the window shows no project too, with Settings alone: the window has settings and a project has the tabs', async () => {
+    it('shows the mascot and Settings without a project, but no panel tabs', async () => {
         await withoutProjects();
         await draw(<Frame />);
 
         expect(rail()).toBeNull();
         expect(settingsItem()).toBeDefined();
-        expect([...container.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Settings']);
+        expect(
+            [...container.querySelectorAll('button')].map(
+                button => button.textContent || button.getAttribute('aria-label')
+            )
+        ).toEqual(['Poke mascot', 'Settings']);
         expect(settingsItem()!.className).toMatch(/bottom/);
     });
 });
