@@ -139,7 +139,6 @@ export class Maintenance {
             env: buildAgentEnv({
                 daemonEnv: process.env,
                 path: await this.registry.path(),
-                scrub: provider.spec.scrub,
                 set: info.overrides?.env,
             }),
         };
@@ -483,7 +482,7 @@ export class Maintenance {
         const env = buildAgentEnv({
             daemonEnv: process.env,
             path,
-            scrub: [...(provider.spec.scrub ?? []), SECRET_NAMES],
+            scrub: [SECRET_NAMES],
         });
         const run = await runInstaller(provider, {
             shell,

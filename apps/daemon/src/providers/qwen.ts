@@ -28,8 +28,7 @@ export const qwen: Provider = {
     updater: { args: ['update'] },
     // No sign-in the daemon can run and no reading of who is signed in. `qwen auth` is removed ("Configure authentication (removed)"), the ACP handshake offers only the OpenAI key,
     // and the account of a subscription or a coding plan is set in the TUI's `/auth` menu (the first run opens it) or in `~/.qwen/settings.json` and the environment (the docs'
-    // "headless" setup: `OPENAI_BASE_URL`, `OPENAI_MODEL` and a key such as `BAILIAN_CODING_PLAN_API_KEY`, which the Advanced box of the card can hold). Nothing is scrubbed from the
-    // environment for that reason. Whether a `/auth` login lets a later `qwen --acp` open a session was not checked.
+    // "headless" setup: `OPENAI_BASE_URL`, `OPENAI_MODEL` and a key such as `BAILIAN_CODING_PLAN_API_KEY`, which the Advanced box of the card can hold). Whether a `/auth` login lets a later `qwen --acp` open a session was not checked.
     spec: {
         id: 'qwen',
         name: 'Qwen Code',

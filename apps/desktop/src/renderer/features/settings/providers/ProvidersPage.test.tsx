@@ -974,6 +974,13 @@ describe('the advanced settings', () => {
             '/Users/dev/.local/bin/claude'
         );
         expect(button(card('Claude Code'), 'Reset')!.hasAttribute('disabled')).toBe(true);
+        // The variables box hints at what this provider most likely needs, and at the format when it does not say.
+        expect(area.placeholder).toBe(
+            'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=your-key'
+        );
+        await press(button(card('Codex'), 'Advanced'));
+        await vi.waitFor(() => expect(card('Codex').querySelector('textarea')).not.toBeNull());
+        expect(card('Codex').querySelector('textarea')!.placeholder).toBe('KEY=VALUE\nANOTHER_KEY=VALUE');
 
         await type('nonsense');
 

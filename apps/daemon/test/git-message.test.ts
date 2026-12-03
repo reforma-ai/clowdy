@@ -734,7 +734,7 @@ withStandIn('POST /v1/projects/:id/git/message', () => {
         expect(excerpt).toContain('+big line 100 ');
     });
 
-    test("writes its instructions once, and sends the run an environment without the provider's keys", async () => {
+    test('writes its instructions once, and sends the run the environment the daemon was started with', async () => {
         const { standIn, config, path, generate } = await start();
         const before = process.env.OPENAI_API_KEY;
 
@@ -750,8 +750,8 @@ withStandIn('POST /v1/projects/:id/git/message', () => {
             await generate(['b.txt']);
             expect(statSync(file).mtimeMs).toBe(written);
             expect(standIn.runs).toBe(2);
-            // The run uses the person's login, never a key from the daemon's environment.
-            expect(standIn.read('env-names')).not.toMatch(/^OPENAI_API_KEY$/m);
+            // Nothing of the provider is taken away: what the person started the daemon with is what the agent runs on.
+            expect(standIn.read('env-names')).toMatch(/^OPENAI_API_KEY$/m);
         } finally {
             if (before === undefined) delete process.env.OPENAI_API_KEY;
             else process.env.OPENAI_API_KEY = before;

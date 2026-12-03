@@ -3,7 +3,9 @@ import { chatTitleSetting } from '../engine/acp/catalog';
 import type { Provider } from './types';
 
 /**
- * GitHub Copilot CLI over `copilot --acp`, measured on 1.0.119 (macOS arm64, 2026-12-02; `.briefback/provider-trial/copilot.md`).
+ * GitHub Copilot CLI over `copilot --acp`, measured on 1.0.119 (macOS arm64, 2026-12-02; `.briefback/provider-trial/copilot.md`), signed in through the owner's `gh`. One real chat
+ * (one request, "0.28 AI Credits" by its own `/usage`) was run through a throwaway daemon, as the owner asked for no more: `Bash` ran `wc -l notes.md fruit.txt` and answered, with no permission
+ * request under Manual (`allow_all` off), so a request itself was not seen; the context reported was 20,406 of 272,000 tokens.
  *
  * What the CLI does not allow, and why:
  * - A model list. `session/new` opened with no `model` option on an account whose plan has Auto only, and `/model` without an argument answers "only available in the
@@ -46,8 +48,10 @@ export const copilot: Provider = {
         clientMeta: { 'github.com/copilot': { interactive: true } },
         // `/compact` is an advertised command that the CLI runs itself, without a model call: on an empty session it answers "Nothing to compact". Compacting a real conversation needs a model call and was not seen.
         compact: '/compact',
-        // `/rename` sends `session_info_update` with the title (seen). Whether Copilot names a session by itself after the first message needs a model call and was not seen.
-        settings: [chatTitleSetting('GitHub Copilot')],
+        // `/rename` sends `session_info_update` with the title. Copilot also names a session by itself after the first message, from the start of it: with Clowdy's system prompt in front of the
+        // first message (Copilot has no system prompt field) the chat was titled "Clowdy is a desktop app: the user chats with an orchestrato…". So the switch is there and off, and a chat keeps
+        // the first words of the message.
+        settings: [{ ...chatTitleSetting('GitHub Copilot'), default: false }],
     },
     // `allow_all` is Copilot's own policy, an option of category `permissions` (Manual `off`, Assisted `auto`, Allow All `on`; each seen to take and report back by `/permissions show`).
     // Its `mode` option is the working mode (Agent, Plan, Autopilot), not a policy.
@@ -55,7 +59,8 @@ export const copilot: Provider = {
         presets: [
             {
                 id: 'ask',
-                description: 'Asks before running commands, editing files, or reaching new paths and addresses',
+                description:
+                    'Asks before editing files and running most commands; read-only ones such as wc run without asking',
             },
             {
                 id: 'auto',

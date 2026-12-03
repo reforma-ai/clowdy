@@ -53,6 +53,8 @@ export interface RigOptions {
     wakesOnBackgroundEnd?: boolean;
     /** The options an adapter reads, as the built-in catalog gives them to Claude Code. */
     sessionMeta?: Record<string, unknown>;
+    /** The `_meta` that carries the system prompt, for an agent that takes it there (`AgentSpec.systemPromptMeta`, Antigravity). */
+    systemPromptMeta?: ResolvedAgent['systemPromptMeta'];
     /** What the agent is told it can do in `initialize`, as the built-in catalog gives it to Cursor. */
     clientMeta?: Record<string, unknown>;
     v1Subagents?: ResolvedAgent['v1Subagents'];
@@ -85,6 +87,7 @@ export function rig(options: RigOptions = {}): Rig {
                 ...(options.elicitation && { elicitation: true }),
                 ...(options.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
                 ...(options.sessionMeta && { sessionMeta: options.sessionMeta }),
+                ...(options.systemPromptMeta && { systemPromptMeta: options.systemPromptMeta }),
                 ...(options.clientMeta && { clientMeta: options.clientMeta }),
                 ...(options.v1Subagents && { v1Subagents: options.v1Subagents }),
                 ...(options.permission && { permission: options.permission }),

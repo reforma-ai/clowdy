@@ -81,12 +81,16 @@ export interface AgentSpec {
     launch: Launch;
     /** Variables the agent is always started with. */
     env?: Record<string, string>;
-    /** Variables it must not inherit: its provider's keys, so billing does not silently leave the user's login. */
-    scrub?: RegExp[];
     /** What a person runs in a terminal to sign in. */
     login?: string;
     /** Sent as the `_meta` of `session/new`: options the agent's adapter reads (Claude's adapter takes SDK options under `claudeCode.options`). */
     sessionMeta?: Record<string, unknown>;
+    /**
+     * For an agent that takes the system prompt in the `_meta` of its session requests and not in the `systemPrompt` field (Antigravity's `_meta.antigravity.systemPrompt.append`): the
+     * `_meta` that carries `text`, merged into `sessionMeta` on `session/new`, `session/resume` and `session/load` (the agent forgets it between processes, so every request needs it).
+     * Its session then has the prompt, and the first message is not put behind it. ACP v1 only.
+     */
+    systemPromptMeta?: (text: string) => Record<string, unknown>;
     /** The agent's own switches, shown with its account. */
     settings?: AgentSettingSpec[];
     /**
@@ -109,6 +113,8 @@ export interface AgentSpec {
      * provider module from what its vendor documents; absent when the vendor does not say, and clients then claim nothing about the cache.
      */
     promptCacheTtlMs?: number;
+    /** The variables a person most likely puts in this agent's Environment box, as `KEY=VALUE` lines (`AgentInfo.envExample`). */
+    envExample?: string;
     /** The ACP version the engine speaks to the agent: `v1` unless set. */
     protocol?: AgentProtocol;
     /** This adapter has been verified to forward MCP form elicitation to its ACP client. */

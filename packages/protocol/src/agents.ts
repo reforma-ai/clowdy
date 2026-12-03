@@ -63,6 +63,8 @@ export interface AgentInfo {
      * again on its next message, and says so. Absent when the provider does not say (the clients then say nothing about the cache).
      */
     promptCacheTtlMs?: number;
+    /** Lines the Environment box of the card shows as its placeholder: the variables a person most likely sets for this agent. Absent: a generic example of the format. */
+    envExample?: string;
     /** A sign-in the daemon is running or has just finished for this agent. */
     signInSession?: AgentSignInSession;
     /** The agent's own settings Clowdy can control, with their current values. Empty or absent when there are none. */

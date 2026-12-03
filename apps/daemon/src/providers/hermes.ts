@@ -1,18 +1,63 @@
 import { chatTitleSetting } from '../engine/acp/catalog';
+import { runProgram } from '../process/run';
 import { failedRead, modelsOf, openedOptions, optionOf } from './acp-options';
 import { RpcError } from './appserver';
 
-import type { AgentModels, AgentUsage } from '@clowdy/protocol';
+import type { AgentModels, AgentUsage, AgentUsageWindow } from '@clowdy/protocol';
 import type { ProbeContext, Provider, ProviderRead, UpdateCheck } from './types';
 
 /** `hermes acp` starts in about two seconds; a read that took longer than this is a Hermes that is stuck. */
 const OPEN_TIMEOUT_MS = 30_000;
 
-const unavailable = (): AgentUsage => ({
+const unavailable = (detail = 'Hermes reports no plan usage for this provider'): AgentUsage => ({
     state: 'unavailable',
     windows: [],
-    detail: 'Hermes reports no plan usage outside a chat',
+    detail,
 });
+
+/**
+ * What `hermes usage` printed with Anthropic chosen as the provider (0.23.6, 2026-12-02), the account limits of that provider, one line each:
+ * `Current session: 38% remaining (62% used) • resets in 2h 20m (2026-12-03 00:30 -03)` and `Current week: 75% remaining (25% used) • resets in 5d 13h (2026-12-08 12:00 -03)`.
+ * A line that does not read so (the title, `Provider: anthropic`) is skipped, and with another provider Hermes printed `No account usage available for provider 'auto'`
+ * and no window. The session is `Session`, the week `Week`, any other `Current <name>` a window of that name.
+ */
+export function readHermesUsage(output: string): AgentUsageWindow[] {
+    const windows: AgentUsageWindow[] = [];
+
+    for (const line of output.split('\n')) {
+        const row =
+            /^\s*Current ([^:]+):\s*(\d+(?:\.\d+)?)% remaining(?:\s*\((\d+(?:\.\d+)?)% used\))?(?:.*?\((\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) ([+-]\d{2})(?::?(\d{2}))?\))?/.exec(
+                line
+            );
+
+        if (!row) {
+            continue;
+        }
+
+        const [, name, remaining, used, date, time, hours, minutes] = row;
+        const resetsAt = date ? Date.parse(`${date}T${time}:00${hours}:${minutes ?? '00'}`) : Number.NaN;
+        const key = name!.trim().toLowerCase();
+        const known =
+            key === 'session'
+                ? { id: 'session', label: 'Session' }
+                : key === 'week'
+                  ? { id: 'weekly', label: 'Week' }
+                  : undefined;
+
+        windows.push({
+            id: known?.id ?? key.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+            label: known?.label ?? name!.trim(),
+            kind: known ? 'quota' : 'scoped',
+            usedPercent: Math.min(
+                100,
+                Math.max(0, Math.round(used !== undefined ? Number(used) : 100 - Number(remaining)))
+            ),
+            ...(Number.isFinite(resetsAt) && { resetsAt }),
+        });
+    }
+
+    return windows;
+}
 
 /**
  * What `hermes update --check` printed when the copy is the newest (`✓ Up to date with the latest release (stable v0.23.6 (a6d60eda2aa6)).`, 0.23.6). The sentence for
@@ -30,12 +75,36 @@ export const providersOf = (names: string[]): string[] =>
         provider => provider !== 'Auto'
     );
 
+/** The account limits of Hermes's provider, from `hermes usage`: no session and no model call, a request to the provider's own usage service. Never rejects. */
+async function readUsage(context: ProbeContext): Promise<AgentUsage> {
+    const run = await runProgram(context.program, ['usage'], {
+        env: context.env,
+        cwd: context.cwd,
+        timeoutMs: 30_000,
+        signal: context.signal,
+    });
+
+    if (run.error || run.timedOut) {
+        return {
+            state: 'error',
+            windows: [],
+            detail: run.timedOut ? 'Hermes did not answer in time' : 'Could not start Hermes',
+        };
+    }
+
+    const windows = run.code === 0 ? readHermesUsage(run.stdout) : [];
+
+    return windows.length > 0 ? { state: 'ok', windows, fetchedAt: context.now() } : unavailable();
+}
+
 /**
- * Hermes Agent over `hermes acp`, measured on 0.23.6 (macOS arm64, 2026-12-02; `.briefback/provider-trial/hermes.md`).
+ * Hermes Agent over `hermes acp`, measured on 0.23.6 (macOS arm64, 2026-12-02; `.briefback/provider-trial/hermes.md`), first with no provider, then with the owner's
+ * Anthropic account (`hermes model` chose Claude Sonnet 5.5) and real chats through a throwaway daemon.
  *
  * `session/new` reports a `model` option only for providers Hermes has credentials for (its own, or the ones it finds on the machine, such as a Claude Code login), so
  * that option is both the model list and the answer to "is it signed in": a Hermes with no provider reports the edit policy and the reasoning level and nothing else, and
- * a prompt then ends with `-32603 Internal error` after a message that says to run `hermes model`.
+ * a prompt then ends with `-32603 Internal error` after a message that says to run `hermes model`. With a provider the list is that provider's (17 Anthropic models, the
+ * one `hermes model` chose first and its reasoning level `xhigh`), and `hermes usage` prints the provider's account limits.
  */
 export const hermes: Provider = {
     // The installer of the installation page (`curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`; read and run on 2026-12-02 through the install button). `--non-interactive` skips
@@ -66,7 +135,10 @@ export const hermes: Provider = {
     freshMs: 30 * 60_000,
     async read(context: ProbeContext): Promise<ProviderRead> {
         try {
-            const options = await openedOptions(context, ['acp'], OPEN_TIMEOUT_MS);
+            const [options, usage] = await Promise.all([
+                openedOptions(context, ['acp'], OPEN_TIMEOUT_MS),
+                readUsage(context),
+            ]);
             const model = optionOf(options, 'model');
             const providers = providersOf(model?.choices.map(choice => choice.name) ?? []);
 
@@ -77,7 +149,7 @@ export const hermes: Provider = {
                           ...(providers.length > 0 && { detail: `Provider: ${providers.join(', ')}` }),
                       }
                     : { status: 'signed-out' },
-                usage: unavailable(),
+                usage: model ? usage : unavailable('Sign in to see the limits'),
             };
         } catch (error) {
             return {
@@ -115,17 +187,27 @@ export const hermes: Provider = {
         // `/compress` is an advertised command that Hermes runs itself, without a model call: on an empty session it answers `No changes from compression: 0 messages`.
         // Compressing a real conversation needs a model call and was not seen.
         compact: '/compress',
-        // `/title X` sends `session_info_update` with the title (seen). Whether Hermes names a session by itself after the first message was not seen.
-        settings: [chatTitleSetting('Hermes')],
+        // Hermes titles a session by itself: `session_info_update` at once with the first 48 characters of the first message ("Using your file edit tool (patch or write_file…"), then a
+        // second one a second later from a small model call ("Append plum to fruit.txt"). Hermes has no system prompt field, so Clowdy's goes in front of the first message and both titles
+        // read it: "Clowdy is a desktop app: the user chats with an…", then "Orchestrate engineering tasks in trial-agy". The switch is there and off, so a chat keeps the first words of the message
+        // (and Hermes does not make the second call for nothing, which it cannot be told: only the person's own `title_generation.enabled` in its config does). `/title X` also sends the update.
+        settings: [{ ...chatTitleSetting('Hermes'), default: false }],
     },
-    // `edit_approval_policy` is an option of category `mode`: `ask` (Default), `workspace_session` (Accept Edits), `session` (Don't Ask), each seen to be taken. Its session modes
-    // (`default`, `accept_edits`, `dont_ask`) are the same policy under other ids; Clowdy writes the option. `session` still asks about sensitive paths, so it is not a full preset.
+    // `edit_approval_policy` is an option of category `mode`: `ask` (Default), `workspace_session` (Accept Edits), `session` (Don't Ask), each seen to be taken by a real chat. It governs
+    // Hermes's file edit tools only (`write_file`, `patch`): `ask` sent a permission request with the diff (two options, `allow_once` and `deny`, so "always" is Clowdy's own), `workspace_session`
+    // and `session` edited a workspace file with none, and `session` still asked for `.env` (it also treats `.git` and `.ssh` as sensitive). A shell command is not under it: a harmless one ran with no
+    // request under `ask`, and `rm -rf ./nothing-here` ran under `session` with the note "flagged (recursive delete) and auto-approved by smart approval", Hermes's own `approvals` setting (smart on the
+    // owner's machine; `manual` and `off` were not tried: they are the person's config). Its session modes (`default`, `accept_edits`, `dont_ask`) are the same policy under other ids; Clowdy writes the option.
     permissions: {
         presets: [
-            { id: 'ask', description: 'Asks before supported file edits and other actions that need approval' },
+            {
+                id: 'ask',
+                description: 'Asks before the agent edits a file; commands follow the approval setting of Hermes',
+            },
             {
                 id: 'accept-edits',
-                description: 'Accepts supported workspace and temporary file edits, asks about sensitive paths',
+                description:
+                    'Edits files in the workspace on its own and asks about sensitive paths such as .env and .git',
             },
             { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
         ],

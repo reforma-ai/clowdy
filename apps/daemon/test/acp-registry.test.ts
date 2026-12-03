@@ -126,7 +126,11 @@ describe('Antigravity', () => {
         expect((await reg.list()).some(agent => agent.id === 'gemini')).toBe(false);
         expect((await reg.resolve('gemini')).ok).toBe(false);
         reg.update('claude', { enabled: false });
-        expect(JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8')).overrides.gemini).toEqual(oldSettings);
+        // The file is rewritten, and a value that was plain in it is sealed now.
+        expect(JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8')).overrides.gemini).toEqual({
+            ...oldSettings,
+            env: { EXAMPLE: expect.stringMatching(/^enc:v1:/) },
+        });
         expect((await reg.resolve('antigravity')).ok).toBe(false);
         const agy = program('agy', '1.5.22');
         reg.refresh();
@@ -169,7 +173,7 @@ describe('the catalog', () => {
 });
 
 describe('buildAgentEnv', () => {
-    test("passes the user's environment, drops the daemon's secrets and the agent's provider keys, and sets the path", () => {
+    test("passes the user's environment, drops the daemon's secrets and the names it is told to scrub, and sets the path", () => {
         const env = buildAgentEnv({
             daemonEnv: {
                 HOME: '/h',
@@ -582,6 +586,37 @@ describe('AgentRegistry', () => {
         expect((await reg.probeTarget('cursor', { HOME: '/h' }))?.env).toMatchObject({ CURSOR_CONFIG_DIR: '/mine' });
     });
 
+    test('no provider key of the environment the daemon started with is taken away, and what the person saved for the agent comes after it', async () => {
+        program('claude', '2.1.325 (Claude Code)');
+        program('codex', 'codex-cli 0.1.0');
+
+        const reg = registry();
+        const daemonEnv = {
+            HOME: '/h',
+            ANTHROPIC_API_KEY: 'sk-a',
+            CLAUDE_CODE_OAUTH_TOKEN: 't',
+            OPENAI_API_KEY: 'sk-o',
+            CODEX_API_KEY: 'sk-c',
+        };
+
+        expect((await reg.probeTarget('claude', daemonEnv))?.env).toMatchObject({
+            ANTHROPIC_API_KEY: 'sk-a',
+            CLAUDE_CODE_OAUTH_TOKEN: 't',
+        });
+        expect((await reg.probeTarget('codex', daemonEnv))?.env).toMatchObject({
+            OPENAI_API_KEY: 'sk-o',
+            CODEX_API_KEY: 'sk-c',
+        });
+
+        reg.update('claude', {
+            env: { ANTHROPIC_API_KEY: 'sk-plan', ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic' },
+        });
+        expect((await reg.probeTarget('claude', daemonEnv))?.env).toMatchObject({
+            ANTHROPIC_API_KEY: 'sk-plan',
+            ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic',
+        });
+    });
+
     test('a folder that cannot be made fails the run with a message instead of throwing, and breaks neither the listing nor a read', async () => {
         const cursor = program('cursor-agent', 'cursor 2026.09.01');
         const dataDir = join(root, 'data');
@@ -635,7 +670,6 @@ describe('AgentRegistry', () => {
             ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
             CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
         });
-        expect(resolved.ok && resolved.agent.scrub.some(pattern => pattern.test('ANTHROPIC_API_KEY'))).toBe(true);
         // Its provider's default preset (Approve for me) asks, so Clowdy's own command is let through.
         expect(resolved.ok && resolved.agent.sessionMeta).toEqual({
             claudeCode: {
@@ -1258,7 +1292,6 @@ describe('AgentRegistry', () => {
             agent: { command: process.execPath, args: ['x', '--bun', pinned('codex')] },
         });
         expect(resolved.ok && resolved.agent.env).toMatchObject({ CODEX_PATH: codex, npm_config_omit: 'optional' });
-        expect(resolved.ok && resolved.agent.scrub.some(pattern => pattern.test('OPENAI_API_KEY'))).toBe(true);
     });
 
     test('Pi uses the discovered executable and offers no unsupported approval preset', async () => {
@@ -1457,9 +1490,77 @@ describe('AgentRegistry', () => {
         expect(saved.overrides).toEqual({
             cursor: {},
             good: {},
-            opencode: { enabled: false, path: '/x/opencode', env: { K: 'v' } },
+            opencode: { enabled: false, path: '/x/opencode', env: { K: expect.stringMatching(/^enc:v1:/) } },
         });
         expect(statSync(join(dataDir, 'agents.json')).mode & 0o777).toBe(0o600);
+        expect(statSync(join(dataDir, 'agents.key')).mode & 0o777).toBe(0o600);
+    });
+
+    test("the values of an agent's environment are sealed in the file, open in memory, and survive a restart", async () => {
+        program('claude', '2.1.325 (Claude Code)');
+
+        const dataDir = join(root, 'data');
+        const reg = registry(dataDir);
+
+        reg.update('claude', { env: { ANTHROPIC_AUTH_TOKEN: 'sk-secret-123', ANTHROPIC_BASE_URL: 'https://x.test' } });
+
+        const file = readFileSync(join(dataDir, 'agents.json'), 'utf8');
+
+        expect(file).not.toContain('sk-secret-123');
+        expect(file).not.toContain('https://x.test');
+        expect(JSON.parse(file).overrides.claude.env.ANTHROPIC_AUTH_TOKEN).toMatch(/^enc:v1:/);
+        expect(readFileSync(join(dataDir, 'agents.key')).length).toBe(32);
+
+        // A second save of the same value is another text (a new nonce), and both open.
+        reg.update('claude', { env: { ANTHROPIC_AUTH_TOKEN: 'sk-secret-123', ANTHROPIC_BASE_URL: 'https://x.test' } });
+        expect(readFileSync(join(dataDir, 'agents.json'), 'utf8')).not.toBe(file);
+
+        const again = registry(dataDir);
+
+        expect((await byId(again, 'claude'))?.overrides?.env).toEqual({
+            ANTHROPIC_AUTH_TOKEN: 'sk-secret-123',
+            ANTHROPIC_BASE_URL: 'https://x.test',
+        });
+        expect((await again.probeTarget('claude', {}))?.env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: 'sk-secret-123' });
+    });
+
+    test('a sealed value that cannot be opened is left out with a warning that does not name the value, and the rest still opens', async () => {
+        const dataDir = join(root, 'data');
+        const first = registry(dataDir);
+
+        first.update('claude', { env: { A_KEY: 'one', B_KEY: 'two' } });
+
+        const saved = JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8'));
+
+        saved.overrides.claude.env.A_KEY = `${saved.overrides.claude.env.A_KEY.slice(0, -4)}AAAA`;
+        writeFileSync(join(dataDir, 'agents.json'), JSON.stringify(saved));
+
+        const warnings: string[] = [];
+        const warn = console.warn;
+
+        console.warn = (message: string) => warnings.push(message);
+
+        try {
+            const reg = registry(dataDir);
+
+            expect((await byId(reg, 'claude'))?.overrides?.env).toEqual({ B_KEY: 'two' });
+        } finally {
+            console.warn = warn;
+        }
+
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain('A_KEY of claude');
+        expect(warnings[0]).not.toContain('one');
+
+        // The key file gone: nothing sealed can be opened, and the daemon still starts.
+        rmSync(join(dataDir, 'agents.key'));
+        console.warn = () => {};
+
+        try {
+            expect((await byId(registry(dataDir), 'claude'))?.overrides?.env).toBeUndefined();
+        } finally {
+            console.warn = warn;
+        }
     });
 
     test('a change that cannot be written is not kept either', async () => {

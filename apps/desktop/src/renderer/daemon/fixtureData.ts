@@ -472,6 +472,7 @@ function fixtureAgents(now: number): AgentInfo[] {
             canSignIn: true,
             canCompact: true,
             promptCacheTtlMs: 60 * MINUTE,
+            envExample: 'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=your-key',
             signIn: { status: 'signed-in', account: { ...account, plan: 'Max' }, checkedAt: now },
             usage: {
                 state: 'ok',
