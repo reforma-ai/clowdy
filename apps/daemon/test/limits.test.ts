@@ -281,6 +281,32 @@ describe('the scheduler and the engine caps', () => {
 describe('subscription limits', () => {
     const resetIn = (ms: number) => Date.now() + ms;
 
+    test('a usage limit reported as an error waits instead of failing after retries', async () => {
+        const { h, start } = await setup(async function* () {
+            yield { type: 'error', code: 'usage_limit', message: 'usage limit reached', retryable: true };
+        });
+        const id = start('A');
+        await waitFor(() => h.run(id).usageLimitUntil !== undefined, 'the usage limit to hold the run');
+        expect(h.run(id).status).toBe('blocked');
+    });
+
+    test('a result arriving after a limit interruption does not finish the run', async () => {
+        const { h, start } = await setup(async function* ({ options, signal, number }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
+            if (options.resumeSessionId) {
+                yield { type: 'done', result: 'resumed' };
+                return;
+            }
+            yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 700 };
+            if (!signal.aborted)
+                await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+            yield { type: 'done', result: 'premature' };
+        });
+        const id = start('A');
+        await waitFor(() => h.run(id).status === 'blocked', 'the limit to hold the run');
+        await waitFor(() => h.run(id).result === 'resumed', 'the run to resume', 5000);
+    });
+
     test('a rejection blocks the live run with the reset time, keeps new runs waiting, and continues the same session afterwards', async () => {
         const resets = resetIn(500);
         const { h, engine, start, limits, project } = await setup(async function* ({ options, signal, number }) {
@@ -304,9 +330,7 @@ describe('subscription limits', () => {
         const first = start('A');
 
         await waitFor(() => h.run(first).status === 'blocked', 'the run to wait for the reset');
-        expect(h.run(first).statusReason).toMatch(
-            /^The fake engine is at its usage limit until .+; this run continues then$/
-        );
+        expect(h.run(first).statusReason).toMatch(/^The fake engine is at its usage limit; retrying at .+$/);
         expect(h.run(first).usageLimitUntil).toBe(resets);
         expect(limits.pausedUntil('fake')).toBe(resets);
         expect((h.store.db.query('SELECT until FROM engine_pauses').get() as { until: number }).until).toBe(resets);
@@ -316,7 +340,7 @@ describe('subscription limits', () => {
 
         expect(notice?.data).toMatchObject({
             level: 'warn',
-            text: expect.stringContaining('The fake engine reached its usage limit; its runs continue at'),
+            text: expect.stringContaining('The fake engine reached its usage limit; its runs will retry at'),
         });
 
         const second = start('B');
@@ -325,7 +349,7 @@ describe('subscription limits', () => {
         expect(h.run(second)).toMatchObject({
             status: 'queued',
             usageLimitUntil: resets,
-            statusReason: expect.stringContaining('The fake engine is at its usage limit until'),
+            statusReason: expect.stringContaining('The fake engine is at its usage limit; retrying at'),
         });
         expect(engine.turns).toHaveLength(1);
 
@@ -451,7 +475,7 @@ describe('subscription limits', () => {
 
         // The run that waited for the reset waits again, and nothing is started against the empty quota.
         await waitFor(() => second.run(first).status === 'queued', 'the blocked run to queue behind the pause');
-        expect(second.run(first).statusReason).toContain('The fake engine is at its usage limit until');
+        expect(second.run(first).statusReason).toContain('The fake engine is at its usage limit; retrying at');
         expect(second.run(first).usageLimitUntil).toBe(Math.floor(resets / 1000) * 1000);
         await Bun.sleep(50);
         expect(next.turns).toHaveLength(0);

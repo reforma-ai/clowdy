@@ -195,14 +195,14 @@ describe('ConversationView, the live line', () => {
     });
 
     it('shows the reason and reset time when a queued run waits for a usage limit', async () => {
-        const reason = 'Claude is at its usage limit until 14:00';
+        const reason = 'Claude is at its usage limit; retrying at 14:00';
 
         await draw({
             run: { ...runOf('r-na-02'), status: 'queued', statusReason: reason },
             stream: await streamOf('r-na-02'),
         });
 
-        const message = "I've hit the Claude usage limit.\nI'll pick this up again at 14:00";
+        const message = "I've hit the Claude usage limit.\nI'll try again at 14:00";
 
         expect(text()).toContain(message);
         expect(text()).not.toContain('Waiting for a free slot');
@@ -211,14 +211,14 @@ describe('ConversationView, the live line', () => {
     });
 
     it('shows when a paused run will continue', async () => {
-        const reason = 'Claude is at its usage limit until 14:00; this run continues then';
+        const reason = 'Claude is at its usage limit; retrying at 14:00';
 
         await draw({
             run: { ...runOf('r-na-02'), status: 'blocked', statusReason: reason },
             stream: await streamOf('r-na-02'),
         });
 
-        const message = "I've hit the Claude usage limit.\nI'll pick this up again at 14:00";
+        const message = "I've hit the Claude usage limit.\nI'll try again at 14:00";
 
         expect(text()).toContain(message);
         expect(container.querySelector('[role="status"][data-color="warning"]')?.textContent).toContain(message);
@@ -233,18 +233,18 @@ describe('ConversationView, the live line', () => {
         const run = {
             ...runOf('r-na-02'),
             status: 'queued' as const,
-            statusReason: 'Claude is at its usage limit until 14:00',
+            statusReason: 'Claude is at its usage limit; retrying at 14:00',
             usageLimitUntil: 1_323_000,
         };
 
         try {
             await draw({ run, stream });
-            expect(text()).toContain('Continue in 6m');
+            expect(text()).toContain('Retry in 6m');
             clock.mockReturnValue(1_322_000);
             await act(async () => {
                 await new Promise(resolve => setTimeout(resolve, 1100));
             });
-            expect(text()).toContain('Continue in 1m');
+            expect(text()).toContain('Retry in 1m');
             clock.mockReturnValue(1_324_000);
             await act(async () => {
                 await new Promise(resolve => setTimeout(resolve, 1100));
@@ -266,12 +266,12 @@ describe('ConversationView, the live line', () => {
                 run: {
                     ...runOf('r-na-02'),
                     status: 'blocked',
-                    statusReason: 'Claude is at its usage limit until 30 Nov, 14:00; this run continues then',
+                    statusReason: 'Claude is at its usage limit; retrying at 30 Nov, 14:00',
                     usageLimitUntil: 1_000_000 + (2 * 86400 + 3 * 3600 + 4 * 60 + 5) * 1000,
                 },
                 stream,
             });
-            expect(text()).toContain('Continue in 3,065m');
+            expect(text()).toContain('Retry in 3,065m');
         } finally {
             clock.mockRestore();
         }
