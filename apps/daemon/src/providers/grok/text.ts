@@ -103,7 +103,7 @@ const sessionOf = (stdout: string): string | undefined => {
     const printed = printedBy(stdout);
     const id = printed?.session_id ?? printed?.sessionId;
 
-    return typeof id === 'string' && /^[\w-]{8,}$/.test(id) ? id : undefined;
+    return typeof id === 'string' && /^[A-Za-z0-9][\w-]{7,}$/.test(id) ? id : undefined;
 };
 
 /** The tools the run's session says it sent, when it sent any: the names of a Grok that added tools the recipe does not deny. */

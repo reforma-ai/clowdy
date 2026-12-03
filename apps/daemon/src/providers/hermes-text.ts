@@ -39,8 +39,12 @@ function resultsOf(stdout: string): Record<string, unknown>[] {
     });
 }
 
-/** A session id as Hermes prints it (`local-` and hexadecimal digits), checked before it is handed to a command. */
-const SESSION = /^[\w.-]{8,}$/;
+/** A session id as Hermes prints it (`local-` and hexadecimal digits), checked before it is handed to a command: it does not start with a dash, so it cannot be read as an option. */
+const SESSION = /^[A-Za-z0-9][\w.-]{7,}$/;
+
+/** How many times the session of a run with no `result` is looked for, and how long between two looks. */
+const LOOKUPS = 3;
+const LOOKUP_WAIT_MS = 1500;
 
 /**
  * What a run left (`Recipe.cleanup`): its session in the person's own database, which is the one thing Hermes can remove with a command of its own (`hermes sessions delete --yes <id>`). The id
@@ -55,7 +59,11 @@ async function cleanup({ target, env, dir, cwd, run, signal }: CleanupContext): 
         resultsOf(run.stdout).flatMap(result => (typeof result.session_id === 'string' ? [result.session_id] : []))
     );
 
-    if (ids.size === 0) {
+    // A run that was stopped printed no id. Its client was killed while Hermes's own process may still have been writing the session (one real stopped run left a row that appeared after the
+    // first look), so the list is read up to three times, 1.5 s apart, until the run's row is there: it costs time only for a run that already failed.
+    for (let attempt = 0; attempt < LOOKUPS && ids.size === 0 && !signal.aborted; attempt++) {
+        if (attempt > 0) await new Promise<void>(resolve => setTimeout(resolve, LOOKUP_WAIT_MS));
+
         const listed = await runProgram(target.program, ['sessions', 'list', '--all', '--workspace', basename(dir)], {
             env,
             cwd,
@@ -63,9 +71,14 @@ async function cleanup({ target, env, dir, cwd, run, signal }: CleanupContext): 
             signal,
         });
 
-        // Each row ends with the id; the header and the rule do not, and a row of another source is not ours.
-        for (const row of listed.code === 0 ? listed.stdout.split('\n') : [])
-            if (/\boneshot\b/.test(row)) ids.add(row.trim().split(/\s+/).at(-1) ?? '');
+        // A row is the preview, the workspace, the last activity, the source and the id, apart by two spaces or more (a preview may have words of its own, so the columns are counted from the end).
+        // The filter of the command is not trusted alone: a row is ours only when its workspace is the folder the run worked in and its source is `oneshot`, so a session of the person's own is never deleted.
+        for (const row of listed.code === 0 ? listed.stdout.split('\n') : []) {
+            const columns = row.trim().split(/\s{2,}/);
+
+            if (columns.length >= 5 && columns.at(-2) === 'oneshot' && columns.at(-4) === basename(cwd))
+                ids.add(columns.at(-1) ?? '');
+        }
     }
 
     for (const id of [...ids].filter(id => SESSION.test(id)).slice(0, 5))

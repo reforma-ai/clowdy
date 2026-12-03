@@ -222,7 +222,7 @@ describe('Settings', () => {
     it('says what a run costs under the Git text provider when the chosen agent bills it', async () => {
         const data = createFixtureData();
 
-        data.agents.find(agent => agent.id === 'codex')!.textNote = 'Each commit message uses one premium request';
+        data.agents.find(agent => agent.id === 'codex')!.textNote = 'Each commit message counts as one premium request';
         store.dispose();
         store = new RootStore(new FixtureTransport({ data }), { storage: undefined });
         await store.load();
@@ -230,7 +230,7 @@ describe('Settings', () => {
         await draw();
 
         expect(named(container, 'button', 'Git text provider')?.textContent).toBe('Codex');
-        expect(container.textContent).toContain('Each commit message uses one premium request');
+        expect(container.textContent).toContain('Each commit message counts as one premium request');
     });
 
     it('has Add space… at the end of the title of Projects, and not on another page', async () => {

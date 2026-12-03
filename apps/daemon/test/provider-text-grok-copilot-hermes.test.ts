@@ -344,6 +344,7 @@ withStandIn('Grok writes text', () => {
 
     test('is removed whole when the run does not end in time, with no session id to delete', async () => {
         const slow = standIn('grok', () => [
+            'echo "$@" >> "$dir/calls"',
             'printenv GROK_HOME > "$dir/grok-home"',
             'printenv HOME > "$dir/home"',
             'mkdir -p "$GROK_HOME/sessions/x"',
@@ -354,6 +355,8 @@ withStandIn('Grok writes text', () => {
         expect(refused.reason).toBe('timed_out');
         expect(existsSync(slow.read('grok-home').trim())).toBe(false);
         expect(existsSync(slow.read('home').trim())).toBe(false);
+        // Nothing was asked of Grok but the run: a run that printed no id has no session to delete.
+        expect(lines(slow.read('calls'))).toHaveLength(1);
     });
 
     test('is a provider the choosers list after Pi, with the same settings as the others', () => {
@@ -617,11 +620,11 @@ withStandIn('Copilot writes text', () => {
         expect(copilot.pullRequest?.kind).toBe('comparison');
         expect(copilot.ownModel).toBeUndefined();
         expect(copilot.textNote).toBe(
-            'Each commit message, pull request description and chat title uses one premium request'
+            'Each commit message, pull request description and chat title counts as one premium request'
         );
         expect(copilot.spec.settings?.map(setting => setting.id)).toEqual(['commitMessage']);
         expect(copilot.spec.settings?.[0]?.description).toBe(
-            'Send the changed files to GitHub Copilot CLI to write commit messages. Each commit message, pull request description and chat title uses one premium request'
+            'Send the changed files to GitHub Copilot CLI to write commit messages. Each commit message, pull request description and chat title counts as one premium request'
         );
     });
 });
@@ -638,7 +641,7 @@ withStandIn('what Copilot says of being signed in, which the choosers need', () 
     });
     const read = (program: string, env: Record<string, string>) => provider('copilot').read!(context(program, env));
 
-    test('is signed in when a session opens, signed out when Copilot asks for authentication, in a home of its own that is gone afterwards', async () => {
+    test('is signed in when a session opens, not known (never signed out) when Copilot asks for authentication, in a home of its own that is gone afterwards', async () => {
         const copilot = standInCopilot();
         const person = copilotPerson();
         const before = SAME_COPILOT_FILES(person.copilot);
@@ -661,10 +664,14 @@ withStandIn('what Copilot says of being signed in, which the choosers need', () 
 
         writeFileSync(join(copilot.dir, 'auth-required'), '');
 
-        const signedOut = await read(copilot.program, person.env);
+        // Never signed out: that would make the person's chats read only, and this read cannot tell no login from one that chats use and a text run cannot (a provider of their own, a plain text token).
+        const asked = await read(copilot.program, person.env);
 
-        expect(signedOut.signIn.status).toBe('signed-out');
-        expect(signedOut.usage.state).toBe('unavailable');
+        expect(asked.signIn.status).toBe('unknown');
+        expect(asked.signIn.detail).toBe(
+            'Copilot has no GitHub sign-in that Clowdy can use to write text: use copilot login or gh auth login'
+        );
+        expect(asked.usage.state).toBe('unavailable');
     });
 
     test('is not known when Copilot cannot be started or does not answer: never signed out', async () => {
@@ -691,7 +698,15 @@ const HERMES_ANSWER = [
  * and prints `answer` with `__ID__` replaced by that session's id, exiting with `code`; `sleep` makes it wait first, as a run that does not end in time. `sessions list` and `sessions delete`
  * work on the database as Hermes's do (the list takes `--workspace NEEDLE`, matched against the path) and are recorded.
  */
-function standInHermes(answer = HERMES_ANSWER, { code = 0, sleep = 0 }: { code?: number; sleep?: number } = {}) {
+function standInHermes(
+    answer = HERMES_ANSWER,
+    {
+        code = 0,
+        sleep = 0,
+        hideLists = 0,
+        leaky = false,
+    }: { code?: number; sleep?: number; hideLists?: number; leaky?: boolean } = {}
+) {
     const stand = standIn('hermes', () => [
         'if [ "$1" = "sessions" ] && [ "$2" = "list" ]; then',
         '  echo "$@" >> "$dir/list-calls"',
@@ -699,6 +714,8 @@ function standInHermes(answer = HERMES_ANSWER, { code = 0, sleep = 0 }: { code?:
         '  for arg in "$@"; do [ "$previous" = "--workspace" ] && needle="$arg"; previous="$arg"; done',
         '  echo "Preview  Workspace  Last Active  Src  ID"',
         '  echo "------------------------------------"',
+        `  [ "$(wc -l < "$dir/list-calls" | tr -d " ")" -le ${hideLists} ] && exit 0`,
+        leaky ? '  needle=""' : ':',
         '  while IFS="|" read -r id workspace source; do',
         '    case "$workspace" in *"$needle"*) printf "%s  %s  just now  %s  %s\\n" "<message> hi" "$(basename "$workspace")" "$source" "$id";; esac',
         '  done < "$dir/db"',
@@ -840,6 +857,39 @@ withStandIn('Hermes writes text', () => {
         expect(listed[0]).toMatch(/^sessions list --all --workspace clowdy-generate-\w+$/);
         expect(lines(slow.read('delete-calls'))).toHaveLength(1);
         expect(slow.read('db')).toBe('local-mine-0123456789|/Users/person/project|cli\n');
+    });
+
+    test('does not trust the filter of the list alone: a one-shot session of the person own is not deleted, even when the list returns it', async () => {
+        const leaky = standInHermes(HERMES_ANSWER, { sleep: 20, leaky: true });
+
+        writeFileSync(
+            join(leaky.dir, 'db'),
+            'local-mine-0123456789|/Users/person/project|cli\nlocal-mine-oneshot-0123|/Users/person/project|oneshot\n'
+        );
+
+        const refused = await failure(generation(leaky.program, env(), { timeoutMs: 1500 }).run('hermes', 'x'));
+
+        expect(refused.reason).toBe('timed_out');
+        expect(lines(leaky.read('delete-calls'))).toHaveLength(1);
+        expect(leaky.read('db')).toBe(
+            'local-mine-0123456789|/Users/person/project|cli\nlocal-mine-oneshot-0123|/Users/person/project|oneshot\n'
+        );
+    });
+
+    test('looks again when the session of a stopped run is not there yet, and gives up after three looks with nothing deleted', async () => {
+        const late = standInHermes(HERMES_ANSWER, { sleep: 20, hideLists: 1 });
+
+        await failure(generation(late.program, env(), { timeoutMs: 1500 }).run('hermes', 'x'));
+
+        expect(lines(late.read('list-calls'))).toHaveLength(2);
+        expect(lines(late.read('delete-calls'))).toHaveLength(1);
+
+        const never = standInHermes(HERMES_ANSWER, { sleep: 20, hideLists: 99 });
+
+        await failure(generation(never.program, env(), { timeoutMs: 1500 }).run('hermes', 'x'));
+
+        expect(lines(never.read('list-calls'))).toHaveLength(3);
+        expect(existsSync(join(never.dir, 'delete-calls'))).toBe(false);
     });
 
     test('is a provider the choosers list after Copilot, which writes with the model the person set up in it and says so where it says what is sent', () => {
