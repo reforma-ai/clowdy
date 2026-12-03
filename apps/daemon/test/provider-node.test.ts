@@ -346,6 +346,23 @@ describe('the private Node.js', () => {
         s.maintenance.stop();
     });
 
+    test("is not offered for a client the vendor's own script installs", async () => {
+        const m = machine();
+        const claude = PROVIDERS.find(provider => provider.spec.id === 'claude')!;
+        const registry = new AgentRegistry({
+            dataDir: m.dataDir,
+            discovery: m.discovery,
+            runtime: async () => process.execPath,
+            providers: [claude],
+        });
+        const maintenance = new Maintenance(registry, new Map([['claude', claude]]), m.dataDir, () => {});
+        const card = maintenance.decorate((await registry.list())[0]!);
+
+        expect(card.canInstall).toBe(true);
+        expect(card.node).toBeUndefined();
+        maintenance.stop();
+    });
+
     test('is not installed where Clowdy installs nothing: Windows is told what to install', () => {
         const m = machine();
         const s = maintained(m, fakeDist({ entries: m.files }).fetch);

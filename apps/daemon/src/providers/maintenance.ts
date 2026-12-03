@@ -259,8 +259,11 @@ export class Maintenance {
                 this.completed.delete(info.id);
             }
         }
+        // What the registry found of the Node.js is kept only for a client that npm installs or updates (below).
+        const { node: _found, ...plain } = info;
+
         return {
-            ...info,
+            ...plain,
             ...(supported &&
                 !installUnavailable &&
                 !info.path &&
