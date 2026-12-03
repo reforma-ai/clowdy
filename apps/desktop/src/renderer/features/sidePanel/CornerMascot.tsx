@@ -25,8 +25,10 @@ export const CornerMascot = observer(function CornerMascot() {
     const loaded = root.activity.loaded;
     const previous = useRef<Map<string, string | undefined> | undefined>(undefined);
     const timer = useRef<number | undefined>(undefined);
+    const startTimer = useRef<number | undefined>(undefined);
     const svg = useRef<SVGSVGElement>(null);
     const [near, setNear] = useState(false);
+    const [starting, setStarting] = useState(false);
     const [celebrating, setCelebrating] = useState(false);
     const face = useRef<SVGGElement>(null);
     const host = useRef<HTMLDivElement>(null);
@@ -69,7 +71,11 @@ export const CornerMascot = observer(function CornerMascot() {
         const started =
             previousActive.current && [...current].some(([chat, id]) => id && previousActive.current?.get(chat) !== id);
         previousActive.current = current;
-        if (!started || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (!started) return;
+        setStarting(true);
+        window.clearTimeout(startTimer.current);
+        startTimer.current = window.setTimeout(() => setStarting(false), 550);
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
         svg.current?.animate?.(
             [
                 { transform: 'rotate(0)' },
@@ -81,7 +87,13 @@ export const CornerMascot = observer(function CornerMascot() {
         );
     }, [activeKey, loaded]);
 
-    useEffect(() => () => window.clearTimeout(timer.current), []);
+    useEffect(
+        () => () => {
+            window.clearTimeout(timer.current);
+            window.clearTimeout(startTimer.current);
+        },
+        []
+    );
 
     useEffect(() => {
         const move = (event: PointerEvent) => {
@@ -123,7 +135,17 @@ export const CornerMascot = observer(function CornerMascot() {
             ref={host}
             className={styles.host}
             data-expression={
-                celebrating ? 'happy' : near ? 'curious' : attention ? 'waiting' : working ? 'working' : 'sleeping'
+                celebrating
+                    ? 'happy'
+                    : starting
+                      ? 'starting'
+                      : near
+                        ? 'curious'
+                        : attention
+                          ? 'waiting'
+                          : working
+                            ? 'working'
+                            : 'sleeping'
             }
             aria-hidden="true"
         >
@@ -149,6 +171,16 @@ export const CornerMascot = observer(function CornerMascot() {
                             <path d="M36 47q4 6 8 0 M56 47q4 6 8 0" />
                         </g>
                         <g
+                            className={styles.squint}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="3"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                        >
+                            <path d="M35 44l7 4-7 4 M65 44l-7 4 7 4 M47 60h6" />
+                        </g>
+                        <g
                             className={styles.brows}
                             fill="none"
                             stroke="currentColor"
@@ -157,6 +189,14 @@ export const CornerMascot = observer(function CornerMascot() {
                         >
                             <path d="M36 42l8 1 M56 43l8-1" />
                         </g>
+                        <path
+                            className={styles.workingSmile}
+                            d="M46 59q4 4 8-1"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="3"
+                            strokeLinecap="round"
+                        />
                         <circle className={styles.smallMouth} cx="50" cy="59" r="2.5" />
                         <ellipse className={styles.openMouth} cx="50" cy="59" rx="3" ry="4" />
                         <path className={styles.happyMouth} d="M44 57h12a6 6 0 0 1-12 0" />
