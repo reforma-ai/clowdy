@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { codeQuote } from '../chats/codeQuote';
 import { quoteIntoComposer, useHasComposer } from '../chats/composerBridge';
+import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { isPlaceReady, panelPlace } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
 import styles from './TerminalTab.module.css';
@@ -151,7 +152,8 @@ function TerminalBar({
     return (
         <TabStrip
             aria-label="Terminals"
-            end={
+            end={<ClosePanelButton />}
+            afterTabs={
                 <Button
                     className={styles.add}
                     size="sm"

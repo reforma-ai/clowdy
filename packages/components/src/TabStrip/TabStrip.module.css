@@ -26,6 +26,12 @@
         padding-inline: var(--spacing-4);
     }
 
+    .tabs {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-4);
+    }
+
     /* Shaped like a small kit button. */
     .tab {
         display: flex;
