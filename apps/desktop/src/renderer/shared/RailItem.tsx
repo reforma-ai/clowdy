@@ -17,6 +17,8 @@ export interface RailItemProps {
     disabled?: boolean;
     /** A status dot on the glyph, described after the item's label for screen readers. */
     dot?: { label: string; tone?: 'primary' | 'neutral' | 'success' };
+    /** The label is drawn under the glyph. Off, the item is the glyph alone: its name stays on the button for screen readers, and the tooltip says it when it says nothing else. */
+    showLabel?: boolean;
     /** What a tooltip says (the label is on the button already, so it is for the key that does the same); none, no tooltip. */
     tooltip?: ReactNode;
     /** Beside which edge of the item the tooltip opens: away from the rail's own edge of the window. */
@@ -36,6 +38,7 @@ export function RailItem({
     accent,
     disabled,
     dot,
+    showLabel = true,
     tooltip,
     tooltipPlacement = 'right',
     className,
@@ -44,14 +47,14 @@ export function RailItem({
     onPress,
 }: RailItemProps) {
     return (
-        <Tooltip content={tooltip} placement={tooltipPlacement}>
+        <Tooltip content={tooltip ?? (showLabel ? undefined : label)} placement={tooltipPlacement}>
             <button
                 type="button"
                 id={id}
                 className={cn(styles.item, accent && styles.accent, className)}
                 disabled={disabled}
-                // The dot is a picture of this, so the name says it after the label (a dot read from the content would come first: `3 uncommitted files Changes`).
-                aria-label={dot ? `${label}, ${dot.label}` : undefined}
+                // The dot is a picture of this, so the name says it after the label (a dot read from the content would come first: `3 uncommitted files Changes`). Without the label under the glyph the button has no text, so its name is said here.
+                aria-label={dot ? `${label}, ${dot.label}` : showLabel ? undefined : label}
                 aria-current={current ? 'page' : undefined}
                 data-drag-hover-key={dragHoverKey}
                 onClick={onPress}
@@ -60,7 +63,7 @@ export function RailItem({
                     <Icon width={size} height={size} aria-hidden />
                     {dot && <span className={styles.dot} data-tone={dot.tone} />}
                 </span>
-                <span className={styles.label}>{label}</span>
+                {showLabel && <span className={styles.label}>{label}</span>}
             </button>
         </Tooltip>
     );

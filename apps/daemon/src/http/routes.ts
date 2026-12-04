@@ -34,7 +34,7 @@ import { projectWorktrees } from '../domain/worktrees';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
-import { projectFolderGit } from '../git/state';
+import { folderHead, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
@@ -589,6 +589,15 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/git$/,
             handle: async (_request, url, [id]) =>
                 json(await projectFolderGit(requireProject(store, id), url.searchParams.get('folderId') ?? '')),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/head$/,
+            handle: async (_request, url, [id]) => {
+                const { path } = gitPlaceOf(id, url);
+
+                return json((await workingTreeRoot(path)) ? ((await folderHead(path)) ?? {}) : {});
+            },
         },
         {
             method: 'GET',

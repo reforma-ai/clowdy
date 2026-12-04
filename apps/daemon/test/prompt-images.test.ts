@@ -23,11 +23,14 @@ async function fixture(bytes = png) {
 }
 
 describe('native image prompt blocks', () => {
-    test('sends a validated image with its name when supported', async () => {
+    test('sends validated images with distinct paths when their names match', async () => {
         const file = await fixture();
-        expect(await promptImages('hello', [file], true)).toEqual([
+        const other = await fixture();
+        expect(await promptImages('hello', [file, other], true)).toEqual([
             { type: 'text', text: 'hello' },
-            { type: 'text', text: 'Attached image: image.png' },
+            { type: 'text', text: `Attached image (attachment path: ${JSON.stringify(file.path)})` },
+            { type: 'image', mimeType: 'image/png', data: png.toString('base64') },
+            { type: 'text', text: `Attached image (attachment path: ${JSON.stringify(other.path)})` },
             { type: 'image', mimeType: 'image/png', data: png.toString('base64') },
         ]);
     });

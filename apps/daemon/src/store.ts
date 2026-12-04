@@ -27,6 +27,9 @@ const toEvent = (row: EventRow): ClowdyEvent => ({
  * Everything is synchronous: never await inside a transaction.
  */
 export class Store {
+    /** Refuses destructive operations until matching retained agent processes have stopped. */
+    assertIdleSessionsStopped: (target: { chatIds?: ReadonlySet<string>; projectId?: string; path?: string }) => void =
+        () => undefined;
     private depth = 0;
     private pending: ClowdyEvent[] = [];
     private callbacks: (() => void)[] = [];

@@ -1,4 +1,5 @@
 import { isPicture } from '../../shared/pictures';
+import { restoreAttachmentReferences } from './attachmentReferences';
 import { docOfMessage, dropDraft, isDoc, messageOf, saveDraft } from './composerDrafts';
 import { type DraftFile, filesOf, patchFile, releaseFiles, setFiles, takeFiles } from './composerFiles';
 
@@ -28,12 +29,12 @@ export function beginEditSession(
         key,
         isDoc(message.handoffDoc) && messageOf(message.handoffDoc, engine) === message.text
             ? message.handoffDoc
-            : docOfMessage(message.text)
+            : restoreAttachmentReferences(docOfMessage(message.text), message.attachments ?? [])
     );
 
     const files = (message.attachments ?? []).map(
         (attachment): DraftFile => ({
-            key: crypto.randomUUID(),
+            key: attachment.id,
             name: attachment.name,
             mediaType: attachment.mediaType,
             size: attachment.size,

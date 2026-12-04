@@ -4,10 +4,12 @@ import { join } from 'node:path';
 
 import { modelsOf, parseOptions } from '../src/providers/acp-options';
 import { PROVIDERS } from '../src/providers/builtin';
-import { hermes, providersOf, readHermesUpdateCheck, readHermesUsage } from '../src/providers/hermes';
+import { hermes, hermesModels, providersOf, readHermesUpdateCheck, readHermesUsage } from '../src/providers/hermes';
+import { ModelCatalog } from '../src/providers/models';
 import { FAKE_AGENT } from './acp-helpers';
 import { cleanTempDirs, tempDir } from './helpers';
 
+import type { AgentRegistry } from '../src/engine/acp/registry';
 import type { ProbeContext } from '../src/providers/types';
 
 afterAll(cleanTempDirs);
@@ -41,6 +43,37 @@ function fakeHermes(env: Record<string, string>, usage = ''): ProbeContext {
         fetch,
         now: () => 42,
     };
+}
+
+/**
+ * A `hermes` whose `session/new` answers `result` after `delayMs`. With `coldStart` the first `session/new` it ever gets
+ * is never answered and the later ones are: a first start that outlasts the deadline of the read.
+ */
+function slowHermes(result: unknown, delayMs: number, coldStart = false): ProbeContext {
+    const context = fakeHermes({});
+    const agent = join(context.cwd, 'agent.js');
+    const started = join(context.cwd, 'started');
+
+    writeFileSync(
+        agent,
+        [
+            "const fs = require('node:fs');",
+            "const readline = require('node:readline');",
+            "const send = message => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }));",
+            "readline.createInterface({ input: process.stdin }).on('line', line => {",
+            '    const request = JSON.parse(line);',
+            "    if (request.method === 'initialize') send({ id: request.id, result: {} });",
+            "    else if (request.method === 'session/new') {",
+            `        if (${coldStart} && !fs.existsSync(${JSON.stringify(started)})) return fs.writeFileSync(${JSON.stringify(started)}, '');`,
+            `        setTimeout(() => send({ id: request.id, result: ${JSON.stringify(result)} }), ${delayMs});`,
+            '    }',
+            '});',
+            '',
+        ].join('\n')
+    );
+    writeFileSync(context.program, `#!/bin/sh\nexec "${process.execPath}" "${agent}"\n`);
+
+    return context;
 }
 
 /** What `session/new` of Hermes 0.23.6 reported on a machine with an Anthropic login, cut to three models (run on 2026-12-02). */
@@ -146,6 +179,96 @@ describe('Hermes Agent provider', () => {
             signIn: { status: 'signed-in' },
             usage: { state: 'unavailable', windows: [] },
         });
+    });
+
+    test('returns readable Claude names after a delayed session while retaining the selectable ids', async () => {
+        const result = await hermes.models!(slowHermes(SIGNED_IN, 150));
+
+        expect(result.state).toBe('ok');
+        expect(result.models.map(({ id, name }) => ({ id, name }))).toEqual([
+            { id: 'auto:anthropic/claude-opus-4.6', name: 'Auto · anthropic/claude-opus-4.6' },
+            { id: 'anthropic:claude-opus-5-5', name: 'Anthropic: Claude Opus 5.5' },
+            { id: 'anthropic:claude-sonnet-5-5', name: 'Anthropic: Claude Sonnet 5.5' },
+        ]);
+    });
+
+    test('reads every Claude row of the recorded Anthropic inventory, dated ones too, and keeps each id', async () => {
+        const rows = [
+            ['claude-fable-5-2', 'Claude Fable 5.2'],
+            ['claude-fable-5', 'Claude Fable 5'],
+            ['claude-haiku-5-5', 'Claude Haiku 5.5'],
+            ['claude-opus-4-8', 'Claude Opus 4.8'],
+            ['claude-opus-4-5-20251101', 'Claude Opus 4.5 (2025-11-01)'],
+            ['claude-sonnet-4-5-20250929', 'Claude Sonnet 4.5 (2025-09-29)'],
+            ['claude-opus-4-20250514', 'Claude Opus 4 (2025-05-14)'],
+            ['claude-sonnet-4-20250514', 'Claude Sonnet 4 (2025-05-14)'],
+            ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5 (2025-10-01)'],
+        ] as const;
+        const inventory = {
+            configOptions: [
+                {
+                    id: 'model',
+                    category: 'model',
+                    type: 'select',
+                    currentValue: `anthropic:${rows[0][0]}`,
+                    options: rows.map(([id]) => ({ name: `Anthropic · ${id}`, value: `anthropic:${id}` })),
+                },
+            ],
+        };
+        const result = await hermes.models!(slowHermes(inventory, 0));
+
+        expect(result.models.map(({ id, name }) => ({ id, name }))).toEqual(
+            rows.map(([id, name]) => ({ id: `anthropic:${id}`, name: `Anthropic: ${name}` }))
+        );
+        // A date is never read as a minor version, and no two rows read alike.
+        expect(new Set(result.models.map(model => model.name)).size).toBe(rows.length);
+    });
+
+    test('leaves a name that is not Anthropic Claude as Hermes spelled it', async () => {
+        const names = [
+            'OpenRouter · anthropic/claude-sonnet-4.6',
+            'Nous · Hermes-4-405B',
+            'my-local-model',
+            'Anthropic · claude-next-6',
+        ];
+        const inventory = {
+            configOptions: [
+                {
+                    id: 'model',
+                    category: 'model',
+                    type: 'select',
+                    currentValue: 'a:0',
+                    options: names.map((name, index) => ({ name, value: `a:${index}` })),
+                },
+            ],
+        };
+        const result = await hermes.models!(slowHermes(inventory, 0));
+
+        expect(result.models.map(model => model.name)).toEqual(names);
+    });
+
+    test('says a Hermes that did not answer in time did not, and lists the models when asked again', async () => {
+        const context = slowHermes(SIGNED_IN, 0, true);
+        const catalog = new ModelCatalog({
+            registry: { probeTarget: async () => context, nameOf: () => 'Hermes Agent' } as unknown as AgentRegistry,
+            providers: [{ ...hermes, models: probe => hermesModels(probe, 1_500) }],
+        });
+
+        // The cold first read never answers: the person is told so, and the answer is not kept.
+        expect(await catalog.get('hermes')).toEqual({
+            state: 'error',
+            models: [],
+            detail: 'Hermes did not answer in time',
+        });
+
+        const again = await catalog.get('hermes');
+
+        expect(again.state).toBe('ok');
+        expect(again.models.map(model => model.id)).toEqual([
+            'auto:anthropic/claude-opus-4.6',
+            'anthropic:claude-opus-5-5',
+            'anthropic:claude-sonnet-5-5',
+        ]);
     });
 
     test('says signed out, and why there are no models, when the session has no model option', async () => {

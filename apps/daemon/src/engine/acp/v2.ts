@@ -212,6 +212,11 @@ function isResumeWarningUpdate(update: SessionUpdate): boolean {
  * Either way a v2 agent can be steered.
  */
 export class V2Layer implements ProtocolLayer {
+    private retainedIdle = false;
+
+    retainIdle(): void {
+        this.retainedIdle = true;
+    }
     private connection?: ClientConnection;
     private sessionId?: string;
     /** The agent says it names sessions (`session.title`) and this session is new: it takes a title from the client, and may send one. */
@@ -470,6 +475,8 @@ export class V2Layer implements ProtocolLayer {
     /** How long a session with nothing open waits before it ends: the long wait for a report that is owed, the short guard after a turn of its own. */
     private guard(course: Course): number {
         const { backgroundHandoffMs, backgroundReportMs } = this.host.deps;
+
+        if (this.retainedIdle) return 60 * 60_000;
 
         return course.owed
             ? (backgroundReportMs ?? backgroundHandoffMs ?? BACKGROUND_REPORT_MS)
@@ -865,7 +872,7 @@ export class V2Layer implements ProtocolLayer {
                 agent: agent.name,
                 options: selectsOf(configOptions),
                 model: options.model,
-                strictModel: options.strictModel,
+                strictModel: options.strictModel || agent.strictModelSelection,
                 effort: options.effort,
                 mode: agent.permission.mode,
                 strictMode: agent.permission.strictMode,

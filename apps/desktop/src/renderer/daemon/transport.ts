@@ -122,6 +122,7 @@ export interface Transport {
      * pushed: a folder's branches and worktrees change in a terminal or by an agent. `unavailable` for a folder gone from the disk.
      */
     getFolderGit: (projectId: ProjectId, folderId: FolderId) => Promise<FolderGit>;
+    getGitHead: (projectId: ProjectId, place: PlaceRef) => Promise<{ branch?: string; detached?: boolean }>;
     /**
      * What git says of a place: its branch (or detached or unborn HEAD), its upstream, the files that are not committed and how far the branch is from its base
      * (`GitBase`), or that the folder is no repository. Read when asked, never pushed: a tree changes in a terminal or by an agent, and nothing is fetched from the remote.

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
+import { docMentions } from '@clowdy/components/RichInput';
 import { MAX_ATTACHMENT_BYTES } from '@clowdy/protocol';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,6 +9,7 @@ import { TransportError } from '../../daemon/transport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { Composer } from './Composer';
+import { draftOf, saveDraft } from './composerDrafts';
 import { filesOf, setFiles } from './composerFiles';
 import { modelStore } from './modelTestKit';
 
@@ -286,6 +288,278 @@ describe('Composer files', () => {
         await mount();
         await act(async () => button('Send')!.click());
         expect(sent[0]).toMatchObject({ attachmentIds: ['a-fast.txt', 'a-slow.txt'] });
+    });
+
+    it('sends a dropped reference to the same file after reordering and reopening', async () => {
+        uploads.mockImplementation(async (_projectId: string, file: File) =>
+            sentFile(file, file.name === 'first.txt' ? 'att_first' : 'att_second')
+        );
+        await mount();
+        await pick(
+            new File(['a'], 'first.txt', { type: 'text/plain' }),
+            new File(['bb'], 'second.txt', { type: 'text/plain' })
+        );
+        const reference = transfer();
+        await act(async () => {
+            tiles()[0].dispatchEvent(drag('dragstart', reference));
+            field().dispatchEvent(drag('drop', reference));
+        });
+        const reorder = transfer();
+        await act(async () => {
+            tiles()[0].dispatchEvent(drag('dragstart', reorder));
+            tiles()[1].dispatchEvent(drag('drop', reorder, 1));
+        });
+        await act(async () => root.render(null));
+        await mount();
+        await act(async () => button('Send')!.click());
+        expect(sent[0]).toMatchObject({
+            text: '`attachment:att_first:Attachment 1`',
+            attachmentIds: ['att_second', 'att_first'],
+        });
+    });
+
+    it('removes the reference when its attachment is removed', async () => {
+        await mount();
+        await pick(new File(['a'], 'first.txt', { type: 'text/plain' }));
+        const reference = transfer();
+        await act(async () => {
+            tiles()[0].dispatchEvent(drag('dragstart', reference));
+            field().dispatchEvent(drag('drop', reference));
+        });
+        await act(async () => button('Remove first.txt')!.click());
+        expect([filesOf(chat.id).length, editor().getText().trim()]).toEqual([0, '']);
+    });
+
+    it('copies a dragged attachment into another chat text and removes the reference with its copy', async () => {
+        uploads.mockImplementation(async (projectId: string, file: File) =>
+            sentFile(file, projectId === 'p-source' ? 'att_source' : 'att_copy')
+        );
+        await mount(accepted, { projectId: 'p-source' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        const data = transfer();
+        act(() => tiles()[0].dispatchEvent(drag('dragstart', data)));
+        await mount(accepted, { projectId: 'p-target' });
+        await act(async () => field().dispatchEvent(drag('drop', data)));
+        expect([
+            filesOf('@new-chat:p-source').length,
+            filesOf('@new-chat:p-target').length,
+            docMentions(editor().getJSON()).map(mention => ({ id: mention.id, label: mention.label })),
+        ]).toEqual([1, 1, [{ id: filesOf('@new-chat:p-target')[0].key, label: 'Attachment 1' }]]);
+        await act(async () => button('Remove one.txt')!.click());
+        expect([
+            filesOf('@new-chat:p-source').length,
+            filesOf('@new-chat:p-target').length,
+            editor().getText().trim(),
+        ]).toEqual([1, 0, '']);
+        setFiles('@new-chat:p-source', []);
+        setFiles('@new-chat:p-target', []);
+    });
+
+    it('sends the copied file id in the target message and leaves the source attached', async () => {
+        uploads.mockImplementation(async (projectId: string, file: File) =>
+            sentFile(file, projectId === 'p-source-send' ? 'att_source' : 'att_copy')
+        );
+        await mount(accepted, { projectId: 'p-source-send' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        const data = transfer();
+        act(() => tiles()[0].dispatchEvent(drag('dragstart', data)));
+        await mount();
+        await act(async () => field().dispatchEvent(drag('drop', data)));
+        await act(async () => button('Send')!.click());
+        expect([filesOf('@new-chat:p-source-send').length, sent[0]]).toEqual([
+            1,
+            expect.objectContaining({ text: '`attachment:att_copy:Attachment 1`', attachmentIds: ['att_copy'] }),
+        ]);
+        setFiles('@new-chat:p-source-send', []);
+    });
+
+    it('inserts the chip when the target creates its first new-chat journal', async () => {
+        await mount(accepted, { projectId: 'p-source-journal' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        const data = transfer();
+        act(() => tiles()[0].dispatchEvent(drag('dragstart', data)));
+        const targetKey = '@new-chat:p-target-journal:draft';
+        const journal = { key: targetKey, get: () => undefined, set: () => true };
+        const store = {
+            command: vi.fn(async () => accepted),
+            transport: {
+                uploadAttachment: uploads,
+                deleteAttachment: deletions,
+                getAttachment: reads,
+                getDocsTree: vi.fn(async () => []),
+                getProjectFiles: vi.fn(async () => []),
+                getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
+            },
+            selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/fixture' }] }, taskList: [] },
+            ...(await modelStore()),
+        };
+        function NewDraft() {
+            const [created, setCreated] = useState(false);
+            return (
+                <Composer
+                    chat={undefined}
+                    run={undefined}
+                    start={{
+                        projectId: 'p-target-journal',
+                        onStarted: () => undefined,
+                        ...(created && { draftKey: targetKey, draftDoc: draftOf(targetKey), journal }),
+                        ensureJournal: () => {
+                            setCreated(true);
+                            return journal;
+                        },
+                        onDraftChange: doc => saveDraft(targetKey, doc),
+                    }}
+                />
+            );
+        }
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store as unknown as RootStore}>
+                    <NewDraft />
+                </RootStoreProvider>
+            )
+        );
+        await act(async () => field().dispatchEvent(drag('drop', data)));
+        expect([filesOf(targetKey).length, docMentions(editor().getJSON()).map(mention => mention.id)]).toEqual([
+            1,
+            [filesOf(targetKey)[0].key],
+        ]);
+        setFiles('@new-chat:p-source-journal', []);
+        setFiles(targetKey, []);
+    });
+
+    it('does not insert a chip if saving the copied file fails', async () => {
+        await mount(accepted, { projectId: 'p-source-storage' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        const data = transfer();
+        act(() => tiles()[0].dispatchEvent(drag('dragstart', data)));
+        await mount(accepted, { projectId: 'p-target-storage' });
+        const failure = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+            throw new Error('storage full');
+        });
+        await act(async () => field().dispatchEvent(drag('drop', data)));
+        failure.mockRestore();
+        expect([
+            filesOf('@new-chat:p-source-storage').length,
+            filesOf('@new-chat:p-target-storage')[0]?.status,
+            docMentions(editor().getJSON()),
+        ]).toEqual([1, 'error', []]);
+        setFiles('@new-chat:p-source-storage', []);
+        setFiles('@new-chat:p-target-storage', []);
+    });
+
+    it('does not insert a chip if the source read fails', async () => {
+        await mount(accepted, { projectId: 'p-source-failure' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        const sourceKey = '@new-chat:p-source-failure';
+        setFiles(
+            sourceKey,
+            filesOf(sourceKey).map(file => ({ ...file, source: undefined }))
+        );
+        const data = transfer();
+        act(() => tiles()[0].dispatchEvent(drag('dragstart', data)));
+        await mount(accepted, { projectId: 'p-target-failure' });
+        reads.mockRejectedValueOnce(new Error('offline'));
+        await act(async () => field().dispatchEvent(drag('drop', data)));
+        expect([
+            filesOf(sourceKey).length,
+            filesOf('@new-chat:p-target-failure').length,
+            docMentions(editor().getJSON()),
+        ]).toEqual([1, 0, []]);
+        setFiles(sourceKey, []);
+        setFiles('@new-chat:p-target-failure', []);
+    });
+
+    it('keeps a failed upload tied to its chip until the failed file is removed', async () => {
+        let fail!: (error: Error) => void;
+        uploads.mockImplementation((projectId: string, file: File) =>
+            projectId === 'p-source-slow'
+                ? Promise.resolve(sentFile(file, 'att_source'))
+                : new Promise<Attachment>((_resolve, reject) => {
+                      fail = reject;
+                  })
+        );
+        await mount(accepted, { projectId: 'p-source-slow' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        const data = transfer();
+        act(() => tiles()[0].dispatchEvent(drag('dragstart', data)));
+        await mount(accepted, { projectId: 'p-target-slow' });
+        await act(async () => field().dispatchEvent(drag('drop', data)));
+        expect(docMentions(editor().getJSON())).toHaveLength(1);
+        await act(async () => fail(new Error('offline')));
+        expect([filesOf('@new-chat:p-target-slow')[0]?.status, docMentions(editor().getJSON()).length]).toEqual([
+            'error',
+            1,
+        ]);
+        await act(async () => button('Remove one.txt')!.click());
+        expect([
+            filesOf('@new-chat:p-source-slow').length,
+            filesOf('@new-chat:p-target-slow').length,
+            docMentions(editor().getJSON()),
+            deletions.mock.calls,
+        ]).toEqual([1, 0, [], []]);
+        setFiles('@new-chat:p-source-slow', []);
+        setFiles('@new-chat:p-target-slow', []);
+    });
+
+    it('does not insert a reference when the copied file is already present', async () => {
+        await mount(accepted, { projectId: 'p-source-duplicate' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        const data = transfer();
+        act(() => tiles()[0].dispatchEvent(drag('dragstart', data)));
+        await mount(accepted, { projectId: 'p-target-duplicate' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        await act(async () => field().dispatchEvent(drag('drop', data)));
+        expect([filesOf('@new-chat:p-target-duplicate').length, editor().getText().trim()]).toEqual([1, '']);
+        setFiles('@new-chat:p-source-duplicate', []);
+        setFiles('@new-chat:p-target-duplicate', []);
+    });
+
+    it('does not copy into a different chat when a delayed source read finishes', async () => {
+        let finish!: (blob: Blob) => void;
+        reads.mockImplementation(() => new Promise<Blob>(resolve => (finish = resolve)));
+        await mount(accepted, { projectId: 'p-source-delay' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        const sourceKey = '@new-chat:p-source-delay';
+        setFiles(
+            sourceKey,
+            filesOf(sourceKey).map(file => ({ ...file, source: undefined }))
+        );
+        const data = transfer();
+        act(() => tiles()[0].dispatchEvent(drag('dragstart', data)));
+        await mount(accepted, { projectId: 'p-target-delay' });
+        await act(async () => field().dispatchEvent(drag('drop', data)));
+        await mount(accepted, { projectId: 'p-other-delay' });
+        await act(async () => finish(new Blob(['a'])));
+        expect([
+            filesOf('@new-chat:p-target-delay').length,
+            filesOf('@new-chat:p-other-delay').length,
+            editor().getText().trim(),
+        ]).toEqual([0, 0, '']);
+        setFiles(sourceKey, []);
+        setFiles('@new-chat:p-target-delay', []);
+        setFiles('@new-chat:p-other-delay', []);
+    });
+
+    it('does not create a target copy when the composer unmounts during a source read', async () => {
+        let finish!: (blob: Blob) => void;
+        reads.mockImplementation(() => new Promise<Blob>(resolve => (finish = resolve)));
+        await mount(accepted, { projectId: 'p-source-unmount' });
+        await pick(new File(['a'], 'one.txt', { type: 'text/plain' }));
+        const sourceKey = '@new-chat:p-source-unmount';
+        setFiles(
+            sourceKey,
+            filesOf(sourceKey).map(file => ({ ...file, source: undefined }))
+        );
+        const data = transfer();
+        act(() => tiles()[0].dispatchEvent(drag('dragstart', data)));
+        await mount(accepted, { projectId: 'p-target-unmount' });
+        await act(async () => field().dispatchEvent(drag('drop', data)));
+        await act(async () => root.render(null));
+        await act(async () => finish(new Blob(['a'])));
+        expect([filesOf(sourceKey).length, filesOf('@new-chat:p-target-unmount').length]).toEqual([1, 0]);
+        setFiles(sourceKey, []);
+        setFiles('@new-chat:p-target-unmount', []);
     });
 
     it('copies a dragged attachment to another project without removing the original', async () => {

@@ -80,7 +80,7 @@ export class AttachmentsService {
 
     /** A file as the agent reads of it: where it is, its type and its size (`messageWithFiles`). */
     agentFile(record: Pick<AttachmentRecord, 'id' | 'name' | 'mediaType' | 'size'>): AgentFile {
-        return { path: this.pathOf(record), mediaType: record.mediaType, size: record.size };
+        return { id: record.id, path: this.pathOf(record), mediaType: record.mediaType, size: record.size };
     }
 
     /**

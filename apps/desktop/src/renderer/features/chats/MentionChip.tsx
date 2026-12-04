@@ -3,6 +3,7 @@ import { FileIcon } from '@clowdy/components/FileIcon';
 import { Message, Page } from '@clowdy/icons/14';
 
 import { taskChipIcon } from '../../shared/TaskChip';
+import { TaskPreview } from '../../shared/TaskPreview';
 import { useProjectState } from '../../stores';
 import { statusTone } from '../tasks/status';
 
@@ -37,9 +38,19 @@ function TaskMentionChip({ mention }: Pick<RichInputMentionRenderProps, 'mention
     const title = task?.title ?? (mention.data as { title?: string } | null)?.title;
 
     return (
-        <Chip tone={statusTone(status?.category)} icon={taskChipIcon(status)} tooltip={title} data-chip tabIndex={-1}>
-            {mention.label}
-        </Chip>
+        <TaskPreview title={title ?? mention.label} description={task?.description}>
+            {previewId => (
+                <Chip
+                    tone={statusTone(status?.category)}
+                    icon={taskChipIcon(status)}
+                    aria-describedby={previewId}
+                    data-chip
+                    tabIndex={-1}
+                >
+                    {mention.label}
+                </Chip>
+            )}
+        </TaskPreview>
     );
 }
 

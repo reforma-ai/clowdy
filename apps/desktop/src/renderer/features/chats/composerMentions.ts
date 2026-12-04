@@ -28,8 +28,10 @@ export function skillCall(name: string, engine?: string): string {
  * calls its skills (`skillCall`). A task goes by its key, which the orchestrator resolves with `clowdy task get`; documents and
  * files by their path, and a chat by its stable ID.
  */
-export function serializeMention({ kind, data }: ComposerMentionAttrs, engine?: string): string {
+export function serializeMention({ kind, data, id, label }: ComposerMentionAttrs, engine?: string): string {
     switch (kind) {
+        case 'attachment':
+            return `\`attachment:${id}:${label}\``;
         case 'task':
             return field(data, 'key');
         case 'chat':

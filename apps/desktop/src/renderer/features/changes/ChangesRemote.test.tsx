@@ -19,6 +19,7 @@ import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openEffects, refreshFolderGit } from '../openWith';
 import { openBranchMergeDialog } from './BranchMergeDialog';
+import { branchSwitchOf } from './BranchSwitch';
 import { branchPullRequestsOf } from './branchPullRequests';
 import { ChangesSidebar } from './ChangesSidebar';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
@@ -895,6 +896,71 @@ describe('merging branches from the sync menu', () => {
         await vi.waitFor(() => expect(heading()).toBe(`Merge ${choice} into clowdy/ab12cd34`));
     });
 
+    it('reuses switcher branches while a fresh list and merge preview are pending', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        await branchSwitchOf(model.facts, transport, () => {}).load();
+        const listing = Promise.withResolvers<Awaited<ReturnType<typeof transport.getGitBranches>>>();
+        const preview = Promise.withResolvers<Awaited<ReturnType<typeof transport.branchMergeGit>>>();
+        vi.spyOn(transport, 'getGitBranches').mockReturnValueOnce(listing.promise);
+        vi.spyOn(transport, 'branchMergeGit').mockReturnValueOnce(preview.promise);
+
+        await open('Merge into branch…');
+        await openPicker();
+        expect(option('main')).toBeDefined();
+        expect(option('dev')).toBeDefined();
+        expect(button('Comparing branches…').disabled).toBe(true);
+        await press(option('dev'));
+        await settle();
+        expect(heading()).toBe('Merge clowdy/ab12cd34 into dev');
+        expect(dialog().querySelector('[aria-label="Comparing branches"]')).toBeNull();
+
+        listing.reject(new TransportError('Refresh unavailable', 503));
+        await settle();
+        await openPicker();
+        expect(option('dev')).toBeDefined();
+        expect(heading()).toBe('Merge clowdy/ab12cd34 into dev');
+    });
+
+    it('refreshes a cached remote branch preview when fetch finishes', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['remote'] });
+        await branchSwitchOf(model.facts, transport, () => {}).load();
+        const fetched = Promise.withResolvers<GitRemoteResult>();
+        vi.spyOn(transport, 'fetchGit').mockReturnValueOnce(fetched.promise);
+        const read = transport.branchMergeGit.bind(transport);
+        let fresh = false;
+        vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (...args) => {
+            const response = await read(...args);
+            if (response.state !== 'preview' || args[2].action !== 'preview' || !args[2].remote) return response;
+            const sha = (fresh ? 'b' : 'a').repeat(40);
+            return {
+                ...response,
+                sourceCommit: sha,
+                commitList: [{ sha, shortSha: sha.slice(0, 7), subject: sha, author: 'Test', committedAt: 0 }],
+            };
+        });
+        await open('Merge from branch…');
+        await choose('origin/feature/search');
+        expect(dialog().querySelector(`[data-summary-row-key="${'a'.repeat(40)}"]`)).not.toBeNull();
+
+        fresh = true;
+        fetched.resolve({ state: 'done', action: 'fetch' });
+        await vi.waitFor(() =>
+            expect(dialog().querySelector(`[data-summary-row-key="${'b'.repeat(40)}"]`)).not.toBeNull()
+        );
+    });
+
+    it('keeps branch choices on reopening while the new read is pending', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        await open('Merge into branch…');
+        await press(closeButton());
+        const listing = Promise.withResolvers<Awaited<ReturnType<typeof transport.getGitBranches>>>();
+        vi.spyOn(transport, 'getGitBranches').mockReturnValueOnce(listing.promise);
+        await open('Merge into branch…');
+        await openPicker();
+        expect(option('main')).toBeDefined();
+        expect(option('dev')).toBeDefined();
+    });
+
     it('lets the user preview a local branch while a fetch is pending and then adds remote branches', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['remote'] });
         const reply = Promise.withResolvers<GitRemoteResult>();
@@ -905,7 +971,7 @@ describe('merging branches from the sync menu', () => {
         expect(syncCopy()).toBe('Fetching origin');
 
         await open('Merge from branch…');
-        expect(heading()).toBe('Merge … into clowdy/ab12cd34');
+        expect(heading()).toBe('Merge main into clowdy/ab12cd34');
         expect(option('origin/feature/search')).toBeUndefined();
         await choose('main');
         await settle();

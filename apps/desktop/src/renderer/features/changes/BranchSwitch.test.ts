@@ -87,6 +87,22 @@ describe('BranchSwitch', () => {
         expect(branches.loading).toBe(false);
     });
 
+    it('reuses a listing loaded by another consumer before its refresh finishes', async () => {
+        const { stand, reads } = transport();
+        const { model: branches } = model(stand);
+        const { model: other } = model(stand);
+        const warm = other.load();
+        reads[0]!.resolve(LISTING);
+        await warm;
+
+        const refresh = branches.load();
+        expect(branches.listing).toEqual(LISTING);
+        expect(branches.loading).toBe(true);
+        reads[1]!.resolve({ isRepository: false });
+        await refresh;
+        expect(branches.listing).toBeUndefined();
+    });
+
     it('has no listing for a folder that is no repository', async () => {
         const { stand, reads } = transport();
         const { model: branches } = model(stand);

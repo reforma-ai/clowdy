@@ -6,18 +6,35 @@ import {
     emptyComposerDoc,
     RichInput,
     type RichInputHandle,
+    removeMentionsByIds,
 } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
-import { type DragEvent, type MouseEvent, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import {
+    type DragEvent,
+    type MouseEvent,
+    type Ref,
+    useEffect,
+    useImperativeHandle,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react';
 
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
+import { isPicture } from '../../shared/pictures';
 import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
 import { folderById } from '../agents/agentTree';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
 import { answerBoxOf } from './answerBoxes';
+import {
+    distinguishAttachmentLabels,
+    restoreAttachmentReferences,
+    sentAttachmentDoc,
+    sentAttachmentMessage,
+} from './attachmentReferences';
 import { branchPrefix } from './branchPrefix';
 import { busyEnter, sendMode } from './busyEnter';
 import { ChatControls } from './ChatControls';
@@ -298,8 +315,10 @@ export function Composer({
     // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
     const key = editMode?.draftKey ?? chat?.id ?? start?.draftKey ?? newChatDraftKey(start?.projectId);
     const activeKey = useRef<string | undefined>(key);
-    useEffect(() => {
+    const keyEpoch = useRef(0);
+    useLayoutEffect(() => {
         activeKey.current = key;
+        keyEpoch.current++;
         return () => {
             if (activeKey.current === key) activeKey.current = undefined;
         };
@@ -591,9 +610,10 @@ export function Composer({
 
     /** Sends the message; `mod` (Cmd/Ctrl+Enter) sends it the other way than Enter while the orchestrator works. */
     const send = async (from: ComposerDoc, mod = false) => {
-        const message = messageOf(from, model.choice?.engine);
+        const draftMessage = messageOf(from, model.choice?.engine);
         const handoffs = handoffsOf(from);
         const held = filesOf(key);
+        const message = sentAttachmentMessage(from, held, model.choice?.engine);
         if (chat && !editMode && existingState(key).pending) {
             await recoverExisting(key);
             return;
@@ -619,7 +639,8 @@ export function Composer({
             } finally {
                 validating.current = false;
             }
-            if (!valid || messageOf(draftOf(key), model.choice?.engine) !== message || filesOf(key) !== held) return;
+            if (!valid || messageOf(draftOf(key), model.choice?.engine) !== draftMessage || filesOf(key) !== held)
+                return;
         }
 
         if (chat && !editMode) {
@@ -636,7 +657,10 @@ export function Composer({
                 }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
-                ...(handoffs.length && { handoffs, handoffDoc: withReplyDoc(from, reply?.text) }),
+                ...(handoffs.length && {
+                    handoffs,
+                    handoffDoc: withReplyDoc(sentAttachmentDoc(from, held), reply?.text),
+                }),
             };
             if (
                 !transitionExisting(key, {
@@ -710,7 +734,10 @@ export function Composer({
                 }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
-                ...(handoffs.length && { handoffs, handoffDoc: withReplyDoc(from, replied?.text) }),
+                ...(handoffs.length && {
+                    handoffs,
+                    handoffDoc: withReplyDoc(sentAttachmentDoc(from, files), replied?.text),
+                }),
             };
             const attachments = previous?.firstMessage
                 ? (previous.attachments ?? [])
@@ -842,8 +869,8 @@ export function Composer({
 
     /** Enter in an edit frame: the edited words and files go to the page, which sends them; nothing here is cleared, so a refused edit finds them in the box. */
     const submitEdit = (from: ComposerDoc) => {
-        const message = messageOf(from, model.choice?.engine);
         const held = filesOf(key);
+        const message = sentAttachmentMessage(from, held, model.choice?.engine);
 
         if (
             !editMode ||
@@ -858,7 +885,7 @@ export function Composer({
             text: message,
             attachmentIds: held.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
             handoffs: handoffsOf(from),
-            handoffDoc: from,
+            handoffDoc: sentAttachmentDoc(from, held),
         });
     };
 
@@ -888,11 +915,12 @@ export function Composer({
                         ],
                     }
                   : withTextFirst(current, item.text);
-        edit(restored);
+        const restoredReferences = restoreAttachmentReferences(restored, item.attachments ?? []);
+        edit(distinguishAttachmentLabels(restoredReferences));
 
         const files = (item.attachments ?? []).map(
             (attachment): DraftFile => ({
-                key: crypto.randomUUID(),
+                key: attachment.id,
                 name: attachment.name,
                 mediaType: attachment.mediaType,
                 size: attachment.size,
@@ -925,8 +953,36 @@ export function Composer({
             return;
         const file = filesOf(source.key).find(item => item.key === source.fileKey);
         if (!file) return;
+        const element = event.target as Element;
+        const inText = Boolean(element.closest('[contenteditable="true"]'));
+        const point = { x: event.clientX, y: event.clientY };
+        const input = field.current;
+        const docAtDrop = input && JSON.stringify(input.getDoc());
+        const epochAtDrop = keyEpoch.current;
+        const dropPosition = inText ? input?.positionAtPoint(point) : undefined;
+        const insertReference = (copied: DraftFile, dropPoint?: { x: number; y: number }, position?: number) => {
+            const editor = field.current;
+            if (!editor) return;
+            const kind = isPicture(copied.mediaType) ? 'Image' : 'Attachment';
+            const existing = docMentions(editor.getDoc()).filter(mention => mention.kind === 'attachment');
+            const same = existing.find(mention => mention.id === copied.key);
+            const numbers = existing.flatMap(mention => {
+                const match = new RegExp(`^${kind} (\\d+)$`).exec(mention.label);
+                return match ? [Number(match[1])] : [];
+            });
+            const label = same?.label ?? `${kind} ${Math.max(0, ...numbers) + 1}`;
+            editor.insertMentions(
+                [{ id: copied.key, label, kind: 'attachment', trigger: '', data: { title: copied.name } }],
+                dropPoint,
+                position
+            );
+        };
         if (source.key === key) {
-            const target = (event.target as Element).closest<HTMLElement>('[data-composer-file]');
+            if (inText) {
+                insertReference(file, point);
+                return;
+            }
+            const target = element.closest<HTMLElement>('[data-composer-file]');
             const targetKey = target?.dataset.composerFile;
             if (!target || !targetKey || targetKey === file.key) return;
             const current = filesOf(key);
@@ -948,7 +1004,41 @@ export function Composer({
                     toast.error({ message: `Could not copy ${file.name}` });
                     return;
                 }
-                attach.add([new File([blob], file.name, { type: file.mediaType })]);
+                // The same composer can be reused for another chat while the source is being read.
+                if (
+                    activeKey.current !== key ||
+                    keyEpoch.current !== epochAtDrop ||
+                    !fieldBox.current?.isConnected ||
+                    box.current?.closest('[hidden]') ||
+                    field.current !== input
+                )
+                    return;
+                const added = attach.add([new File([blob], file.name, { type: file.mediaType })]);
+                const copied = added?.files[0];
+                // Let the file-store update render before changing the controlled document.
+                await new Promise(resolve => setTimeout(resolve, 0));
+                const sameDraft = activeKey.current === key && keyEpoch.current === epochAtDrop;
+                // Creating a new-chat journal changes its key once, but keeps the same composer and draft.
+                const newJournal =
+                    added &&
+                    added.key !== key &&
+                    activeKey.current === added.key &&
+                    keyEpoch.current === epochAtDrop + 1;
+                if (
+                    (!sameDraft && !newJournal) ||
+                    !fieldBox.current?.isConnected ||
+                    box.current?.closest('[hidden]') ||
+                    field.current !== input
+                )
+                    return;
+                if (inText && copied && filesOf(added.key).some(candidate => candidate.key === copied.key)) {
+                    // If the person edited while the copy was loading, use the current caret instead of stale coordinates.
+                    insertReference(
+                        copied,
+                        undefined,
+                        JSON.stringify(input?.getDoc()) === docAtDrop ? dropPosition : undefined
+                    );
+                }
             } catch {
                 toast.error({ message: `Could not copy ${file.name}` });
             }
@@ -1068,6 +1158,11 @@ export function Composer({
                                             draftLocked
                                                 ? undefined
                                                 : () => {
+                                                      edit(
+                                                          removeMentionsByIds(field.current?.getDoc() ?? doc, [
+                                                              file.key,
+                                                          ])
+                                                      );
                                                       attach.remove(file.key);
                                                       start?.journal?.setAttachments?.(
                                                           filesOf(key).flatMap(item =>

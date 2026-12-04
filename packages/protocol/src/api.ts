@@ -170,6 +170,7 @@ export const ROUTES = {
     docsTree: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/docs`,
     projectGit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git`,
     projectGitStatus: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/status`,
+    projectGitHead: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/head`,
     projectGitChanges: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/changes`,
     projectGitFile: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/file`,
     projectGitViewed: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/viewed`,

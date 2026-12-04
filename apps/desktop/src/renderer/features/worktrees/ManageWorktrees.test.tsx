@@ -183,6 +183,18 @@ afterEach(async () => {
 });
 
 describe('Manage worktrees', () => {
+    it('shows the cached list on reopening while refreshing it', async () => {
+        await open();
+        expect(row(CLOWDY_WORKTREE)).toBeTruthy();
+        await act(async () => Modal.opened[0]!.close(false));
+        const read = vi.spyOn(store.transport, 'getProjectWorktrees').mockReturnValue(new Promise(() => undefined));
+        act(() => openManageWorktrees({ root: store, projectId: FIXTURE_PROJECT_ID }));
+        await settle();
+        expect(read).toHaveBeenCalled();
+        expect(row(CLOWDY_WORKTREE)).toBeTruthy();
+        expect(textButton(dialog()!, 'Tidy up…')?.disabled).toBe(true);
+    });
+
     it('adds a named worktree to the selected repository and returns to the refreshed list', async () => {
         // A nested modal needs a visible parent; happy-dom has no layout.
         vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);

@@ -87,7 +87,7 @@ describe('the MCP server an agent starts', () => {
             await until(() => mcp.received().length === 2, 'question result');
             expect(mcp.received()[1].result.content).toEqual([
                 { type: 'text', text: JSON.stringify(answer) },
-                { type: 'text', text: 'Attached image: answer.png' },
+                { type: 'text', text: `Attached image (attachment path: ${JSON.stringify(path)})` },
                 { type: 'image', mimeType: 'image/png', data: png.toString('base64') },
             ]);
             const ticketId = JSON.parse(ticket!).clowdyResultTicket;

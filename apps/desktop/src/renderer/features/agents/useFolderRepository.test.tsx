@@ -73,6 +73,20 @@ afterEach(() => {
 });
 
 describe('useFolderRepository', () => {
+    it('reuses the last answer after the page unmounts and refreshes it', async () => {
+        const daemon = transport();
+        const store = { transport: daemon } as unknown as RootStore;
+        draw(store, 'f-a');
+        await daemon.answer(0, repository('main'));
+        act(() => root.unmount());
+        root = createRoot(container);
+        draw(store, 'f-a');
+        expect(shown()).toBe('ready main');
+        expect(daemon.getFolderGit).toHaveBeenCalledTimes(2);
+        await daemon.answer(1, repository('next'));
+        expect(shown()).toBe('ready next');
+    });
+
     it('reads the folder when drawn, and again each time the window gets focus', async () => {
         const daemon = transport();
         const store = { transport: daemon } as unknown as RootStore;
@@ -152,7 +166,7 @@ describe('useFolderRepository', () => {
         expect(shown()).toBe('ready main');
     });
 
-    it('shows nothing of the folder it had while the answer for the folder it has now is on its way, and drops a late answer for the old one', async () => {
+    it('keeps each folder’s last answer while refreshing and isolates late answers', async () => {
         const daemon = transport();
         const store = { transport: daemon } as unknown as RootStore;
 
@@ -166,7 +180,7 @@ describe('useFolderRepository', () => {
 
         // A read that was made for the first folder and comes last is not the second's.
         draw(store, 'f-a');
-        expect(shown()).toBe('loading');
+        expect(shown()).toBe('ready main');
         draw(store, 'f-b');
         expect(daemon.getFolderGit).toHaveBeenCalledTimes(4);
         await daemon.answer(2, repository('stale'));

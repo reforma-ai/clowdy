@@ -24,7 +24,12 @@ vi.hoisted(() => {
  * hand after a list changes, as the observer does in the app.
  */
 
-const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
+const NAMES: Record<string, string> = {
+    claude: 'Claude Code',
+    codex: 'Codex',
+    cursor: 'Cursor',
+    hermes: 'Hermes Agent',
+};
 const opus: ModelChoice = { engine: 'claude', model: 'opus', effort: 'high' };
 
 let container: HTMLDivElement;
@@ -229,7 +234,7 @@ describe('the picker without providers', () => {
         expect(trigger().getAttribute('aria-label')).toBe('Model: Use default');
         await open();
         expect(dialog()?.textContent).toContain('No available provider');
-        const inherit = [...dialog()!.querySelectorAll('button')].find(
+        const inherit = [...dialog()!.querySelectorAll('[role="option"]')].find(
             button => button.textContent === 'Inherit orchestrator'
         );
         await press(inherit);
@@ -692,13 +697,11 @@ describe('the reasoning levels', () => {
         expect(trigger().textContent).toBe('ONEMax');
     });
 
-    it('shows the description of a model with no levels instead of a slider', async () => {
+    it('puts nothing under a model with no levels, not even its description', async () => {
         await setup({ engine: 'claude', model: 'none' }, { change: withLevels });
         await open();
 
-        expect(slider()).toBeNull();
-        expect(dialog()!.textContent).not.toContain('Reasoning effort');
-        expect(dialog()!.textContent).toContain('Small and quick, with no reasoning control');
+        expect(faceLayer().textContent).toBe('NONE');
     });
 
     it('lists the levels of the model it is moved to, not of the one it left', async () => {
@@ -716,6 +719,170 @@ describe('the reasoning levels', () => {
 });
 
 describe('when the models are not there', () => {
+    it.each([
+        ['unavailable', { state: 'unavailable', models: [] } as AgentModels],
+        ['empty', { state: 'ok', models: [] } as AgentModels],
+        ['other models', models(['another'])],
+    ])('clears a remembered model when discovery returns %s', async (_scenario, answer) => {
+        await setup(
+            { engine: 'cursor', model: 'retired', effort: 'high' },
+            {
+                change: data => {
+                    data.agentModels.cursor = answer;
+                },
+            },
+            ['cursor']
+        );
+        await openList();
+
+        await press(optionNamed('Use provider default'));
+
+        expect(picks).toEqual([{ engine: 'cursor' }]);
+    });
+
+    it('clears a remembered model while discovery is still running', async () => {
+        await setup(
+            { engine: 'cursor', model: 'retired' },
+            { read: () => new Promise<AgentModels>(() => undefined), preload: false },
+            ['cursor']
+        );
+        await openList();
+
+        await press(optionNamed('Use provider default'));
+
+        expect(picks).toEqual([{ engine: 'cursor' }]);
+    });
+
+    it('offers the default beside the rows of the provider whose model is not listed, and on no other provider', async () => {
+        await setup({ engine: 'claude', model: 'retired', effort: 'high' });
+        await openList();
+
+        expect(texts(options())).toContain('Use provider default');
+        expect(options().length).toBeGreaterThan(2);
+        expect(options().filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([]);
+
+        await press(tabNamed('Codex'));
+
+        expect(texts(options())).not.toContain('Use provider default');
+
+        // A model of the list is still an ordinary pick, with its level.
+        await press(optionNamed('GPT-6 Sol'));
+
+        expect(picks).toHaveLength(1);
+        expect(picks[0]).toMatchObject({ engine: 'codex', model: 'gpt-6-sol' });
+    });
+
+    it('does not offer the default for a model that is listed, once a late list has come', async () => {
+        const arrive: (() => void)[] = [];
+        const read = (_agentId: string, fixture: AgentModels) =>
+            new Promise<AgentModels>(resolve => {
+                arrive.push(() => resolve(fixture));
+            });
+
+        await setup(opus, { read, preload: false });
+        await openList();
+
+        expect(texts(options())).toEqual(['Use provider default']);
+
+        await act(async () => arrive.forEach(resolve => resolve()));
+        await draw();
+
+        expect(texts(options())).not.toContain('Use provider default');
+        expect(options().filter(option => option.getAttribute('aria-selected') === 'true')).toHaveLength(1);
+    });
+
+    it('keeps the default beside a failed read and its Retry, and after the retry brings other models', async () => {
+        let fail = true;
+        const read = async (agentId: string, fixture: AgentModels) => {
+            if (fail && agentId === 'codex') throw new Error('The daemon is away');
+
+            return fixture;
+        };
+
+        await setup({ engine: 'codex', model: 'retired', effort: 'high' }, { read });
+        await openList();
+
+        const note = () => listLayer().querySelector<HTMLElement>('[data-provider="codex"]')!;
+
+        expect(note().textContent).toContain('The daemon is away');
+        expect(texts(options())).toEqual(['Use provider default']);
+
+        fail = false;
+        await press(note().querySelector('button'));
+        await draw();
+
+        expect(listLayer().querySelector('[class*="note"]')).toBeNull();
+        expect(texts(options())).toContain('GPT-6 Sol');
+        expect(texts(options())).toContain('Use provider default');
+
+        await press(optionNamed('Use provider default'));
+
+        expect(picks).toEqual([{ engine: 'codex' }]);
+    });
+
+    it('offers no provider default to a picker that has choices of its own (a role that saves only a model)', async () => {
+        const choices: string[] = [];
+
+        // As the delegation settings hold it: a saved model that the provider no longer lists, and "Use default" / "Inherit orchestrator" to clear it.
+        await setup({ engine: 'claude', model: 'retired', effort: 'high' });
+        props = {
+            ...props,
+            alternatives: {
+                options: [
+                    { id: 'default', label: 'Use default' },
+                    { id: 'inherit', label: 'Inherit orchestrator' },
+                ],
+                onPick: id => choices.push(id),
+            },
+        };
+        await draw();
+        await open();
+
+        expect(options().length).toBeGreaterThan(2);
+        expect(texts(options())).not.toContain('Use provider default');
+
+        // An agent that lists nothing offers none either: its note and Retry are all it has.
+        await setup(
+            { engine: 'cursor', model: 'retired' },
+            {
+                change: data => {
+                    data.agentModels.cursor = { state: 'unavailable', models: [], detail: 'Cursor is not signed in' };
+                },
+            },
+            ['cursor']
+        );
+        props = {
+            ...props,
+            alternatives: {
+                options: [{ id: 'inherit', label: 'Inherit orchestrator' }],
+                onPick: id => choices.push(id),
+            },
+        };
+        await draw();
+
+        expect(texts(options())).not.toContain('Use provider default');
+        expect(listLayer().textContent).toContain('Cursor is not signed in');
+    });
+
+    it('checks the default once it is the choice of a provider that lists nothing', async () => {
+        await setup(
+            { engine: 'cursor' },
+            {
+                change: data => {
+                    data.agentModels.cursor = { state: 'unavailable', models: [], detail: 'Cursor is not signed in' };
+                },
+            },
+            ['cursor']
+        );
+        await openList();
+
+        const row = optionNamed('Use provider default');
+
+        expect(row.getAttribute('aria-selected')).toBe('true');
+        await press(row);
+        expect(picks).toEqual([]);
+    });
+
     it('shows the model by its id, or "Model", with a small spinner while the list is read, and the list area spins too', async () => {
         const read = vi.fn(() => new Promise<AgentModels>(() => undefined));
 
@@ -736,7 +903,7 @@ describe('when the models are not there', () => {
         expect(tabs()).toHaveLength(3);
         expect(listLayer().querySelectorAll('[role="status"]')).toHaveLength(1);
         expect(listLayer().textContent).toContain('Reading the models…');
-        expect(options()).toEqual([]);
+        expect(texts(options())).toEqual(['Use provider default']);
 
         await setup({ engine: 'claude' }, { read, preload: false });
 
@@ -760,6 +927,62 @@ describe('when the models are not there', () => {
 
         expect(trigger().textContent).toBe('Opus 5.5High');
         expect(trigger().querySelector('[role="status"]')).toBeNull();
+    });
+
+    it('shows a Hermes list that comes late: its timeout and Retry, then readable names that pick the exact ids', async () => {
+        // What the daemon answers for Hermes: the names are made readable there, the ids are Hermes's own.
+        const list: AgentModels = {
+            state: 'ok',
+            models: [
+                ['anthropic:claude-opus-5-5', 'Anthropic: Claude Opus 5.5'],
+                ['anthropic:claude-sonnet-5-5', 'Anthropic: Claude Sonnet 5.5'],
+                ['anthropic:claude-opus-4-20250514', 'Anthropic: Claude Opus 4 (2025-05-14)'],
+            ].map(([id, name]) => ({ id: id!, name: name! })),
+        };
+        const arrivals: ((answer: AgentModels) => void)[] = [];
+        const read = (agentId: string, fixture: AgentModels) =>
+            agentId === 'hermes'
+                ? new Promise<AgentModels>(resolve => arrivals.push(resolve))
+                : Promise.resolve(fixture);
+
+        await setup(opus, { read, preload: false }, ['claude', 'hermes']);
+        await openList();
+        await press(tabNamed('Hermes Agent'));
+
+        // Nothing has come yet: the list says so, and shows no row.
+        expect(listLayer().textContent).toContain('Reading the models…');
+        expect(options()).toEqual([]);
+
+        // The first read ended at the daemon's deadline.
+        await act(async () => arrivals[0]!({ state: 'error', models: [], detail: 'Hermes did not answer in time' }));
+        await draw();
+
+        const note = listLayer().querySelector<HTMLElement>('[data-provider="hermes"]')!;
+
+        expect(note.textContent).toContain('Hermes did not answer in time');
+        expect(texts(options())).toEqual(['Use provider default']);
+
+        await press(note.querySelector('button'));
+        await draw();
+
+        expect(arrivals).toHaveLength(2);
+        expect(listLayer().textContent).toContain('Reading the models…');
+
+        await act(async () => arrivals[1]!(list));
+        await draw();
+
+        expect(listLayer().querySelector('[class*="note"]')).toBeNull();
+        expect(texts(options())).toEqual(list.models.map(model => model.name));
+
+        // The pick carries Hermes's own id, and the pill reads the readable name once the chat holds it.
+        await press(optionNamed('Anthropic: Claude Opus 4 (2025-05-14)'));
+
+        expect(picks).toEqual([{ engine: 'hermes', model: 'anthropic:claude-opus-4-20250514' }]);
+
+        props = { ...props, choice: picks[0] };
+        await draw();
+
+        expect(trigger().textContent).toBe('Anthropic: Claude Opus 4 (2025-05-14)');
     });
 
     it('says why a list failed, with Retry, and asks again on it', async () => {
@@ -840,16 +1063,15 @@ describe('when the models are not there', () => {
         expect(options().filter(option => option.getAttribute('data-engine') === 'cursor').length).toBeGreaterThan(0);
     });
 
-    it('shows a held model that is not in the list by its id, says so, and selects no row', async () => {
+    it('shows a held model that is not in the list by its id, with nothing under it, and selects no row', async () => {
         await setup({ engine: 'claude', model: 'claude-sonnet-3-7', effort: 'high' });
 
         expect(trigger().textContent).toBe('claude-sonnet-3-7');
 
         await open();
 
-        expect(selectModel().textContent).toBe('claude-sonnet-3-7');
+        expect(faceLayer().textContent).toBe('claude-sonnet-3-7');
         expect(slider()).toBeNull();
-        expect(dialog()!.textContent).toContain('Claude Code does not list this model anymore');
 
         await press(selectModel());
 
@@ -918,27 +1140,16 @@ describe('the remembered choice', () => {
 
 describe('a chat with no model', () => {
     const bare = { engine: 'claude' } satisfies ModelChoice;
-    const sentence = "Runs on Claude Code's own default until you pick a model";
 
-    it('reads "Default model" on the face, with the provider\'s mark and a muted line, and the provider on the pill', async () => {
+    it('reads "Default model" on the face, with the provider\'s mark and nothing under it, and the provider on the pill', async () => {
         await setup(bare, {}, ['claude']);
 
         expect(trigger().textContent).toBe('Claude Code');
 
         await open();
 
-        expect(selectModel().textContent).toBe('Default model');
+        expect(faceLayer().textContent).toBe('Default model');
         expect(selectModel().querySelectorAll('svg')).toHaveLength(2);
-        expect(dialog()!.textContent).toContain(sentence);
-        expect(slider()).toBeNull();
-        expect(dialog()!.textContent).not.toContain('Reasoning effort');
-    });
-
-    it('names the provider the list was given', async () => {
-        await setup({ engine: 'codex' }, {}, ['codex']);
-        await open();
-
-        expect(dialog()!.textContent).toContain("Runs on Codex's own default until you pick a model");
     });
 
     it('checks no row of the list', async () => {
@@ -950,12 +1161,11 @@ describe('a chat with no model', () => {
         expect(listLayer().contains(document.activeElement)).toBe(true);
     });
 
-    it('does not say it while the models are still being read', async () => {
+    it('reads "Model", not "Default model", while the models are still being read', async () => {
         await setup(bare, { read: () => new Promise<AgentModels>(() => undefined), preload: false }, ['claude']);
         await open();
 
-        expect(selectModel().textContent).toBe('Model');
-        expect(faceLayer().textContent).not.toContain('own default');
+        expect(faceLayer().textContent).toBe('Model');
     });
 
     it('is picked out of by a pick like any other model', async () => {
@@ -968,7 +1178,7 @@ describe('a chat with no model', () => {
 });
 
 describe("the face's spacing", () => {
-    /** The block under the model button: the slider, the description, the line of a chat with no model. */
+    /** The block under the model button: the reasoning slider or a model's only level. */
     const reasoning = () => dialog()!.querySelector('[class*="reasoning"]');
 
     it('reserves no block under the model button when there is nothing to put in it', async () => {
@@ -993,27 +1203,6 @@ describe("the face's spacing", () => {
         await open();
 
         expect(reasoning()).not.toBeNull();
-    });
-
-    it('has the block for a description', async () => {
-        await setup(
-            { engine: 'claude', model: 'described' },
-            {
-                change: data => {
-                    data.agentModels.claude = models(['described', undefined, { description: 'Quick' }]);
-                },
-            }
-        );
-        await open();
-
-        expect(reasoning()!.textContent).toBe('Quick');
-    });
-
-    it('has the block for the line of a chat with no model', async () => {
-        await setup({ engine: 'claude' }, {}, ['claude']);
-        await open();
-
-        expect(reasoning()!.textContent).toBe("Runs on Claude Code's own default until you pick a model");
     });
 
     it('has no reasoning block for a model without levels or a description', async () => {
@@ -1338,7 +1527,7 @@ describe('the recent models tab', () => {
         await openList();
 
         expect(selectedTab()).toEqual(['Recent models']);
-        expect(options()).toEqual([]);
+        expect(texts(options())).toEqual(['Use provider default']);
         expect(listLayer().textContent).toContain('Reading the models…');
     });
 
@@ -1348,8 +1537,37 @@ describe('the recent models tab', () => {
         await openList();
 
         expect(selectedTab()).toEqual(['Recent models']);
-        expect(options()).toEqual([]);
+        expect(texts(options())).toEqual(['Use provider default']);
         expect(listLayer().textContent).toContain('Recent models are not available');
+        await press(optionNamed('Use provider default'));
+        expect(picks).toEqual([{ engine: 'claude' }]);
+    });
+
+    it('offers the default under the recent models that are listed when the model in force is not', async () => {
+        rememberRecent(['claude', 'retired'], ['codex', 'gpt-6-sol'], ['claude', 'opus']);
+        await setup({ engine: 'claude', model: 'retired', effort: 'high' });
+        await openList();
+
+        expect(selectedTab()).toEqual(['Recent models']);
+        expect(texts(options())).toEqual(['GPT-6 Sol', 'Opus 5.5', 'Use provider default']);
+        expect(optionNamed('Use provider default').getAttribute('aria-label')).toBe(
+            'Use provider default, Claude Code'
+        );
+        expect(checked()).toEqual([]);
+
+        await press(optionNamed('Use provider default'));
+
+        expect(picks).toEqual([{ engine: 'claude' }]);
+    });
+
+    it('still picks a recent model while the default is offered', async () => {
+        rememberRecent(['claude', 'retired'], ['codex', 'gpt-6-sol']);
+        await setup({ engine: 'claude', model: 'retired', effort: 'high' });
+        await openList();
+        await press(optionNamed('GPT-6 Sol'));
+
+        expect(picks).toHaveLength(1);
+        expect(picks[0]).toMatchObject({ engine: 'codex', model: 'gpt-6-sol' });
     });
 
     it('shows its name as a tooltip when it is reached with the keyboard', async () => {
@@ -1363,6 +1581,64 @@ describe('the recent models tab', () => {
 
         expect(document.activeElement).toBe(tabNamed('Recent models'));
         expect(document.querySelector('[role="tooltip"]')!.textContent).toBe('Recent models');
+    });
+});
+
+describe('a picker with choices of its own', () => {
+    const choiceOptions = [
+        { id: 'default', label: 'Use default' },
+        { id: 'inherit', label: 'Inherit orchestrator' },
+    ];
+    let choices: string[];
+
+    /** As a delegation role holds it: the choices are rows of the list, and one of them (or none, for a model) is in force. */
+    async function withChoices(selected?: string) {
+        props = { ...props, alternatives: { selected, options: choiceOptions, onPick: id => choices.push(id) } };
+        await draw();
+    }
+
+    beforeEach(() => {
+        choices = [];
+    });
+
+    it('opens on the list, and Back closes the picker without a pick', async () => {
+        await setup({ engine: 'claude' });
+        await withChoices('default');
+        await open();
+
+        expect(onList()).toBe(true);
+
+        await press(listLayer().querySelector('button[aria-label="Back"]'));
+
+        expect(dialog()).toBeNull();
+        expect(choices).toEqual([]);
+        expect(picks).toEqual([]);
+    });
+
+    it('picks the choice in force again from the keyboard, as a press does, and closes', async () => {
+        await setup({ engine: 'claude' });
+        await withChoices('inherit');
+        await open();
+        await tap(optionNamed('Inherit orchestrator'), 'Enter');
+
+        expect(choices).toEqual(['inherit']);
+        expect(dialog()).toBeNull();
+    });
+
+    it('stays on the provider it was viewed on when the model picked is one of the recent ones', async () => {
+        rememberRecent(['claude', 'sonnet'], ['codex', 'gpt-6-sol']);
+        await setup({ engine: 'claude' });
+        await withChoices('default');
+        await open();
+
+        expect(selectedTab()).toEqual(['Claude Code']);
+
+        await press(optionNamed('Sonnet 5.5'));
+        props = { ...props, choice: picks[0] };
+        await withChoices();
+
+        expect(onList()).toBe(true);
+        expect(selectedTab()).toEqual(['Claude Code']);
     });
 });
 

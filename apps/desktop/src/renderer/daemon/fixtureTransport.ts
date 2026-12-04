@@ -492,6 +492,15 @@ export class FixtureTransport implements Transport {
         return structuredClone(fixtureProjectWorktrees(this.#project(projectId), this.#data));
     }
 
+    async getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
+        const { head, workspace } = this.#gitPlace(projectId, place);
+        const git = fixtureGitStatus(head, workspace, this.#gitWrites.settledOf(place.workspaceId ?? ''));
+        if (!git.isRepository) return {};
+        return git.head.kind === 'detached'
+            ? { branch: git.head.commit.slice(0, 7), detached: true }
+            : { branch: git.head.name };
+    }
+
     async getGitStatus(projectId: ProjectId, place: PlaceRef): Promise<GitStatus> {
         const { folder, head, workspace } = this.#gitPlace(projectId, place);
 

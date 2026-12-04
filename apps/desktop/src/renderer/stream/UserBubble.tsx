@@ -8,6 +8,7 @@ import { isPicture } from '../shared/pictures';
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
 import { MessageActions, type MessageActionsConfig } from './MessageActions';
+import { AttachmentReferences } from './markdown/AttachmentReferences';
 import { personMarkdown } from './personMarkdown';
 import { StreamLinksContext } from './StreamLinks';
 import { SwipeHint } from './SwipeHint';
@@ -49,10 +50,18 @@ export function UserBubble({ text, reply, attachments, at, actions, turn, animat
     }, [animateEntry]);
     const { taskOfKey, skillOfName, attachmentBlob, hasChat, onOpenMessage, agentNameOfChat } = use(StreamLinksContext);
     const previews = useAttachmentPreviews(attachments);
+    const gallery = (attachments ?? []).flatMap(attachment => {
+        const src = previews.get(attachment.id);
+        return src && isPicture(attachment.mediaType) ? [{ src, alt: attachment.name }] : [];
+    });
     const prefix = reply && replyPrefix(text, reply.text);
     const hasReply = Boolean(prefix);
     const message = hasReply && prefix ? text.slice(prefix.length).replace(/^\n\n/, '') : text;
-    const body = <Markdown text={personMarkdown(message, { taskOfKey, skillOfName })} fromPerson />;
+    const body = (
+        <AttachmentReferences value={attachments ?? []}>
+            <Markdown text={personMarkdown(message, { taskOfKey, skillOfName })} fromPerson />
+        </AttachmentReferences>
+    );
     // A swipe is the Reply button's other way in: it needs the same handler and words.
     const swipes = Boolean(actions?.onReply && actions.swipeToReply && text.trim() !== '');
     const row = useSwipeReply<HTMLDivElement>({ enabled: swipes, onReply: () => actions?.onReply?.(text) });
@@ -75,6 +84,7 @@ export function UserBubble({ text, reply, attachments, at, actions, turn, animat
                     {attachments?.map(attachment => (
                         <PreviewableAttachment
                             key={attachment.id}
+                            gallery={gallery}
                             data={{
                                 id: attachment.id,
                                 filename: attachment.name,

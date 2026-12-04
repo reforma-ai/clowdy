@@ -12,6 +12,7 @@ import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { CornerMascot } from './CornerMascot';
 import { SIDE_PANEL_TAB_LABELS, sidePanelTabCommand } from './commands';
 import { panelOrder } from './panelOrder';
+import { railLabels } from './railLabelsPreference';
 import styles from './SidePanelRail.module.css';
 import { useChangesSummary } from './useChangesSummary';
 import { useSidePanel } from './useSidePanel';
@@ -69,6 +70,7 @@ export function SidePanelRail() {
                                 dragHoverKey={tab}
                                 icon={tab === 'changes' && changes?.pullRequest ? Merge : TABS[tab].icon}
                                 size={TABS[tab].size}
+                                showLabel={railLabels.shown}
                                 current={current}
                                 accent
                                 dot={tab === 'changes' ? changes?.dot : undefined}
@@ -101,6 +103,7 @@ export function SidePanelRail() {
                     label="Side chats"
                     icon={Message}
                     size={14}
+                    showLabel={railLabels.shown}
                     current={sideChats.docked ? open && shown === 'sideChats' : sideChats.visible}
                     accent
                     tooltip={commandTooltip('Side chats', SIDE_CHATS_COMMAND)}
@@ -118,6 +121,7 @@ export function SidePanelRail() {
                 label="Settings"
                 icon={Settings}
                 size={16}
+                showLabel={railLabels.shown}
                 current={root.ui.settingsOpen}
                 accent
                 tooltip={commandTooltip('Settings', SETTINGS_COMMAND)}

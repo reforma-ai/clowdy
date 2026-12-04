@@ -134,6 +134,9 @@ interface WorkspaceChipProps extends FolderChoices {
     restoreRef: (element: HTMLButtonElement | HTMLAnchorElement | null) => void;
     /** The repository the folder is. */
     git: Repository;
+    folderHead?: { branch?: string; detached?: boolean };
+    workspaceHead?: { branch?: string; detached?: boolean; gone?: boolean };
+    loading?: boolean;
     /** What the chat is sent with: `undefined` for the folder's own checkout. */
     choice: ChatWorkspaceChoice | undefined;
     workspaceRow?: ChatWorkspace;
@@ -147,6 +150,7 @@ interface WorkspaceChipProps extends FolderChoices {
     main?: MainBranchControls;
     onChoose: (choice: ChatWorkspaceChoice | null) => void;
     onManage: () => void;
+    onOpen: () => void;
     /** The first message has already chosen the place: the pill stays and does not open. */
     disabled?: boolean;
     /** Why the pill is off, shown while `disabled`. */
@@ -166,6 +170,9 @@ interface WorkspaceChipProps extends FolderChoices {
  */
 function WorkspaceChip({
     git,
+    folderHead,
+    workspaceHead,
+    loading = false,
     choice,
     workspaceRow,
     chats,
@@ -177,6 +184,7 @@ function WorkspaceChip({
     main,
     onChoose,
     onManage,
+    onOpen,
     folders,
     selectedFolderId,
     missing,
@@ -252,13 +260,23 @@ function WorkspaceChip({
             description={usersLine(chatsUsing(chats.values(), worktree.path))}
         />
     );
-    const chosen =
+    const known =
         choice?.mode === 'existing'
-            ? (worktrees.find(worktree => samePath(worktree.path, choice.path)) ?? workspaceRow)
+            ? (worktrees.find(worktree => samePath(worktree.path, choice.path)) ??
+              workspaceRow ??
+              sidebarCards.find(card => card.folder.id === selectedFolderId && samePath(card.path, choice.path)))
             : undefined;
+    const chosen =
+        known && workspaceHead?.branch && !workspaceHead.gone
+            ? {
+                  ...known,
+                  branch: workspaceHead.detached ? undefined : workspaceHead.branch,
+                  head: workspaceHead.detached ? workspaceHead.branch : undefined,
+              }
+            : known;
     const base = choice?.mode === 'new' ? (choice.base ?? git.defaultBranch) : git.defaultBranch;
-    const canMakeOne = git.defaultBranch !== undefined;
-    const branch = git.branch;
+    const canMakeOne = loading || git.defaultBranch !== undefined;
+    const branch = folderHead?.branch ?? git.branch;
     const selected = choice?.mode === 'new' ? 'new' : chosen ? worktreeKey(chosen.path) : 'checkout';
     // The base at the end of the row is pressed, and so is the row under it: react-aria's row takes the release of a press that began on the base as its own and acts. The row's
     // action then leaves the choice alone, since the press was the base's, which opens the list itself.
@@ -334,9 +352,9 @@ function WorkspaceChip({
                       missing: why !== undefined,
                   }
                 : {
-                      label: branch ?? 'Main worktree',
-                      ariaLabel: `Where it runs: Main worktree${branch ? `, ${branchWords(branch, git.detached === true)}` : ''}`,
-                      tooltip: placeTooltip?.(false, undefined, git.detached),
+                      label: branch ?? (loading ? '' : 'Main worktree'),
+                      ariaLabel: `Where it runs: Main worktree${branch ? `, ${branchWords(branch, folderHead?.detached ?? git.detached === true)}` : ''}`,
+                      tooltip: placeTooltip?.(false, undefined, folderHead?.detached ?? git.detached),
                   };
 
     return (
@@ -347,6 +365,7 @@ function WorkspaceChip({
                     if (disabled) return;
 
                     setIsMenuOpen(isOpen);
+                    if (isOpen) onOpen();
 
                     // The lists are the menu's children: they go with it, and are not there when the menu comes back.
                     if (!isOpen) {
@@ -478,6 +497,7 @@ function WorkspaceChip({
                                     }
                                 />
                                 {orderedWorktrees.map(worktreeItem)}
+                                {loading && <MenuItem id="loading" text="Loading available worktrees…" isDisabled />}
                                 <MenuSeparator />
                                 <MenuSection aria-label="Worktrees of the space" selectionMode="none">
                                     <MenuItem
@@ -581,6 +601,8 @@ function RowButton({
 }
 
 export interface WorkspaceChipsProps extends FolderChoices {
+    folderHead?: { branch?: string; detached?: boolean };
+    workspaceHead?: { branch?: string; detached?: boolean; gone?: boolean };
     /** What the daemon says of the folder the new chat is for. */
     repository: FolderRepository;
     /** What the chat will be sent with, including an existing path while the listing is being refreshed. */
@@ -599,6 +621,7 @@ export interface WorkspaceChipsProps extends FolderChoices {
     onChoose: (choice: ChatWorkspaceChoice | null) => void;
     /** Opens the dialog of the project's worktrees, on this chat's folder; the menu's last row calls it. */
     onManage: () => void;
+    onOpen: () => void;
     /** The first message has already chosen the place: the pill stays and does not open. */
     disabled?: boolean;
     /** Why the pill is off, shown while `disabled`. */
@@ -612,6 +635,8 @@ export interface WorkspaceChipsProps extends FolderChoices {
  * hover. The lists come from `useFolderRepository`.
  */
 export function WorkspaceChips({
+    folderHead,
+    workspaceHead,
     repository,
     choice,
     workspaceRow,
@@ -624,6 +649,7 @@ export function WorkspaceChips({
     main,
     onChoose,
     onManage,
+    onOpen,
     disabled = false,
     disabledReason,
     folders,
@@ -631,6 +657,7 @@ export function WorkspaceChips({
     missing,
 }: WorkspaceChipsProps) {
     const git = repositoryOf(repository);
+    const loading = repository.status === 'loading';
     const trigger = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
     const restoreFocus = useRef(false);
     const restoreRef = (element: HTMLButtonElement | HTMLAnchorElement | null) => {
@@ -644,10 +671,19 @@ export function WorkspaceChips({
         }
     };
 
-    if (git)
+    if (git || loading || choice?.mode === 'new')
         return (
             <WorkspaceChip
-                git={git}
+                folderHead={folderHead}
+                workspaceHead={workspaceHead}
+                git={
+                    git ?? {
+                        isRepository: true,
+                        branches: [],
+                        worktrees: repository.status === 'loading' ? (repository.worktrees ?? []) : [],
+                    }
+                }
+                loading={loading}
                 folders={folders}
                 selectedFolderId={selectedFolderId}
                 missing={missing}
@@ -663,6 +699,7 @@ export function WorkspaceChips({
                 main={main}
                 onChoose={onChoose}
                 onManage={onManage}
+                onOpen={onOpen}
                 disabled={disabled}
                 disabledReason={disabledReason}
             />
@@ -672,13 +709,7 @@ export function WorkspaceChips({
 
     const why = whyUnread(repository);
 
-    if (folders.length > 1 && (repository.status === 'loading' || !why)) {
-        return (
-            <span className={styles.label}>
-                {repository.status === 'loading' ? 'Reading Git…' : 'Not a repository'}
-            </span>
-        );
-    }
+    if (folders.length > 1 && !why) return <span className={styles.label}>Not a repository</span>;
 
     if (!why) return null;
 

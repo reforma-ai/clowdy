@@ -11,7 +11,7 @@ import {
 } from '@clowdy/components/List';
 import { OverlayTriggerStateContext, Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
-import { Broom, Robot2 } from '@clowdy/icons/14';
+import { Broom, EditPen, Robot2 } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
 import { use, useState } from 'react';
 
@@ -69,11 +69,14 @@ function ActivityPopover() {
                     }}
                 >
                     <Menu aria-label="Activity" size="sm">
-                        {activity.status === 'loading' ? (
+                        {activity.status === 'loading' && !activity.draftTotal ? (
                             <MenuItem id="loading" text="Loading activity" isDisabled />
-                        ) : activity.status === 'unavailable' ? (
+                        ) : activity.status === 'unavailable' && !activity.draftTotal ? (
                             <MenuItem id="unavailable" text="Activity unavailable" isDisabled />
-                        ) : activity.total === 0 && activity.unreadTotal === 0 && activity.attentionTotal === 0 ? (
+                        ) : activity.total === 0 &&
+                          activity.unreadTotal === 0 &&
+                          activity.attentionTotal === 0 &&
+                          activity.draftTotal === 0 ? (
                             <MenuItem id="empty" text="No activity" isDisabled />
                         ) : (
                             root.projects.map(project => {
@@ -109,6 +112,11 @@ function ActivityPopover() {
                                                     }
                                                     endAffix={
                                                         <span className={styles.end}>
+                                                            {entry.draft && (
+                                                                <span role="img" aria-label="Draft">
+                                                                    <EditPen />
+                                                                </span>
+                                                            )}
                                                             {entry.unread && (
                                                                 <RowControls
                                                                     onPointerUp={event => event.stopPropagation()}
@@ -143,19 +151,30 @@ function ActivityPopover() {
                                                                     />
                                                                 </RowControls>
                                                             )}
-                                                            <span role="img" aria-label={status.label}>
-                                                                <StatusDot
-                                                                    tone={status.tone}
-                                                                    className={
-                                                                        status.ring ? styles.ring : styles.rowDot
-                                                                    }
-                                                                />
-                                                            </span>
+                                                            {!entry.draftOnly && (
+                                                                <span role="img" aria-label={status.label}>
+                                                                    <StatusDot
+                                                                        tone={status.tone}
+                                                                        className={
+                                                                            status.ring ? styles.ring : styles.rowDot
+                                                                        }
+                                                                    />
+                                                                </span>
+                                                            )}
                                                         </span>
                                                     }
                                                     onAction={() => {
                                                         overlay?.close();
-                                                        activity.open(project.id, entry.chatId, entry.runId);
+                                                        if (entry.newDraftId) {
+                                                            root.selectProject(project.id, {
+                                                                after: () => {
+                                                                    root.ui.closeSettings();
+                                                                    root.ui
+                                                                        .forProject(project.id)
+                                                                        .openDraftId(entry.newDraftId!);
+                                                                },
+                                                            });
+                                                        } else activity.open(project.id, entry.chatId, entry.runId);
                                                     }}
                                                 />
                                             );
@@ -176,7 +195,15 @@ export function ActivityStatus() {
     const [isOpen, setOpen] = useState(false);
     const ready = activity.status === 'ready';
     const attention = ready ? activity.attentionTotal : 0;
-    if (ready && activity.total === 0 && activity.unreadTotal === 0 && attention === 0 && !isOpen) return null;
+    if (
+        ready &&
+        activity.total === 0 &&
+        activity.unreadTotal === 0 &&
+        attention === 0 &&
+        activity.draftTotal === 0 &&
+        !isOpen
+    )
+        return null;
 
     const label = !ready
         ? activity.status === 'loading'
@@ -186,6 +213,7 @@ export function ActivityStatus() {
               activity.total > 0 && `${activity.total} ${activity.total === 1 ? 'agent' : 'agents'}`,
               activity.unreadTotal > 0 && `${activity.unreadTotal} unread`,
               attention > 0 && `${attention} waiting for you`,
+              activity.draftTotal > 0 && `${activity.draftTotal} ${activity.draftTotal === 1 ? 'draft' : 'drafts'}`,
           ]
               .filter(Boolean)
               .join(', ') || 'No activity';

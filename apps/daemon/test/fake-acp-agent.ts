@@ -233,24 +233,26 @@ const modelOptions = (model: string, effort = 'high', mode = 'default') =>
     );
 
 const sessionOptions = () =>
-    process.env.FAKE_ACP_LEGACY_MODELS === '1'
-        ? {
-              models: {
-                  currentModelId: 'fast',
-                  availableModels: [
-                      { modelId: 'fast', name: 'Fast' },
-                      { modelId: 'smart', name: 'Smart' },
-                  ],
-              },
-          }
-        : process.env.FAKE_ACP_LEGACY_MODES === '1'
+    process.env.FAKE_ACP_NO_OPTIONS === '1'
+        ? { configOptions: [] }
+        : process.env.FAKE_ACP_LEGACY_MODELS === '1'
           ? {
-                modes: {
-                    currentModeId: 'default',
-                    availableModes: ['default', 'autoEdit', 'plan'].map(id => ({ id, name: id })),
+                models: {
+                    currentModelId: 'fast',
+                    availableModels: [
+                        { modelId: 'fast', name: 'Fast' },
+                        { modelId: 'smart', name: 'Smart' },
+                    ],
                 },
             }
-          : { configOptions: modelOptions('fast') };
+          : process.env.FAKE_ACP_LEGACY_MODES === '1'
+            ? {
+                  modes: {
+                      currentModeId: 'default',
+                      availableModes: ['default', 'autoEdit', 'plan'].map(id => ({ id, name: id })),
+                  },
+              }
+            : { configOptions: modelOptions('fast') };
 
 const app = agent({ name: 'fake-acp-agent' })
     .onRequest(methods.agent.initialize, ({ params }) => {
@@ -372,7 +374,10 @@ const app = agent({ name: 'fake-acp-agent' })
             if (params.configId === 'effort') {
                 session.effort = params.value;
             } else if (params.configId === 'model') {
-                session.model = params.value;
+                // `FAKE_ACP_CONFIRM_HIDDEN_MODEL`: an agent whose resume answer hides its model option and whose change of model answers with it. `1` takes any value, `noop` takes none, `reject` refuses a value it does not list, `model-only` takes any value and answers with the model option alone.
+                if (process.env.FAKE_ACP_CONFIRM_HIDDEN_MODEL === 'reject' && !['fast', 'smart'].includes(params.value))
+                    throw new RequestError(-32602, 'Invalid params: unknown model');
+                if (process.env.FAKE_ACP_CONFIRM_HIDDEN_MODEL !== 'noop') session.model = params.value;
                 // A model keeps the level when it has it, and goes back to its own default when it has not.
                 session.effort = (LEVELS[session.model] ?? LEVELS.fast).includes(session.effort)
                     ? session.effort
@@ -390,7 +395,17 @@ const app = agent({ name: 'fake-acp-agent' })
             configOptions:
                 process.env.FAKE_ACP_HERMES_MODES === '1'
                     ? []
-                    : modelOptions(session?.model ?? 'fast', session?.effort, session?.mode),
+                    : process.env.FAKE_ACP_CONFIRM_HIDDEN_MODEL
+                      ? allOptions(
+                            session?.model ?? 'fast',
+                            session?.effort ?? 'high',
+                            session?.mode ?? 'default'
+                        ).filter(
+                            option =>
+                                process.env.FAKE_ACP_CONFIRM_HIDDEN_MODEL !== 'model-only' ||
+                                option.category === 'model'
+                        )
+                      : modelOptions(session?.model ?? 'fast', session?.effort, session?.mode),
         };
     })
     .onRequest(methods.agent.session.setTitle, async ({ params, client }) => {

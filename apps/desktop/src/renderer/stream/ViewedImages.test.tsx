@@ -247,7 +247,7 @@ describe('viewed image calls', () => {
         decodeImages();
         const transport = new FixtureTransport();
         vi.spyOn(transport, 'getToolImage').mockResolvedValue(new Blob(['result'], { type: 'image/png' }));
-        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:image');
+        vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second');
         vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
         const file = { id: 'att_a', name: 'a.png', mediaType: 'image/png', size: 10 };
         const getAttachment = vi.fn(async () => new Blob([new Uint8Array(4 * 1024 * 1024 + 1)]));
@@ -272,6 +272,14 @@ describe('viewed image calls', () => {
         );
         await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
         expect(container.querySelectorAll('img')).toHaveLength(2);
+        await act(async () => container.querySelectorAll<HTMLButtonElement>('button[aria-label^="View "]')[0]!.click());
+        expect(document.body.querySelectorAll('[data-slot="lightbox-thumb"]')).toHaveLength(2);
+        await act(async () =>
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+        );
+        expect(document.body.querySelectorAll('[data-slot="lightbox-thumb"]')[1]?.getAttribute('aria-current')).toBe(
+            'true'
+        );
         expect(getAttachment).toHaveBeenCalledWith(file);
         expect(container.textContent).not.toContain('Details');
         expect(container.textContent).not.toContain('/attachments/');

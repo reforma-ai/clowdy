@@ -2,6 +2,7 @@ import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, runInAction } from 'mobx';
 
 import { type Transport, TransportError } from '../../daemon/transport';
+import { cachedBranchListing, clearBranchListing, readBranchListing } from './branchListings';
 import { type PlaceFacts, placeRef } from './gitFacts';
 
 import type { GitSwitchRequest, GitSwitchResult } from '@clowdy/protocol';
@@ -48,6 +49,8 @@ export class BranchSwitch {
         /** Asks for a new round of reads of the place's facts and of the folder's branch. */
         private readonly refresh: () => void
     ) {
+        const cached = cachedBranchListing(transport, facts.key);
+        this.listing = cached?.isRepository ? cached : undefined;
         makeAutoObservable<BranchSwitch, 'transport' | 'refresh'>(this, {
             facts: false,
             transport: false,
@@ -66,11 +69,13 @@ export class BranchSwitch {
         const { key } = this.facts;
 
         runInAction(() => {
+            const cached = cachedBranchListing(this.transport, key);
+            if (cached) this.listing = cached.isRepository ? cached : undefined;
             this.loading = true;
         });
 
         try {
-            const answer = await this.transport.getGitBranches(key.projectId, placeRef(key));
+            const answer = await readBranchListing(this.transport, key);
 
             runInAction(() => {
                 if (request !== this.#latest) return;
@@ -111,6 +116,7 @@ export class BranchSwitch {
             runInAction(() => {
                 // The old list says the old branch is the current one.
                 this.listing = undefined;
+                clearBranchListing(this.transport, this.facts.key);
 
                 if (result.warning !== undefined) this.warning = { branch, line: result.warning };
             });
@@ -150,6 +156,7 @@ export class BranchSwitch {
         } finally {
             runInAction(() => {
                 this.listing = undefined;
+                clearBranchListing(this.transport, this.facts.key);
             });
             this.#end();
         }

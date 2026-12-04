@@ -5,7 +5,18 @@ import { ReactNodeViewRenderer } from '@tiptap/react';
 
 import { RichInputMentionNodeView } from './RichInputMentionNodeView';
 
-const MENTION_KINDS = new Set(['file', 'variable', 'layer', 'command', 'link', 'integration', 'task', 'doc', 'chat']);
+const MENTION_KINDS = new Set([
+    'file',
+    'variable',
+    'layer',
+    'command',
+    'link',
+    'integration',
+    'task',
+    'doc',
+    'chat',
+    'attachment',
+]);
 
 /** Reject malformed clipboard atoms so their visible text is preserved by the HTML parser. */
 export function isComposerMentionElement(element: Element): boolean {

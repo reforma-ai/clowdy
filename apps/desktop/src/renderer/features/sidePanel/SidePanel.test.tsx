@@ -17,6 +17,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { FloatingSideChats } from '../sideChats/FloatingSideChats';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
+import { railLabels } from './railLabelsPreference';
 import { SidePanelLayout } from './SidePanelLayout';
 import { SidePanelRail } from './SidePanelRail';
 
@@ -1038,4 +1039,49 @@ it('closes and reopens floating side chats with the actual rail button', async (
     expect(side.visible).toBe(false);
     await press(button);
     expect(side.visible).toBe(true);
+});
+
+describe('the labels of the rail', () => {
+    afterEach(() => railLabels.setShown(true));
+
+    it('are under the icons by default', async () => {
+        await draw(<Frame />);
+
+        expect(tab('Files')!.textContent).toBe('Files');
+        expect(settingsItem()).not.toBeUndefined();
+        expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Side chats')).toBe(
+            true
+        );
+    });
+
+    it('are dropped from every item of the rail when the preference is off, and each keeps its name for screen readers and its tooltip', async () => {
+        railLabels.setShown(false);
+        await draw(<Frame />);
+
+        // Every item of the rail but the mascot in its corner: the tabs, Side chats and Settings.
+        const items = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(
+            button => button.getAttribute('aria-label') !== 'Poke mascot'
+        );
+
+        expect(items.map(button => button.getAttribute('aria-label'))).toEqual([
+            'Info',
+            'Files',
+            'Changes',
+            'Docs',
+            'Terminal',
+            'Tasks',
+            'Side chats',
+            'Settings',
+        ]);
+        expect(items.map(button => button.textContent)).toEqual(items.map(() => ''));
+        expect(items.flatMap(button => [...button.querySelectorAll('[class*="label"]')])).toEqual([]);
+    });
+
+    it('come back when the preference is turned on again', async () => {
+        railLabels.setShown(false);
+        await draw(<Frame />);
+        act(() => railLabels.setShown(true));
+
+        expect(tab('Files')!.textContent).toBe('Files');
+    });
 });

@@ -74,7 +74,7 @@ export const NotificationsPage = observer(function NotificationsPage({
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
                         title="Notify me about"
-                        description="Choose which chat events show a notification"
+                        description="Choose which chat events play sounds and show notifications"
                     >
                         <Select
                             aria-label="Notify me about"
@@ -89,7 +89,25 @@ export const NotificationsPage = observer(function NotificationsPage({
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
                     </SettingsLayout.Row>
-                    
+
+                    <SettingsLayout.Row
+                        title="In the open chat"
+                        description="What happens when the chat is open and the window is focused"
+                    >
+                        <Select
+                            aria-label="In the open chat"
+                            size="sm"
+                            items={OPEN_CHAT_OPTIONS}
+                            selectedKey={preferences.openChat}
+                            onSelectionChange={(key: unknown) => {
+                                const choice = OPEN_CHAT_OPTIONS.find(option => option.id === key);
+                                if (choice) preferences.setOpenChat(choice.id);
+                            }}
+                        >
+                            {option => <ListBoxItem id={option.id} text={option.label} />}
+                        </Select>
+                    </SettingsLayout.Row>
+
                     <SettingsLayout.Row
                         title="Show notifications as"
                         description={
@@ -139,24 +157,6 @@ export const NotificationsPage = observer(function NotificationsPage({
                         </Box>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="In the open chat"
-                        description="What happens when the chat is open and the window is focused"
-                    >
-                        <Select
-                            aria-label="In the open chat"
-                            size="sm"
-                            items={OPEN_CHAT_OPTIONS}
-                            selectedKey={preferences.openChat}
-                            onSelectionChange={(key: unknown) => {
-                                const choice = OPEN_CHAT_OPTIONS.find(option => option.id === key);
-                                if (choice) preferences.setOpenChat(choice.id);
-                            }}
-                        >
-                            {option => <ListBoxItem id={option.id} text={option.label} />}
-                        </Select>
-                    </SettingsLayout.Row>
-
-                    <SettingsLayout.Row
                         title="Replies while agents work"
                         description="Notify when a chat replies while nested agents or threads are still working"
                     >
@@ -171,7 +171,7 @@ export const NotificationsPage = observer(function NotificationsPage({
             </SettingsLayout.Section>
             <SettingsLayout.Section
                 title="Sounds"
-                description="Sounds play for chats and threads independently of notifications"
+                description="Sounds follow your choices in Notify me about and In the open chat"
             >
                 <SettingsLayout.Card divided>
                     <SoundRow

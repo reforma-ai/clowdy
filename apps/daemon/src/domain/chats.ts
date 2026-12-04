@@ -312,6 +312,7 @@ export function stoppedSubtree(store: Store, chat: Chat): Chat[] {
 export function deleteChat(store: Store, chatId: string, attachments: AttachmentsService): string[] {
     return store.tx(() => {
         const chats = stoppedSubtree(store, requireChat(store, chatId));
+        store.assertIdleSessionsStopped({ chatIds: new Set(chats.map(chat => chat.id)) });
         for (const each of chats) assertChatAvailable(store, each.id);
         const workspaceIds = new Set(chats.flatMap(each => (each.workspace ? [each.workspace.id] : [])));
         const runIds = chats.reverse().flatMap(each => {

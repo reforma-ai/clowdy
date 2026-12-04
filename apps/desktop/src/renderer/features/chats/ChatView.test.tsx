@@ -1023,10 +1023,11 @@ describe('Fork in a chat', () => {
         const row = forkButtons()[0].closest('[data-message]')!;
 
         expect(row.textContent).toContain(ANSWER);
-        // Reply and Copy stay before it.
+        // Copy and Reply stay before it.
         expect([...row.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual([
-            'Reply',
             'Copy message',
+            'Reply',
+            'Reply in side chat',
             'Fork',
         ]);
     });
@@ -1545,7 +1546,7 @@ describe('Edit in a chat', () => {
     });
 
     describe('the button', () => {
-        it("is drawn under the person's messages the daemon marked, between Reply and Copy, and under no other", async () => {
+        it("is drawn under the person's messages the daemon marked, after Reply, and under no other", async () => {
             await start(undefined, withTurns());
             await draw('c-2');
 
@@ -1555,9 +1556,9 @@ describe('Edit in a chat', () => {
 
             expect(row.textContent).toContain(FIRST);
             expect([...row.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual([
+                'Copy message',
                 'Reply',
                 'Edit message',
-                'Copy message',
             ]);
             // The steer has a row and no flag.
             expect(
