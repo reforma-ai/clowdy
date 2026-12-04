@@ -104,9 +104,9 @@ export function MessageActions({ text, at, align, actions }: MessageActionsProps
                                 variant="filling"
                                 size="xs"
                                 iconOnly
-                                tooltip="Reply in Ask"
+                                tooltip="Ask in a side chat"
                                 tooltipPlacement="bottom"
-                                aria-label="Reply in Ask"
+                                aria-label="Ask in a side chat"
                                 onPress={open}
                             >
                                 <NewChat />
