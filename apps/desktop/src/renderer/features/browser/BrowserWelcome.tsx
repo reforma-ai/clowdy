@@ -49,7 +49,7 @@ export function BrowserWelcome({
                     <Button
                         variant="filling"
                         color="secondary"
-                        size="xs"
+                        size="sm"
                         className={styles.dismiss}
                         onPress={() => {
                             dismissBrowserImportOffer();
