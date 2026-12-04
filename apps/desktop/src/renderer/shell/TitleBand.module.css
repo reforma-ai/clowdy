@@ -39,7 +39,7 @@
     min-width: 0;
     max-width: 100%;
     padding-right: max(
-        0px,
+        calc(52px - var(--side-rail-width)),
         calc(var(--titlebar-inset-end) - var(--side-rail-width) + var(--spacing-lg) * sign(var(--titlebar-inset-end)))
     );
 }

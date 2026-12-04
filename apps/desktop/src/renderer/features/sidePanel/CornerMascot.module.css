@@ -1,7 +1,10 @@
 .host {
     position: relative;
     flex-shrink: 0;
-    height: var(--title-band-height);
+    align-self: flex-end;
+    width: max(100%, 51px);
+    height: max(var(--title-band-height), 42px);
+    margin-bottom: calc(var(--title-band-height) - max(var(--title-band-height), 42px));
     overflow: hidden;
     pointer-events: none;
 }
