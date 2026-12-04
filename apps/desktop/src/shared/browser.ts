@@ -30,7 +30,9 @@ export type BrowserCommand =
     | { type: 'navigate'; url: string }
     | { type: 'openExternal'; id: string }
     | { type: 'back' | 'forward' | 'reload' | 'stop' }
-    | { type: 'bounds'; bounds: BrowserBounds | null };
+    | { type: 'bounds'; bounds: BrowserBounds | null }
+    /** The space (project) the window shows, or none: the browser shows the tabs of that space, and a tab opened now belongs to it. */
+    | { type: 'space'; space: string | null };
 
 /** Addresses that can be handed to the system browser. */
 export function externalBrowserUrl(value: string): string | null {

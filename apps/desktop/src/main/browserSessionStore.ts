@@ -6,8 +6,10 @@ import { localFileUrl } from '../shared/browser';
 
 /** Only encrypted, restorable web addresses (and files of this computer) and titles are kept across launches. */
 export interface SavedBrowserSession {
-    tabs: Array<{ url: string; title: string; interrupted?: boolean }>;
-    selected: number;
+    /** `space` is the project the tab belongs to; a tab saved before spaces were kept has none. */
+    tabs: Array<{ url: string; title: string; space?: string; interrupted?: boolean }>;
+    /** For each space (`''` for tabs that have none), the index in `tabs` of its selected tab. */
+    selected: Record<string, number>;
 }
 
 export interface BrowserSessionCipher {
@@ -20,23 +22,36 @@ const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_TABS = 2000;
 const SAVE_DELAY_MS = 400;
 
+/** The newest format of the saved session. Version 1 had no spaces and one selected tab; it is still read. */
+const VERSION = 2;
+const MAX_SPACE_LENGTH = 128;
+
 /** Treat a damaged or edited state file as untrusted input. Object URLs do not survive a restart. */
 export function parseSavedBrowserSession(value: unknown): SavedBrowserSession | undefined {
     if (!value || typeof value !== 'object') return undefined;
     const record = value as Record<string, unknown>;
-    if (
-        record.version !== 1 ||
-        !Array.isArray(record.tabs) ||
-        record.tabs.length > MAX_TABS ||
-        !Number.isSafeInteger(record.selected)
-    )
+    const legacy = record.version === 1;
+    if ((!legacy && record.version !== VERSION) || !Array.isArray(record.tabs) || record.tabs.length > MAX_TABS)
         return undefined;
+    // The tab each space selected, by its index in the tabs as they were written.
+    const written: Record<string, number> = {};
+    if (legacy) {
+        if (!Number.isSafeInteger(record.selected)) return undefined;
+        written[''] = record.selected as number;
+    } else {
+        if (!record.selected || typeof record.selected !== 'object' || Array.isArray(record.selected)) return undefined;
+        for (const [space, index] of Object.entries(record.selected)) {
+            if (space.length <= MAX_SPACE_LENGTH && Number.isSafeInteger(index)) written[space] = index as number;
+        }
+    }
     const tabs: SavedBrowserSession['tabs'] = [];
-    let selected = -1;
+    const kept = new Map<number, number>();
     for (const [index, candidate] of record.tabs.entries()) {
         if (!candidate || typeof candidate !== 'object') continue;
-        const { url, title, interrupted } = candidate as Record<string, unknown>;
+        const { url, title, space, interrupted } = candidate as Record<string, unknown>;
         if (typeof url !== 'string' || url.length > 8192 || typeof title !== 'string') continue;
+        if (space !== undefined && (typeof space !== 'string' || space === '' || space.length > MAX_SPACE_LENGTH))
+            continue;
         const parsed = URL.parse(url);
         const safe =
             url === 'about:blank' ||
@@ -47,10 +62,23 @@ export function parseSavedBrowserSession(value: unknown): SavedBrowserSession | 
                 !parsed.username &&
                 !parsed.password);
         if (!safe) continue;
-        if (index === record.selected) selected = tabs.length;
-        tabs.push({ url, title: title.slice(0, 512), ...(interrupted === true && { interrupted: true }) });
+        kept.set(index, tabs.length);
+        tabs.push({
+            url,
+            title: title.slice(0, 512),
+            ...(space !== undefined && { space }),
+            ...(interrupted === true && { interrupted: true }),
+        });
     }
-    return { tabs, selected: tabs.length === 0 ? -1 : selected < 0 ? 0 : selected };
+    const selected: Record<string, number> = {};
+    for (const [space, index] of Object.entries(written)) {
+        const at = kept.get(index);
+        // A tab that is not kept, or that is of another space, selects nothing: the space starts on its first tab.
+        if (at !== undefined && (tabs[at]?.space ?? '') === space) selected[space] = at;
+    }
+    // Version 1 started on the first tab when its selected one was gone.
+    if (legacy && tabs.length > 0 && selected[''] === undefined) selected[''] = 0;
+    return { tabs, selected };
 }
 
 /** One writer serializes atomic snapshots; no plaintext fallback is ever written. */
@@ -108,7 +136,7 @@ export class BrowserSessionStore {
     }
 
     schedule(snapshot: SavedBrowserSession): void {
-        const parsed = parseSavedBrowserSession({ version: 1, ...snapshot });
+        const parsed = parseSavedBrowserSession({ version: VERSION, ...snapshot });
         if (!parsed) {
             this.#onError();
             return;
@@ -133,7 +161,7 @@ export class BrowserSessionStore {
                         if (this.#preservingExisting) throw new Error('Existing browser session could not be read');
                         if (!(await this.refreshAvailability())) throw new Error('Secure storage unavailable');
                         const encrypted = await this.#cipher.encryptStringAsync(
-                            JSON.stringify({ version: 1, ...snapshot })
+                            JSON.stringify({ version: VERSION, ...snapshot })
                         );
                         if (encrypted.length > MAX_FILE_BYTES) throw new Error('Browser session is too large');
                         const temporary = path.join(path.dirname(this.#file), `.browser-session-${randomUUID()}.tmp`);

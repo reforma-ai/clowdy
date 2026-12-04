@@ -14,6 +14,13 @@ import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../shared/browser';
 import type { SavedBrowserSession } from './browserSessionStore';
 
+/** Every tab of every space, as the saved session keeps them (`BrowserViews.snapshot`). */
+export interface BrowserSnapshot {
+    tabs: Array<{ url: string; title: string; space: string | null }>;
+    /** The tab each space had selected, by its index in `tabs`; `space` is null for tabs that have none. */
+    selected: Array<{ space: string | null; index: number }>;
+}
+
 interface Tab {
     id: string;
     view: WebContentsView;
@@ -27,6 +34,8 @@ interface Tab {
     lazy?: boolean;
     /** A tab opened for an agent of a remote environment may not reach loopback addresses. Nothing opens one while remote control is refused. */
     remoteRestricted?: boolean;
+    /** The space (project) the tab belongs to. Null for a tab of a saved session that did not keep one, which the first space shown takes. */
+    space: string | null;
 }
 
 /** Websites should see Chromium rather than an app-specific product identifier. */
@@ -118,7 +127,12 @@ export class BrowserViews {
     readonly #closeWaiters = new Map<number, () => void>();
     #closingAll = false;
     #closeAllTask: Promise<boolean> | undefined;
+    /** The space the window shows: its tabs are on show, the tabs of the other spaces are kept, hidden. */
+    #space: string | null = null;
+    /** The selected tab of the shown space. */
     #selected: string | null = null;
+    /** The selected tab of each space that is not shown. */
+    readonly #selection = new Map<string | null, string>();
     #bounds: BrowserBounds | null = null;
 
     constructor(window: BrowserWindow, session: Session, notify: (state: BrowserState) => void) {
@@ -128,9 +142,14 @@ export class BrowserViews {
         window.once('closed', () => this.dispose());
     }
 
+    #tabsOf(space: string | null): Tab[] {
+        return this.#tabs.filter(tab => tab.space === space);
+    }
+
+    /** The shown space's tabs. */
     state(): BrowserState {
         return {
-            tabs: this.#tabs.map((tab): BrowserTabState => {
+            tabs: (this.#space === null ? [] : this.#tabsOf(this.#space)).map((tab): BrowserTabState => {
                 const { id, view, error } = tab;
                 const contents = view.webContents;
                 return {
@@ -152,16 +171,79 @@ export class BrowserViews {
         if (!this.#window.isDestroyed()) this.#notify(this.state());
     }
 
+    /** Every tab of every space, and the tab each space has selected (by its index in `tabs`), for the saved session. */
+    snapshot(): BrowserSnapshot {
+        const chosen = new Map(this.#selection);
+        if (this.#selected !== null) chosen.set(this.#space, this.#selected);
+        const selected: Array<{ space: string | null; index: number }> = [];
+        for (const [space, id] of chosen) {
+            const index = this.#tabs.findIndex(tab => tab.id === id);
+            if (index >= 0) selected.push({ space, index });
+        }
+        return {
+            tabs: this.#tabs.map(tab => ({
+                url: tab.view.webContents.getURL() || tab.savedUrl || '',
+                title: tab.view.webContents.getTitle() || tab.savedTitle || '',
+                space: tab.space,
+            })),
+            selected,
+        };
+    }
+
+    /** Remembers the shown space's selected tab, before another space is shown. */
+    #leave(): void {
+        if (this.#selected !== null) this.#selection.set(this.#space, this.#selected);
+    }
+
+    /** Selects the tab a space had selected, or its first. With no space shown nothing is selected, and the tabs of a session that kept no space wait for the first one. */
+    #enter(space: string | null): void {
+        if (space === null) {
+            this.#selected = null;
+            return;
+        }
+        const own = this.#tabsOf(space);
+        const remembered = this.#selection.get(space);
+        this.#selected = own.find(tab => tab.id === remembered)?.id ?? own[0]?.id ?? null;
+        this.#selection.delete(space);
+    }
+
+    /** Shows the tabs of this space, and hides those of the one before. Tabs of a saved session that kept no space go to the first space shown. */
+    setSpace(space: string | null): void {
+        if (space === this.#space) return;
+        this.#leave();
+        this.#space = space;
+        if (space !== null) {
+            const orphans = this.#tabsOf(null);
+            const chosen = this.#selection.get(null);
+            for (const tab of orphans) tab.space = space;
+            if (orphans.length > 0) {
+                this.#selection.delete(null);
+                if (chosen !== undefined && !this.#selection.has(space)) this.#selection.set(space, chosen);
+            }
+        }
+        this.#enter(space);
+        this.#activateSelected();
+        this.#show();
+        this.#emit();
+    }
+
     /** Restore background tabs without contacting their sites until selected. */
     restore(saved: SavedBrowserSession): void {
         if (this.#tabs.length || this.#closingAll) return;
+        const created: Tab[] = [];
         for (const item of saved.tabs) {
-            const tab = this.#create(undefined, false);
+            const tab = this.#create(undefined, false, item.space ?? null);
             tab.savedUrl = item.url;
             tab.savedTitle = item.title;
             tab.lazy = true;
+            created.push(tab);
         }
-        this.#selected = this.#tabs[saved.selected]?.id ?? this.#tabs[0]?.id ?? null;
+        this.#selection.clear();
+        for (const [key, index] of Object.entries(saved.selected)) {
+            const tab = created[index];
+            if (tab) this.#selection.set(key === '' ? null : key, tab.id);
+        }
+        this.#enter(this.#space);
         this.#activateSelected();
         this.#show();
         this.#emit();
@@ -176,7 +258,8 @@ export class BrowserViews {
 
     #show(): void {
         for (const tab of this.#tabs) {
-            const visible = tab.id === this.#selected && this.#bounds !== null && tab.error === null;
+            const visible =
+                tab.id === this.#selected && tab.space === this.#space && this.#bounds !== null && tab.error === null;
             tab.container.setVisible(visible);
             if (visible && this.#bounds) {
                 const { width, height } = this.#bounds;
@@ -187,7 +270,7 @@ export class BrowserViews {
         }
     }
 
-    #create(existing?: WebContents, activate = true): Tab {
+    #create(existing: WebContents | undefined, activate: boolean, space: string | null): Tab {
         const view = new WebContentsView(
             existing
                 ? { webContents: existing }
@@ -212,20 +295,31 @@ export class BrowserViews {
         mask.setBorderRadius(BROWSER_RADIUS);
         container.addChildView(mask);
         mask.addChildView(view);
-        const tab: Tab = { id: randomUUID(), view, container, mask, error: null };
+        const tab: Tab = { id: randomUUID(), view, container, mask, error: null, space };
         const contents = view.webContents;
         this.#tabs.push(tab);
         container.setVisible(false);
         this.#window.contentView.addChildView(container);
-        if (activate || this.#selected === null) this.#selected = tab.id;
+        if (space !== null && space === this.#space) {
+            if (activate || this.#selected === null) this.#selected = tab.id;
+        } else if (activate || !this.#selection.has(space)) this.#selection.set(space, tab.id);
         this.#secure(contents);
         contents.once('destroyed', () => {
             tab.faviconRequest?.abort();
             const index = this.#tabs.indexOf(tab);
             if (index < 0) return;
-            const selected = this.#selected === tab.id;
+            // Its neighbor in its own space takes the selection.
+            const peers = this.#tabsOf(tab.space);
+            const position = peers.indexOf(tab);
             this.#tabs.splice(index, 1);
-            if (selected) this.#selected = this.#tabs[Math.min(index, this.#tabs.length - 1)]?.id ?? null;
+            const remaining = peers.filter(peer => peer !== tab);
+            const next = remaining[Math.min(position, remaining.length - 1)]?.id ?? null;
+            if (tab.space !== null && tab.space === this.#space) {
+                if (this.#selected === tab.id) this.#selected = next;
+            } else if (this.#selection.get(tab.space) === tab.id) {
+                if (next === null) this.#selection.delete(tab.space);
+                else this.#selection.set(tab.space, next);
+            }
             if (!this.#window.isDestroyed()) {
                 this.#window.contentView.removeChildView(container);
                 if (!this.#closingAll) this.#activateSelected();
@@ -444,7 +538,9 @@ export class BrowserViews {
             if (this.#tabs.find(tab => tab.view.webContents === contents)?.remoteRestricted) return { action: 'deny' };
             if (this.#remoteBlocked(contents, url)) return { action: 'deny' };
             if (this.#closingAll) return { action: 'deny' };
-            if (!browserUrl(url)) {
+            // A page that is a file may open another file in a tab (a link with `target="_blank"` in a folder of pages), though not in a window; a web page may open no file.
+            const localTab = disposition !== 'new-window' && localFileUrl(contents.getURL()) && localFileUrl(url);
+            if (!browserUrl(url) && !localTab) {
                 offerExternal(url);
                 return { action: 'deny' };
             }
@@ -465,7 +561,8 @@ export class BrowserViews {
                 action: 'allow',
                 createWindow: options => {
                     const existing = (options as typeof options & { webContents?: WebContents }).webContents;
-                    const tab = this.#create(existing, disposition !== 'background-tab');
+                    const opener = this.#tabs.find(item => item.view.webContents === contents);
+                    const tab = this.#create(existing, disposition !== 'background-tab', opener?.space ?? this.#space);
                     if (!existing) setImmediate(() => void tab.view.webContents.loadURL(url).catch(() => undefined));
                     return tab.view.webContents;
                 },
@@ -497,7 +594,8 @@ export class BrowserViews {
         if (this.#closingAll) throw new Error('Browser is closing');
         const safe = browserUserUrl(url);
         if (!safe) throw new Error('Invalid browser address');
-        const tab = this.#create();
+        if (this.#space === null) throw new Error('No space is open');
+        const tab = this.#create(undefined, true, this.#space);
         tab.savedUrl = safe;
         void tab.view.webContents.loadURL(safe).catch(() => undefined);
     }
@@ -511,7 +609,7 @@ export class BrowserViews {
                 // A file that is already open is shown again, loaded afresh, rather than opened a second time: it is what the person reopens after the file changed.
                 const file = command.url ? localFileUrl(command.url) : null;
                 const open = file
-                    ? this.#tabs.find(
+                    ? this.#tabsOf(this.#space).find(
                           item =>
                               withoutFragment(item.view.webContents.getURL() || item.savedUrl || '') ===
                               withoutFragment(file)
@@ -525,13 +623,13 @@ export class BrowserViews {
                 break;
             }
             case 'select':
-                if (this.#tabs.some(item => item.id === command.id)) {
+                if (this.#tabsOf(this.#space).some(item => item.id === command.id)) {
                     this.#selected = command.id;
                     this.#activateSelected();
                 }
                 break;
             case 'close': {
-                const closing = this.#tabs.find(item => item.id === command.id);
+                const closing = this.#tabsOf(this.#space).find(item => item.id === command.id);
                 if (closing && !closing.view.webContents.isDestroyed())
                     closing.view.webContents.close({ waitForBeforeUnload: true });
                 break;
@@ -560,6 +658,9 @@ export class BrowserViews {
                 break;
             case 'bounds':
                 this.#bounds = command.bounds;
+                break;
+            case 'space':
+                this.setSpace(command.space);
                 break;
         }
         this.#show();
@@ -848,6 +949,11 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
         case 'close':
         case 'openExternal':
             if (typeof input.id === 'string' && input.id.length <= 128) return { type: input.type, id: input.id };
+            break;
+        case 'space':
+            if (input.space === null) return { type: 'space', space: null };
+            if (typeof input.space === 'string' && input.space.length > 0 && input.space.length <= 128)
+                return { type: 'space', space: input.space };
             break;
         case 'bounds': {
             if (input.bounds === null) return { type: 'bounds', bounds: null };
