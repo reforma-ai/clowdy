@@ -184,7 +184,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-304 packages from the production dependencies of the desktop app and the daemon, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+305 packages from the production dependencies of the desktop app and the daemon, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -490,6 +490,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `vfile-message` | 4.0.4 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/vfile/vfile-message |
 | `w3c-keyname` | 2.2.8 | MIT | Copyright (C) 2016 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/marijnh/w3c-keyname |
 | `web-namespaces` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/web-namespaces |
+| `ws` | 8.23.0 | MIT | Copyright (c) 2011 Einar Otto Stangvik \<einaros@gmail.com\><br>Copyright (c) 2013 Arnout Kazemier and contributors<br>Copyright (c) 2016 Luigi Pinca and contributors | https://github.com/websockets/ws |
 | `zod` | 4.6.7 | MIT | Copyright (c) 2025 Colin McDonnell | https://github.com/colinhacks/zod |
 | `zwitch` | 2.0.4 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/zwitch |
 

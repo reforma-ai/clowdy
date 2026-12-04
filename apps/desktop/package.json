@@ -41,11 +41,13 @@
         "react-dom": "^19.2.8",
         "snappyjs": "0.7.0",
         "streamdown": "2.7.1",
-        "tinykeys": "4.0.1"
+        "tinykeys": "4.0.1",
+        "ws": "8.23.0"
     },
     "devDependencies": {
         "@clowdy/config-typescript": "workspace:*",
         "@types/snappyjs": "0.7.1",
+        "@types/ws": "8.18.2",
         "electron": "45.2.1",
         "electron-builder": "^26.18.0",
         "js-yaml": "4.3.2",
