@@ -1,4 +1,10 @@
-import { FS_VERSION_HEADER, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
+import {
+    FS_VERSION_HEADER,
+    MAX_TERMINAL_INPUT_BYTES,
+    PROTOCOL_HEADER,
+    PROTOCOL_VERSION,
+    tokenFromTerminalProtocols,
+} from '@clowdy/protocol';
 
 import { CommandError, invalid, TooLargeError } from '../errors';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT } from './body';
@@ -8,9 +14,12 @@ import { bodyTooLarge, failure, forbidden, unauthorized } from './responses';
 import { createRoutes } from './routes';
 import { openTerminalStream, terminalRoutes, terminalSocket, terminalStreamId } from './terminals';
 
-import type { Server } from 'bun';
+import type { Server, ServerWebSocket } from 'bun';
+import type { BrowserConnection } from '../browser/broker';
 import type { Services } from '../commands';
 import type { TerminalSocketData } from './terminals';
+
+type SocketData = TerminalSocketData | { browser: true };
 
 export interface ServerOptions {
     services: Services;
@@ -38,7 +47,7 @@ export function startServer({
     heartbeatMs,
     shutdown,
     direct,
-}: ServerOptions): Server<TerminalSocketData> {
+}: ServerOptions): Server<SocketData> {
     const { config } = services;
     const context = {
         services,
@@ -103,7 +112,7 @@ export function startServer({
     }
 
     /** `undefined` when the request became a WebSocket: Bun answers it then. */
-    async function handle(request: Request, socketServer: Server<TerminalSocketData>): Promise<Response | undefined> {
+    async function handle(request: Request, socketServer: Server<SocketData>): Promise<Response | undefined> {
         const origin = request.headers.get('origin');
 
         const host = request.headers.get('host');
@@ -117,10 +126,37 @@ export function startServer({
         }
 
         // A terminal's stream is a WebSocket, which a page opens without CORS and without headers: the token comes as a subprotocol, and the origin was checked above.
-        const streamId = terminalStreamId(request, new URL(request.url).pathname);
+        const pathname = new URL(request.url).pathname;
+        if (pathname === '/v1/browser/control' && request.method === 'GET') {
+            if (origin !== null) return forbidden('Browser control requires a desktop connection');
+            const offered = request.headers.get('sec-websocket-protocol');
+            const token = tokenFromTerminalProtocols(offered);
+            if (
+                !tokenMatches(
+                    token === undefined ? request.headers.get('authorization') : `Bearer ${token}`,
+                    config.token
+                )
+            )
+                return unauthorized();
+            if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+                return failure('invalid', 'Expected a WebSocket');
+            const headers = offered?.split(',').some(part => part.trim() === 'clowdy.browser.v1')
+                ? { 'sec-websocket-protocol': 'clowdy.browser.v1' }
+                : undefined;
+            return socketServer.upgrade(request, { data: { browser: true }, headers })
+                ? undefined
+                : failure('internal', 'The connection could not be upgraded');
+        }
+        const streamId = terminalStreamId(request, pathname);
 
         if (streamId !== undefined) {
-            return openTerminalStream(request, socketServer, services.terminals, config.token, streamId);
+            return openTerminalStream(
+                request,
+                socketServer as Server<TerminalSocketData>,
+                services.terminals,
+                config.token,
+                streamId
+            );
         }
 
         // The version of a file is a header a page may read only when it is exposed.
@@ -166,13 +202,71 @@ export function startServer({
         return response;
     }
 
-    const server: Server<TerminalSocketData> = Bun.serve<TerminalSocketData>({
+    const terminal = terminalSocket(services.terminals);
+    const browsers = new WeakMap<ServerWebSocket<SocketData>, BrowserConnection>();
+    const server: Server<SocketData> = Bun.serve<SocketData>({
         hostname: direct?.host ?? '127.0.0.1',
         port: direct?.port ?? config.port,
         // Bun applies one limit to every route; the biggest body any of them takes (an upload) is what it may let in.
         maxRequestBodySize: Math.max(JSON_BODY_LIMIT, ...routes.map(candidate => candidate.maxBody ?? 0)),
         fetch: (request, socketServer) => handle(request, socketServer),
-        websocket: terminalSocket(services.terminals),
+        websocket: {
+            idleTimeout: 120,
+            sendPings: true,
+            maxPayloadLength: 4 * 1024 * 1024 + 32768,
+            open(socket) {
+                if ('terminalId' in socket.data) return terminal.open?.(socket as ServerWebSocket<TerminalSocketData>);
+                const connection: BrowserConnection = {
+                    send: message => {
+                        if (socket.send(JSON.stringify(message)) <= 0)
+                            throw new Error('Browser connection unavailable');
+                    },
+                    close: () => socket.close(1001, 'Browser connection replaced'),
+                };
+                browsers.set(socket, connection);
+                services.browser.connect(connection);
+            },
+            message(socket, message) {
+                if ('terminalId' in socket.data) {
+                    if (
+                        (typeof message === 'string' ? Buffer.byteLength(message) : message.byteLength) >
+                        MAX_TERMINAL_INPUT_BYTES + 1024
+                    )
+                        return socket.close(1009, 'Message too large');
+                    return terminal.message?.(socket as ServerWebSocket<TerminalSocketData>, message);
+                }
+                const connection = browsers.get(socket);
+                if (!connection || typeof message !== 'string') return socket.close(1008, 'Invalid browser message');
+                try {
+                    const data = JSON.parse(message);
+                    if (data && data.type === 'takeover' && typeof data.leaseId === 'string')
+                        services.browser.takeover(connection, data.leaseId);
+                    else if (
+                        data &&
+                        data.type === 'result' &&
+                        typeof data.leaseId === 'string' &&
+                        typeof data.actionId === 'string' &&
+                        (data.error === undefined || (typeof data.error === 'string' && data.error.length <= 2048))
+                    )
+                        services.browser.reply(connection, data.leaseId, data.actionId, data.result, data.error);
+                    else socket.close(1008, 'Invalid browser message');
+                } catch {
+                    socket.close(1008, 'Invalid browser message');
+                }
+            },
+            drain(socket) {
+                if ('terminalId' in socket.data) terminal.drain?.(socket as ServerWebSocket<TerminalSocketData>);
+            },
+            close(socket, code, reason) {
+                if ('terminalId' in socket.data)
+                    terminal.close?.(socket as ServerWebSocket<TerminalSocketData>, code, reason);
+                else {
+                    const connection = browsers.get(socket);
+                    if (connection) services.browser.disconnect(connection);
+                    browsers.delete(socket);
+                }
+            },
+        },
     });
 
     return server;

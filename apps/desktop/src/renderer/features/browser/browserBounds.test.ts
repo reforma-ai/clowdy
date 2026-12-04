@@ -84,7 +84,7 @@ describe('browser view bounds', () => {
         stop();
     });
 
-    it('keeps the page visible beside floating Ask and restores its width on close', async () => {
+    it('keeps the page width while Ask opens and closes', async () => {
         const host = document.createElement('div');
         host.getBoundingClientRect = () => rect(100, 100, 600, 400);
         document.body.append(host);
@@ -100,11 +100,24 @@ describe('browser view bounds', () => {
         overlay.remove();
         await Promise.resolve();
         flushFrame();
-        expect(states).toEqual([
-            { x: 100, y: 100, width: 600, height: 400 },
-            { x: 100, y: 100, width: 396, height: 400 },
-            { x: 100, y: 100, width: 600, height: 400 },
-        ]);
+        expect(states).toEqual([{ x: 100, y: 100, width: 600, height: 400 }]);
+        stop();
+    });
+
+    it('keeps the full page width when Ask is in its native child window', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(100, 100, 600, 400);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const native = document.createElement('div');
+        native.setAttribute('data-native-overlay', '');
+        native.getBoundingClientRect = () => rect(500, 300, 300, 300);
+        document.body.append(native);
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([{ x: 100, y: 100, width: 600, height: 400 }]);
         stop();
     });
 

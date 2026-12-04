@@ -77,6 +77,7 @@
         "mobx": "^7.0.3",
         "mobx-react-lite": "^5.0.3",
         "react": "^19.2.8",
+        "react-aria": "3.53.1",
         "react-dom": "^19.2.8",
         "snappyjs": "0.7.0",
         "streamdown": "2.7.1",

@@ -6,10 +6,15 @@ import type { RemoteBridge } from './remote';
 export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
+    askOverlayBounds: 'desktop:ask-overlay-bounds',
+    askOverlayCursor: 'desktop:ask-overlay-cursor',
     browserCommand: 'desktop:browser-command',
     browserState: 'desktop:browser-state',
     browserFocusAddress: 'desktop:browser-focus-address',
+    browserPagePointer: 'desktop:browser-page-pointer',
     browserOpenLink: 'desktop:browser-open-link',
+    browserControlRequested: 'desktop:browser-control-requested',
+    browserActiveChat: 'desktop:browser-active-chat',
     browserLinkPreference: 'desktop:browser-link-preference',
     browserImportSources: 'desktop:browser-import-sources',
     browserImport: 'desktop:browser-import',
@@ -194,13 +199,20 @@ export interface NotificationTarget {
  * business logic lives behind the daemon's contract, not behind Electron IPC.
  */
 export interface DesktopBridge {
+    askOverlay?: {
+        setBounds: (bounds: import('./browser').BrowserBounds | null) => Promise<void>;
+        cursorPosition?: () => { x: number; y: number; zoom: number } | null;
+    };
     browser?: {
         command: (command: BrowserCommand) => Promise<BrowserState>;
         importSources: () => Promise<BrowserImportProfile[]>;
         importData: (id: string) => Promise<BrowserImportResult>;
         onState: (listener: (state: BrowserState) => void) => () => void;
         onFocusAddress: (listener: () => void) => () => void;
+        onPagePointer?: (listener: () => void) => () => void;
         onOpenLink: (listener: (url: string) => void) => () => void;
+        onControlRequested?: (listener: (chatId: string) => void) => () => void;
+        setActiveChat?: (chatId: string | null) => Promise<void>;
         setOpenLinksInternally: (enabled: boolean) => Promise<void>;
     };
     titlePointer?: () => Promise<{ x: number; y: number } | null>;

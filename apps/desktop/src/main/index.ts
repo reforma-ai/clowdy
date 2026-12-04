@@ -27,6 +27,7 @@ import { browserAddress } from '../shared/browser';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
+import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
 import { type BootWindow, showBootWindow } from './bootWindow';
 import { BrowserViews, browserUrl, browserUserAgent, installBrowserPermissions, parseBrowserCommand } from './browser';
 import { isChromiumImportSession, readChromiumStorage } from './browser-import/chromium-storage';
@@ -34,7 +35,9 @@ import { configureSnapshotDirectory } from './browser-import/cookie-database';
 import { importFirefoxStorage, writeSiteStorage } from './browser-import/firefox-storage-writer';
 import { BrowserImportService } from './browser-import/service';
 import { BrowserSessionGate } from './browser-import/session-gate';
+import { BrowserControl } from './browserControl';
 import { popupAction } from './browserPopup';
+import { attachBrowserRendererLifecycle } from './browserRendererLifecycle';
 import { BrowserSessionStore } from './browserSessionStore';
 import { bundleRuntime, installBun, installedRipgrep, installedRtk, pruneBunCopies, updatesDir } from './bundle';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
@@ -60,7 +63,7 @@ import {
     sourcesChangedSince,
 } from './daemonKeeper';
 import { registerIpc } from './ipc';
-import { createAppMenu } from './menu';
+import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { attachNativeScroll } from './nativeScroll';
 import { createOpenWith, systemOpenWithDeps } from './openWith';
 import { createOta, type Ota, type RunningBundle } from './ota';
@@ -82,6 +85,7 @@ import {
     windowsBuild,
 } from './security';
 import { createUpdater } from './updater';
+import { zoomBounds } from './zoomBounds';
 
 const OTA_CHECK_INTERVAL_MS = 60 * 60_000;
 /** How long the app waits at launch for the remote environment it was left on, before it asks what to do. */
@@ -104,19 +108,32 @@ let quitRequested = false;
 let restartRequested = false;
 const closingBrowserWindows = new Set<number>();
 const browsers = new Map<number, BrowserViews>();
+const browserActiveChats = new Map<number, string>();
 const browserInitializations = new Map<number, Promise<BrowserViews>>();
 let browserSessionStore: BrowserSessionStore | undefined;
 let browserSessionSaveFailed = false;
+let menuOptions: AppMenuOptions = {};
+
+/** Native View roles must target the owning app window while the Ask child has focus. */
+function refreshAppMenu(focused = BrowserWindow.getFocusedWindow()): void {
+    const owner = focused && askOverlayOwner(focused);
+    Menu.setApplicationMenu(
+        createAppMenu({ ...menuOptions, viewOwner: focused && owner && owner !== focused ? owner : undefined })
+    );
+}
 
 function saveBrowserState(browser: BrowserViews): void {
     if (browser.closingAll || !browserSessionStore) return;
     const state = browser.state();
+    // A leased tab cannot be restored as an interactive user tab before its outstanding agent delivery is fenced.
+    const tabs = state.tabs.filter(tab => !tab.control);
     browserSessionStore.schedule({
-        tabs: state.tabs.map(tab => ({
+        tabs: tabs.map(tab => ({
             url: browserUrl(tab.url) && !tab.url.startsWith('blob:') ? tab.url : 'about:blank',
             title: tab.title,
+            ...(tab.interrupted && { interrupted: true }),
         })),
-        selected: state.tabs.findIndex(tab => tab.id === state.selectedId),
+        selected: tabs.findIndex(tab => tab.id === state.selectedId),
     });
 }
 
@@ -159,6 +176,11 @@ if (app.isPackaged && hasLaunchSwitches(process.argv.slice(1))) {
 
 function start(): void {
     protocol.registerSchemesAsPrivileged([appScheme]);
+    registerAskOverlayIpc(ipcMain);
+    app.on('browser-window-focus', (_event, focused) => refreshAppMenu(focused));
+    // A browser popup is a BaseWindow and need not emit browser-window-focus.
+    // Restore ordinary roles after focus has settled, including on app blur.
+    app.on('browser-window-blur', () => setImmediate(() => refreshAppMenu()));
     // The ID the installer gives its shortcuts (`appId`), so Windows groups the window and notifications under them.
     if (process.platform === 'win32') app.setAppUserModelId('app.clowdy.desktop');
 
@@ -176,10 +198,15 @@ function start(): void {
             browserSessionGate?.observe(contents);
             return;
         }
-        lockNavigation(contents, trustedOrigin, url => {
-            if (internalLinks && !contents.isDestroyed()) contents.send(IPC_CHANNELS.browserOpenLink, url);
-            else void shell.openExternal(url);
-        });
+        lockNavigation(
+            contents,
+            trustedOrigin,
+            url => {
+                if (internalLinks && !contents.isDestroyed()) contents.send(IPC_CHANNELS.browserOpenLink, url);
+                else void shell.openExternal(url);
+            },
+            (url, frameName) => allowAskOverlay(contents, url, frameName)
+        );
     });
 
     // On macOS the app outlives its window, so a second launch may find none.
@@ -208,6 +235,15 @@ function start(): void {
     void app.whenReady().then(async () => {
         restrictPermissions(session.defaultSession, trustedOrigin);
         browserSession = session.fromPartition('persist:clowdy-browser');
+        browserSession.webRequest.onBeforeRequest((details, callback) => {
+            callback({
+                cancel:
+                    details.webContentsId !== undefined &&
+                    [...browsers.values()].some(browser =>
+                        browser.blocksRemoteRequest(details.webContentsId!, details.url)
+                    ),
+            });
+        });
         browserSessionStore = new BrowserSessionStore(
             path.join(app.getPath('userData'), 'browser-session.enc'),
             safeStorage,
@@ -301,6 +337,20 @@ function start(): void {
                 throw new Error('Untrusted sender');
             internalLinks = enabled;
         });
+        ipcMain.handle(IPC_CHANNELS.browserActiveChat, (event, chatId: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                (chatId !== null && (typeof chatId !== 'string' || chatId.length > 200))
+            )
+                throw new Error('Untrusted sender');
+            const window = BrowserWindow.fromWebContents(event.sender);
+            if (!window) throw new Error('Browser window unavailable');
+            if (typeof chatId === 'string') browserActiveChats.set(window.id, chatId);
+            else browserActiveChats.delete(window.id);
+            browsers.get(window.id)?.revokeOtherChats(typeof chatId === 'string' ? chatId : null);
+        });
         ipcMain.handle(IPC_CHANNELS.browserCommand, async (event, input: unknown) => {
             if (
                 !event.senderFrame ||
@@ -311,7 +361,10 @@ function start(): void {
             const window = BrowserWindow.fromWebContents(event.sender);
             if (!window || !browserSession) throw new Error('Browser window unavailable');
             const [width, height] = window.getContentSize();
-            const command = parseBrowserCommand(input, width, height);
+            const zoom = window.webContents.getZoomFactor();
+            const command = parseBrowserCommand(input, Math.ceil(width / zoom), Math.ceil(height / zoom));
+            if (command.type === 'bounds' && command.bounds)
+                command.bounds = zoomBounds(command.bounds, zoom, width, height);
             if (storageGate.busy && command.type !== 'state' && command.type !== 'bounds')
                 throw new Error('Browser site data import is in progress');
             let initialization = browserInitializations.get(window.id);
@@ -337,11 +390,9 @@ function start(): void {
                     window.once('closed', () => {
                         browsers.delete(window.id);
                         browserInitializations.delete(window.id);
+                        browserActiveChats.delete(window.id);
                     });
-                    window.webContents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => {
-                        if (mainFrame) browser.hide();
-                    });
-                    window.webContents.on('render-process-gone', () => browser.hide());
+                    attachBrowserRendererLifecycle(window.webContents, browser);
                     return browser;
                 })();
                 browserInitializations.set(window.id, initialization);
@@ -357,7 +408,7 @@ function start(): void {
                 sessionRestoreAvailable: browserSessionStore?.available && !browserSessionSaveFailed,
             };
         });
-        Menu.setApplicationMenu(createAppMenu());
+        refreshAppMenu();
 
         const release = releaseConfig(app.isPackaged, process.env);
         // The environments of remote hosts and the tunnel to the one in use. Made first: a relaunch ends its `ssh` too.
@@ -496,6 +547,78 @@ function start(): void {
             return undefined;
         });
         const context = currentContext(runtime);
+        const browserControl = new BrowserControl(
+            async (request, isRemote, valid) => {
+                if (isRemote) throw new Error('Browser control is unavailable for remote environments');
+                const window = BrowserWindow.getAllWindows().find(
+                    candidate =>
+                        !candidate.isDestroyed() &&
+                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
+                        browserActiveChats.get(candidate.id) === request.chatId
+                );
+                if (!window) throw new Error('Browser window is unavailable');
+                window.webContents.send(IPC_CHANNELS.browserControlRequested, request.chatId);
+                // The renderer opens the panel and initializes its native view and bounds.
+                const deadline = Date.now() + 10_000;
+                let browser = browsers.get(window.id);
+                while (
+                    (!browser || !browser.controlVisible) &&
+                    Date.now() < deadline &&
+                    valid() &&
+                    !window.isDestroyed()
+                ) {
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                    browser = browsers.get(window.id);
+                }
+                if (!valid() || browserActiveChats.get(window.id) !== request.chatId)
+                    throw new Error('Browser control was revoked');
+                if (!browser?.controlVisible || browserSessionGate?.busy) throw new Error('Browser is unavailable');
+                browser.onTakeover = leaseId => browserControl.takeover(leaseId);
+                return browser.controlAction(
+                    request.leaseId,
+                    request.chatId,
+                    request.action,
+                    isRemote,
+                    () => valid() && browserActiveChats.get(window.id) === request.chatId
+                );
+            },
+            (leaseId, disconnected) => {
+                for (const browser of browsers.values()) browser.revokeControl(leaseId, disconnected);
+            },
+            leaseId => {
+                for (const browser of browsers.values()) browser.releaseControl(leaseId);
+            }
+        );
+        let controlRefresh = false;
+        const refreshControl = async () => {
+            if (controlRefresh) return;
+            controlRefresh = true;
+            try {
+                const source = remote.source();
+                const address =
+                    source === 'local'
+                        ? await attachDaemon(context).then(info => info && daemonAddress(info))
+                        : source === 'tunnel'
+                          ? remote.address()
+                          : undefined;
+                if (source !== remote.source()) return;
+                browserControl.setDaemon(address, source !== 'local');
+            } catch {
+                browserControl.setDaemon(undefined, false);
+            } finally {
+                controlRefresh = false;
+            }
+        };
+        const controlTimer = setInterval(() => void refreshControl(), 2000);
+        remote.onChange(() => {
+            browserControl.close();
+            void refreshControl();
+        });
+        void refreshControl();
+        app.on('will-quit', () => {
+            clearInterval(controlTimer);
+            browserControl.close();
+        });
         // Set when the keeper starts, below; a page cannot ask for a replacement before it has loaded.
         let keeper: DaemonKeeper | undefined;
 
@@ -613,7 +736,9 @@ function start(): void {
 async function showSheet(options: MessageBoxOptions): Promise<number> {
     const window =
         BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find(candidate => candidate.isVisible());
-    const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+    const { response } = window
+        ? await dialog.showMessageBox(askOverlayOwner(window), options)
+        : await dialog.showMessageBox(options);
 
     return response;
 }
@@ -709,16 +834,8 @@ function startUpdates(release: ReleaseConfig, ota: Ota, bundle: RunningBundle): 
             );
     }
 
-    Menu.setApplicationMenu(
-        createAppMenu({
-            checkForUpdates: item => {
-                item.enabled = false;
-                void checkForUpdates().finally(() => {
-                    item.enabled = true;
-                });
-            },
-        })
-    );
+    menuOptions = { updateCheck: createUpdateMenuState(checkForUpdates, refreshAppMenu) };
+    refreshAppMenu();
     void updates?.start();
     void checkBundles();
     setInterval(() => void checkBundles(), OTA_CHECK_INTERVAL_MS);
@@ -918,6 +1035,7 @@ function openWindow(): BrowserWindow {
         )
     );
 
+    attachAskOverlay(window);
     let approved = false;
     let closing = false;
     const cancelApprovedClose = () => {

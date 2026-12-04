@@ -74,7 +74,12 @@ function isTextTarget(target: EventTarget | null): boolean {
  * `Modal` does not make the page behind it inert, so keys typed outside it still reach the page.
  */
 function isOverlayOpen(target: EventTarget | null): boolean {
-    return asElement(target)?.closest(OVERLAYS) != null || document.querySelector('[data-modal-overlay]') !== null;
+    const element = asElement(target);
+    return (
+        element?.closest(OVERLAYS) != null ||
+        element?.ownerDocument.querySelector('[data-modal-overlay]') != null ||
+        document.querySelector('[data-modal-overlay]') !== null
+    );
 }
 
 /** A key event that must not be looked at at all: IME composition (including Safari's late Enter), dead keys, synthetic events with no key. */
@@ -131,7 +136,7 @@ function claim(event: KeyboardEvent) {
  * A command that claims a key calls `preventDefault` and `stopPropagation`, so nothing below (React Aria type-ahead, collection keys) sees it.
  * A key that no live command takes is left alone. Returns the function that removes the listener.
  */
-export function installDispatcher(registry: HotkeyRegistry): () => void {
+export function installDispatcher(registry: HotkeyRegistry, targetDocument: Document = document): () => void {
     let chord: Chord | null = null;
     /** The `code` of the key that a command took when it went down, while it is held. */
     let held: string | null = null;
@@ -259,10 +264,12 @@ export function installDispatcher(registry: HotkeyRegistry): () => void {
 
     const listener = (event: Event) => onKeyDown(event as KeyboardEvent);
 
-    document.addEventListener('keydown', listener, true);
+    targetDocument.addEventListener('keydown', listener, true);
+    targetDocument.defaultView?.addEventListener('blur', cancel);
 
     return () => {
-        document.removeEventListener('keydown', listener, true);
+        targetDocument.removeEventListener('keydown', listener, true);
+        targetDocument.defaultView?.removeEventListener('blur', cancel);
         cancel();
     };
 }

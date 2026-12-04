@@ -1,8 +1,9 @@
 import { join } from 'node:path';
-import { PROTOCOL_VERSION } from '@clowdy/protocol';
+import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
+import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
 import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
@@ -127,6 +128,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
 
         // Before the run service and the driver: an answer to a question carries files as a message does, and both read where they are.
         const attachments = new AttachmentsService(store, config.dataDir);
+        const browser = new BrowserBroker(30_000, store);
         const runs = new RunService(store, config, engines, attachments, agents);
         const power = new PowerService(
             config.dataDir,
@@ -153,6 +155,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 toolsFor(
                     {
                         store,
+                        browser,
                         runs,
                         threads,
                         workflows,
@@ -200,6 +203,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
         const services: Services = {
+            browser,
             config,
             store,
             runs,
@@ -253,6 +257,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
                 // workers' runs are still there to be stopped, and the store is still open.
                 await workflows.shutdown();
+                browser.stop();
                 // Stop delivery timers before the store closes; pending notices remain durable.
                 notices.stop();
                 autopilot.stop();
@@ -328,6 +333,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         };
         removeInfo = writeDaemonInfo(config.dataDir, info);
         unsubscribePower = store.subscribe(events => {
+            for (const event of events) {
+                if (event.data.type === 'run.upserted' && isTerminalRunStatus(event.data.run.status))
+                    browser.closeRun(event.data.run.id);
+            }
             if (events.some(event => ['run.upserted', 'chat.deleted', 'project.deleted'].includes(event.data.type)))
                 power.refresh();
         });

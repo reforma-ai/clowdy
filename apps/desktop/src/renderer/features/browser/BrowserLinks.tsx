@@ -15,15 +15,27 @@ export function BrowserLinks() {
             enabled => void browser.setOpenLinksInternally(enabled),
             { fireImmediately: true }
         );
+        const stopChat = reaction(
+            () => (root.selectedProjectId ? root.ui.forProject(root.selectedProjectId).chatId : null),
+            chatId => void browser.setActiveChat?.(chatId),
+            { fireImmediately: true }
+        );
         const off = browser.onOpenLink(url => {
             const projectId = root.selectedProjectId;
             if (!projectId) return;
             root.ui.forProject(projectId).openSidePanelTab('browser');
             void browser.command({ type: 'new', url }).catch(() => toast.error({ message: 'Couldn’t open the link' }));
         });
+        const offControl = browser.onControlRequested?.(chatId => {
+            const projectId = root.selectedProjectId;
+            if (projectId && root.ui.forProject(projectId).chatId === chatId)
+                root.ui.forProject(projectId).openSidePanelTab('browser');
+        });
         return () => {
             stop();
+            stopChat();
             off();
+            offControl?.();
             void browser.setOpenLinksInternally(false);
         };
     }, [root]);

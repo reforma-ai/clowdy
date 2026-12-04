@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Window } from 'happy-dom';
 import { act } from 'react';
+import { UNSAFE_PortalProvider } from 'react-aria/PortalProvider';
+import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1818,4 +1821,45 @@ describe('a press on a row', () => {
         expect(picks).toEqual([]);
         expect(onList()).toBe(true);
     });
+});
+
+it('keeps the picker working for model choices in a child document', async () => {
+    await setup(opus);
+    const child = new Window();
+    const childBody = child.document.body as unknown as HTMLElement;
+    await act(async () => {
+        root.render(
+            createPortal(
+                <UNSAFE_PortalProvider getContainer={() => childBody}>
+                    <ModelPicker {...props} />
+                </UNSAFE_PortalProvider>,
+                childBody
+            )
+        );
+    });
+    const childDocument = child.document as unknown as Document;
+    await press(childDocument.querySelector('button[aria-label^="Model:"]'));
+    await settle();
+    await press(childDocument.querySelector('button[aria-label="Select model"]'));
+    const selected = childDocument.querySelector('[role="option"][aria-selected="true"]');
+    expect(selected).not.toBeNull();
+    // happy-dom shares constructors between windows; emulate the browser's separate Element realm.
+    Object.defineProperty(Element, Symbol.hasInstance, {
+        configurable: true,
+        value: (value: Element) =>
+            value?.ownerDocument === childDocument
+                ? false
+                : Function.prototype[Symbol.hasInstance].call(Element, value),
+    });
+    try {
+        const enter = new child.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+        await act(async () => selected!.dispatchEvent(enter as unknown as Event));
+        expect(enter.defaultPrevented).toBe(true);
+        expect(childDocument.querySelector('button[aria-label="Select model"]')!.closest('[inert]')).toBeNull();
+        expect(picks).toEqual([]);
+    } finally {
+        delete (Element as unknown as Record<symbol, unknown>)[Symbol.hasInstance];
+        await act(async () => root.render(null));
+        await child.happyDOM.close();
+    }
 });
