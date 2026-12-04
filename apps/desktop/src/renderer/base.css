@@ -29,7 +29,7 @@ body {
 
 body:has([data-side-rail-compact]) {
     --plate-inset: var(--spacing-4);
-    --side-rail-width: var(--spacing-44);
+    --side-rail-width: 38px;
 }
 
 /* ToastRegion is portalled to body, so it inherits these from the window rather than the shell. */

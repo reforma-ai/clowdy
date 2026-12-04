@@ -2,8 +2,8 @@
     /* The plates float on the window's chrome, with a gap between them. */
     --plate-gap: var(--spacing-4);
     --plate-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
-    /* The title band across the top: its height is the one the window's chrome reports (`TITLE_BAR_HEIGHT` and the traffic lights' place in `src/main/security.ts`). */
-    --title-band-height: var(--spacing-44);
+    /* A 30px control with equal room above and below; keep clear of the Windows caption buttons. */
+    --title-band-height: max(calc(var(--spacing-30) + 2 * var(--plate-inset)), var(--titlebar-trailing-height));
 
     display: flex;
     height: 100vh;

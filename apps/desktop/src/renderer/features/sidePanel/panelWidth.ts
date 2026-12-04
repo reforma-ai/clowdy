@@ -16,7 +16,7 @@ export const INFO_PANEL_MAX_WIDTH = 500;
 
 /** The rail at the window's right edge: `--side-rail-width` of `Shell.module.css`. */
 export const SIDE_RAIL_WIDTH = 56;
-export const COMPACT_SIDE_RAIL_WIDTH = 44;
+export const COMPACT_SIDE_RAIL_WIDTH = 38;
 
 /** What the window's plate takes around the list and the chat: the room at its left edge, its own borders and the list's, and half the gap to the panel's plate. Measured in the window, not drawn from the stylesheet. */
 const PAGE_FRAME_WIDTH = 10;

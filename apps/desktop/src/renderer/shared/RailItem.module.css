@@ -6,7 +6,7 @@
     flex-direction: column;
     align-items: center;
     gap: var(--spacing-xs);
-    width: 100%;
+    width: var(--rail-item-width, 100%);
     min-width: 0;
     padding: 0;
     border: 0;
@@ -21,8 +21,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: var(--spacing-32);
-    height: var(--spacing-32);
+    width: var(--rail-glyph-size, var(--spacing-32));
+    height: var(--rail-glyph-size, var(--spacing-32));
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background-color: transparent;
