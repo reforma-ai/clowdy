@@ -371,6 +371,7 @@ function start(): void {
             if (!initialization) {
                 const currentSession = browserSession;
                 initialization = (async () => {
+                    await browserSessionStore?.refreshAvailability();
                     const saved = await browserSessionStore?.load();
                     while (storageGate.busy) await storageGate.whenIdle();
                     if (window.isDestroyed() || closingBrowserWindows.has(window.id))

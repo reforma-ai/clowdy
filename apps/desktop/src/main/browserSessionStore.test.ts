@@ -15,9 +15,9 @@ afterEach(async () => {
 function cipher(available = true): BrowserSessionCipher {
     const transform = (buffer: Buffer) => Buffer.from(buffer.map(byte => byte ^ 0xa5));
     return {
-        isEncryptionAvailable: () => available,
-        encryptString: value => transform(Buffer.from(value, 'utf8')),
-        decryptString: value => transform(value).toString('utf8'),
+        isAsyncEncryptionAvailable: async () => available,
+        encryptStringAsync: async value => transform(Buffer.from(value, 'utf8')),
+        decryptStringAsync: async value => ({ result: transform(value).toString('utf8') }),
     };
 }
 
@@ -89,7 +89,7 @@ describe('browser session restoration', () => {
             cipher(false),
             {
                 ...cipher(),
-                decryptString: () => {
+                decryptStringAsync: async () => {
                     throw new Error('Key changed');
                 },
             },
