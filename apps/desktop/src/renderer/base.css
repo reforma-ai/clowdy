@@ -29,8 +29,8 @@ body {
 
 /* ToastRegion is portalled to body, so it inherits these from the window rather than the shell. */
 body:has([data-side-rail-shown]) {
-    --clowdy-toast-right: calc(var(--side-rail-width) + var(--spacing-12));
-    --clowdy-toast-bottom: calc(var(--plate-inset) + var(--spacing-12));
+    --clowdy-toast-right: calc(var(--side-rail-width) + var(--spacing-6));
+    --clowdy-toast-bottom: calc(var(--plate-inset) + var(--spacing-6));
     --clowdy-toast-max-width: max(0px, calc(100vw - var(--clowdy-toast-right) - var(--spacing-12)));
 }
 
