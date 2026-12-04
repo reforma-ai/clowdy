@@ -40,4 +40,6 @@
 
 **Done when:** The browser, configured links, popups and supported import work together in the desktop app, with isolation and user-visible failures, and the integrated result is checked and reviewed.
 **Verify:** Focused desktop tests, desktop lint and typecheck, plus isolated Electron flows covering navigation, tabs, resizing, overlays, permissions, uploads, downloads, popups, link routing and synthetic imports. Record platform and packaged-app gaps.
-**Commits:** None yet.
+**Commit:** `340af3ab`
+
+**Verification:** Desktop lint and typecheck passed, as did 173 focused tests and isolated Electron browser and import checks. An isolated macOS app restored encrypted tabs after restart and exercised ordinary new tabs and small popups. The broader desktop suite still has 19 failures: 18 reproduced on the unchanged baseline, and the remaining failure passed in isolation. It also reported an intermittent Shiki teardown rejection. Real browser profiles, operating-system prompts and hardware, Windows and packaged builds were not checked.
