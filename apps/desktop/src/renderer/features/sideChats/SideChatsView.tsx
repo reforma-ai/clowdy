@@ -9,6 +9,7 @@ import { Dock, Plus, Undock } from '@clowdy/icons/16';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { ChatView } from '../chats/ChatView';
+import { EmptyAsk } from './EmptyAsk';
 import styles from './SideChatsView.module.css';
 import { isSideChat, sideChatsOf } from './sideChatsStore';
 import { startBlankSideChat } from './startSideChat';
@@ -36,41 +37,50 @@ export function SideChatsView({
                 afterTabs={
                     <div className={styles.afterTabs}>
                         {store.pending > 0 && <Spinner size="xs" aria-label="Opening chat" />}
-                        <MenuTrigger>
-                            <Button
-                                className={styles.add}
-                                variant="filling"
-                                color="secondary"
-                                size="sm"
-                                iconOnly
-                                aria-label="New or reopen chat"
-                                tooltip="New or reopen chat"
-                                tooltipPlacement="bottom"
-                            >
-                                <Plus />
-                            </Button>
-                            <Popover placement="bottom start" spacing="xs" width={240}>
-                                <PopoverScroll maxHeight={360}>
-                                    <Menu
-                                        aria-label="Closed chats"
-                                        size="sm"
-                                        onAction={key => {
-                                            if (key === 'new') {
-                                                void startBlankSideChat(root, project.id);
-                                                return;
-                                            }
-                                            const item = project.chats.get(String(key));
-                                            if (item && item.archivedAt === undefined) store.add(item.id);
-                                        }}
-                                    >
-                                        <MenuItem id="new" text="New chat" icon={<Plus />} />
-                                        {closed.map(item => (
-                                            <MenuItem key={item.id} id={item.id} text={item.title} icon={<Message />} />
-                                        ))}
-                                    </Menu>
-                                </PopoverScroll>
-                            </Popover>
-                        </MenuTrigger>
+                        {(store.tabs.length > 0 || closed.length > 0) && (
+                            <MenuTrigger>
+                                <Button
+                                    className={styles.add}
+                                    variant="filling"
+                                    color="secondary"
+                                    size="sm"
+                                    iconOnly
+                                    aria-label="New or reopen chat"
+                                    tooltip="New or reopen chat"
+                                    tooltipPlacement="bottom"
+                                >
+                                    <Plus />
+                                </Button>
+                                <Popover placement="bottom start" spacing="xs" width={240}>
+                                    <PopoverScroll maxHeight={360}>
+                                        <Menu
+                                            aria-label="Closed chats"
+                                            size="sm"
+                                            onAction={key => {
+                                                if (key === 'new') {
+                                                    void startBlankSideChat(root, project.id);
+                                                    return;
+                                                }
+                                                const item = project.chats.get(String(key));
+                                                if (item && item.archivedAt === undefined) store.add(item.id);
+                                            }}
+                                        >
+                                            {store.tabs.length > 0 && (
+                                                <MenuItem id="new" text="New chat" icon={<Plus />} />
+                                            )}
+                                            {closed.map(item => (
+                                                <MenuItem
+                                                    key={item.id}
+                                                    id={item.id}
+                                                    text={item.title}
+                                                    icon={<Message />}
+                                                />
+                                            ))}
+                                        </Menu>
+                                    </PopoverScroll>
+                                </Popover>
+                            </MenuTrigger>
+                        )}
                     </div>
                 }
                 end={
@@ -123,10 +133,7 @@ export function SideChatsView({
             ) : store.selected ? (
                 <PanelEmptyState title="Chat unavailable" description="Close this tab to remove it from the list" />
             ) : (
-                <PanelEmptyState
-                    title="No open chats"
-                    action={<Button onPress={() => void startBlankSideChat(root, project.id)}>New chat</Button>}
-                />
+                <EmptyAsk key={project.id} />
             )}
         </div>
     );

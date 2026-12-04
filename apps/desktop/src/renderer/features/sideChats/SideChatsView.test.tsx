@@ -9,6 +9,8 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { SideChatsView } from './SideChatsView';
 import { sideChatsOf } from './sideChatsStore';
 
+import type { Editor } from '@tiptap/react';
+
 vi.mock('../chats/ChatView', () => ({ ChatView: ({ chat }: { chat: { title: string } }) => <p>{chat.title}</p> }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -100,7 +102,7 @@ it('shows a pending creation while retaining the current conversation', async ()
     act(() => side.finish());
 });
 
-it('shows an empty state after closing the last tab and creates a chat only on request', async () => {
+it('starts a side chat from the empty composer after the last tab closes', async () => {
     const side = sideChatsOf(root.selectedProjectId!);
     act(() => {
         side.tabs = [];
@@ -118,13 +120,76 @@ it('shows an empty state after closing the last tab and creates a chat only on r
     act(() => side.close('c-1'));
     expect(side.tabs).toEqual([]);
     expect(side.pending).toBe(0);
-    const button = [...container.querySelectorAll('button')].find(item => item.textContent === 'New chat')!;
-    expect(button).toBeTruthy();
-    await press(button);
+    const input = container.querySelector<HTMLElement & { editor: Editor }>('[contenteditable="true"]')!;
+    expect(input).toBeTruthy();
+    await act(async () => {
+        input.editor.commands.insertContent('Ask a question');
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
     await act(async () => {
         await vi.waitFor(() => expect(side.selected).toBeDefined());
     });
     expect(side.tabs).toEqual([side.selected]);
+    expect(root.selectedProject!.chats.get(side.selected!)?.sideChat).toBe(true);
+});
+
+it('keeps the unsent draft when another side chat is opened and closed', async () => {
+    const side = sideChatsOf(root.selectedProjectId!);
+    act(() => {
+        side.tabs = [];
+        side.selected = undefined;
+    });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+    const field = () => container.querySelector<HTMLElement & { editor: Editor }>('[contenteditable="true"]')!;
+    await act(async () => field().editor.commands.insertContent('Keep this question'));
+    await act(async () => side.add('c-1'));
+    await act(async () => side.close('c-1'));
+    expect(field().editor.getText()).toBe('Keep this question');
+    await act(async () => field().editor.commands.clearContent());
+});
+
+it('does not reopen Ask or replace a selected tab when a draft finishes sending', async () => {
+    const side = sideChatsOf(root.selectedProjectId!);
+    act(() => {
+        side.tabs = [];
+        side.selected = undefined;
+        side.visible = true;
+    });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    const command = root.command.bind(root);
+    vi.spyOn(root, 'command').mockImplementation(async input => {
+        if (input.type === 'chat.create') await gate;
+        return command(input);
+    });
+    const input = container.querySelector<HTMLElement & { editor: Editor }>('[contenteditable="true"]')!;
+    await act(async () => {
+        input.editor.commands.insertContent('Send this question');
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await act(async () => {
+        side.add('c-1');
+        side.toggle();
+        release();
+    });
+    await act(async () => vi.waitFor(() => expect(side.tabs.length).toBe(2)));
+    expect(side.selected).toBe('c-1');
+    expect(side.visible).toBe(false);
 });
 
 it('offers side chats created by another client for reopening', async () => {

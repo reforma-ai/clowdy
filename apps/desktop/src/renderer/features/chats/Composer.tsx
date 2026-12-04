@@ -212,6 +212,7 @@ export interface ComposerProps {
      */
     start?: {
         projectId: ProjectId;
+        sideChat?: boolean;
         draftKey?: string;
         draftDoc?: ComposerDoc;
         journal?: DraftJournal;
@@ -760,6 +761,7 @@ export function Composer({
                               type: 'chat.create' as const,
                               ...(journal && { requestId: crypto.randomUUID() }),
                               projectId: start.projectId,
+                              ...(start.sideChat && { sideChat: true }),
                               ...(start.taskId && { taskId: start.taskId }),
                               ...(start.folderId && { folderId: start.folderId }),
                               ...(start.workspace && { workspace: branchPrefix.withPrefix(start.workspace) }),

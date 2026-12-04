@@ -24,3 +24,18 @@
     align-items: center;
     gap: var(--spacing-xs);
 }
+
+.empty {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--spacing-xxl) * 1.5);
+    padding-bottom: 12vh;
+}
+
+.emptyComposer {
+    padding-inline: var(--spacing-md);
+}

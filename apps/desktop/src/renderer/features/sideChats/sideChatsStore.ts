@@ -59,13 +59,20 @@ export class SideChatsStore {
 
     add(chatId: string, show = true, select = true): void {
         if (!this.tabs.includes(chatId)) this.tabs.push(chatId);
-        if (select || !this.selected) this.selected = chatId;
+        if (select || !this.selected) {
+            this.selectionVersion++;
+            this.selected = chatId;
+        }
         if (show) this.visible = true;
     }
 
     start(): number {
         this.pending++;
         this.visible = true;
+        return ++this.selectionVersion;
+    }
+
+    beginDraftSend(): number {
         return ++this.selectionVersion;
     }
 

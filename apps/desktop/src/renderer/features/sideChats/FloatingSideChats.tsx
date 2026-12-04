@@ -59,6 +59,11 @@ export function FloatingSideChats() {
             )
                 return;
             if (element.closest('#side-chats-toggle')) return;
+            if (
+                document.querySelector('[data-modal-clickout-layer], [data-modal-overlay]') ||
+                child?.document.querySelector('[data-modal-clickout-layer], [data-modal-overlay]')
+            )
+                return;
             store.toggle();
         };
         const onKeyDown = (event: KeyboardEvent) => {
@@ -92,9 +97,20 @@ export function FloatingSideChats() {
     useEffect(() => {
         if (!open || !store) return;
         return window.desktop?.browser?.onPagePointer?.(() => {
+            // The browser view is a separate native surface, so its click does not reach the child window's popover.
+            const childPopover = child?.document.querySelector('[data-modal-clickout-layer]');
+            if (child && childPopover) {
+                childPopover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                return;
+            }
+            if (
+                document.querySelector('[data-modal-clickout-layer], [data-modal-overlay]') ||
+                child?.document.querySelector('[data-modal-clickout-layer], [data-modal-overlay]')
+            )
+                return;
             if (store.visible && !store.docked) store.toggle();
         });
-    }, [open, store]);
+    }, [open, store, child]);
     useEffect(() => {
         const onResize = () => {
             const current = drag.current;

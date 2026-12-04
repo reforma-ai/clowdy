@@ -63,8 +63,10 @@ it('dismisses with Escape and outside clicks without closing its tabs', async ()
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(side.visible).toBe(true);
     await act(async () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
-    expect(side.visible).toBe(false);
+    expect(side.visible).toBe(true);
     menu.remove();
+    await act(async () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(side.visible).toBe(false);
     await act(async () => side.toggle());
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(side.visible).toBe(false);
@@ -117,6 +119,55 @@ it('keeps Ask usable with a bridge that predates page pointer events', async () 
     container.remove();
     store.dispose();
     vi.unstubAllGlobals();
+});
+
+it('dismisses a native Ask popover before Ask when the browser is clicked', async () => {
+    const popup = new HappyWindow();
+    native.child = popup as unknown as Window;
+    let onPagePointer: (() => void) | undefined;
+    vi.stubGlobal('desktop', {
+        browser: {
+            onPagePointer: (listener: () => void) => {
+                onPagePointer = listener;
+                return () => {
+                    onPagePointer = undefined;
+                };
+            },
+        },
+    });
+    const store = new RootStore(new FixtureTransport());
+    await store.load();
+    const side = sideChatsOf(store.selectedProjectId!);
+    side.setDocked(false);
+    if (!side.visible) side.toggle();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const View = observer(FloatingSideChats);
+    await act(async () =>
+        root.render(
+            <RootStoreProvider value={store}>
+                <View />
+            </RootStoreProvider>
+        )
+    );
+    const menu = popup.document.createElement('div');
+    menu.setAttribute('data-modal-clickout-layer', '');
+    menu.addEventListener('keydown', event => {
+        if ((event as unknown as KeyboardEvent).key === 'Escape') menu.remove();
+    });
+    popup.document.body.append(menu);
+    await act(async () => onPagePointer?.());
+    expect(popup.document.contains(menu)).toBe(false);
+    expect(side.visible).toBe(true);
+    await act(async () => onPagePointer?.());
+    expect(side.visible).toBe(false);
+    await act(async () => root.unmount());
+    host.remove();
+    store.dispose();
+    native.child = null;
+    vi.unstubAllGlobals();
+    await popup.happyDOM.close();
 });
 
 it('resizes from layout dimensions during an animation without changing the other dimension', async () => {
