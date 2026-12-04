@@ -2,7 +2,7 @@ import type { BrowserBounds } from '../../../shared/browser';
 
 /** Native views sit above the renderer, so app overlays must temporarily hide them. */
 const OVERLAYS =
-    '[data-modal-overlay], [data-modal-clickout-layer], [data-toast], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"]';
+    '[data-browser-page-overlay], [data-modal-overlay], [data-modal-clickout-layer], [data-toast], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"]';
 
 function touchesOverlay(node: Node, host: HTMLElement): boolean {
     if (!(node instanceof Element)) return false;
@@ -87,6 +87,7 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
             'style',
             'hidden',
             'aria-hidden',
+            'data-browser-page-overlay',
             'data-modal-overlay',
             'data-modal-clickout-layer',
             'data-toast',

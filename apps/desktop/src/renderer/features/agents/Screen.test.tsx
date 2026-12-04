@@ -27,6 +27,7 @@ import { hotkeys, installDispatcher } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { NEW_CHAT_COMMAND, shellCommands } from '../../shell/shellCommands';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { BrowserWelcome } from '../browser/BrowserWelcome';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
@@ -4015,6 +4016,25 @@ describe('worktree cards', () => {
             await new Promise(resolve => setTimeout(resolve, 450));
         });
         expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+    });
+
+    it('allows space swipes while the browser import offer is open', async () => {
+        await store.prepareProject(FIXTURE_PERSONAL_PROJECT_ID)!.load();
+        const offer = document.createElement('div');
+        document.body.append(offer);
+        const offerRoot = createRoot(offer);
+        try {
+            await act(async () => offerRoot.render(<BrowserWelcome isOpen onLater={() => {}} onImport={() => {}} />));
+            const sidebar = container.querySelector<HTMLElement>('[data-project-sidebar]')!;
+            await act(async () => {
+                sidebar.dispatchEvent(new WheelEvent('wheel', { deltaX: -120, bubbles: true, cancelable: true }));
+                await new Promise(resolve => setTimeout(resolve, 450));
+            });
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+        } finally {
+            await act(async () => offerRoot.unmount());
+            offer.remove();
+        }
     });
 
     describe('a native swipe', () => {

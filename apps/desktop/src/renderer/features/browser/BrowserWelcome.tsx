@@ -16,9 +16,9 @@ export function BrowserWelcome({
 }) {
     if (!isOpen) return null;
     return (
-        <div
+        <section
             className={styles.overlay}
-            role="dialog"
+            data-browser-page-overlay
             aria-labelledby="browser-import-welcome-title"
             onKeyDown={event => {
                 if (event.key === 'Escape') {
@@ -66,6 +66,6 @@ export function BrowserWelcome({
                     </Button>
                 </div>
             </div>
-        </div>
+        </section>
     );
 }

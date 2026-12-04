@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { BrowserWelcome } from './BrowserWelcome';
 import { watchBrowserBounds } from './browserBounds';
 
 import type { BrowserBounds } from '../../../shared/browser';
@@ -8,6 +11,8 @@ import type { BrowserBounds } from '../../../shared/browser';
 let callbacks: Map<number, FrameRequestCallback>;
 let frameId: number;
 let resize: (() => void) | undefined;
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
     return {
@@ -60,6 +65,32 @@ afterEach(() => {
 });
 
 describe('browser view bounds', () => {
+    it('hides the native page while the browser import offer covers it and restores it on dismissal', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const root = createRoot(host);
+        await act(async () =>
+            root.render(createElement(BrowserWelcome, { isOpen: true, onLater() {}, onImport() {} }))
+        );
+        const overlay = host.querySelector('section')!;
+        overlay.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        await Promise.resolve();
+        flushFrame();
+        await act(async () => root.unmount());
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([
+            { x: 400, y: 100, width: 300, height: 400 },
+            null,
+            { x: 400, y: 100, width: 300, height: 400 },
+        ]);
+        stop();
+    });
+
     it('hides the native page for an app overlay and restores it after the overlay closes', async () => {
         const host = document.createElement('div');
         host.getBoundingClientRect = () => rect(400, 100, 300, 400);
