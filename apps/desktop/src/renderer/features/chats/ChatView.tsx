@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { PanelEmptyState } from '@clowdy/components/Panel';
 import { toast } from '@clowdy/components/Toast';
 import { useCallback, useMemo, useRef } from 'react';
 
@@ -10,6 +9,7 @@ import { startSideChat } from '../sideChats/startSideChat';
 import { CancelledAnswerDraft } from './CancelledAnswerDraft';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
+import { ChatGreeting } from './ChatGreeting';
 import styles from './ChatView.module.css';
 import { Composer, type ComposerHandle } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
@@ -184,7 +184,7 @@ export function ChatView({
                     messageActions={messageActions}
                     editing={editing}
                     forkedFrom={origin}
-                    emptyState={sideChat ? null : EMPTY_CHAT}
+                    emptyState={<ChatGreeting className={styles.empty} />}
                     errorAction={errorAction}
                     ownAnswer={
                         asked && {
@@ -253,12 +253,3 @@ function CompactAction({ chatId }: { chatId: string }) {
         </Button>
     );
 }
-
-const EMPTY_CHAT = (
-    <PanelEmptyState
-        fill={false}
-        className={styles.empty}
-        title="What are we working on?"
-        description="Share an idea or ask a question. Turn on Autopilot to let Clowdy take the lead, or keep it off to weigh in on big decisions."
-    />
-);
