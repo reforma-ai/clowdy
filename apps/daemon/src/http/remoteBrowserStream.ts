@@ -11,6 +11,9 @@ const WINDOW = 65536;
 const CHUNK = 16384;
 const MAX_STREAMS = 32;
 const MAX_SESSIONS = 32;
+// The shared Bun WebSocket parser must accommodate browser captures up to 4 MiB.
+// Cap owner and stream sockets together until these routes get a separate parser.
+const MAX_REMOTE_SOCKETS = 32;
 
 interface StreamSession {
     readonly scope: Readonly<{ environmentId: string; generation: number }>;
@@ -78,7 +81,8 @@ export function remoteBrowserStreams() {
         if (request.method !== 'GET' || request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
             return failure('invalid', 'This route is a WebSocket');
         }
-        if (reserved >= MAX_STREAMS) return failure('unavailable', 'Too many browser streams');
+        if (reserved >= MAX_STREAMS || reserved + ownerReservations >= MAX_REMOTE_SOCKETS)
+            return failure('unavailable', 'Too many browser streams');
         reserved++;
         let released = false;
         const reservation = {
@@ -117,7 +121,8 @@ export function remoteBrowserStreams() {
         if (request.method !== 'GET' || request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
             return failure('invalid', 'This route is a WebSocket');
         }
-        if (ownerReservations >= MAX_SESSIONS) return failure('unavailable', 'Too many browser owners');
+        if (ownerReservations >= MAX_SESSIONS || reserved + ownerReservations >= MAX_REMOTE_SOCKETS)
+            return failure('unavailable', 'Too many browser owners');
         ownerReservations++;
         let released = false;
         const reservation = {

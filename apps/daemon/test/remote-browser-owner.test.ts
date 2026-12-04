@@ -190,3 +190,69 @@ test('expires owner upgrades that never open and rejects a late open', async () 
     expect(closed).toBe(true);
     registry.ownerHandler.close?.({ data: (upgrades[32] as { data: unknown }).data } as never, 1000, '');
 });
+
+test('limits owner and stream upgrades together and frees capacity when either closes', () => {
+    const registry = remoteBrowserStreams();
+    const session = registry.createSession({ environmentId: environment, generation: 1 });
+    const ownerRequest = new Request('http://127.0.0.1/', {
+        headers: {
+            authorization: `Bearer ${token}`,
+            'x-clowdy-browser-environment': environment,
+            upgrade: 'websocket',
+        },
+    });
+    const streamRequest = new Request('http://127.0.0.1/', {
+        headers: {
+            authorization: `Bearer ${token}`,
+            'x-clowdy-browser-capability': session.capability,
+            upgrade: 'websocket',
+        },
+    });
+    const upgrades: { data: { reservation: { release: () => void } } }[] = [];
+    const server = {
+        upgrade: (_request: Request, options: (typeof upgrades)[number]) => {
+            upgrades.push(options);
+            return true;
+        },
+    };
+    for (let i = 0; i < 16; i++)
+        expect(registry.openOwner(ownerRequest, server as never, token, false)).toBeUndefined();
+    for (let i = 0; i < 16; i++) expect(registry.open(streamRequest, server as never, token, false)).toBeUndefined();
+    expect(registry.openOwner(ownerRequest, server as never, token, false)?.status).toBe(503);
+    expect(registry.open(streamRequest, server as never, token, false)?.status).toBe(503);
+    upgrades[0].data.reservation.release();
+    expect(registry.open(streamRequest, server as never, token, false)).toBeUndefined();
+    upgrades[16].data.reservation.release();
+    expect(registry.openOwner(ownerRequest, server as never, token, false)).toBeUndefined();
+    for (const upgrade of upgrades) upgrade.data.reservation.release();
+    session.revoke();
+});
+
+async function fillStreamSlots(capability: string, count: number): Promise<WebSocket[]> {
+    const result: WebSocket[] = [];
+    for (let i = 0; i < count; i++) result.push(await stream(capability));
+    return result;
+}
+
+test('shares the owner and stream connection limit across real WebSockets', async () => {
+    const current = await owner();
+    const active = await fillStreamSlots(current.capability, 31);
+    const response = await fetch(`http://127.0.0.1:${owners.port}/`, {
+        headers: {
+            authorization: `Bearer ${token}`,
+            'x-clowdy-browser-environment': 'env_other001',
+            connection: 'Upgrade',
+            upgrade: 'websocket',
+            'sec-websocket-key': 'AAAAAAAAAAAAAAAAAAAAAA==',
+            'sec-websocket-version': '13',
+        },
+    });
+    expect(response.status).toBe(503);
+    const closed = new Promise<void>(resolve => {
+        active[0].onclose = () => resolve();
+    });
+    active[0].close();
+    await closed;
+    const next = await owner('env_other001');
+    expect(next.type).toBe('owner');
+});
