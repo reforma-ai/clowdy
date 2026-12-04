@@ -285,7 +285,7 @@ describe('the popover', () => {
         expect(faceLayer().hasAttribute('data-hidden')).toBe(true);
         expect(listLayer().hasAttribute('data-open')).toBe(true);
 
-        await press(listLayer().querySelector('button[aria-label="Back"]'));
+        await key(listLayer(), 'Escape');
 
         expect(faceLayer().hasAttribute('data-hidden')).toBe(false);
         expect(listLayer().hasAttribute('data-open')).toBe(false);
@@ -397,7 +397,7 @@ describe('the popover', () => {
 
         expect([...watching]).toEqual([list]);
 
-        await press(list.querySelector('button[aria-label="Back"]'));
+        await key(list, 'Escape');
 
         expect([...watching]).toEqual([face]);
 
@@ -508,10 +508,10 @@ describe('the list', () => {
         ).toBe(true);
     });
 
-    it('goes back to the face with Back, and writes nothing', async () => {
+    it('goes back to the face with Escape, and writes nothing', async () => {
         await setup(opus);
         await openList();
-        await press(listLayer().querySelector('button[aria-label="Back"]'));
+        await key(listLayer(), 'Escape');
 
         expect(onFace()).toBe(true);
         expect(picks).toEqual([]);
@@ -629,7 +629,7 @@ describe('the list', () => {
 
         expect(document.activeElement).toBe(optionNamed('Opus 5.5'));
 
-        await press(listLayer().querySelector('button[aria-label="Back"]'));
+        await key(listLayer(), 'Escape');
 
         expect(document.activeElement).toBe(selectModel());
 
@@ -1244,9 +1244,11 @@ describe('the provider strip', () => {
 
         const strip = listLayer().querySelector('[role="tablist"]')!;
 
-        expect(strip.previousElementSibling!.textContent).toBe('Select model');
-        expect(strip.nextElementSibling).toBeNull();
-        expect(strip.parentElement!.nextElementSibling!.contains(options()[0]!)).toBe(true);
+        const head = strip.closest('[class*="listHead"]')!;
+
+        expect(head.firstElementChild!.textContent).toBe('Select model');
+        expect(head.querySelector('button[aria-label="Back"]')).toBeNull();
+        expect(head.nextElementSibling!.contains(options()[0]!)).toBe(true);
     });
 
     it('turns the list to another provider and picks nothing', async () => {
@@ -1323,7 +1325,7 @@ describe('the provider strip', () => {
         await setup(opus);
         await openList();
         await press(tabNamed('Codex'));
-        await press(listLayer().querySelector('button[aria-label="Back"]'));
+        await key(listLayer(), 'Escape');
         await press(selectModel());
 
         expect(selectedTab()).toEqual(['Claude Code']);
@@ -1601,14 +1603,14 @@ describe('a picker with choices of its own', () => {
         choices = [];
     });
 
-    it('opens on the list, and Back closes the picker without a pick', async () => {
+    it('opens on the list, and Escape closes the picker without a pick', async () => {
         await setup({ engine: 'claude' });
         await withChoices('default');
         await open();
 
         expect(onList()).toBe(true);
 
-        await press(listLayer().querySelector('button[aria-label="Back"]'));
+        await key(listLayer(), 'Escape');
 
         expect(dialog()).toBeNull();
         expect(choices).toEqual([]);
@@ -1992,7 +1994,7 @@ describe('the flyout of "More models"', () => {
     it('is let go when the list goes back to the face, and does not come back with the list', async () => {
         await setup(opus);
         await openFlyout();
-        await press(listLayer().querySelector('button[aria-label="Back"]'));
+        await key(listLayer(), 'Escape');
         await settle();
 
         expect(flyout()).toBeNull();

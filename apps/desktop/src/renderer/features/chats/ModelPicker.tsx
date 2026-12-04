@@ -8,7 +8,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/10';
-import { Check, ChevronLeft, ChevronRight } from '@clowdy/icons/14';
+import { Check, ChevronRight } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
 import {
@@ -341,35 +341,37 @@ function ProviderStrip({ tabs, value, active, onChange }: StripProps) {
     };
 
     return (
-        <div ref={strip} className={styles.strip} role="tablist" aria-label="Provider" onKeyDown={onKeyDown}>
-            <For each={tabs}>
-                {item => {
-                    const tab = (
-                        <button
-                            key={item.id}
-                            type="button"
-                            role="tab"
-                            className={styles.tab}
-                            aria-label={item.name}
-                            aria-selected={item.id === value}
-                            tabIndex={item.id === value ? 0 : -1}
-                            data-tab={item.id}
-                            onClick={() => onChange(item.id)}
-                        >
-                            {item.icon}
-                        </button>
-                    );
+        <Scrollable className={styles.stripScroll} horizontal vertical={false} scrollbar={false} edgeFade>
+            <div ref={strip} className={styles.strip} role="tablist" aria-label="Provider" onKeyDown={onKeyDown}>
+                <For each={tabs}>
+                    {item => {
+                        const tab = (
+                            <button
+                                key={item.id}
+                                type="button"
+                                role="tab"
+                                className={styles.tab}
+                                aria-label={item.name}
+                                aria-selected={item.id === value}
+                                tabIndex={item.id === value ? 0 : -1}
+                                data-tab={item.id}
+                                onClick={() => onChange(item.id)}
+                            >
+                                {item.icon}
+                            </button>
+                        );
 
-                    return active ? (
-                        <Tooltip key={item.id} content={item.name} placement="bottom">
-                            {tab}
-                        </Tooltip>
-                    ) : (
-                        tab
-                    );
-                }}
-            </For>
-        </div>
+                        return active ? (
+                            <Tooltip key={item.id} content={item.name} placement="bottom">
+                                {tab}
+                            </Tooltip>
+                        ) : (
+                            tab
+                        );
+                    }}
+                </For>
+            </div>
+        </Scrollable>
     );
 }
 
@@ -427,28 +429,17 @@ interface ListProps {
     recent: readonly RecentModel[];
     /** The list is the pane in view. When it is not, what the person did in it (the provider they turned to, the flyout) is let go. */
     active: boolean;
-    onBack?: () => void;
     alternatives?: ModelPickerProps['alternatives'];
     onPickModel: (provider: PickerProvider, model: AgentModel) => void;
     onPickDefault: (provider: PickerProvider) => void;
 }
 
 /**
- * The second pane: a head row (back, the title and, when there are several providers, their strip at its end), then the main models of the one the strip shows and a "More models"
+ * The second pane: a head row (the title and, when there are several providers, their strip at its end), then the main models of the one the strip shows and a "More models"
  * row that opens a flyout with the rest, or what that provider says instead (it is being read, or why it gives no models). The strip's first
  * tab is the models picked last, across the providers; it opens first when the model in force is one of them.
  */
-function ModelList({
-    choice,
-    held,
-    providers,
-    recent,
-    active,
-    onBack,
-    onPickModel,
-    onPickDefault,
-    alternatives,
-}: ListProps) {
+function ModelList({ choice, held, providers, recent, active, onPickModel, onPickDefault, alternatives }: ListProps) {
     const [viewed, setViewed] = useState<string>();
     const [flyoutFor, setFlyoutFor] = useState<string>();
     const [wasActive, setWasActive] = useState(active);
@@ -615,11 +606,6 @@ function ModelList({
     return (
         <div className={styles.models}>
             <div className={styles.listHead}>
-                {onBack && (
-                    <Button size="sm" iconOnly variant="filling" color="secondary" aria-label="Back" onPress={onBack}>
-                        <ChevronLeft aria-hidden="true" />
-                    </Button>
-                )}
                 <Text className={styles.listTitle}>Select model</Text>
 
                 <Show when={providers.length > 1 && (recentView ? RECENT_TAB : shown?.id)}>
@@ -950,7 +936,6 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
                         providers={providers}
                         recent={recent}
                         active={picking}
-                        onBack={direct ? () => overlay.close() : () => setPicking(false)}
                         alternatives={alternatives && { ...alternatives, onPick: pickAlternative }}
                         onPickModel={pickModel}
                         onPickDefault={pickDefault}
