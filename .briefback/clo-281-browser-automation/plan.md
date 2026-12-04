@@ -138,20 +138,24 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **This stage:** The browser REPL needs the workflow sandbox's engine (WebAssembly memory wall, interrupt hardening, error mapping, JSON bridge, host-call launcher) but not its scheduler or replay rules. Move the generic part into its own module and make workflows import it, with no change in behavior. This is a refactor of code another feature owns, so it is its own stage judged only by the existing workflow tests.
 
-- [ ] Complete
-  - [ ] Engine, limits, interrupt hardening, error explanation, value bridge and host-call launcher live in a module that does not import the workflow scheduler
-  - [ ] The workflow sandbox imports them and keeps the scheduler, `phase`, `budget`, `workflow()`, determinism rules
-  - [ ] `apps/daemon/AGENTS.md` describes the new module
+- [x] Complete
+  - [x] Engine, limits, interrupt hardening, error explanation, value bridge and host-call launcher live in a module that does not import the workflow scheduler
+  - [x] The workflow sandbox imports them and keeps the scheduler, `phase`, `budget`, `workflow()`, determinism rules
+  - [x] `apps/daemon/AGENTS.md` describes the new module
 
 **Files**
 
 - `apps/daemon/src/workflows/sandbox.ts` — `createEngine`, `hardenInterrupt`, `narrow`, `SANDBOX_LIMITS`, `sandboxStats`, `Execution` (`defineHost`, `launch`, `thrown`, `explain`), `RUNTIME_SOURCE` value-bridge helpers: move the generic parts out, keep the workflow parts
 - `apps/daemon/src/sandbox/engine.ts` — create: the browser REPL must not import `workflows/` and its scheduler
+- `apps/daemon/src/sandbox/bridge.ts` — create (added in the stage): the value bridge, `JsonValue`, the host-side `assertJsonValue` and `BRIDGE_SOURCE`, the in-script serializer; `apps/daemon/test/sandbox-engine.test.ts` — create: the engine under a consumer that is not workflows
 - `apps/daemon/AGENTS.md` — the `src/workflows/sandbox.ts` table row and a row for the new module
 
 **Done when:** The workflow sandbox and service tests pass unchanged with the engine in the shared module.
 **Verify:** In `apps/daemon`: `clowdy with-lock tests -- bun test test/workflows-sandbox.test.ts test/workflow-service.test.ts test/workflows-e2e.test.ts --timeout 20000`, then `bun run lint` and `bun run typecheck` compared with the typecheck errors of a clean checkout (earlier checks recorded pre-existing daemon typecheck errors on `CLO-546`).
-**Commits:** None yet.
+**Commits:** `2474afad4` refactor(daemon): extract the shared sandbox engine. `src/sandbox/engine.ts` holds the engine, limits, `narrow`, the interrupt hardening and hard stop, `sandboxStats`, the explanation of errors with lines, `checkScript` and `SandboxRun` (host calls, deadline, stop, close); `src/sandbox/bridge.ts` holds the value bridge. `workflows/sandbox.ts` keeps the scheduler, `phase`, `budget`, `workflow()`, `agent()`, the determinism rules and the workflow globals, builds on `SandboxRun`, and re-exports `SANDBOX_LIMITS`, `SandboxLimits` and `sandboxStats`. Branch `kachurun/embedded-browser`, pushed.
+**Checked (2026-12-04, at `2474afad4`):** in `apps/daemon`, `clowdy with-lock tests -- bun test` over `workflows-sandbox`, `workflow-service`, `workflows-e2e`, `workflow-workers`, `workflows-skill`, `workflows-key`, `workflows-schema` and `workflows-source` gave 561 pass, 0 fail before the change and the same 561 after it, with those files unchanged; with the new `test/sandbox-engine.test.ts` 565 pass, 0 fail (exit 0); `bun run lint` exit 0; `bun run typecheck` 3 errors before and 3 after, all in `test/git-branches.test.ts`; `rg` finds no import of `workflows` under `src/sandbox`; the in-script runtime source differs from the old one only in four built-in captures (`map`, `then`, `promiseAll`, `MAX_ITEMS`) that now follow the shared helpers; the host-side JSON walker gave the same result and message as `workflows/key.ts` on 41 values and 3 paths; a fresh read-only review found no difference in behavior, messages, limits or exports.
+**Not checked:** the full suite, the OTA daemon bundle build, Windows, any real agent run of a workflow, the behavior of a second consumer beyond the three cases of `test/sandbox-engine.test.ts`.
+**Found in the code, differs from the plan:** (1) `workflows/key.ts` and `workflows/types.ts` are not edited in this stage, so `bridge.ts` has its own JSON walker, the same rules as `assertJsonValue` of `key.ts` without its strict mode and without building the canonical text: a later change can make `key.ts` import it. (2) `eval`, `Function` and the other refusals stay in the workflow's runtime source with the determinism rules (as decided), so the browser's runtime must write its own. (3) The engine needs `JsonValue` and `assertJsonValue`, which lived in `workflows/types.ts` and `key.ts`, and the plan did not list them. (4) `SandboxRun.fail` no longer lets a `WorkflowCancelledError` pass unwrapped: no path sends one there, because the scheduler rejects calls and the host functions run inside QuickJS callbacks. (5) A root `biome.json` override that forbids `apps/daemon/src/sandbox/**` from importing `workflows/` would keep the boundary: not added, the file is outside this stage.
 
 ## Stage 2 — Cut the old control stack, define one contract, add a version handshake
 
