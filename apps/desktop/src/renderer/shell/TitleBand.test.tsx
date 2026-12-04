@@ -68,13 +68,12 @@ afterEach(async () => {
 });
 
 describe('the search button of the title band', () => {
-    it("shows the palette's keys at its end", async () => {
+    it('shows an icon-only search button', async () => {
         await draw();
         // The command is registered in an effect, so the keys are known for the draw after the first.
         await draw();
 
-        expect(searchButton()!.textContent).toContain('Search');
-        expect(searchButton()!.querySelector('[data-hotkey]')).not.toBeNull();
+        expect(searchButton()!.textContent).toBe('');
     });
 
     it('opens the palette on its first tab', async () => {
@@ -85,7 +84,7 @@ describe('the search button of the title band', () => {
         expect(field()!.placeholder).toBe('Search chats, files, documents and the text in them');
     });
 
-    it("is not there while Settings is over the project's screen, and the band keeps its middle", async () => {
+    it("is not there while Settings is over the project's screen", async () => {
         act(() => store.ui.openSettings());
         await draw();
 

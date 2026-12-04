@@ -3,6 +3,12 @@
     padding-inline-start: calc((var(--spacing-24) - var(--spacing-sm) - 3px) / 2);
 }
 
+@media (max-width: 760px) {
+    .badge {
+        max-width: 110px;
+    }
+}
+
 .popover {
     width: 19rem;
     max-width: calc(100vw - var(--spacing-16));

@@ -43,7 +43,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
         const observer = new ResizeObserver(reveal);
         observer.observe(viewport);
         return () => observer.disconnect();
-    });
+    }, [root.selectedProjectId, projects.length, vertical]);
 
     return (
         <nav
@@ -107,13 +107,13 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                             key={project.id}
                             className={styles.item}
                             variant="filling"
-                            size="xs"
+                            size="sm"
                             iconOnly
                             isPressed={project.id === root.selectedProjectId}
                             aria-label={label}
                             aria-current={project.id === root.selectedProjectId ? 'page' : undefined}
                             tooltip={project.name}
-                            tooltipPlacement="top"
+                            tooltipPlacement="bottom"
                             onPress={() => root.selectProject(project.id)}
                         >
                             <ProjectIcon project={project} />

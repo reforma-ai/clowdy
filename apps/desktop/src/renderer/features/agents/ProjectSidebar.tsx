@@ -9,7 +9,6 @@ import { AgentList } from './AgentList';
 import { resolveSelection, visibleChats } from './agentTree';
 import { ProjectDots } from './ProjectDots';
 import styles from './ProjectSidebar.module.css';
-import { SpaceSwitcher } from './SpaceSwitcher';
 import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useSidebarWorktrees } from './useSidebarWorktrees';
 
@@ -292,7 +291,6 @@ export function ProjectSidebar({
                 </div>
             </div>
             {spaceSwitcher.mode === 'selector' && <ProjectDots />}
-            {spaceSwitcher.mode === 'tabs' && <SpaceSwitcher />}
         </Panel>
     );
 }

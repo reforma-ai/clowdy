@@ -68,7 +68,7 @@ export function AppearancePage() {
                             {(
                                 [
                                     { mode: 'selector', label: 'Default' },
-                                    { mode: 'tabs', label: 'Bottom tabs' },
+                                    { mode: 'tabs', label: 'Top tabs' },
                                     { mode: 'rail', label: 'Side rail' },
                                 ] as const
                             ).map(({ mode, label }) => (
@@ -79,6 +79,13 @@ export function AppearancePage() {
                                     onSelect={() => spaceSwitcher.setMode(mode)}
                                 >
                                     <div className={styles.spacePreview} data-mode={mode} aria-hidden="true">
+                                        {mode === 'tabs' && (
+                                            <div className={styles.spaceTabs}>
+                                                <i>A</i>
+                                                <i>B</i>
+                                                <i>C</i>
+                                            </div>
+                                        )}
                                         {mode === 'rail' && (
                                             <div className={styles.spaceRail}>
                                                 <i>A</i>
@@ -106,13 +113,6 @@ export function AppearancePage() {
                                                     <i />
                                                     <i />
                                                     <i />
-                                                </div>
-                                            )}
-                                            {mode === 'tabs' && (
-                                                <div className={styles.spaceTabs}>
-                                                    <i>A</i>
-                                                    <i>B</i>
-                                                    <i>C</i>
                                                 </div>
                                             )}
                                         </div>

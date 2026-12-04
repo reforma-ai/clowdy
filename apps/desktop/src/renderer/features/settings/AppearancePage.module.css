@@ -93,6 +93,7 @@
 }
 
 .spacePreview {
+    position: relative;
     display: flex;
     width: 100%;
     height: 100%;
@@ -148,10 +149,14 @@
 }
 .spaceTabs {
     display: flex;
-    flex-shrink: 0;
-    justify-content: center;
-    gap: 3px;
-    margin-top: auto;
+    position: absolute;
+    top: 2px;
+    left: 5px;
+    gap: 2px;
+    z-index: 1;
+}
+.spacePreview[data-mode='tabs'] .spaceSidebar {
+    margin-top: 15px;
 }
 .spaceSelector i,
 .spaceTabs i,

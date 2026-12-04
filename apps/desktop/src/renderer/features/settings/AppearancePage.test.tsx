@@ -49,10 +49,10 @@ afterEach(() => {
 describe('AppearancePage', () => {
     it('switches and remembers the space switcher layout', () => {
         expect(card('Default').getAttribute('aria-pressed')).toBe('true');
-        act(() => card('Bottom tabs').click());
+        act(() => card('Top tabs').click());
         expect([
             spaceSwitcher.mode,
-            card('Bottom tabs').getAttribute('aria-pressed'),
+            card('Top tabs').getAttribute('aria-pressed'),
             localStorage.getItem('clowdy:space-switcher-mode'),
         ]).toEqual(['tabs', 'true', '"tabs"']);
         act(() => card('Side rail').click());

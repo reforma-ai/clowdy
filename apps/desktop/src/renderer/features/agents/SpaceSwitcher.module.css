@@ -7,19 +7,15 @@
 
 .tabs .items {
     display: flex;
-    justify-content: safe center;
     gap: 2px;
-    width: 100%;
     overflow-x: auto;
+    scrollbar-width: none;
 }
 
 .tabs {
-    flex-shrink: 0;
+    flex: 0 1 auto;
     align-items: center;
-    box-sizing: border-box;
-    height: 40px;
     padding-inline: var(--spacing-4);
-    border-top: 1px solid var(--color-surface-border);
 }
 
 .rail {
