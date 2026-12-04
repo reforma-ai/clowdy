@@ -56,6 +56,7 @@ interface Script {
 }
 
 class FakeConnection {
+    readonly lifetime = new AbortController();
     status: RemoteStatus = { state: 'idle' };
     address: DaemonAddress | undefined;
     stopped = false;
@@ -95,6 +96,7 @@ class FakeConnection {
     }
 
     dispose(): void {
+        this.lifetime.abort();
         this.stopped = true;
         this.disposed = true;
         this.address = undefined;
@@ -282,9 +284,13 @@ describe('connecting an environment', () => {
         const second = await addEnvironment(service, 'other');
 
         await service.connect(first.id);
+        const firstLifetime = connections[0].lifetime.signal;
+        expect(firstLifetime.aborted).toBe(false);
         await service.connect(second.id);
 
         expect(connections[0].disposed).toBe(true);
+        expect(firstLifetime.aborted).toBe(true);
+        expect(connections[1].lifetime.signal.aborted).toBe(false);
         expect(service.address()).toEqual({ url: 'http://127.0.0.1:51001', token: 'token-b' });
         expect(reloadWindows).toHaveBeenCalledTimes(2);
 
@@ -891,6 +897,7 @@ test('direct address edits require a token and reconnect with the new pair', asy
     });
     expect(readFileSync(path.join(dir, 'environments.json'), 'utf8')).not.toContain(first);
     await service.connect(env.id);
+    expect(service.sshConnectionSignal()).toBeUndefined();
     await expect(service.save({ ...env, host: '127.0.0.2' })).rejects.toThrow();
     await expect(service.save({ ...env, port: 4322 })).rejects.toThrow();
     expect(service.address()?.token).toBe(first);

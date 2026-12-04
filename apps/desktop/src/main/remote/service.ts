@@ -105,6 +105,11 @@ export class RemoteService implements RemoteActions {
         return this.#connection?.address;
     }
 
+    /** Signals an SSH generation ending; absence or possession does not authorize browser access. */
+    sshConnectionSignal(): AbortSignal | undefined {
+        return this.#connection instanceof RemoteConnection ? this.#connection.connectedSignal : undefined;
+    }
+
     /** The daemon a window loaded now is given: the tunnel's, this machine's own (no environment is active), or none (one is, and has no address). */
     source(): DaemonSource {
         return daemonSource(this.#deps.store.activeId, this.address());

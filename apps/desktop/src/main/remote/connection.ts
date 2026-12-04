@@ -164,6 +164,7 @@ interface Adopted {
     health: Health;
     localPort: number;
     tunnel: SshProcess;
+    lifetime: AbortController;
 }
 
 /**
@@ -183,6 +184,7 @@ export class RemoteConnection {
     #status: RemoteStatus = { state: 'idle' };
     #published?: DaemonAddress;
     #adopted?: Adopted;
+    #connectionLifetime?: AbortController;
     /** The window's address while the tunnel is down: kept here so no other process answers its retries. */
     #holder?: PortHolder;
     /** Settles when every port this connection held has been given back. */
@@ -211,6 +213,11 @@ export class RemoteConnection {
     /** The window's address while there is one: also while the connection is being restored, so a reloaded window retries the same port. */
     get address(): DaemonAddress | undefined {
         return this.#stopped ? undefined : this.#published;
+    }
+
+    /** Revoked on loss or disposal. This signal alone does not authenticate a browser peer. */
+    get connectedSignal(): AbortSignal | undefined {
+        return this.#connectionLifetime?.signal;
     }
 
     /** Whether the daemon on the host was restarted during this connection, which interrupted the runs that were in progress. */
@@ -255,6 +262,8 @@ export class RemoteConnection {
 
     /** Ends the connection now, without waiting: for the app's exit, where nothing can be awaited. Kills every `ssh` it started. */
     dispose(): void {
+        this.#connectionLifetime?.abort();
+        this.#connectionLifetime = undefined;
         this.#stopped = true;
         this.#epoch++;
         this.#published = undefined;
@@ -375,6 +384,8 @@ export class RemoteConnection {
             this.#running();
 
             const tunnel = runner.start(tunnelArguments(target, paths, localPort, info.port));
+            const lifetime = new AbortController();
+            void tunnel.exited.then(() => lifetime.abort());
 
             this.#processes.add(tunnel);
             void tunnel.exited.then(() => this.#processes.delete(tunnel));
@@ -387,7 +398,13 @@ export class RemoteConnection {
                 })
             );
 
-            if (outcome.kind === 'ready') return { info, health: outcome.health, localPort, tunnel };
+            if (outcome.kind === 'ready' && !lifetime.signal.aborted)
+                return { info, health: outcome.health, localPort, tunnel, lifetime };
+
+            if (outcome.kind === 'ready') {
+                tunnel.kill();
+                throw new RemoteError('unreachable', 'The SSH connection closed while connecting');
+            }
 
             tunnel.kill();
             await tunnel.exited;
@@ -562,6 +579,10 @@ export class RemoteConnection {
 
     /** Takes a connected attempt over: its tunnel is the one watched now, and the window is told when the address is another. */
     #adopt(adopted: Adopted): void {
+        if (adopted.lifetime.signal.aborted)
+            throw new RemoteError('unreachable', 'The SSH connection closed while connecting');
+        this.#connectionLifetime?.abort();
+        this.#connectionLifetime = adopted.lifetime;
         const previous = this.#adopted?.info;
         const address: DaemonAddress = { url: `http://127.0.0.1:${adopted.localPort}`, token: adopted.info.token };
         const moved =
@@ -639,6 +660,8 @@ export class RemoteConnection {
     #lost(reason: string): void {
         if (this.#stopped || this.#reconnecting) return;
 
+        this.#connectionLifetime?.abort();
+        this.#connectionLifetime = undefined;
         this.#reconnecting = true;
         this.#epoch++;
 

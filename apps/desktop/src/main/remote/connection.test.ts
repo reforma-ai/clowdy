@@ -523,6 +523,21 @@ describe('connecting', () => {
         expect(host.liveTunnels).toEqual([]);
     });
 
+    test('does not publish a connection when ssh exits during daemon verification', async () => {
+        const host = new FakeHost();
+        const get = host.get;
+        host.get = async (port, route, options) => {
+            const response = await get(port, route, options);
+            if (route === ROUTES.power) host.liveTunnels[0]?.end();
+            return response;
+        };
+        const { connection, statuses } = await harness({ host });
+        await connection.start();
+        expect(statuses.some(status => status.state === 'connected')).toBe(false);
+        expect(connection.connectedSignal).toBeUndefined();
+        expect(host.liveTunnels).toEqual([]);
+    });
+
     test('says what is wrong with a daemon.json that is not a daemon record, or is far larger than one, as no-daemon', async () => {
         const host = new FakeHost();
         const original = host.runner.run;
@@ -698,9 +713,13 @@ describe('keeping the connection', () => {
         await connection.start();
 
         const port = host.tunnels[0].localPort;
+        const firstSignal = connection.connectedSignal;
+        expect(firstSignal?.aborted).toBe(false);
 
         host.tunnels[0].end('Connection to 10.0.0.5 closed by remote host.');
         await until(() => connection.status.state === 'reconnecting', 'reconnecting');
+        expect(firstSignal?.aborted).toBe(true);
+        expect(connection.connectedSignal).toBeUndefined();
 
         expect(connection.status).toMatchObject({
             state: 'reconnecting',
@@ -710,6 +729,9 @@ describe('keeping the connection', () => {
         expect(connection.address?.url).toBe(`http://127.0.0.1:${port}`);
 
         await until(() => connection.status.state === 'connected', 'connected again');
+        const secondSignal = connection.connectedSignal;
+        expect(secondSignal?.aborted).toBe(false);
+        expect(secondSignal).not.toBe(firstSignal);
 
         expect(host.tunnels).toHaveLength(2);
         expect(host.tunnels[1].localPort).toBe(port);
@@ -717,6 +739,8 @@ describe('keeping the connection', () => {
         expect(addresses).toEqual([]);
         expect(statuses.at(-1)).toEqual({ state: 'connected', serverVersion: '1.2.3', protocol: PROTOCOL_VERSION });
         expect(connection.daemonRestarted).toBe(false);
+        connection.dispose();
+        expect(secondSignal?.aborted).toBe(true);
     });
 
     test('while the tunnel is down its port is held for the window, and given to ssh only for the next tunnel', async () => {
@@ -851,14 +875,20 @@ describe('keeping the connection', () => {
         const { connection, host } = await harness();
 
         await connection.start();
+        const previous = connection.connectedSignal;
+        expect(previous?.aborted).toBe(false);
         host.daemon = { ...host.daemon!, pid: 7777, token: NEW_TOKEN, startedAt: 1_700_000_999_000 };
 
         await until(() => connection.status.state === 'reconnecting', 'reconnecting');
 
+        expect(previous?.aborted).toBe(true);
+        expect(connection.connectedSignal).toBeUndefined();
         expect(connection.status).toMatchObject({ reason: expect.stringContaining('restarted') });
 
         await until(() => connection.status.state === 'connected', 'connected again');
 
+        expect(connection.connectedSignal?.aborted).toBe(false);
+        expect(connection.connectedSignal).not.toBe(previous);
         expect(connection.status).toMatchObject({ notice: RESTART_NOTICE });
     });
 

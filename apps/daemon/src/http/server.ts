@@ -10,6 +10,7 @@ import { CommandError, invalid, TooLargeError } from '../errors';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT } from './body';
 import { fsRoutes } from './fs-routes';
 import { ALLOWED_HEADERS, isAllowedOrigin, isLoopbackHost, protocolMismatch, tokenMatches } from './guard';
+import { remoteBrowserStreams } from './remoteBrowserStream';
 import { bodyTooLarge, failure, forbidden, unauthorized } from './responses';
 import { createRoutes } from './routes';
 import { openTerminalStream, terminalRoutes, terminalSocket, terminalStreamId } from './terminals';
@@ -17,9 +18,10 @@ import { openTerminalStream, terminalRoutes, terminalSocket, terminalStreamId } 
 import type { Server, ServerWebSocket } from 'bun';
 import type { BrowserConnection } from '../browser/broker';
 import type { Services } from '../commands';
+import type { BrowserOwnerSocketData, BrowserStreamSocketData } from './remoteBrowserStream';
 import type { TerminalSocketData } from './terminals';
 
-type SocketData = TerminalSocketData | { browser: true };
+type SocketData = TerminalSocketData | { browser: true } | BrowserOwnerSocketData | BrowserStreamSocketData;
 
 export interface ServerOptions {
     services: Services;
@@ -58,6 +60,7 @@ export function startServer({
         keepOpen: (request: Request) => server.timeout(request, 0),
     };
     const routes = [...createRoutes(context), ...fsRoutes(context), ...terminalRoutes(context)];
+    const remoteStreams = remoteBrowserStreams();
 
     async function route(request: Request): Promise<Response> {
         const url = new URL(request.url);
@@ -127,6 +130,17 @@ export function startServer({
 
         // A terminal's stream is a WebSocket, which a page opens without CORS and without headers: the token comes as a subprotocol, and the origin was checked above.
         const pathname = new URL(request.url).pathname;
+        if (pathname === '/v1/remote-browser-owner') {
+            return remoteStreams.openOwner(
+                request,
+                socketServer as Server<BrowserOwnerSocketData>,
+                config.token,
+                !!direct
+            );
+        }
+        if (pathname === '/v1/remote-browser-stream') {
+            return remoteStreams.open(request, socketServer as Server<BrowserStreamSocketData>, config.token, !!direct);
+        }
         if (pathname === '/v1/browser/control' && request.method === 'GET') {
             if (origin !== null) return forbidden('Browser control requires a desktop connection');
             const offered = request.headers.get('sec-websocket-protocol');
@@ -215,6 +229,10 @@ export function startServer({
             sendPings: true,
             maxPayloadLength: 4 * 1024 * 1024 + 32768,
             open(socket) {
+                if ('environmentId' in socket.data)
+                    return remoteStreams.ownerHandler.open?.(socket as ServerWebSocket<BrowserOwnerSocketData>);
+                if ('session' in socket.data)
+                    return remoteStreams.handler.open?.(socket as ServerWebSocket<BrowserStreamSocketData>);
                 if ('terminalId' in socket.data) return terminal.open?.(socket as ServerWebSocket<TerminalSocketData>);
                 const connection: BrowserConnection = {
                     send: message => {
@@ -227,6 +245,19 @@ export function startServer({
                 services.browser.connect(connection);
             },
             message(socket, message) {
+                if ('environmentId' in socket.data) {
+                    if ((typeof message === 'string' ? Buffer.byteLength(message) : message.byteLength) > 1024)
+                        return socket.close(1009, 'Message too large');
+                    return remoteStreams.ownerHandler.message?.(
+                        socket as ServerWebSocket<BrowserOwnerSocketData>,
+                        message
+                    );
+                }
+                if ('session' in socket.data) {
+                    if ((typeof message === 'string' ? Buffer.byteLength(message) : message.byteLength) > 16384)
+                        return socket.close(1009, 'Message too large');
+                    return remoteStreams.handler.message?.(socket as ServerWebSocket<BrowserStreamSocketData>, message);
+                }
                 if ('terminalId' in socket.data) {
                     if (
                         (typeof message === 'string' ? Buffer.byteLength(message) : message.byteLength) >
@@ -255,9 +286,23 @@ export function startServer({
                 }
             },
             drain(socket) {
+                if ('session' in socket.data)
+                    return remoteStreams.handler.drain?.(socket as ServerWebSocket<BrowserStreamSocketData>);
                 if ('terminalId' in socket.data) terminal.drain?.(socket as ServerWebSocket<TerminalSocketData>);
             },
             close(socket, code, reason) {
+                if ('environmentId' in socket.data)
+                    return remoteStreams.ownerHandler.close?.(
+                        socket as ServerWebSocket<BrowserOwnerSocketData>,
+                        code,
+                        reason
+                    );
+                if ('session' in socket.data)
+                    return remoteStreams.handler.close?.(
+                        socket as ServerWebSocket<BrowserStreamSocketData>,
+                        code,
+                        reason
+                    );
                 if ('terminalId' in socket.data)
                     terminal.close?.(socket as ServerWebSocket<TerminalSocketData>, code, reason);
                 else {
