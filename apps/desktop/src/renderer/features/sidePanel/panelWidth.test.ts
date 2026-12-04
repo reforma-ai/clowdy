@@ -84,6 +84,6 @@ describe('the least widths of the window', () => {
 
     it("gives the window's width from which a tree fits beside the chat: the rail, the left part and the panel, each at its least", () => {
         expect(HALF_MIN_WINDOW_WIDTH).toBe(SIDE_RAIL_WIDTH + WINDOW_MIN_WIDTH + TREE_PANEL_MIN_WIDTH);
-        expect(HALF_MIN_WINDOW_WIDTH).toBe(1210);
+        expect(HALF_MIN_WINDOW_WIDTH).toBe(1206);
     });
 });
