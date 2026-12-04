@@ -11,7 +11,7 @@
 
 **Approach:** The daemon runs the model's script in a QuickJS sandbox that shares its engine with workflows. The script's `tab` methods become broker actions to the desktop, where Electron's main process reads the page through CDP (accessibility tree, stable refs, diffs) and acts by ref. The lease stops destroying the page: the user's input, Stop and handoff become states of the lease, and the chat shows one titled row per call with the screenshot kept out of the model's context.
 
-Why this shape: models behave best on the tool shape they were trained on, and the owner's Codex session shows it ([research/codex-reference.md](research/codex-reference.md)). Public sources do not confirm the training claim ([research/landscape-agent-browsers.md](research/landscape-agent-browsers.md)), so Stage 11 measures it on real agents before the old tools' removal is final.
+Why this shape: models behave best on the tool shape they were trained on, and the owner's Codex session shows it ([research/codex-reference.md](research/codex-reference.md)). Public sources do not confirm the training claim ([research/landscape-agent-browsers.md](research/landscape-agent-browsers.md)), so Stage 11 measures it on real agents before the old tools' removal is final. Anthropic's own browser tool is discrete ref-based tools, but its programmatic tool calling has Claude write code that calls tools in a sandbox with only the final output entering context ([docs](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling), Python there, a `tab` API in JavaScript here): that supports the shape in principle and is not evidence about this tool.
 
 **Decisions**
 
