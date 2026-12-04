@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Separator } from '@clowdy/components/Separator';
 import { ChevronLeft, ChevronRight } from '@clowdy/icons/16';
 
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
@@ -53,7 +54,12 @@ export function TitleBand() {
                         {root.showsProjectScreen && <SearchButton />}
                         <RemoteIndicator />
                     </div>
-                    {spaceSwitcher.mode === 'tabs' && <SpaceSwitcher />}
+                    {spaceSwitcher.mode === 'tabs' && (
+                        <>
+                            <Separator orientation="vertical" spacing="xs" className={styles.separator} />
+                            <SpaceSwitcher />
+                        </>
+                    )}
                     <div className={styles.end}>
                         <UsageStatus />
                         {notificationPreferences.indicator === 'header' && <ActivityStatus />}
