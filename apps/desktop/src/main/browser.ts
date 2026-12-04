@@ -302,7 +302,7 @@ export class BrowserViews {
         });
         contents.on('will-attach-webview', event => event.preventDefault());
         contents.on('before-mouse-event', (_event, input) => {
-            if (input.type === 'mouseDown' && !this.#window.isDestroyed())
+            if (!this.#sendingInput && input.type === 'mouseDown' && !this.#window.isDestroyed())
                 this.#window.webContents.send(IPC_CHANNELS.browserPagePointer);
         });
         contents.on('before-input-event', (event, input) => {
