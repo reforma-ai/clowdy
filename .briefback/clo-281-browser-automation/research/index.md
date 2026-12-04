@@ -14,3 +14,16 @@ Open decisions: whether managed signed-in profiles are in scope; profile sharing
 Coverage: source reading and primary documentation only. No live BB, Clowdy browser flow, operating-system login import, remote Linux, screen streaming, security or performance test was run. Searches of relevant paths are not proof that external agent tools lack browser capabilities. No dependencies, platform packaging or runtime compatibility were validated. Recommendations are hypotheses for validation.
 
 - [Direct control of the embedded browser](direct-control.md) — current Electron/daemon boundaries, a desktop-initiated transport, takeover and screenshot attribution constraints
+
+## Codex-style browser control (2026-12-04)
+
+Scope: how to give agents browser control that matches the Codex Browser Use design (numbered accessibility text, diffs, shared control with an agent cursor, out-of-band screenshots, per-call titles, one JS tool). Read in this order; each page lists its own limits.
+
+- [Codex reference](codex-reference.md) — the owner's pasted evidence from one Codex session, kept as the target design, with its gaps
+- [Clowdy seams](clowdy-seams.md) — where each piece plugs into today's code, with a seam table and risks (read from source, nothing run)
+- [Shared control and agent cursor](electron-shared-control.md) — Electron 45 probes: user and agent input coexisting, cursor overlay, lease states, page events
+- [Accessibility snapshots and element actions](electron-ax-actions.md) — CDP accessibility tree, refs, diffs and token sizes measured on five pages; acting by ref, background work and screenshots are inference
+- [Agent browser landscape](landscape-agent-browsers.md) — Playwright MCP, Chrome DevTools MCP, Anthropic, OpenAI, others: tool shape, tokens, approvals, handoff (vendor claims marked)
+- [Reusing the workflow sandbox](workflow-sandbox-reuse.md) — which parts of the QuickJS sandbox a browser REPL can share and what differs
+
+Coverage: probes ran on macOS only, with a hidden or off-screen window and synthetic input, never real user input or a focused window. Token costs of the target design were not measured. No public source confirms that models are trained for the Codex tool shape, so that premise rests on the owner's observation.
