@@ -115,6 +115,65 @@ describe('browser view bounds', () => {
         stop();
     });
 
+    it('keeps the page on show above a toast that lies over its lower part, and gives the room back when the toast goes', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(100, 100, 600, 600);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const toast = document.createElement('div');
+        toast.setAttribute('data-toast', '');
+        toast.setAttribute('role', 'alertdialog');
+        toast.getBoundingClientRect = () => rect(300, 620, 380, 70);
+        document.body.append(toast);
+        await Promise.resolve();
+        flushFrame();
+        toast.remove();
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([
+            { x: 100, y: 100, width: 600, height: 600 },
+            { x: 100, y: 100, width: 600, height: 520 },
+            { x: 100, y: 100, width: 600, height: 600 },
+        ]);
+        stop();
+    });
+
+    it('hides the page when a toast leaves too little of it, and when a menu covers it beside a toast', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(100, 100, 600, 300);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const toast = document.createElement('div');
+        toast.setAttribute('data-toast', '');
+        toast.setAttribute('role', 'alertdialog');
+        toast.getBoundingClientRect = () => rect(300, 180, 380, 70);
+        document.body.append(toast);
+        await Promise.resolve();
+        flushFrame();
+        // The toast moves down and leaves room, so the page is back, until a menu covers it.
+        toast.getBoundingClientRect = () => rect(300, 340, 380, 70);
+        toast.className = 'moved';
+        await Promise.resolve();
+        flushFrame();
+        const menu = document.createElement('div');
+        menu.setAttribute('role', 'menu');
+        menu.getBoundingClientRect = () => rect(150, 120, 100, 100);
+        document.body.append(menu);
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([
+            { x: 100, y: 100, width: 600, height: 300 },
+            null,
+            { x: 100, y: 100, width: 600, height: 240 },
+            null,
+        ]);
+        stop();
+    });
+
     it('keeps the page width while Ask opens and closes', async () => {
         const host = document.createElement('div');
         host.getBoundingClientRect = () => rect(100, 100, 600, 400);
