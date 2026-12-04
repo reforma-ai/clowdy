@@ -4,6 +4,8 @@
  */
 .box {
     position: fixed;
+    display: flex;
+    align-items: center;
     /* Over the page, under a dialog and its backdrop (`--z-modal`): the button is no popover that must show above them. */
     z-index: var(--z-dropdown);
     box-sizing: border-box;
