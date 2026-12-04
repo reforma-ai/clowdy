@@ -1,3 +1,5 @@
+import { baseDisplayName } from '../changes/baseName';
+
 import type { FolderWorktrees, ProjectFolder, WorktreeInfo } from '@clowdy/protocol';
 
 const countOf = (changes: number) => `${changes} ${changes === 1 ? 'change' : 'changes'}`;
@@ -25,7 +27,7 @@ export function mergedMark({
 }: Pick<WorktreeInfo, 'main' | 'merged' | 'base'>): MergedMark | undefined {
     if (main || merged === undefined) return undefined;
 
-    const into = base ?? 'its base';
+    const into = base === undefined ? 'its base' : baseDisplayName(base);
 
     if (merged) return { label: 'Merged', tip: `Its commits are in ${into}`, color: 'success' };
 

@@ -1,5 +1,6 @@
 import { MAX_GIT_STATUS_ENTRIES } from '@clowdy/protocol';
 
+import { baseDisplayName } from './baseName';
 import { syncButton } from './changesActions';
 
 import type { GitPullRequest, GitStatus } from '@clowdy/protocol';
@@ -68,7 +69,7 @@ export function changesSummary(
         summary.stageLine = `Pull request #${pr.number} is merged`;
     } else if (status.base.state === 'ready' && status.base.ahead > 0) {
         summary.stage = 'ahead';
-        summary.stageLine = `${plural(status.base.ahead, 'commit', 'commits')} not in ${status.base.name}`;
+        summary.stageLine = `${plural(status.base.ahead, 'commit', 'commits')} not in ${baseDisplayName(status.base.name)}`;
     }
 
     // The words are the button's own, so the tab and the panel never say different things about what is to push, to pull or to merge from the base. No action is running in this view of

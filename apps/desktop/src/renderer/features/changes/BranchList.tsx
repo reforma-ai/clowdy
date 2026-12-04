@@ -3,7 +3,6 @@ import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
-import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { ChevronDown } from '@clowdy/icons/8';
@@ -105,21 +104,21 @@ export function BranchList({
 
     return (
         <div className={styles.body} onContextMenu={openMenu} onKeyDown={openMenuFromKey}>
-            {listing ? (
+            {listing || model.loading ? (
                 <PickerList
                     options={visibleOptions}
                     selectedIds={current === undefined ? [] : [current]}
                     highlightSelected
                     aria-label="Branches"
                     placeholder="Filter branches"
+                    loading={model.loading}
                     onQueryChange={setQuery}
                     onPick={name => void pick(name)}
                 />
             ) : (
                 <div className={styles.status} role="status">
-                    {model.loading ? <Spinner size="xs" /> : null}
                     <Text variant="xs" color="secondary">
-                        {model.loading ? 'Loading branches' : 'No branches to show'}
+                        No branches to show
                     </Text>
                 </div>
             )}

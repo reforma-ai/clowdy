@@ -1,3 +1,4 @@
+import { baseDisplayName } from './baseName';
 import { isCommitScope, isRunScope } from './changeScopes';
 
 import type { GitBaseState } from '@clowdy/protocol';
@@ -82,7 +83,11 @@ export function listStateOf(model: PlaceChanges): ListState {
         return {
             kind: 'empty',
             title: LIST_TEXT.noChanges,
-            ...(missing ? { description: missing } : base ? { description: `Nothing differs from ${base.name}` } : {}),
+            ...(missing
+                ? { description: missing }
+                : base
+                  ? { description: `Nothing differs from ${baseDisplayName(base.name)}` }
+                  : {}),
         };
     }
 

@@ -21,6 +21,19 @@ const listing = (overrides: Partial<BranchListing> = {}): BranchListing => ({
 const rowsOf = (options: ReturnType<typeof branchOptions>) => options.map(({ id, label, group }) => [id, label, group]);
 
 describe('branchOptions', () => {
+    it('names a branch that only origin has the same as a local one when the choice is a comparison base, and keeps the ref in its id', () => {
+        const options = branchOptions(listing(), undefined, true);
+
+        expect(rowsOf(options)).toEqual([
+            ['main', 'main', undefined],
+            ['dev', 'dev', 'Recent'],
+            ['feature/menu', 'feature/menu', 'Other branches'],
+            ['old/idea', 'old/idea', 'Other branches'],
+            ['origin/feature/search', 'feature/search', 'Other branches'],
+            ['origin/release/2.1', 'release/2.1', 'Other branches'],
+        ]);
+    });
+
     it('pins the default branch, keeps recent branches together, and prefers local names', () => {
         const options = branchOptions(
             listing({

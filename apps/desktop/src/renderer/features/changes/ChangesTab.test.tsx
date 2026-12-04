@@ -727,12 +727,10 @@ describe('comparison base', () => {
         const menuButton = button('More source control actions');
         await press(menuButton);
         await press(document.querySelector('[role="menuitem"][data-key="change-base"]')!);
-        await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="origin/dev"]')).toBeTruthy());
-        await press(document.querySelector('[role="option"][data-key="origin/dev"]')!);
+        await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="dev"]')).toBeTruthy());
+        await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await vi.waitFor(() =>
-            expect(store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace?.comparisonBase).toBe(
-                'origin/dev'
-            )
+            expect(store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace?.comparisonBase).toBe('dev')
         );
         await vi.waitFor(() =>
             expect(
@@ -741,12 +739,10 @@ describe('comparison base', () => {
                     folderId: 'fld_car_rental',
                     workspaceId: 'wks_ab12cd34',
                 }).base
-            ).toMatchObject({ name: 'origin/dev' })
+            ).toMatchObject({ name: 'dev' })
         );
         await press(menuButton);
-        expect(document.querySelector('[role="menuitem"][data-key="change-base"]')?.textContent).toContain(
-            'origin/dev'
-        );
+        expect(document.querySelector('[role="menuitem"][data-key="change-base"]')?.textContent).toContain('dev');
     });
 });
 
@@ -1388,7 +1384,7 @@ describe('the states instead of the cards', () => {
 
         expect(cards()).toHaveLength(0);
         expect(container.textContent).toContain('No changes');
-        expect(container.textContent).toContain('Nothing differs from origin/main');
+        expect(container.textContent).toContain('Nothing differs from main');
         expect(summary()).toBeUndefined();
     });
 

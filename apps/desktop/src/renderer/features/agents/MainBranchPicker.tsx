@@ -67,7 +67,8 @@ export function MainBranchPicker({
             selectedIds={selected === undefined ? [] : [selected]}
             aria-label="Branches of the folder"
             placeholder="Filter branches"
-            empty={loading ? 'Loading branches' : 'No branches to show'}
+            empty="No branches to show"
+            loading={loading}
             footer={
                 (why || listFailure) && (
                     <div className={styles.reason} role={refusal || listFailure ? 'alert' : 'status'}>

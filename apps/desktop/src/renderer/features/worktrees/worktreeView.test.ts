@@ -55,7 +55,7 @@ describe('mergedMark', () => {
     it('says a worktree whose work is in the base is merged, and names the base', () => {
         expect(mergedMark({ main: false, merged: true, base: 'origin/main' })).toEqual({
             label: 'Merged',
-            tip: 'Its commits are in origin/main',
+            tip: 'Its commits are in main',
             color: 'success',
         });
     });
@@ -65,9 +65,7 @@ describe('mergedMark', () => {
 
         expect(mark.label).toBe('Not merged');
         expect(mark.color).toBe('warning');
-        expect(mark.tip).toBe(
-            'Its commits are not in origin/main as last fetched. A squash merge shows as not merged.'
-        );
+        expect(mark.tip).toBe('Its commits are not in main as last fetched. A squash merge shows as not merged.');
     });
 
     it("has no mark for the folder's own checkout, or when no base resolves", () => {
