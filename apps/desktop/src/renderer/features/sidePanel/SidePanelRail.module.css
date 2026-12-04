@@ -7,7 +7,7 @@
     gap: var(--spacing-lg);
     width: var(--side-rail-width);
     padding-top: var(--titlebar-trailing-height);
-    padding-bottom: var(--plate-inset);
+    padding-bottom: calc(var(--plate-inset) + var(--spacing-lg));
 }
 
 .rail > button {
