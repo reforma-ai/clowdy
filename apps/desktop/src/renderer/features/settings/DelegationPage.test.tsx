@@ -132,13 +132,16 @@ describe('delegation settings', () => {
         const dialog = document.querySelector('[role="dialog"][aria-label="Model and reasoning effort"]')!;
         const list = dialog.querySelector<HTMLElement>('[class*="listLayer"]')!;
         expect(list.hasAttribute('inert')).toBe(false);
-        expect(dialog.querySelector('[role="slider"]')).toBeNull();
+        expect(dialog.querySelector('[role="slider"]')!.getAttribute('aria-disabled')).toBe('true');
+        const alternatives = [...list.querySelectorAll('[role="option"][data-alternative]')];
+        expect(alternatives).toHaveLength(2);
+        expect(alternatives.every(option => option.querySelector('svg'))).toBe(true);
         const first = list.querySelector<HTMLElement>('[role="option"][data-model-id]')!;
         const model = first.dataset.modelId;
         const engine = first.dataset.engine;
         await pressStart(first);
         expect((await transport.getRootSnapshot()).delegation?.code).toBeUndefined();
-        expect(dialog.querySelector('[role="slider"]')).toBeNull();
+        expect(dialog.querySelector('[role="slider"]')!.getAttribute('aria-disabled')).toBe('true');
         await pressEnd(first);
         await vi.waitFor(async () =>
             expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject({ kind: 'model', model, engine })
@@ -164,7 +167,7 @@ describe('delegation settings', () => {
             expect((await transport.getRootSnapshot()).delegation?.code).toEqual({ kind: 'inherit' })
         );
         await press(trigger);
-        expect(document.querySelector('[role="dialog"] [role="slider"]')).toBeNull();
+        expect(document.querySelector('[role="dialog"] [role="slider"]')!.getAttribute('aria-disabled')).toBe('true');
     });
 
     it('saves an effort change made while the model selection is still saving', async () => {
@@ -238,7 +241,7 @@ describe('delegation settings', () => {
         await press(trigger);
         await press(document.querySelector('[role="dialog"] [role="option"][data-model-id]')!);
         await vi.waitFor(() => expect(trigger.getAttribute('aria-label')).toBe('Code selection: Use default'));
-        expect(document.querySelector('[role="dialog"] [role="slider"]')).toBeNull();
+        expect(document.querySelector('[role="dialog"] [role="slider"]')!.getAttribute('aria-disabled')).toBe('true');
     });
 
     it('shows all roles and calls out a saved provider that is unavailable', () => {

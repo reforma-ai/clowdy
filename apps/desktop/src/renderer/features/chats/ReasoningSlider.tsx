@@ -31,6 +31,7 @@ export interface ReasoningSliderProps {
     /** The level it is on. One the model does not offer is read as the first. */
     value: string | undefined;
     onChange: (level: string) => void;
+    disabled?: boolean;
 }
 
 /**
@@ -38,7 +39,7 @@ export interface ReasoningSliderProps {
  * dragging the thumb follows the pointer only part of the way (`REASONING_DRAG_PULL`), so it still sits near the level in force. Arrow
  * keys step, Home and End jump to the ends. Made for two levels or more; with fewer it holds still and offers nothing to change.
  */
-export function ReasoningSlider({ levels, value, onChange }: ReasoningSliderProps) {
+export function ReasoningSlider({ levels, value, onChange, disabled = false }: ReasoningSliderProps) {
     const count = levels.length;
     const last = Math.max(0, count - 1);
     const index = Math.max(0, value === undefined ? 0 : levels.indexOf(value));
@@ -53,6 +54,7 @@ export function ReasoningSlider({ levels, value, onChange }: ReasoningSliderProp
     const pointerProgress = dragProgress ?? anchorProgress;
 
     const select = (next: number) => {
+        if (disabled) return;
         const level = levels[next];
 
         if (level === undefined || next === reported.current) return;
@@ -73,6 +75,7 @@ export function ReasoningSlider({ levels, value, onChange }: ReasoningSliderProp
     };
 
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (disabled) return;
         let next: number;
 
         if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = Math.min(last, index + 1);
@@ -98,25 +101,28 @@ export function ReasoningSlider({ levels, value, onChange }: ReasoningSliderProp
             }
             data-dragging={dragging || undefined}
             role="slider"
-            tabIndex={0}
+            tabIndex={disabled ? -1 : 0}
             aria-label="Reasoning effort"
+            aria-disabled={disabled || undefined}
             aria-valuemin={0}
             aria-valuemax={last}
             aria-valuenow={index}
-            aria-valuetext={levels[index] === undefined ? undefined : levelLabel(levels[index])}
+            aria-valuetext={
+                disabled ? 'Unavailable' : levels[index] === undefined ? undefined : levelLabel(levels[index])
+            }
             onPointerDown={event => {
-                if (event.button !== 0) return;
+                if (disabled || event.button !== 0) return;
 
                 reported.current = index;
                 event.currentTarget.setPointerCapture(event.pointerId);
                 follow(event);
             }}
             onPointerMove={event => {
-                if (event.currentTarget.hasPointerCapture(event.pointerId)) follow(event);
+                if (!disabled && event.currentTarget.hasPointerCapture(event.pointerId)) follow(event);
             }}
             onPointerUp={event => {
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                    follow(event);
+                    if (!disabled) follow(event);
                     event.currentTarget.releasePointerCapture(event.pointerId);
                 }
 

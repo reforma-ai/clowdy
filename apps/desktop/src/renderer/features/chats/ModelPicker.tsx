@@ -60,7 +60,7 @@ export interface ModelPickerProps {
     /** Non-model choices offered in the same picker, such as a role inheriting its default. */
     alternatives?: {
         selected?: string;
-        options: readonly { id: string; label: string }[];
+        options: readonly { id: string; label: string; icon?: ReactNode }[];
         onPick: (id: string) => void;
     };
     label?: string;
@@ -266,25 +266,42 @@ function Face({ choice, held, buttonRef, onOpenList }: FaceProps) {
     );
 }
 
-function EffortFooter({ held, onLevel }: { held: Held; onLevel: (level: string) => void }) {
+function EffortFooter({
+    held,
+    onLevel,
+    disabled = false,
+}: {
+    held: Held;
+    onLevel: (level: string) => void;
+    disabled?: boolean;
+}) {
     return (
-        <Show when={held.level !== undefined}>
-            <div className={styles.reasoning}>
+        <Show when={disabled || held.level !== undefined}>
+            <div className={styles.reasoning} data-disabled={disabled || undefined}>
                 {/* The level is there for a model with levels: a slider to move along them, or its only one as text. */}
-                <Show when={held.level}>
-                    {level => (
-                        <>
-                            <Text variant="label" color="secondary">
-                                Reasoning effort
-                            </Text>
-                            {held.levels.length > 1 ? (
-                                <ReasoningSlider levels={held.levels} value={level} onChange={onLevel} />
-                            ) : (
-                                <Text className={styles.faceText}>{levelLabel(level)}</Text>
-                            )}
-                        </>
-                    )}
-                </Show>
+                {disabled ? (
+                    <>
+                        <Text variant="label" color="secondary">
+                            Reasoning effort
+                        </Text>
+                        <ReasoningSlider levels={['1', '2', '3', '4', '5']} value="3" onChange={onLevel} disabled />
+                    </>
+                ) : (
+                    <Show when={held.level}>
+                        {level => (
+                            <>
+                                <Text variant="label" color="secondary">
+                                    Reasoning effort
+                                </Text>
+                                {held.levels.length > 1 ? (
+                                    <ReasoningSlider levels={held.levels} value={level} onChange={onLevel} />
+                                ) : (
+                                    <Text className={styles.faceText}>{levelLabel(level)}</Text>
+                                )}
+                            </>
+                        )}
+                    </Show>
+                )}
             </div>
         </Show>
     );
@@ -570,7 +587,7 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
                                 id={alternativeKey(option.id)}
                                 data-alternative={option.id}
                                 text={option.label}
-                                icon={<span className={styles.markSlot} aria-hidden="true" />}
+                                icon={option.icon ?? <span className={styles.markSlot} aria-hidden="true" />}
                                 endAffix={
                                     option.id === alternatives.selected ? <Check aria-hidden="true" /> : undefined
                                 }
@@ -799,9 +816,12 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
         setPicking(false);
     };
 
-    // A choice of the picker's own (inherit, use default) has no levels to show.
-    const effort = alternatives?.selected === undefined && (
-        <EffortFooter held={held} onLevel={level => onPick({ ...choice, effort: level })} />
+    const effort = (
+        <EffortFooter
+            held={held}
+            disabled={alternatives?.selected !== undefined}
+            onLevel={level => onPick({ ...choice, effort: level })}
+        />
     );
 
     return (

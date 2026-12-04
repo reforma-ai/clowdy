@@ -1590,6 +1590,18 @@ describe('a picker with choices of its own', () => {
         choices = [];
     });
 
+    it.each(['default', 'inherit'])('shows an unavailable reasoning control for %s', async selected => {
+        await setup({ engine: 'claude' });
+        await withChoices(selected);
+        await open();
+
+        expect(slider()!.getAttribute('aria-disabled')).toBe('true');
+        expect(slider()!.tabIndex).toBe(-1);
+        await key(slider()!, 'ArrowRight');
+        expect(picks).toEqual([]);
+        expect(choices).toEqual([]);
+    });
+
     it('opens on the list, and Escape closes the picker without a pick', async () => {
         await setup({ engine: 'claude' });
         await withChoices('default');

@@ -53,6 +53,14 @@
     transition-property: --level-anchor-p;
 }
 
+.track[aria-disabled='true'] {
+    cursor: default;
+}
+
+.track[aria-disabled='true'] .fill::after {
+    animation: none;
+}
+
 /* From the start of the track to the thumb's centre. */
 .fill {
     position: absolute;

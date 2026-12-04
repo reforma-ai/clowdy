@@ -165,6 +165,10 @@
     padding: 0 calc(var(--spacing-lg) + var(--spacing-md)) calc(var(--spacing-lg) + var(--spacing-md));
 }
 
+.reasoning[data-disabled] {
+    opacity: 0.4;
+}
+
 .stage:has(.listLayer[data-open]) + .reasoning,
 .stage:has(.listLayer[data-open]) + .reasoningSlot > .reasoning {
     padding-block-start: var(--spacing-sm);
