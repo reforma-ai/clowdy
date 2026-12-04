@@ -15,6 +15,7 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { railLabels } from './railLabelsPreference';
 import { SidePanelLayout } from './SidePanelLayout';
 import { SidePanelRail } from './SidePanelRail';
 
@@ -993,5 +994,42 @@ describe('the Changes item of the rail', () => {
         await inWorktree('draft');
 
         expect([...rail()!.querySelectorAll('[class*="dot"]')]).toHaveLength(1);
+    });
+});
+
+describe('the labels of the rail', () => {
+    afterEach(() => railLabels.setShown(true));
+
+    it('are under the icons by default', async () => {
+        await draw(<Frame />);
+
+        expect(tab('Files')!.textContent).toBe('Files');
+        expect(settingsItem()).not.toBeUndefined();
+    });
+
+    it('are dropped when the preference is off, and each item keeps its name for screen readers and its tooltip', async () => {
+        railLabels.setShown(false);
+        await draw(<Frame />);
+
+        const items = [...container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Panel tabs"] button')];
+
+        expect(items.map(button => button.textContent)).toEqual(['', '', '', '', '', '']);
+        expect(items.map(button => button.getAttribute('aria-label'))).toEqual([
+            'Info',
+            'Files',
+            'Changes',
+            'Docs',
+            'Terminal',
+            'Tasks',
+        ]);
+        expect(container.querySelector('button[aria-label="Settings"]')!.querySelector('[class*="label"]')).toBeNull();
+    });
+
+    it('come back when the preference is turned on again', async () => {
+        railLabels.setShown(false);
+        await draw(<Frame />);
+        act(() => railLabels.setShown(true));
+
+        expect(tab('Files')!.textContent).toBe('Files');
     });
 });

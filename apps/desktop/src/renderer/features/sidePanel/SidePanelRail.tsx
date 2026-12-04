@@ -10,6 +10,7 @@ import { SETTINGS_COMMAND } from '../settings/commands';
 import { CornerMascot } from './CornerMascot';
 import { SIDE_PANEL_TAB_LABELS, sidePanelTabCommand } from './commands';
 import { panelOrder } from './panelOrder';
+import { railLabels } from './railLabelsPreference';
 import styles from './SidePanelRail.module.css';
 import { useChangesSummary } from './useChangesSummary';
 import { useSidePanel } from './useSidePanel';
@@ -65,6 +66,7 @@ export function SidePanelRail() {
                                 dragHoverKey={tab}
                                 icon={tab === 'changes' && changes?.pullRequest ? Merge : TABS[tab].icon}
                                 size={TABS[tab].size}
+                                showLabel={railLabels.shown}
                                 current={current}
                                 accent
                                 dot={tab === 'changes' ? changes?.dot : undefined}
@@ -95,6 +97,7 @@ export function SidePanelRail() {
                 label="Settings"
                 icon={Settings}
                 size={16}
+                showLabel={railLabels.shown}
                 current={root.ui.settingsOpen}
                 accent
                 tooltip={commandTooltip('Settings', SETTINGS_COMMAND)}
