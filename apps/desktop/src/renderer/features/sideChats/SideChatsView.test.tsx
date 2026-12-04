@@ -49,9 +49,10 @@ afterEach(() => {
 it('reopens a closed conversation and omits one that no longer exists', async () => {
     const side = sideChatsOf(root.selectedProjectId!);
     act(() => {
-        side.chats = [];
         side.tabs = [];
         side.selected = undefined;
+        const project = root.selectedProject!;
+        project.chats.set('c-1', { ...project.chats.get('c-1')!, sideChat: true });
         side.add('c-1');
         side.close('c-1');
         side.add('missing');
@@ -81,7 +82,6 @@ it('shows a pending creation while retaining the current conversation', async ()
     const side = sideChatsOf(root.selectedProjectId!);
     act(() => {
         side.tabs = [];
-        side.chats = [];
         side.selected = undefined;
         side.pending = 0;
         side.add('c-1');
@@ -104,7 +104,6 @@ it('shows an empty state after closing the last tab and creates a chat only on r
     const side = sideChatsOf(root.selectedProjectId!);
     act(() => {
         side.tabs = [];
-        side.chats = [];
         side.selected = undefined;
         side.pending = 0;
         side.add('c-1');
@@ -133,7 +132,6 @@ it('offers side chats created by another client for reopening', async () => {
     const side = sideChatsOf(project.id);
     act(() => {
         side.tabs = [];
-        side.chats = [];
         side.selected = undefined;
         side.pending = 0;
         project.chats.set('c-2', { ...project.chats.get('c-2')!, sideChat: true });
