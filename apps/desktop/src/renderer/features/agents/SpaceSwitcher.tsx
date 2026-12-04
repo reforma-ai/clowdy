@@ -83,7 +83,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                         );
                     }
                     return (
-                        <Tooltip key={project.id} content={project.name} placement={vertical ? 'right' : 'bottom'}>
+                        <Tooltip key={project.id} content={project.name} placement="top">
                             <button
                                 type="button"
                                 className={styles.item}

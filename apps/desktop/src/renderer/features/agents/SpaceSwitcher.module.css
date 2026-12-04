@@ -7,7 +7,20 @@
 
 .tabs .items {
     display: flex;
+    justify-content: safe center;
+    gap: 2px;
+    width: 100%;
     overflow-x: auto;
+}
+
+.tabs {
+    flex-shrink: 0;
+    padding: var(--spacing-4);
+}
+
+.tabs .item {
+    width: 24px;
+    height: 24px;
 }
 
 .rail {

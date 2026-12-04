@@ -123,6 +123,7 @@
 }
 .spaceSelector {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 3px;
     height: 13px;
@@ -147,7 +148,10 @@
 }
 .spaceTabs {
     display: flex;
+    flex-shrink: 0;
+    justify-content: center;
     gap: 3px;
+    margin-top: auto;
 }
 .spaceSelector i,
 .spaceTabs i,
@@ -185,7 +189,16 @@
 .spaceLines b:nth-child(2) {
     width: 55%;
 }
-.spacePreview[data-mode='selector'] .spaceLines b:last-child {
+.spacePreview:not([data-mode='rail']) .spaceLines b:last-child {
+    display: none;
+}
+.spacePreview[data-mode='tabs'] .spaceSidebar {
+    padding-bottom: 2px;
+}
+.spacePreview[data-mode='tabs'] .spaceLines {
+    margin-top: 3px;
+}
+.spacePreview[data-mode='tabs'] .spaceLines b:nth-child(2) {
     display: none;
 }
 .spaceDots {

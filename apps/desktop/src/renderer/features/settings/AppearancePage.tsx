@@ -68,7 +68,7 @@ export function AppearancePage() {
                             {(
                                 [
                                     { mode: 'selector', label: 'Default' },
-                                    { mode: 'tabs', label: 'Top tabs' },
+                                    { mode: 'tabs', label: 'Bottom tabs' },
                                     { mode: 'rail', label: 'Side rail' },
                                 ] as const
                             ).map(({ mode, label }) => (
@@ -87,17 +87,11 @@ export function AppearancePage() {
                                             </div>
                                         )}
                                         <div className={styles.spaceSidebar}>
-                                            {mode === 'selector' ? (
+                                            {mode !== 'rail' ? (
                                                 <div className={styles.spaceSelector}>
                                                     <i>A</i>
                                                     <span />
                                                     <b />
-                                                </div>
-                                            ) : mode === 'tabs' ? (
-                                                <div className={styles.spaceTabs}>
-                                                    <i>A</i>
-                                                    <i>B</i>
-                                                    <i>C</i>
                                                 </div>
                                             ) : (
                                                 <div className={styles.spaceTitle} />
@@ -112,6 +106,13 @@ export function AppearancePage() {
                                                     <i />
                                                     <i />
                                                     <i />
+                                                </div>
+                                            )}
+                                            {mode === 'tabs' && (
+                                                <div className={styles.spaceTabs}>
+                                                    <i>A</i>
+                                                    <i>B</i>
+                                                    <i>C</i>
                                                 </div>
                                             )}
                                         </div>
