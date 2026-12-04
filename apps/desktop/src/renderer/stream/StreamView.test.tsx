@@ -1233,7 +1233,7 @@ describe('StreamView', () => {
         it('opens a side chat from an assistant answer', async () => {
             const onSideChat = vi.fn();
             await drawWith(items, { active: false, messageActions: { onSideChat } });
-            const buttons = container.querySelectorAll<HTMLButtonElement>('[aria-label="Reply in Ask"]');
+            const buttons = container.querySelectorAll<HTMLButtonElement>('[aria-label="Ask in a side chat"]');
             expect(buttons).toHaveLength(1);
             await act(async () => buttons[0].click());
             expect(onSideChat).toHaveBeenCalledExactlyOnceWith('i-3', 'The form is fixed.');
