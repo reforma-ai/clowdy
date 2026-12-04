@@ -13,7 +13,7 @@ type Watch = {
     onAccepted?: () => void;
     /** The operation ended with nothing to show (the daemon refused the start, or lost its record): whichever card shows the window drops it. */
     onDropped?: () => void;
-    progress?: string;
+    progress?: ReturnType<typeof toast.progress>;
     dispose?: () => void;
     unregister?: () => void;
 };
@@ -28,14 +28,14 @@ function entries(root: RootStore) {
 
 function progress(watch: Watch, agent: AgentInfo) {
     if (!watch.visible && !watch.progress) {
-        watch.progress = toast.queue.add({
+        watch.progress = toast.progress({
             title: agent.name,
-            message: watch.action === 'install' ? 'Installing…' : 'Updating…',
-            type: 'info',
-            spinner: true,
+            total: 1,
+            initialValue: null,
+            format: () => (watch.action === 'install' ? 'Installing…' : 'Updating…'),
         });
     } else if (watch.visible && watch.progress) {
-        toast.queue.close(watch.progress);
+        watch.progress.close();
         watch.progress = undefined;
     }
 }
@@ -62,7 +62,7 @@ export function stopOperation(root: RootStore, id: string, watch: Watch) {
     watch.notify = undefined;
     watch.onAccepted = undefined;
     watch.onDropped = undefined;
-    if (watch.progress) toast.queue.close(watch.progress);
+    if (watch.progress) watch.progress.close();
     entries(root).delete(id);
 }
 

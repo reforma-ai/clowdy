@@ -16,11 +16,18 @@ import type { Transport } from '../../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const toasts = vi.hoisted(() => ({
-    error: vi.fn<(options: { message: string }) => void>(),
-    success: vi.fn(),
-    queue: { add: vi.fn(() => 'progress'), close: vi.fn() },
-}));
+const toasts = vi.hoisted(() => {
+    const queue = { add: vi.fn((_options: unknown) => 'progress'), close: vi.fn() };
+    return {
+        error: vi.fn<(options: { message: string }) => void>(),
+        success: vi.fn(),
+        queue,
+        progress: (options: unknown) => {
+            const key = queue.add(options);
+            return { close: () => queue.close(key) };
+        },
+    };
+});
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
@@ -414,7 +421,7 @@ describe('the cards', () => {
         );
         expect(close).not.toHaveBeenCalled();
         await vi.waitFor(() =>
-            expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ spinner: true }))
+            expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }))
         );
     });
 
@@ -1619,7 +1626,7 @@ describe('install and update operations', () => {
         await start(base);
         await press(button(card('Codex'), 'Updating'));
         await act(async () => reactRoot.render(<></>));
-        expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ spinner: true }));
+        expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }));
         agent.maintenance = { state: 'failed', action: 'update', message: 'Update failed' };
         await act(async () => store.refreshAgents());
         expect(toasts.queue.close).toHaveBeenCalledWith('progress');
@@ -1850,7 +1857,7 @@ describe('install and update operations', () => {
             }
         });
         await vi.waitFor(() =>
-            expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ spinner: true }))
+            expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }))
         );
         expect(close).not.toHaveBeenCalled();
     });
