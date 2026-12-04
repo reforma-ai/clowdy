@@ -258,6 +258,6 @@ const EMPTY_CHAT = (
         fill={false}
         className={styles.empty}
         title="What are we working on?"
-        description="Describe what you want built, or ask a question. With Autopilot on Clowdy plans and runs the work on its own; with it off it stops to ask you at the big decisions."
+        description="Share an idea or ask a question. Turn on Autopilot to let Clowdy take the lead, or keep it off to weigh in on big decisions."
     />
 );
