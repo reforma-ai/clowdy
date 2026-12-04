@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'bun:test';
+import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR } from '@clowdy/protocol';
 
 import { BrowserBroker } from './broker';
 
-import type { BrowserConnection, BrowserMessage, BrowserRequest } from './broker';
+import type { BrowserActionRequest, BrowserHello } from '@clowdy/protocol';
+import type { BrowserConnection } from './broker';
 
 function desktop() {
-    const messages: BrowserMessage[] = [];
+    const messages: BrowserActionRequest[] = [];
     let closed = false;
     const connection: BrowserConnection = {
         send: message => {
@@ -19,137 +21,236 @@ function desktop() {
 
 const owner = { runId: 'run-1', chatId: 'chat-1' };
 const signal = () => new AbortController().signal;
+const page = (url = 'https://example.test/') => ({ url, title: 'Example', generation: 1 });
+const hello = (patch: Partial<BrowserHello> = {}): BrowserHello => ({
+    type: 'hello',
+    version: BROWSER_CONTRACT_VERSION,
+    actions: [...BROWSER_ACTION_TYPES],
+    ...patch,
+});
+
+/** A broker with one desktop that has said hello. */
+function connected(greeting: BrowserHello = hello()) {
+    const broker = new BrowserBroker();
+    const client = desktop();
+    broker.connect(client.connection);
+    broker.hello(client.connection, greeting);
+    return { broker, client };
+}
 
 async function opened(broker: BrowserBroker, client: ReturnType<typeof desktop>) {
     const opening = broker.open(owner, 'https://example.test/', signal());
-    const request = client.messages.at(-1) as BrowserRequest;
-    broker.reply(client.connection, request.leaseId, request.actionId, { url: 'https://example.test/' });
+    const request = client.messages.at(-1) as BrowserActionRequest;
+    broker.reply(client.connection, request.leaseId, request.actionId, page());
     return opening;
 }
 
-describe('browser leases', () => {
-    it('binds the tab to its originating run and chat', async () => {
+describe('the version handshake', () => {
+    it('refuses a desktop that has not said hello and sends it nothing', async () => {
         const broker = new BrowserBroker();
         const client = desktop();
         broker.connect(client.connection);
+        await expect(broker.open(owner, 'https://example.test/', signal())).rejects.toThrow(
+            BROWSER_ERROR.updateRequired
+        );
+        expect(client.messages).toEqual([]);
+    });
+
+    it.each([
+        ['an older version', hello({ version: BROWSER_CONTRACT_VERSION - 1 })],
+        ['a newer version', hello({ version: BROWSER_CONTRACT_VERSION + 1 })],
+        ['no actions', hello({ actions: [] })],
+    ])('refuses a desktop whose hello has %s', async (_name, greeting) => {
+        const { broker, client } = connected(greeting);
+        await expect(broker.open(owner, 'https://example.test/', signal())).rejects.toThrow(
+            BROWSER_ERROR.updateRequired
+        );
+        expect(client.messages).toEqual([]);
+    });
+
+    it('refuses an action the desktop did not list, on a lease it already holds', async () => {
+        const { broker, client } = connected(hello({ actions: ['open', 'screenshot'] }));
         const { leaseId } = await opened(broker, client);
-        await expect(
-            broker.action({ runId: 'run-2', chatId: owner.chatId }, leaseId, { type: 'inspect' }, signal())
-        ).rejects.toThrow();
-        await expect(
-            broker.action({ runId: owner.runId, chatId: 'chat-2' }, leaseId, { type: 'inspect' }, signal())
-        ).rejects.toThrow();
+        await expect(broker.action(owner, leaseId, { type: 'observe' }, signal())).rejects.toThrow(
+            BROWSER_ERROR.updateRequired
+        );
         expect(client.messages).toHaveLength(1);
     });
 
-    it('rejects a pending action on takeover and ignores its late result', async () => {
-        const broker = new BrowserBroker();
-        const client = desktop();
-        broker.connect(client.connection);
-        const { leaseId } = await opened(broker, client);
-        const pending = broker.action(owner, leaseId, { type: 'inspect' }, signal());
-        const request = client.messages.at(-1) as BrowserRequest;
-        broker.takeover(client.connection, leaseId);
-        broker.reply(client.connection, leaseId, request.actionId, { text: 'stale' });
-        await expect(pending).rejects.toThrow();
-        await expect(broker.action(owner, leaseId, { type: 'inspect' }, signal())).rejects.toThrow();
+    it('forgets a hello with the connection it came from', async () => {
+        const { broker, client } = connected();
+        broker.disconnect(client.connection);
+        const next = desktop();
+        broker.connect(next.connection);
+        await expect(broker.open(owner, 'https://example.test/', signal())).rejects.toThrow(
+            BROWSER_ERROR.updateRequired
+        );
     });
 
-    it('revokes a timed-out lease and notifies the desktop', async () => {
+    it('ignores a hello from a connection that is not the current one', async () => {
+        const { broker } = connected(hello({ version: BROWSER_CONTRACT_VERSION + 1 }));
+        const stranger = desktop();
+        broker.hello(stranger.connection, hello());
+        await expect(broker.open(owner, 'https://example.test/', signal())).rejects.toThrow(
+            BROWSER_ERROR.updateRequired
+        );
+    });
+});
+
+describe('browser leases', () => {
+    it('binds the tab to its originating run and chat', async () => {
+        const { broker, client } = connected();
+        const { leaseId } = await opened(broker, client);
+        await expect(
+            broker.action({ runId: 'run-2', chatId: owner.chatId }, leaseId, { type: 'observe' }, signal())
+        ).rejects.toThrow();
+        await expect(
+            broker.action({ runId: owner.runId, chatId: 'chat-2' }, leaseId, { type: 'observe' }, signal())
+        ).rejects.toThrow();
+        expect({
+            owner: broker.valid(owner, leaseId),
+            otherRun: broker.valid({ runId: 'run-2', chatId: owner.chatId }, leaseId),
+            otherChat: broker.valid({ runId: owner.runId, chatId: 'chat-2' }, leaseId),
+            sent: client.messages.length,
+        }).toEqual({ owner: true, otherRun: false, otherChat: false, sent: 1 });
+    });
+
+    it('sends the action with the lease, run and chat the daemon holds', async () => {
+        const { broker, client } = connected();
+        const { leaseId } = await opened(broker, client);
+        void broker.action(owner, leaseId, { type: 'click', target: { ref: 4 } }, signal()).catch(() => undefined);
+        expect(client.messages.at(-1)).toMatchObject({
+            type: 'action',
+            leaseId,
+            ...owner,
+            action: { type: 'click', target: { ref: 4 } },
+        });
+    });
+
+    it('allows one pending action per lease', async () => {
+        const { broker, client } = connected();
+        const { leaseId } = await opened(broker, client);
+        void broker.action(owner, leaseId, { type: 'observe' }, signal()).catch(() => undefined);
+        await expect(broker.action(owner, leaseId, { type: 'observe' }, signal())).rejects.toThrow('busy');
+    });
+
+    it('ends a lease that times out and rejects what it still waits for', async () => {
         const broker = new BrowserBroker(5);
         const client = desktop();
         broker.connect(client.connection);
+        broker.hello(client.connection, hello());
         const { leaseId } = await opened(broker, client);
-        await expect(broker.action(owner, leaseId, { type: 'inspect' }, signal())).rejects.toThrow('timed out');
-        expect(client.messages.slice(-2)).toEqual([
-            { type: 'revoke', leaseId },
-            { type: 'released', leaseId },
-        ]);
-        await expect(broker.action(owner, leaseId, { type: 'inspect' }, signal())).rejects.toThrow();
+        await expect(broker.action(owner, leaseId, { type: 'observe' }, signal())).rejects.toThrow('timed out');
+        await expect(broker.action(owner, leaseId, { type: 'observe' }, signal())).rejects.toThrow('unavailable');
     });
 
     it('rejects pending work on disconnect and refuses new tabs', async () => {
-        const broker = new BrowserBroker();
-        const client = desktop();
-        broker.connect(client.connection);
+        const { broker, client } = connected();
         const { leaseId } = await opened(broker, client);
-        const pending = broker.action(owner, leaseId, { type: 'inspect' }, signal());
+        const pending = broker.action(owner, leaseId, { type: 'observe' }, signal());
         broker.disconnect(client.connection);
         await expect(pending).rejects.toThrow('disconnected');
         await expect(broker.open(owner, 'https://example.test/', signal())).rejects.toThrow('unavailable');
     });
 
-    it('cancels pending work and revokes the lease', async () => {
-        const broker = new BrowserBroker();
-        const client = desktop();
-        broker.connect(client.connection);
+    it('cancels pending work and ends the lease', async () => {
+        const { broker, client } = connected();
         const { leaseId } = await opened(broker, client);
         const controller = new AbortController();
-        const pending = broker.action(owner, leaseId, { type: 'inspect' }, controller.signal);
+        const pending = broker.action(owner, leaseId, { type: 'observe' }, controller.signal);
         controller.abort();
         await expect(pending).rejects.toThrow('cancelled');
-        expect(client.messages.slice(-2)).toEqual([
-            { type: 'revoke', leaseId },
-            { type: 'released', leaseId },
-        ]);
+        expect(broker.valid(owner, leaseId)).toBe(false);
     });
 
-    it('rejects a reply followed by takeover before it is delivered', async () => {
-        const broker = new BrowserBroker();
-        const client = desktop();
-        broker.connect(client.connection);
+    it('ends the leases of a run when it ends and leaves the others', async () => {
+        const { broker, client } = connected();
         const { leaseId } = await opened(broker, client);
-        const pending = broker.action(owner, leaseId, { type: 'screenshot' }, signal());
-        const request = client.messages.at(-1) as BrowserRequest;
-        broker.reply(client.connection, leaseId, request.actionId, { image: 'capture' });
-        broker.takeover(client.connection, leaseId);
+        const pending = broker.action(owner, leaseId, { type: 'observe' }, signal());
+        broker.closeRun('run-2');
+        expect(broker.valid(owner, leaseId)).toBe(true);
+        broker.closeRun(owner.runId);
         await expect(pending).rejects.toThrow();
+        expect(broker.valid(owner, leaseId)).toBe(false);
     });
 
-    it('revokes and closes a superseded desktop connection', async () => {
-        const broker = new BrowserBroker();
-        const client = desktop();
-        broker.connect(client.connection);
+    it('ends the leases of a superseded desktop connection and closes it', async () => {
+        const { broker, client } = connected();
         const { leaseId } = await opened(broker, client);
-        const pending = broker.action(owner, leaseId, { type: 'inspect' }, signal());
+        const pending = broker.action(owner, leaseId, { type: 'observe' }, signal());
         broker.connect(desktop().connection);
         await expect(pending).rejects.toThrow();
-        expect({ last: client.messages.slice(-2), closed: client.isClosed() }).toEqual({
-            last: [
-                { type: 'revoke', leaseId },
-                { type: 'released', leaseId },
-            ],
+        expect({ valid: broker.valid(owner, leaseId), closed: client.isClosed() }).toEqual({
+            valid: false,
             closed: true,
         });
     });
 
-    it('does not return an opened tab revoked between promise continuations', async () => {
-        const broker = new BrowserBroker();
-        const client = desktop();
-        broker.connect(client.connection);
+    it('does not return an opened tab that ends between promise continuations', async () => {
+        const { broker, client } = connected();
         const opening = broker.open(owner, 'https://example.test/', signal());
-        const request = client.messages.at(-1) as BrowserRequest;
-        broker.reply(client.connection, request.leaseId, request.actionId, {});
-        queueMicrotask(() => broker.takeover(client.connection, request.leaseId));
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, request.leaseId, request.actionId, page());
+        queueMicrotask(() => broker.closeRun(owner.runId));
         await expect(opening).rejects.toThrow();
     });
+});
 
-    it('allows a reconnected desktop to recover while a frozen result is undelivered', async () => {
-        const broker = new BrowserBroker();
-        const first = desktop();
-        broker.connect(first.connection);
-        const { leaseId } = await opened(broker, first);
-        const acknowledge = broker.delivery(owner, leaseId);
-        if (!acknowledge) throw new Error('Missing delivery');
-        first.connection.close();
-        broker.disconnect(first.connection);
-        const second = desktop();
-        broker.connect(second.connection);
-        broker.takeover(second.connection, leaseId);
-        expect(second.messages).toEqual([{ type: 'released', leaseId }]);
-        acknowledge();
-        expect(second.messages).toEqual([{ type: 'released', leaseId }]);
-        broker.takeover(second.connection, leaseId);
-        expect(second.messages.at(-1)).toEqual({ type: 'released', leaseId });
+describe('a desktop reply', () => {
+    it('is dropped when it answers another action, so the real answer still completes it', async () => {
+        const { broker, client } = connected();
+        const { leaseId } = await opened(broker, client);
+        const pending = broker.action(owner, leaseId, { type: 'observe' }, signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, leaseId, 'some-earlier-action', { ...page(), text: 'stale' });
+        broker.reply(client.connection, leaseId, request.actionId, { ...page(), text: 'fresh' });
+        expect((await pending).result.text).toBe('fresh');
+    });
+
+    it('is dropped when it comes from a connection that does not hold the lease', async () => {
+        const { broker, client } = connected();
+        const { leaseId } = await opened(broker, client);
+        const pending = broker.action(owner, leaseId, { type: 'observe' }, signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(desktop().connection, leaseId, request.actionId, { ...page(), text: 'foreign' });
+        broker.reply(client.connection, leaseId, request.actionId, { ...page(), text: 'own' });
+        expect((await pending).result.text).toBe('own');
+    });
+
+    it('cannot complete an action after its lease has ended', async () => {
+        const { broker, client } = connected();
+        const { leaseId } = await opened(broker, client);
+        const pending = broker.action(owner, leaseId, { type: 'observe' }, signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.closeRun(owner.runId);
+        broker.reply(client.connection, leaseId, request.actionId, { ...page(), text: 'late' });
+        await expect(pending).rejects.toThrow();
+    });
+
+    it('fails that action with the desktop sentence when it carries an error', async () => {
+        const { broker, client } = connected();
+        const { leaseId } = await opened(broker, client);
+        const pending = broker.action(owner, leaseId, { type: 'click', target: { ref: 12 } }, signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, leaseId, request.actionId, undefined, BROWSER_ERROR.staleRef(12));
+        await expect(pending).rejects.toThrow(BROWSER_ERROR.staleRef(12));
+        expect(broker.valid(owner, leaseId)).toBe(true);
+    });
+
+    it.each([
+        ['no generation', { url: 'https://example.test/', title: 'Example' }],
+        ['text over the limit', { ...page(), text: 'x'.repeat(100_001) }],
+        [
+            'a capture over the limit',
+            { ...page(), image: { mimeType: 'image/png', data: 'x'.repeat(4 * 1024 * 1024 + 1) } },
+        ],
+        ['a field the contract does not have', { ...page(), eval: 'alert(1)' }],
+    ])('fails that action when the result has %s', async (_name, result) => {
+        const { broker, client } = connected();
+        const { leaseId } = await opened(broker, client);
+        const pending = broker.action(owner, leaseId, { type: 'observe' }, signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, leaseId, request.actionId, result);
+        await expect(pending).rejects.toThrow('Invalid browser result');
     });
 });

@@ -1,3 +1,4 @@
+import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR } from '@clowdy/protocol';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { BrowserControl } from './browserControl';
@@ -32,83 +33,82 @@ class Socket {
 
 afterEach(() => vi.unstubAllGlobals());
 
+const address = { url: 'http://127.0.0.1:1234', token: 'test' };
+const request = (action: object = { type: 'open', url: 'https://example.test' }) => ({
+    type: 'action',
+    actionId: 'a',
+    leaseId: 'l',
+    runId: 'r',
+    chatId: 'c',
+    action,
+});
+const sent = (socket: Socket) => socket.sent.map(value => JSON.parse(value));
+
+it('says hello with the contract version and the actions it answers when the socket opens', () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const control = new BrowserControl();
+    control.setDaemon(address, false);
+    Socket.latest.event('open');
+    expect(sent(Socket.latest)).toEqual([
+        { type: 'hello', version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] },
+    ]);
+    control.close();
+});
+
+it('says hello again on a new connection after the socket dropped', () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const control = new BrowserControl();
+    control.setDaemon(address, false);
+    const first = Socket.latest;
+    first.event('close');
+    control.setDaemon(address, false);
+    Socket.latest.event('open');
+    expect({ reconnected: Socket.latest !== first, hellos: sent(Socket.latest).map(message => message.type) }).toEqual({
+        reconnected: true,
+        hellos: ['hello'],
+    });
+    control.close();
+});
+
+it('answers an action with unsupported until the control is built', () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const control = new BrowserControl();
+    control.setDaemon(address, false);
+    Socket.latest.receive(request({ type: 'observe' }));
+    expect(sent(Socket.latest)).toEqual([
+        { type: 'result', actionId: 'a', leaseId: 'l', error: BROWSER_ERROR.unsupported },
+    ]);
+    control.close();
+});
+
 it('refuses remote browser actions without opening a page', () => {
     vi.stubGlobal('WebSocket', Socket);
-    const execute = vi.fn();
-    const control = new BrowserControl(execute, vi.fn(), vi.fn());
-    control.setDaemon({ url: 'http://127.0.0.1:1234', token: 'test' }, true);
-    Socket.latest.receive({
-        type: 'action',
-        actionId: 'a',
-        leaseId: 'l',
-        runId: 'r',
-        chatId: 'c',
-        action: { type: 'open', url: 'https://example.test' },
-    });
-    expect({ executed: execute.mock.calls.length, result: JSON.parse(Socket.latest.sent[0]) }).toEqual({
-        executed: 0,
-        result: {
-            type: 'result',
-            actionId: 'a',
-            leaseId: 'l',
-            error: 'Browser control is unavailable for remote environments',
-        },
+    const control = new BrowserControl();
+    control.setDaemon(address, true);
+    Socket.latest.receive(request());
+    expect(sent(Socket.latest)).toEqual([
+        { type: 'result', actionId: 'a', leaseId: 'l', error: BROWSER_ERROR.remoteUnavailable },
+    ]);
+    control.close();
+});
+
+it('answers an action it cannot read with an error and keeps the connection', () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const control = new BrowserControl();
+    control.setDaemon(address, false);
+    Socket.latest.receive(request({ type: 'eval', code: 'alert(1)' }));
+    expect({ sent: sent(Socket.latest), open: Socket.latest.readyState === Socket.OPEN }).toEqual({
+        sent: [{ type: 'result', actionId: 'a', leaseId: 'l', error: BROWSER_ERROR.invalidAction }],
+        open: true,
     });
     control.close();
 });
 
-it('waits for both release acknowledgement and the native action before returning control', async () => {
+it('closes the connection on a message that is not an action, such as the old revoke', () => {
     vi.stubGlobal('WebSocket', Socket);
-    let finish: (() => void) | undefined;
-    const nativeAction = new Promise<void>(resolve => {
-        finish = resolve;
-    });
-    const revoke = vi.fn();
-    const released = vi.fn();
-    const control = new BrowserControl(() => nativeAction, revoke, released);
-    control.setDaemon({ url: 'http://127.0.0.1:1234', token: 'test' }, false);
-    const socket = Socket.latest;
-    socket.receive({
-        type: 'action',
-        actionId: 'a',
-        leaseId: 'l',
-        runId: 'r',
-        chatId: 'c',
-        action: { type: 'open', url: 'https://example.test' },
-    });
-    control.takeover('l');
-    socket.receive({ type: 'released', leaseId: 'l' });
-    expect({ revoked: revoke.mock.calls, released: released.mock.calls }).toEqual({ revoked: [['l']], released: [] });
-    finish?.();
-    await vi.waitFor(() => expect(released).toHaveBeenCalledWith('l'));
-    expect(socket.sent.map(value => JSON.parse(value))).toEqual([{ type: 'takeover', leaseId: 'l' }]);
-    control.close();
-});
-
-it('keeps a tab guarded on disconnect and asks the same daemon to finish takeover after reconnecting', async () => {
-    vi.stubGlobal('WebSocket', Socket);
-    const revoked = vi.fn();
-    const released = vi.fn();
-    const control = new BrowserControl(async () => ({}), revoked, released);
-    const address = { url: 'http://127.0.0.1:1234', token: 'test' };
+    const control = new BrowserControl();
     control.setDaemon(address, false);
-    Socket.latest.receive({
-        type: 'action',
-        actionId: 'a',
-        leaseId: 'l',
-        runId: 'r',
-        chatId: 'c',
-        action: { type: 'open', url: 'https://example.test' },
-    });
-    control.takeover('l');
-    Socket.latest.event('close');
-    expect(revoked).toHaveBeenCalledWith('l', true);
-    expect(released).not.toHaveBeenCalled();
-    control.setDaemon(address, false);
-    const reconnected = Socket.latest;
-    reconnected.event('open');
-    expect(reconnected.sent.map(value => JSON.parse(value))).toEqual([{ type: 'takeover', leaseId: 'l' }]);
-    reconnected.receive({ type: 'released', leaseId: 'l' });
-    await vi.waitFor(() => expect(released).toHaveBeenCalledWith('l'));
+    Socket.latest.receive({ type: 'revoke', leaseId: 'l' });
+    expect(Socket.latest.readyState).toBe(Socket.CLOSING);
     control.close();
 });
