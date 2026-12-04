@@ -16,16 +16,33 @@ export function useComposerFiles(
     key: string,
     projectId: ProjectId | undefined,
     setHasFiles?: (value: boolean) => void,
-    resolveKey?: () => string
+    resolveKey?: () => string,
+    onDiscard?: (fileKey: string) => void
 ) {
     const { transport } = useRootStore();
     const files = useDraftFiles(key);
     const checked = useRef(new Set<string>());
     const [previewFailures, setPreviewFailures] = useState<ReadonlySet<string>>(new Set());
 
+    const discard = (file: (typeof files)[number]) => {
+        const current = filesOf(key).find(item => item.key === file.key);
+        if (!current || current.attachment?.id !== file.attachment?.id) return;
+        setFiles(
+            key,
+            filesOf(key).filter(item => item.key !== file.key)
+        );
+        setHasFiles?.(filesOf(key).length > 0);
+        releaseFiles([current]);
+        onDiscard?.(file.key);
+    };
+
     useEffect(() => {
-        if (!projectId) return;
         for (const file of files) {
+            if (file.status === 'error' && !file.source) {
+                discard(file);
+                continue;
+            }
+            if (!projectId) continue;
             if (!file.attachment || file.source || file.preview || file.status !== 'ready') continue;
             const checkKey = `${key}:${file.key}`;
             if (checked.current.has(checkKey)) continue;
@@ -40,10 +57,7 @@ export function useComposerFiles(
                 .catch(error => {
                     setPreviewFailures(current => new Set(current).add(checkKey));
                     if (error instanceof TransportError && error.status === 404) {
-                        patchFile(key, file.key, {
-                            status: 'error',
-                            error: 'File unavailable; remove and attach it again',
-                        });
+                        discard(file);
                     } else {
                         toast.error({ message: `Could not check ${file.name}; try again when the connection returns` });
                     }
@@ -144,10 +158,7 @@ export function useComposerFiles(
                     await transport.getAttachment(projectId, file.attachment.id);
                 } catch (error) {
                     if (error instanceof TransportError && error.status === 404) {
-                        patchFile(key, file.key, {
-                            status: 'error',
-                            error: 'File unavailable; remove and attach it again',
-                        });
+                        discard(file);
                     } else {
                         toast.error({ message: `Could not check ${file.name}; try again when the connection returns` });
                     }
@@ -156,7 +167,7 @@ export function useComposerFiles(
             }
             return true;
         },
-        [key, projectId, transport]
+        [key, projectId, transport, setHasFiles, onDiscard]
     );
 
     return {

@@ -368,7 +368,11 @@ export function Composer({
         key,
         chat?.projectId ?? start?.projectId,
         start?.journal?.setHasFiles,
-        start && !start.journal && start.ensureJournal ? () => start.ensureJournal!().key : undefined
+        start && !start.journal && start.ensureJournal ? () => start.ensureJournal!().key : undefined,
+        fileKey => {
+            edit(removeMentionsByIds(draftOf(key), [fileKey]));
+            start?.journal?.setAttachments?.(filesOf(key).flatMap(item => (item.attachment ? [item.attachment] : [])));
+        }
     );
     const restoredAttachments = useRef(new Set<string>());
     useEffect(() => {
@@ -437,9 +441,7 @@ export function Composer({
     const uploadHint = attach.uploading
         ? 'Wait until the files are uploaded'
         : attach.failed
-          ? attach.files.some(file => file.status === 'error' && !file.source)
-              ? 'Remove the interrupted file and attach it again'
-              : 'Retry or remove the file that did not upload'
+          ? 'Retry or remove the file that did not upload'
           : undefined;
     // An edit rewrites the chat from its message, which the daemon does only at rest (the Edit button says so): if the agent starts working while the frame is open,
     // Submit waits for it to stop, as it waits for a file, rather than sending what is refused.
@@ -1176,12 +1178,6 @@ export function Composer({
                                 ))}
                             </Attachments>
                         )}
-                        {attach.files.some(file => file.status === 'error' && !file.source) && (
-                            <div className={styles.fileError} role="status">
-                                Remove the unavailable file and attach it again
-                            </div>
-                        )}
-
                         <div ref={fieldBox} className={styles.fieldBox} data-collapsed={collapsed || undefined}>
                             <RichInput
                                 ref={field}
