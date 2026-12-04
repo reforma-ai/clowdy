@@ -97,6 +97,7 @@ export function SidePanelRail() {
             {available && sideChats && (
                 <RailItem
                     className={styles.bottom}
+                    id="side-chats-toggle"
                     label="Side chats"
                     icon={Message}
                     size={14}

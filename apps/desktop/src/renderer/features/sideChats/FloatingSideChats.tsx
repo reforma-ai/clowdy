@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useRootStore } from '../../stores';
 import styles from './FloatingSideChats.module.css';
@@ -15,7 +15,44 @@ export function FloatingSideChats() {
     const windowRef = useRef<HTMLDivElement>(null);
     const projectId = root.selectedProjectId;
     const store = projectId ? sideChatsOf(projectId) : undefined;
-    if (!root.showsProjectScreen || !store || store.docked || !store.visible || !projectId) return null;
+    const open = root.showsProjectScreen && !!store && !store.docked && store.visible;
+    useEffect(() => {
+        if (!open || !store) return;
+        const onPointerDown = (event: globalThis.PointerEvent) => {
+            const target = event.target;
+            if (!(target instanceof Element)) return;
+            if (
+                windowRef.current?.contains(target) ||
+                target.closest('[data-modal-clickout-layer], [data-modal-overlay]')
+            )
+                return;
+            if (target.closest('#side-chats-toggle')) return;
+            store.toggle();
+        };
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (
+                event.key !== 'Escape' ||
+                event.defaultPrevented ||
+                event.isComposing ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.shiftKey ||
+                document.querySelector('[data-modal-clickout-layer], [data-modal-overlay]')
+            )
+                return;
+            event.preventDefault();
+            event.stopPropagation();
+            store.toggle();
+        };
+        document.addEventListener('pointerdown', onPointerDown, true);
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => {
+            document.removeEventListener('pointerdown', onPointerDown, true);
+            document.removeEventListener('keydown', onKeyDown, true);
+        };
+    }, [open, store]);
+    if (!open || !store || !projectId) return null;
     const ui = root.ui.forProject(projectId);
     const start = (edge: Edge) => (event: PointerEvent<HTMLDivElement>) => {
         event.preventDefault();

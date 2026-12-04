@@ -15,6 +15,7 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { FloatingSideChats } from '../sideChats/FloatingSideChats';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { SidePanelLayout } from './SidePanelLayout';
 import { SidePanelRail } from './SidePanelRail';
@@ -1014,4 +1015,27 @@ describe('the Changes item of the rail', () => {
 
         expect([...rail()!.querySelectorAll('[class*="dot"]')]).toHaveLength(1);
     });
+});
+
+it('closes and reopens floating side chats with the actual rail button', async () => {
+    const side = sideChatsOf(store.selectedProjectId!);
+    act(() => {
+        side.setDocked(false);
+        side.add('c-1');
+    });
+    const Floating = observer(FloatingSideChats);
+    await draw(
+        <>
+            <Frame />
+            <Floating />
+        </>
+    );
+    const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        item => item.textContent === 'Side chats'
+    )!;
+    expect(side.visible).toBe(true);
+    await press(button);
+    expect(side.visible).toBe(false);
+    await press(button);
+    expect(side.visible).toBe(true);
 });

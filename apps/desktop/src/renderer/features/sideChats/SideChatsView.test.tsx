@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { createFixtureData, FIXTURE_WORKSPACE_CHAT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { SideChatsView } from './SideChatsView';
@@ -65,12 +66,12 @@ it('reopens a closed conversation and omits one that no longer exists', async ()
     );
     expect(container.textContent).toContain('Chat unavailable');
 
-    act(() => side.close('missing'));
-    await press(container.querySelector<HTMLElement>('[aria-label="Reopen side chat"]')!);
+    await press(container.querySelector<HTMLElement>('[aria-label="New or reopen side chat"]')!);
     const menu = document.querySelector('[aria-label="Closed side chats"]')!;
     const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    expect(items.map(item => item.textContent)).toEqual(['Simplify booking']);
-    await press(items[0]);
+    expect(items.map(item => item.textContent)).toEqual(['New side chat', 'Simplify booking']);
+    await press(items[1]);
+    act(() => side.close('missing'));
 
     expect(side.tabs).toEqual(['c-1']);
     expect(side.selected).toBe('c-1');
@@ -98,4 +99,61 @@ it('shows a pending creation while retaining the current conversation', async ()
     expect(container.querySelector('[role="status"][aria-label="Opening side chat"]')).not.toBeNull();
     expect(container.textContent).toContain('Simplify booking');
     act(() => side.finish());
+});
+
+it('opens a blank conversation when there are no tabs', async () => {
+    const side = sideChatsOf(root.selectedProjectId!);
+    act(() => {
+        side.tabs = [];
+        side.chats = [];
+        side.selected = undefined;
+        side.pending = 0;
+        side.setDocked(false);
+    });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+    await act(async () => {
+        await vi.waitFor(() => expect(side.selected).toBeDefined());
+    });
+    expect(side.tabs).toEqual([side.selected]);
+    expect(root.selectedProject?.chats.get(side.selected!)?.parentChatId).toBeUndefined();
+});
+
+it('waits for the current worktree before creating the first side chat', async () => {
+    const project = root.selectedProject!;
+    const source = project.chats.get('c-1')!;
+    const workspace = withFixtureWorkspace(createFixtureData()).chats.find(
+        chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID
+    )!.workspace!;
+    const side = sideChatsOf(project.id);
+    act(() => {
+        side.tabs = [];
+        side.chats = [];
+        side.selected = undefined;
+        side.pending = 0;
+        side.setDocked(false);
+        root.ui.forProject(project.id).openChat(source.id);
+        project.chats.set(source.id, { ...source, workspace: { ...workspace, ready: false } });
+    });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+    expect(side.selected).toBeUndefined();
+    expect(container.querySelector('[role="status"]')).not.toBeNull();
+    await act(async () => {
+        project.chats.set(source.id, { ...source, workspace: { ...workspace, ready: true } });
+    });
+    await act(async () => {
+        await vi.waitFor(() => expect(side.selected).toBeDefined());
+    });
+    expect(project.chats.get(side.selected!)?.workspace?.path).toBe(workspace.path);
 });

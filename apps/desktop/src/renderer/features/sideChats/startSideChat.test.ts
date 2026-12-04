@@ -5,12 +5,17 @@ import { createFixtureData, FIXTURE_WORKSPACE_CHAT_ID, withFixtureWorkspace } fr
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore } from '../../stores';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
-import { replyQuoteOf } from '../chats/composerQuotes';
+import { dropReplyQuote, replyQuoteOf } from '../chats/composerQuotes';
 import { sideChatsOf } from './sideChatsStore';
-import { startSideChat } from './startSideChat';
+import { startBlankSideChat, startSideChat } from './startSideChat';
 
 let root: RootStore | undefined;
-afterEach(() => root?.dispose());
+afterEach(() => {
+    if (root?.selectedProjectId) {
+        for (const id of sideChatsOf(root.selectedProjectId).tabs) dropReplyQuote(id);
+    }
+    root?.dispose();
+});
 
 it('opens an independent side chat in the same worktree with a linked reply card', async () => {
     const data = withFixtureWorkspace(createFixtureData());
@@ -156,4 +161,39 @@ it('does not overwrite a chat selected while creation is pending', async () => {
     await creating;
 
     expect(ui.chatId).toBe(source.id);
+});
+
+it('creates a blank side chat in the currently open worktree', async () => {
+    const data = withFixtureWorkspace(createFixtureData());
+    const source = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+    root = new RootStore(new FixtureTransport({ data }));
+    await root.load();
+    const ui = root.ui.forProject(source.projectId);
+    ui.openChat(source.id);
+    const store = sideChatsOf(source.projectId);
+    store.setDocked(false);
+
+    await startBlankSideChat(root, source.projectId);
+
+    const id = store.selected!;
+    const created = root.projectState(source.projectId)!.chats.get(id)!;
+    expect(created.workspace?.path).toBe(source.workspace?.path);
+    expect(replyQuoteOf(id)).toBeUndefined();
+    expect(ui.chatId).toBe(source.id);
+});
+
+it('creates a blank side chat in the main folder when a draft is open', async () => {
+    const data = withFixtureWorkspace(createFixtureData());
+    const source = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+    root = new RootStore(new FixtureTransport({ data }));
+    await root.load();
+    root.ui.forProject(source.projectId).openDraft();
+    const store = sideChatsOf(source.projectId);
+    store.setDocked(false);
+
+    await startBlankSideChat(root, source.projectId);
+
+    const created = root.projectState(source.projectId)!.chats.get(store.selected!)!;
+    expect(created.workspace).toBeUndefined();
+    expect(created.folderId).toBeUndefined();
 });

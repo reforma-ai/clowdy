@@ -1,0 +1,64 @@
+// @vitest-environment happy-dom
+import { observer } from 'mobx-react-lite';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { RootStore, RootStoreProvider } from '../../stores';
+import { FloatingSideChats } from './FloatingSideChats';
+import { sideChatsOf } from './sideChatsStore';
+
+vi.mock('./SideChatsView', () => ({ SideChatsView: () => <div>Side chat content</div> }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+it('dismisses with Escape and outside clicks without closing its tabs', async () => {
+    const store = new RootStore(new FixtureTransport());
+    await store.load();
+    const side = sideChatsOf(store.selectedProjectId!);
+    side.setDocked(false);
+    side.add('c-1');
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const View = observer(FloatingSideChats);
+    await act(async () =>
+        root.render(
+            <RootStoreProvider value={store}>
+                <View />
+            </RootStoreProvider>
+        )
+    );
+    expect(container.textContent).toContain('Side chat content');
+    await act(async () =>
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', metaKey: true, bubbles: true }))
+    );
+    expect(side.visible).toBe(true);
+    const overlay = document.createElement('div');
+    overlay.setAttribute('data-modal-overlay', '');
+    document.body.append(overlay);
+    await act(async () => overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(side.visible).toBe(true);
+    overlay.remove();
+    const menu = document.createElement('div');
+    menu.setAttribute('data-modal-clickout-layer', '');
+    document.body.append(menu);
+    await act(async () => menu.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(side.visible).toBe(true);
+    await act(async () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(side.visible).toBe(false);
+    menu.remove();
+    await act(async () => side.toggle());
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(side.visible).toBe(false);
+    expect(side.tabs).toContain('c-1');
+    await act(async () => side.toggle());
+    await act(async () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(side.visible).toBe(false);
+    expect(side.tabs).toContain('c-1');
+    act(() => root.unmount());
+    container.remove();
+    store.dispose();
+});

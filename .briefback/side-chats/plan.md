@@ -47,3 +47,9 @@ Create independent side chats in the source worktree from selected text or an as
 **Done when:** The complete user flow works in an isolated candidate, including navigation back to a different source chat.
 **Verify:** Focused tests and isolated Electron checks for keyboard resizing, docking, tabs, sending, queues and navigation. Physical pointer resizing and real providers were not checked.
 **Commits:** See the implementation commit in the branch history.
+
+## Follow-up — Window creation and dismissal
+
+Create a blank side chat on first opening and from the window, in the currently displayed chat's worktree or the space's main folder when there is no current chat. Wait for a worktree that is still being prepared. Preserve drafts when the floating window closes on Escape or an outside click, and give menus and dialogs priority. Use the editor panel's corner shape, a 480 × 736 default size and the synced Dock and Undock icons.
+
+**Verify:** Focused desktop tests, typecheck and Biome; isolated Electron fixture for the automatic composer and window appearance. Real providers and physical pointer interaction were not checked.

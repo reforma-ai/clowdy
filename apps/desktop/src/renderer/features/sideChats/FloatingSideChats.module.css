@@ -8,6 +8,7 @@
     max-height: calc(100vh - var(--titlebar-trailing-height) - var(--spacing-lg));
     border: 1px solid var(--color-surface-border);
     border-radius: var(--plate-radius);
+    corner-shape: superellipse(var(--squircle-value));
     background: var(--color-surface);
     box-shadow: var(--shadow-float);
 }

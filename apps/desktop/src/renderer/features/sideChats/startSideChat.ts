@@ -10,7 +10,17 @@ import type { RootStore } from '../../stores';
 
 const creating = new Set<string>();
 
-/** Create an independent chat at the source place, retaining only a live reference to the source. */
+/** Start a blank chat in the current chat's worktree, or in the space's main folder. */
+export async function startBlankSideChat(root: RootStore, projectId: string): Promise<void> {
+    const project = root.projectState(projectId);
+    if (!project) return;
+    const ui = root.ui.forProject(projectId);
+    const chats = visibleChats([...project.chats.values()], ui.chatOrder);
+    const current = resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft);
+    await createSideChat(root, projectId, current.chat, current.run);
+}
+
+/** Create an independent chat with a live reference to the source. */
 export async function startSideChat(
     root: RootStore,
     source: Chat,
@@ -19,15 +29,25 @@ export async function startSideChat(
     text: string,
     role: 'user' | 'assistant'
 ): Promise<void> {
-    if (source.workspace && !source.workspace.ready) {
+    await createSideChat(root, source.projectId, source, run, { itemId, text, role });
+}
+
+async function createSideChat(
+    root: RootStore,
+    projectId: string,
+    source?: Chat,
+    run?: Run,
+    quote?: { itemId: string; text: string; role: 'user' | 'assistant' }
+): Promise<void> {
+    if (source?.workspace && !source.workspace.ready) {
         toast.error({ message: 'Wait until the worktree is ready' });
         return;
     }
-    const key = `${source.id}:${itemId}`;
+    const key = quote ? `${source!.id}:${quote.itemId}` : `blank:${projectId}`;
     if (creating.has(key)) return;
     creating.add(key);
-    const ui = root.ui.forProject(source.projectId);
-    const currentProject = root.projectState(source.projectId);
+    const ui = root.ui.forProject(projectId);
+    const currentProject = root.projectState(projectId);
     if (currentProject && !ui.draft) {
         const chats = visibleChats([...currentProject.chats.values()], ui.chatOrder);
         const current = resolveSelection(
@@ -47,7 +67,7 @@ export async function startSideChat(
             });
         }
     }
-    const store = sideChatsOf(source.projectId);
+    const store = sideChatsOf(projectId);
     const selectionVersion = store.start();
     if (store.docked) {
         store.rememberPanelTab(ui.sidePanelTab);
@@ -56,21 +76,21 @@ export async function startSideChat(
     try {
         const result = await root.command({
             type: 'chat.create',
-            projectId: source.projectId,
-            ...(source.folderId && { folderId: source.folderId }),
-            ...(source.workspace && { workspace: { mode: 'existing', path: source.workspace.path } }),
-            ...((source.engine ?? run?.engine) ? { engine: source.engine ?? run?.engine } : {}),
-            ...((source.model ?? run?.model) ? { model: source.model ?? run?.model } : {}),
-            ...((source.effort ?? run?.effort) ? { effort: source.effort ?? run?.effort } : {}),
-            ...(source.mode && { mode: source.mode }),
+            projectId,
+            ...(source?.folderId && { folderId: source?.folderId }),
+            ...(source?.workspace && { workspace: { mode: 'existing', path: source.workspace.path } }),
+            ...((source?.engine ?? run?.engine) ? { engine: source?.engine ?? run?.engine } : {}),
+            ...((source?.model ?? run?.model) ? { model: source?.model ?? run?.model } : {}),
+            ...((source?.effort ?? run?.effort) ? { effort: source?.effort ?? run?.effort } : {}),
+            ...(source?.mode && { mode: source?.mode }),
         });
         if (!result.ok) {
             toast.error({ message: result.error.message || "Couldn't open side chat" });
             return;
         }
         const { chat } = result.data as { chat: Chat };
-        setReplyQuote(chat.id, { chatId: source.id, itemId, text, role });
-        const project = root.projectState(source.projectId);
+        if (quote && source) setReplyQuote(chat.id, { chatId: source.id, ...quote });
+        const project = root.projectState(projectId);
         if (project && !project.chats.has(chat.id)) {
             await when(() => project.chats.has(chat.id), { timeout: 5000 }).catch(() => undefined);
         }

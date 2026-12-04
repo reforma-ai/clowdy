@@ -22,6 +22,7 @@ export interface RailItemProps {
     /** Beside which edge of the item the tooltip opens: away from the rail's own edge of the window. */
     tooltipPlacement?: ComponentProps<typeof Tooltip>['placement'];
     className?: string;
+    id?: string;
     dragHoverKey?: string;
     onPress: () => void;
 }
@@ -38,6 +39,7 @@ export function RailItem({
     tooltip,
     tooltipPlacement = 'right',
     className,
+    id,
     dragHoverKey,
     onPress,
 }: RailItemProps) {
@@ -45,6 +47,7 @@ export function RailItem({
         <Tooltip content={tooltip} placement={tooltipPlacement}>
             <button
                 type="button"
+                id={id}
                 className={cn(styles.item, accent && styles.accent, className)}
                 disabled={disabled}
                 // The dot is a picture of this, so the name says it after the label (a dot read from the content would come first: `3 uncommitted files Changes`).

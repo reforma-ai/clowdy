@@ -21,8 +21,8 @@ export class SideChatsStore {
     visible = false;
     pending = 0;
     docked = false;
-    width = 640;
-    height = 720;
+    width = 480;
+    height = 736;
     previousPanelTab: SidePanelTab = 'files';
     private selectionVersion = 0;
 
@@ -41,9 +41,9 @@ export class SideChatsStore {
             )
                 this.previousPanelTab = saved.previousPanelTab;
             if (typeof saved.width === 'number' && Number.isFinite(saved.width))
-                this.width = Math.max(360, saved.width);
+                this.width = saved.width === 640 && saved.height === 720 ? 480 : Math.max(360, saved.width);
             if (typeof saved.height === 'number' && Number.isFinite(saved.height))
-                this.height = Math.max(360, saved.height);
+                this.height = saved.width === 640 && saved.height === 720 ? 736 : Math.max(360, saved.height);
         }
         makeAutoObservable(this);
         reaction(
