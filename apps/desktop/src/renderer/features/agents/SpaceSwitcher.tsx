@@ -4,7 +4,9 @@ import { useLayoutEffect, useRef } from 'react';
 
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
 import { ProjectIcon } from '../../shared/ProjectIcon';
+import { RailItem } from '../../shared/RailItem';
 import { useRootStore } from '../../stores';
+import { railLabels } from '../sidePanel/railLabelsPreference';
 import styles from './SpaceSwitcher.module.css';
 
 /** Space navigation stays in the same order as the selector and swipe gesture. */
@@ -55,6 +57,31 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                     ]
                         .filter(Boolean)
                         .join(', ');
+                    if (vertical) {
+                        return (
+                            <RailItem
+                                key={project.id}
+                                label={project.name}
+                                ariaLabel={label}
+                                glyph={
+                                    <>
+                                        <ProjectIcon project={project} />
+                                        <span className={styles.activity}>
+                                            <ActivityIndicator
+                                                working={!!activity?.working}
+                                                unread={!!activity?.unread}
+                                                attention={!!activity?.attention}
+                                            />
+                                        </span>
+                                    </>
+                                }
+                                showLabel={railLabels.shown}
+                                current={project.id === root.selectedProjectId}
+                                tooltip={project.name}
+                                onPress={() => root.selectProject(project.id)}
+                            />
+                        );
+                    }
                     return (
                         <Tooltip key={project.id} content={project.name} placement={vertical ? 'right' : 'bottom'}>
                             <button
@@ -78,16 +105,16 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                 })}
             </div>
             {vertical && (
-                <Tooltip content="Manage spaces" placement="right">
-                    <button
-                        type="button"
-                        className={styles.item}
-                        aria-label="Manage spaces"
-                        onClick={() => root.ui.openProjectSettings()}
-                    >
-                        <Plus />
-                    </button>
-                </Tooltip>
+                <RailItem
+                    label="Spaces"
+                    ariaLabel="Manage spaces"
+                    icon={Plus}
+                    size={14}
+                    showLabel={railLabels.shown}
+                    current={false}
+                    tooltip="Manage spaces"
+                    onPress={() => root.ui.openProjectSettings()}
+                />
             )}
         </nav>
     );

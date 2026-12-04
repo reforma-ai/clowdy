@@ -49,7 +49,10 @@ export function Shell() {
             <div className={styles.window}>
                 <TitleBand />
                 <RemoteBanner />
-                <div className={styles.body}>
+                <div
+                    className={styles.body}
+                    data-space-rail={(root.phase === 'ready' && spaceSwitcher.mode === 'rail') || undefined}
+                >
                     {root.phase === 'ready' && spaceSwitcher.mode === 'rail' && <SpaceSwitcher vertical />}
                     <SidePanelLayout>
                         <main

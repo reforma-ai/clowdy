@@ -55,10 +55,13 @@
 
 .label {
     width: 100%;
+    overflow: hidden;
     font-size: var(--rail-label-size, var(--spacing-10));
     font-weight: 500;
     line-height: var(--spacing-12);
     text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .item:hover:not(:disabled) .glyph {

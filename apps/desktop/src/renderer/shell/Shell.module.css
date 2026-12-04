@@ -45,6 +45,10 @@
     overflow: hidden;
 }
 
+.body[data-space-rail] .outlet {
+    margin-left: 0;
+}
+
 /* The side panel's plate is beside it: the edge between them to drag is in the middle of the gap, half of it on each plate. */
 .beside {
     margin-right: calc(var(--plate-gap) / 2);

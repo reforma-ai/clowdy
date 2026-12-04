@@ -11,18 +11,27 @@
 }
 
 .rail {
+    --rail-item-width: calc(100% - 2 * var(--plate-inset));
+    --rail-label-size: calc(var(--spacing-10) - 1px);
     flex: none;
     flex-direction: column;
     align-items: center;
     justify-content: space-between;
+    gap: var(--spacing-lg);
     width: var(--side-rail-width);
+    padding-top: var(--spacing-lg);
     padding-bottom: calc(var(--plate-inset) + var(--spacing-lg));
+}
+
+:global(body:has([data-side-rail-compact])) .rail {
+    --rail-glyph-size: var(--spacing-30);
 }
 
 .rail .items {
     display: flex;
     flex-direction: column;
     align-items: center;
+    gap: var(--spacing-lg);
     width: 100%;
     overflow-y: auto;
 }
