@@ -1,6 +1,6 @@
 /* The mascot takes the title band's height above the tabs. */
 .rail {
-    --rail-item-width: calc(100% - 2 * var(--plate-inset));
+    --rail-item-width: calc(100% + 1px - 2 * var(--plate-inset));
     --rail-label-size: calc(var(--spacing-10) - 1px);
     display: flex;
     flex-shrink: 0;
@@ -8,6 +8,7 @@
     gap: var(--spacing-lg);
     width: var(--side-rail-width);
     padding-top: var(--titlebar-trailing-height);
+    padding-right: 1px;
     padding-bottom: calc(var(--plate-inset) + var(--spacing-lg));
 }
 
