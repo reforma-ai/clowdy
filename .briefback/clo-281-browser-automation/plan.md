@@ -57,7 +57,7 @@ Umbrella `CLO-551` (inside `CLO-281`). Each stage is a task inside it with its c
 | 10 Page events | `CLO-561` |
 | 11 Cutover, docs and real-agent checks | `CLO-562` |
 
-Order that avoids edit conflicts: stages 1 and 2 are independent and can start together. Stages 3, 4, 5, 8 and 10 all edit the new `apps/desktop/src/main/browserAgent.ts` (stage 10 also the view hooks in `browser.ts`), so they run one at a time in that order, never together. Stage 1 can run beside any of them. Do not merge the branch into `next` between Stage 2 and Stage 6: agents have no browser tool in between.
+Order that avoids edit conflicts: stages 1 and 2 are independent and can start together. Stages 3, 4, 5, 8 and 10 all edit the new `apps/desktop/src/main/browserAgent.ts` (stage 10 also the view hooks in `browser.ts`), so they run one at a time in that order, never together. Stage 1 can run beside any of them. Between Stage 2 and Stage 6 agents have no browser tool; the user accepted that because the feature is in alpha, so merges to `next` are not held back.
 
 ## Contract (shared by every stage)
 
@@ -157,7 +157,7 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Depends on:** None. Needs the user's yes on the delivery barrier (see Unconfirmed choices).
 
-**This stage:** Delete what the new design replaces so that nothing is adapted: the eight tools and their registration, the result-delivery barrier, the broker's release handshake and the desktop control code (see the Cut list). Then define the actions, results, error codes and lease states of the Contract section once in `packages/protocol`, replacing the three copies of `BrowserAction`, validated on both sides. The desktop sends a hello with a contract version and its supported actions; the broker refuses actions on a connection without a current hello with `Update Clowdy to use the browser`, because the shell ships only with a shell release while the daemon ships by OTA. Until Stage 3 the desktop answers every action `unsupported`, and until Stage 6 agents have no browser tool: do not merge the branch into `next` before Stage 6.
+**This stage:** Delete what the new design replaces so that nothing is adapted: the eight tools and their registration, the result-delivery barrier, the broker's release handshake and the desktop control code (see the Cut list). Then define the actions, results, error codes and lease states of the Contract section once in `packages/protocol`, replacing the three copies of `BrowserAction`, validated on both sides. The desktop sends a hello with a contract version and its supported actions; the broker refuses actions on a connection without a current hello with `Update Clowdy to use the browser`, because the shell ships only with a shell release while the daemon ships by OTA. Until Stage 3 the desktop answers every action `unsupported`, and until Stage 6 agents have no browser tool (accepted by the user: the feature is in alpha).
 
 - [ ] Complete
   - [ ] The eight tools, the delivery barrier, the broker's release handshake and the desktop control code are deleted
