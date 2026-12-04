@@ -39,8 +39,10 @@ export interface PickerListProps {
     'aria-label': string;
     /** The hint in the search field. */
     placeholder?: string;
-    /** Content shown when no options match or the list is still loading. Defaults to `Nothing found`. */
+    /** Content shown when no options match. Defaults to `Nothing found`. It is not shown for an empty list that is still loading. */
     empty?: ReactNode;
+    /** The options are still being read: a spinner stands at the end of the search field, and an empty list shows nothing yet. */
+    loading?: boolean;
     /** Styles for the list area below the filter. */
     listClassName?: string;
     /** Reports the filter text to an owner that adjusts the options while searching. */
@@ -58,6 +60,8 @@ export interface PickerPopoverProps extends Omit<PickerListProps, 'onPick'> {
     anchor: Element | null;
     /** Where the popover opens against its anchor; below it, at its start, when the caller does not say (below the window's top when there is no anchor). */
     placement?: PopoverProps['placement'];
+    /** Width of the popover, including the option to match its anchor. */
+    width?: PopoverProps['width'];
     /** The person chose an option. The popover closes right after. */
     onPick: (id: string) => void;
     /** The popover closed: after a pick, `Esc`, or a press outside. The owner stops rendering it. */
@@ -110,6 +114,7 @@ export function PickerList({
     'aria-label': ariaLabel,
     placeholder,
     empty = 'Nothing found',
+    loading = false,
     listClassName,
     onQueryChange,
     onPick,
@@ -152,6 +157,7 @@ export function PickerList({
                 onQueryChange?.(value);
             }}
             filter={matches}
+            isPending={loading}
             maxHeight="16rem"
             placeholder={placeholder}
             aria-label={ariaLabel}
@@ -166,7 +172,9 @@ export function PickerList({
                 items={groups}
                 dependencies={dependencies}
                 onAction={key => pick(String(key))}
-                renderEmptyState={() => <div className={styles.empty}>{empty}</div>}
+                renderEmptyState={() =>
+                    loading && options.length === 0 ? null : <div className={styles.empty}>{empty}</div>
+                }
             >
                 {group => (
                     <ListBoxSection id={group.id} aria-label={group.title ?? ariaLabel}>
@@ -222,11 +230,13 @@ export function PickerPopover({
     'aria-label': ariaLabel,
     placeholder,
     empty,
+    loading,
     listClassName,
     onQueryChange,
     footer,
     content,
     placement,
+    width,
     onPick,
     onClose,
 }: PickerPopoverProps) {
@@ -253,6 +263,7 @@ export function PickerPopover({
                     if (!isOpen) onClose();
                 }}
                 placement={placement ?? (anchor ? 'bottom start' : 'bottom')}
+                width={width}
                 className={styles.popover}
                 data-picker-popover=""
             >
@@ -265,6 +276,7 @@ export function PickerPopover({
                             aria-label={ariaLabel}
                             placeholder={placeholder}
                             empty={empty}
+                            loading={loading}
                             listClassName={listClassName}
                             onQueryChange={onQueryChange}
                             onPick={pick}

@@ -47,9 +47,13 @@ async function resolve(root: RootStore, projectId: OpenTarget['projectId'], plac
     return root.transport.resolvePath(projectId, { folderId: place.folder.id, workspaceId: place.workspace?.id }, path);
 }
 
-/** Search only a bare name, whose intended location is ambiguous. */
+/** Search relative paths, but never reinterpret an explicitly rooted path. */
 const searchable = (path: string) =>
-    path !== '' && path !== '.' && path !== '..' && !/[\\/]/.test(path) && path !== '~';
+    path !== '' &&
+    path !== '.' &&
+    path !== '..' &&
+    path !== '~' &&
+    !/^(?:[\\/]|\.{1,2}[\\/]|~[\\/]|[A-Za-z]:)/.test(path);
 
 function ResolvedMenu({
     path,
@@ -84,12 +88,13 @@ function ResolvedMenu({
         projectId: project.id,
         ...place,
         path: result?.path ?? path,
-        relative: result?.relative ?? (searchable(path) ? path : ''),
+        relative: result?.relative ?? (searchable(path) && !/[\\/]/.test(path) ? path : ''),
         kind: result?.kind ?? kind,
     };
     if (result?.kind && result.relative !== null) return <ExistingMenu target={target} onClose={onClose} />;
     if (result?.kind) return <OutsideMenu path={result.path} kind={result.kind} onClose={onClose} />;
-    if (result && searchable(path) && kind === 'file') return <MissingMenu target={target} onClose={onClose} />;
+    if (result && searchable(path) && kind === 'file')
+        return <MissingMenu target={target} path={path} onClose={onClose} />;
     return (
         <AbsentMenu
             target={target}
@@ -105,8 +110,8 @@ function ExistingMenu({ target, onClose }: { target: OpenTarget; onClose: () => 
     return <OpenWithMenu target={target} git={git} onClose={onClose} aria-label="File actions" />;
 }
 
-function MissingMenu({ target, onClose }: { target: OpenTarget; onClose: () => void }) {
-    const found = useFoundFiles(target, true);
+function MissingMenu({ target, path, onClose }: { target: OpenTarget; path: string; onClose: () => void }) {
+    const found = useFoundFiles({ ...target, relative: path }, true);
     if (found?.length === 1) {
         return <ResolvedMenu path={found[0]!} kind="file" place={placeOf(target)} onClose={onClose} />;
     }
@@ -225,7 +230,8 @@ export function FileChip({ path, lines, className }: FileChipProps) {
 
         // Where the menu opens if there is nothing to open: at the pointer, or under the chip for a press from the keyboard or a screen reader (which have no
         // pointer). Read before waiting, since the chip may be gone after that.
-        const { left, top, bottom } = (event.target as Element).getBoundingClientRect();
+        const target = event.target as Element;
+        const { left, top, bottom } = target.getBoundingClientRect();
         const [x, y] =
             event.pointerType === 'keyboard' || event.pointerType === 'virtual'
                 ? [left, bottom]
@@ -233,7 +239,7 @@ export function FileChip({ path, lines, className }: FileChipProps) {
 
         // ⌘ on a Mac, Ctrl on Windows: the menu, as a right-click gives it, in place of opening the file.
         if (event.metaKey || event.ctrlKey) {
-            contextMenu.openAt(x, y);
+            contextMenu.openAt(x, y, target.ownerDocument);
 
             return;
         }
@@ -261,7 +267,7 @@ export function FileChip({ path, lines, className }: FileChipProps) {
         } catch {
             // The menu reports an unknown result instead of claiming the path is absent.
         }
-        contextMenu.openAt(x, y);
+        contextMenu.openAt(x, y, target.ownerDocument);
     };
 
     return (

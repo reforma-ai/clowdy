@@ -7,6 +7,7 @@ import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { dropDraft, saveDraft } from '../features/chats/composerDrafts';
 import { setFiles } from '../features/chats/composerFiles';
+import { dropReplyQuote, setReplyQuote } from '../features/chats/composerQuotes';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { RootStore } from './RootStore';
 
@@ -64,6 +65,76 @@ function rootWith(chats: Chat[], runs: Run[], storage = memoryStorage()): RootSt
 const activityOf = (root: RootStore) => root.activity.spaces.find(space => space.projectId === projectId)!;
 
 describe('Activity across spaces', () => {
+    it('keeps one entry when an unfinished new-chat send has already created its working chat', async () => {
+        const active = run('created-draft', 'running');
+        const target = chat('chat-created-draft', active.id);
+        const root = rootWith([target], [active]);
+        await root.load();
+        const drafts = root.ui.forProject(projectId).newChatDrafts;
+        const draft = drafts.createOrOpen(null, null);
+        drafts.updateDoc(draft.id, plainTextToDoc('Unsent'));
+        drafts.updateOperation(draft.id, undefined, target);
+        expect(activityOf(root).entries.map(e => [e.chatId, e.newDraftId, e.draft])).toEqual([
+            [target.id, draft.id, true],
+        ]);
+        expect([root.activity.total, root.activity.draftTotal]).toEqual([1, 1]);
+        root.dispose();
+    });
+    it('marks a working chat with a reply draft without duplicating or counting it twice', async () => {
+        const active = run('draft-working', 'running');
+        const target = chat('chat-draft-working', active.id);
+        const root = rootWith([target], [active]);
+        await root.load();
+        setReplyQuote(target.id, { role: 'assistant', text: 'Earlier' });
+        expect([
+            root.activity.total,
+            root.activity.draftTotal,
+            activityOf(root).entries.map(e => [e.chatId, e.draft]),
+        ]).toEqual([1, 1, [[target.id, true]]]);
+        dropReplyQuote(target.id);
+        expect(root.activity.draftTotal).toBe(0);
+        root.dispose();
+    });
+
+    it('restores a new-chat draft from another space after reopening', async () => {
+        const storage = memoryStorage();
+        const first = rootWith([], [], storage);
+        await first.load();
+        const drafts = first.ui.forProject(projectId).newChatDrafts;
+        const draft = drafts.createOrOpen(null, null);
+        drafts.updateDoc(draft.id, plainTextToDoc('Saved'));
+        first.dispose();
+        const second = rootWith([], [], storage);
+        await second.load();
+        expect(activityOf(second).entries.map(e => [e.newDraftId, e.title])).toEqual([[draft.id, 'Saved']]);
+        second.dispose();
+    });
+    it('lists drafts in an unopened space without counting them as agents and removes them when cleared', async () => {
+        const finished = run('draft-list', 'succeeded', { finishedAt: 10 });
+        const target = chat('chat-draft-list', finished.id);
+        const root = rootWith([target], [finished]);
+        await root.load();
+        saveDraft(target.id, plainTextToDoc('Unsent'));
+        const newChats = root.ui.forProject(projectId).newChatDrafts;
+        const newDraft = newChats.createOrOpen(null, null);
+        newChats.updateDoc(newDraft.id, plainTextToDoc('New draft'));
+        expect([
+            root.activity.draftTotal,
+            root.activity.total,
+            activityOf(root).entries.map(e => [e.chatId, e.newDraftId, e.draft]),
+        ]).toEqual([
+            2,
+            0,
+            [
+                [target.id, undefined, true],
+                ['', newDraft.id, true],
+            ],
+        ]);
+        dropDraft(target.id);
+        newChats.remove(newDraft.id);
+        expect(root.activity.draftTotal).toBe(0);
+        root.dispose();
+    });
     it('tracks repeated replies and the final completion as separate unread generations', async () => {
         notificationPreferences.setIntermediateReply(true);
         notificationPreferences.setScope('chats');

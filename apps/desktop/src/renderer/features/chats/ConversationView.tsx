@@ -37,7 +37,14 @@ function usageLimitMessage(reason: string): string {
 export interface ConversationViewProps
     extends Pick<
         StreamViewProps,
-        'scrollMemory' | 'messageActions' | 'editing' | 'forkedFrom' | 'emptyState' | 'errorAction'
+        | 'scrollMemory'
+        | 'messageActions'
+        | 'editing'
+        | 'forkedFrom'
+        | 'emptyState'
+        | 'errorAction'
+        | 'revealMessage'
+        | 'onMessageRevealed'
     > {
     /** The run the page shows: a chat's orchestrator (none before the first message), or a native sub-agent. */
     run: Run | undefined;
@@ -63,6 +70,7 @@ export interface ConversationViewProps
      * (a sub-agent's) says it here.
      */
     backgroundLine?: string;
+    compactComposer?: boolean;
     ref?: Ref<StreamViewHandle>;
 }
 
@@ -83,6 +91,7 @@ export function ConversationView({
     banners,
     bottom,
     backgroundLine,
+    compactComposer = false,
     ref,
     ...streamProps
 }: ConversationViewProps) {
@@ -228,6 +237,7 @@ export function ConversationView({
             <ContentColumn
                 ref={overlay}
                 className={styles.overlay}
+                data-compact={compactComposer || undefined}
                 onScroll={event => {
                     const element = event.currentTarget;
                     overlayAtBottom.current = element.scrollHeight - element.clientHeight - element.scrollTop < 2;

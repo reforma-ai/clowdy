@@ -11,7 +11,7 @@
 - Show activity in the header or hide it. The macOS menu bar is a later task, CLO-433.
 - Offer notifications for chats, chats and threads, attention only, or none.
 - Let each sound be disabled or selected independently; defaults are notification-3 and notification-6.
-- Sounds are independent of the system-notification scope, including when it is set to none.
+- Notification scope filters both sounds and visual notifications. The user confirmed on 2026-12-03 that Chats excludes thread alerts and None silences all event alerts; this replaces the previous independent-sound behavior.
 - A parent is complete only after its descendant work ends. The yellow unread mark and the completion signal share that underlying completion condition; reading clears the mark, and the open-chat sound switch remains independent.
 - The switch for alerts in the focused open chat starts off and controls both notifications and sounds.
 - Choose system notifications or in-app toasts. When a system notification fails, show the event as a toast when the window is focused; notification scope still applies.

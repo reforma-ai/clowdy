@@ -162,6 +162,21 @@ async function threeTurns(gates?: Map<number, ReturnType<typeof latch>>) {
 }
 
 describe('chat.edit', () => {
+    test('keeps the reply reference on an edited message', async () => {
+        const { h, chat, turn, read } = await setup();
+        const reply = { chatId: 'source-chat', itemId: 'source-item', role: 'assistant', text: 'Original' };
+        await turn('> Original\n\nWhy?', { reply });
+        const message = (await read()).find(item => item.body.kind === 'user')!;
+
+        const result = await edit(h, chat.id, message.id, '> Original\n\nWhy now?', { reply });
+
+        expect(result.ok).toBe(true);
+        expect((await read()).find(item => item.body.kind === 'user')?.body).toMatchObject({
+            text: '> Original\n\nWhy now?',
+            reply,
+        });
+    });
+
     test('rewrites the chat from a message in the middle: the suffix and its sub-agents go, the new turn runs on the copy of the session cut before the message', async () => {
         const { h, engine, chat, runId, items, read } = await threeTurns();
 

@@ -6,17 +6,35 @@ import {
     emptyComposerDoc,
     RichInput,
     type RichInputHandle,
+    removeMentionsByIds,
 } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
-import { type MouseEvent, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import {
+    type DragEvent,
+    type MouseEvent,
+    type Ref,
+    useEffect,
+    useImperativeHandle,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react';
 
+import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
 import { folderById } from '../agents/agentTree';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
 import { answerBoxOf } from './answerBoxes';
+import {
+    attachmentReferenceLabel,
+    distinguishAttachmentLabels,
+    restoreAttachmentReferences,
+    sentAttachmentDoc,
+    sentAttachmentMessage,
+} from './attachmentReferences';
 import { branchPrefix } from './branchPrefix';
 import { busyEnter, sendMode } from './busyEnter';
 import { ChatControls } from './ChatControls';
@@ -35,6 +53,7 @@ import {
     messageOf,
     newChatDraftKey,
     quotedMessage,
+    replyPrefix,
     saveDraft,
     syncDraft,
     withQuoteLast,
@@ -56,6 +75,7 @@ import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
 import { MentionChip } from './MentionChip';
 import { ModelPicker, ModelPickerOff } from './ModelPicker';
+import { openMessage } from './messageNavigation';
 import { mentionedFiles, pasteFiles } from './pastedFiles';
 import { ReplyCard } from './ReplyCard';
 import { useComposerFiles } from './useComposerFiles';
@@ -83,7 +103,7 @@ import type { ClipboardFile } from '../../../shared/bridge';
 import type { ReplyMessage } from '../../stream/MessageActions';
 
 /** What a press on the card's empty parts must leave alone: the controls, which take the press themselves. */
-const CONTROLS = 'button, [role="button"], [role="combobox"], [contenteditable="true"], a, input';
+const CONTROLS = 'button, [role="button"], [role="combobox"], [contenteditable="true"], [draggable="true"], a, input';
 
 /** The height of one line of the field in px, as the card sets it (`--spacing-20`): the field's own minimum is counted in px. */
 const LINE_HEIGHT = 20;
@@ -143,6 +163,12 @@ function handoffsOf(doc: ComposerDoc): NonNullable<FirstMessage['handoffs']> {
     });
 }
 
+function replyReference(reply: ReplyMessage | undefined): FirstMessage['reply'] {
+    return reply?.chatId && reply.itemId
+        ? { chatId: reply.chatId, itemId: reply.itemId, role: reply.role, text: reply.text }
+        : undefined;
+}
+
 function withReplyDoc(doc: ComposerDoc, quote?: string): ComposerDoc {
     if (!quote) return doc;
     const blocks = withQuoteLast(emptyComposerDoc(), quote).content ?? [];
@@ -186,6 +212,7 @@ export interface ComposerProps {
      */
     start?: {
         projectId: ProjectId;
+        sideChat?: boolean;
         draftKey?: string;
         draftDoc?: ComposerDoc;
         journal?: DraftJournal;
@@ -222,6 +249,8 @@ export interface ComposerProps {
     hidden?: boolean;
     /** Context is already visible in the persistent summary column. */
     hideContextRing?: boolean;
+    /** Hide the model picker and the line below the composer for a side chat. */
+    simplified?: boolean;
     ref?: Ref<ComposerHandle>;
 }
 
@@ -244,12 +273,14 @@ export function Composer({
     onSendMessage,
     hidden,
     hideContextRing = false,
+    simplified = false,
     ref,
 }: ComposerProps) {
     const root = useRootStore();
     const project = useProjectState();
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
+    const queueReplyEdit = useRef(false);
     const fieldBox = useRef<HTMLDivElement>(null);
     const [collapsed, setCollapsed] = useState(false);
     const [canCollapse, setCanCollapse] = useState(false);
@@ -268,7 +299,7 @@ export function Composer({
             const contentHeight = editor.scrollHeight;
             if (minimum) editor.style.setProperty('min-height', minimum, priority);
             else editor.style.removeProperty('min-height');
-            const long = contentHeight > lineHeight * 4 + 1;
+            const long = contentHeight >= lineHeight * 8 - 1;
             setCanCollapse(long);
             if (!long) setCollapsed(false);
         };
@@ -285,8 +316,10 @@ export function Composer({
     // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
     const key = editMode?.draftKey ?? chat?.id ?? start?.draftKey ?? newChatDraftKey(start?.projectId);
     const activeKey = useRef<string | undefined>(key);
-    useEffect(() => {
+    const keyEpoch = useRef(0);
+    useLayoutEffect(() => {
         activeKey.current = key;
+        keyEpoch.current++;
         return () => {
             if (activeKey.current === key) activeKey.current = undefined;
         };
@@ -436,6 +469,15 @@ export function Composer({
 
     const reply = (message: ReplyMessage) => {
         if (draftLocked) return;
+        const pendingReply = chat ? existingState(key).pending?.reply : undefined;
+        if (pendingReply?.chatId && pendingReply.itemId) {
+            toast.error({ message: 'Wait until the previous reply is sent' });
+            return;
+        }
+        if (queueReplyEdit.current) {
+            toast.warning({ message: 'Wait until the queued message is ready to edit' });
+            return;
+        }
         start?.journal?.setReply?.(message);
         setReplyQuote(key, message);
         field.current?.focus();
@@ -499,12 +541,12 @@ export function Composer({
         return true;
     };
 
-    // The side panel adds content to this box, never to an edit frame.
+    // Tool panels belong to the main chat's place, so a floating side chat must not take their Add to chat actions.
     useRegisterComposer(
-        editMode ? undefined : quote,
-        editMode ? undefined : mentionFiles,
-        editMode ? undefined : appendText,
-        editMode
+        editMode || simplified ? undefined : quote,
+        editMode || simplified ? undefined : mentionFiles,
+        editMode || simplified ? undefined : appendText,
+        editMode || simplified
             ? undefined
             : (mentions, point) => {
                   if (draftLocked || !field.current || mentions.length === 0) return false;
@@ -569,9 +611,10 @@ export function Composer({
 
     /** Sends the message; `mod` (Cmd/Ctrl+Enter) sends it the other way than Enter while the orchestrator works. */
     const send = async (from: ComposerDoc, mod = false) => {
-        const message = messageOf(from, model.choice?.engine);
+        const draftMessage = messageOf(from, model.choice?.engine);
         const handoffs = handoffsOf(from);
         const held = filesOf(key);
+        const message = sentAttachmentMessage(from, held, model.choice?.engine);
         if (chat && !editMode && existingState(key).pending) {
             await recoverExisting(key);
             return;
@@ -597,7 +640,8 @@ export function Composer({
             } finally {
                 validating.current = false;
             }
-            if (!valid || messageOf(draftOf(key), model.choice?.engine) !== message || filesOf(key) !== held) return;
+            if (!valid || messageOf(draftOf(key), model.choice?.engine) !== draftMessage || filesOf(key) !== held)
+                return;
         }
 
         if (chat && !editMode) {
@@ -608,12 +652,16 @@ export function Composer({
                 requestId: crypto.randomUUID(),
                 chatId: chat.id,
                 text: reply ? quotedMessage(reply.text, message) : message,
+                ...(replyReference(reply) && { reply: replyReference(reply) }),
                 ...(held.length && {
                     attachmentIds: held.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
                 }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
-                ...(handoffs.length && { handoffs, handoffDoc: withReplyDoc(from, reply?.text) }),
+                ...(handoffs.length && {
+                    handoffs,
+                    handoffDoc: withReplyDoc(sentAttachmentDoc(from, held), reply?.text),
+                }),
             };
             if (
                 !transitionExisting(key, {
@@ -681,12 +729,16 @@ export function Composer({
             const previous = journal?.get();
             const firstMessage = previous?.firstMessage ?? {
                 text: replied ? quotedMessage(replied.text, message) : message,
+                ...(replyReference(replied) && { reply: replyReference(replied) }),
                 ...(files.some(file => file.attachment) && {
                     attachmentIds: files.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
                 }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
-                ...(handoffs.length && { handoffs, handoffDoc: withReplyDoc(from, replied?.text) }),
+                ...(handoffs.length && {
+                    handoffs,
+                    handoffDoc: withReplyDoc(sentAttachmentDoc(from, files), replied?.text),
+                }),
             };
             const attachments = previous?.firstMessage
                 ? (previous.attachments ?? [])
@@ -709,6 +761,7 @@ export function Composer({
                               type: 'chat.create' as const,
                               ...(journal && { requestId: crypto.randomUUID() }),
                               projectId: start.projectId,
+                              ...(start.sideChat && { sideChat: true }),
                               ...(start.taskId && { taskId: start.taskId }),
                               ...(start.folderId && { folderId: start.folderId }),
                               ...(start.workspace && { workspace: branchPrefix.withPrefix(start.workspace) }),
@@ -818,8 +871,8 @@ export function Composer({
 
     /** Enter in an edit frame: the edited words and files go to the page, which sends them; nothing here is cleared, so a refused edit finds them in the box. */
     const submitEdit = (from: ComposerDoc) => {
-        const message = messageOf(from, model.choice?.engine);
         const held = filesOf(key);
+        const message = sentAttachmentMessage(from, held, model.choice?.engine);
 
         if (
             !editMode ||
@@ -834,28 +887,42 @@ export function Composer({
             text: message,
             attachmentIds: held.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
             handoffs: handoffsOf(from),
-            handoffDoc: from,
+            handoffDoc: sentAttachmentDoc(from, held),
         });
     };
 
     /** Edit on a queued message: it has left the queue, and its words go in front of the draft and its files back into the box, uploaded already. */
     const editQueued = (item: QueuedMessage) => {
         const current = draftOf(key);
+        const prefix = item.reply && replyPrefix(item.text, item.reply.text);
+        const restoresReply = Boolean(item.reply && !replyQuoteOf(key) && prefix);
+        if (restoresReply && item.reply) setReplyQuote(key, item.reply);
         const restored =
-            isDoc(item.handoffDoc) && messageOf(item.handoffDoc, model.choice?.engine) === item.text
-                ? {
-                      ...item.handoffDoc,
-                      content: [
-                          ...(item.handoffDoc.content ?? []),
-                          ...(messageOf(current) ? (current.content ?? []) : []),
-                      ],
-                  }
-                : withTextFirst(current, item.text);
-        edit(restored);
+            restoresReply && prefix
+                ? isDoc(item.handoffDoc) && messageOf(item.handoffDoc, model.choice?.engine) === item.text
+                    ? {
+                          ...item.handoffDoc,
+                          content: [
+                              ...(item.handoffDoc.content ?? []).slice(1),
+                              ...(messageOf(current) ? (current.content ?? []) : []),
+                          ],
+                      }
+                    : withTextFirst(current, item.text.slice(prefix.length).replace(/^\n\n/, ''))
+                : isDoc(item.handoffDoc) && messageOf(item.handoffDoc, model.choice?.engine) === item.text
+                  ? {
+                        ...item.handoffDoc,
+                        content: [
+                            ...(item.handoffDoc.content ?? []),
+                            ...(messageOf(current) ? (current.content ?? []) : []),
+                        ],
+                    }
+                  : withTextFirst(current, item.text);
+        const restoredReferences = restoreAttachmentReferences(restored, item.attachments ?? []);
+        edit(distinguishAttachmentLabels(restoredReferences));
 
         const files = (item.attachments ?? []).map(
             (attachment): DraftFile => ({
-                key: crypto.randomUUID(),
+                key: attachment.id,
                 name: attachment.name,
                 mediaType: attachment.mediaType,
                 size: attachment.size,
@@ -867,6 +934,117 @@ export function Composer({
         if (files.length > 0) restoreFiles(key, files);
 
         field.current?.focus();
+    };
+
+    const dropAttachment = (event: DragEvent<HTMLDivElement>) => {
+        if (draftLocked || !event.dataTransfer.types.includes(ATTACHMENT_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        let source: { key: string; fileKey: string; projectId: ProjectId };
+        try {
+            source = JSON.parse(event.dataTransfer.getData(ATTACHMENT_DRAG_TYPE));
+        } catch {
+            return;
+        }
+        if (
+            !source ||
+            typeof source.key !== 'string' ||
+            typeof source.fileKey !== 'string' ||
+            typeof source.projectId !== 'string'
+        )
+            return;
+        const file = filesOf(source.key).find(item => item.key === source.fileKey);
+        if (!file) return;
+        const element = event.target as Element;
+        const inText = Boolean(element.closest('[contenteditable="true"]'));
+        const point = { x: event.clientX, y: event.clientY };
+        const input = field.current;
+        const docAtDrop = input && JSON.stringify(input.getDoc());
+        const epochAtDrop = keyEpoch.current;
+        const dropPosition = inText ? input?.positionAtPoint(point) : undefined;
+        const insertReference = (
+            copied: DraftFile,
+            filesKey: string,
+            dropPoint?: { x: number; y: number },
+            position?: number
+        ) => {
+            const editor = field.current;
+            if (!editor) return;
+            const label = attachmentReferenceLabel(copied, filesOf(filesKey), docMentions(editor.getDoc()));
+            editor.insertMentions(
+                [{ id: copied.key, label, kind: 'attachment', trigger: '', data: { title: copied.name } }],
+                dropPoint,
+                position
+            );
+        };
+        if (source.key === key) {
+            if (inText) {
+                insertReference(file, key, point);
+                return;
+            }
+            const target = element.closest<HTMLElement>('[data-composer-file]');
+            const targetKey = target?.dataset.composerFile;
+            if (!target || !targetKey || targetKey === file.key) return;
+            const current = filesOf(key);
+            const remaining = current.filter(item => item.key !== file.key);
+            const index = remaining.findIndex(item => item.key === targetKey);
+            if (index < 0) return;
+            const rect = target.getBoundingClientRect();
+            remaining.splice(index + (event.clientX >= rect.left + rect.width / 2 ? 1 : 0), 0, file);
+            setFiles(key, remaining);
+            start?.journal?.setAttachments?.(remaining.flatMap(item => (item.attachment ? [item.attachment] : [])));
+            return;
+        }
+        const copy = async () => {
+            try {
+                const blob =
+                    file.source ??
+                    (file.attachment && (await root.transport.getAttachment(source.projectId, file.attachment.id)));
+                if (!blob) {
+                    toast.error({ message: `Could not copy ${file.name}` });
+                    return;
+                }
+                // The same composer can be reused for another chat while the source is being read.
+                if (
+                    activeKey.current !== key ||
+                    keyEpoch.current !== epochAtDrop ||
+                    !fieldBox.current?.isConnected ||
+                    box.current?.closest('[hidden]') ||
+                    field.current !== input
+                )
+                    return;
+                const added = attach.add([new File([blob], file.name, { type: file.mediaType })]);
+                const copied = added?.files[0];
+                // Let the file-store update render before changing the controlled document.
+                await new Promise(resolve => setTimeout(resolve, 0));
+                const sameDraft = activeKey.current === key && keyEpoch.current === epochAtDrop;
+                // Creating a new-chat journal changes its key once, but keeps the same composer and draft.
+                const newJournal =
+                    added &&
+                    added.key !== key &&
+                    activeKey.current === added.key &&
+                    keyEpoch.current === epochAtDrop + 1;
+                if (
+                    (!sameDraft && !newJournal) ||
+                    !fieldBox.current?.isConnected ||
+                    box.current?.closest('[hidden]') ||
+                    field.current !== input
+                )
+                    return;
+                if (inText && copied && filesOf(added.key).some(candidate => candidate.key === copied.key)) {
+                    // If the person edited while the copy was loading, use the current caret instead of stale coordinates.
+                    insertReference(
+                        copied,
+                        added.key,
+                        undefined,
+                        JSON.stringify(input?.getDoc()) === docAtDrop ? dropPosition : undefined
+                    );
+                }
+            } catch {
+                toast.error({ message: `Could not copy ${file.name}` });
+            }
+        };
+        void copy();
     };
 
     // A press on the card's own space puts the caret in the text, as in any input; the controls keep their presses.
@@ -883,19 +1061,62 @@ export function Composer({
     return (
         // `contents` keeps the box where it stands in the page; hidden, it takes no room.
         <div hidden={hidden} style={hidden ? undefined : { display: 'contents' }}>
-            <div ref={box} className={styles.surface} data-chat-composer data-message-composer={!editMode || undefined}>
+            <div
+                ref={box}
+                className={styles.surface}
+                data-chat-composer
+                data-message-composer={!editMode || undefined}
+                onDragOver={event => {
+                    if (!draftLocked && event.dataTransfer.types.includes(ATTACHMENT_DRAG_TYPE)) {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'copy';
+                    }
+                }}
+                onDrop={dropAttachment}
+            >
                 <div className={styles.message}>
                     {chat && !editMode && (
-                        <ComposerQueue chat={chat} busy={busy} running={running} onEdit={editQueued} />
+                        <ComposerQueue
+                            chat={chat}
+                            busy={busy}
+                            running={running}
+                            onBeforeEdit={item => {
+                                if (queueReplyEdit.current) return false;
+                                if (!item.reply) return true;
+                                if (replyQuoteOf(key)) {
+                                    toast.warning({
+                                        message: 'Remove the current reply before editing this queued message',
+                                    });
+                                    return false;
+                                }
+                                queueReplyEdit.current = true;
+                                return true;
+                            }}
+                            onEditDone={item => {
+                                if (item.reply) queueReplyEdit.current = false;
+                            }}
+                            onEdit={editQueued}
+                        />
                     )}
 
                     {/* The field is the keyboard way in; this only gives the mouse the whole card. */}
-                    <div className={styles.main} onMouseDown={focusField}>
+                    <div
+                        className={styles.main}
+                        data-has-toggle={canCollapse || collapsed || undefined}
+                        onMouseDown={focusField}
+                    >
                         {replyTo && !editMode && (
                             <ReplyCard
                                 message={replyTo}
                                 who={replyTo.role === 'user' ? 'You' : agentName}
                                 disabled={draftLocked}
+                                onOpen={
+                                    replyTo.chatId && replyTo.itemId && project.chats.has(replyTo.chatId)
+                                        ? () => {
+                                              void openMessage(root, project, replyTo.chatId!, replyTo.itemId!);
+                                          }
+                                        : undefined
+                                }
                                 onRemove={() => {
                                     dropReplyQuote(key);
                                     start?.journal?.setReply?.(undefined);
@@ -909,6 +1130,20 @@ export function Composer({
                                 {attach.files.map(file => (
                                     <PreviewableAttachment
                                         key={file.key}
+                                        data-composer-file={file.key}
+                                        draggable={!draftLocked}
+                                        onDragStart={event => {
+                                            const projectId = chat?.projectId ?? start?.projectId;
+                                            if (!projectId) {
+                                                event.preventDefault();
+                                                return;
+                                            }
+                                            event.dataTransfer.setData(
+                                                ATTACHMENT_DRAG_TYPE,
+                                                JSON.stringify({ key, fileKey: file.key, projectId })
+                                            );
+                                            event.dataTransfer.effectAllowed = 'copyMove';
+                                        }}
                                         data={{
                                             id: file.key,
                                             filename: file.name,
@@ -917,12 +1152,18 @@ export function Composer({
                                             preview: file.preview,
                                         }}
                                         loading={file.status === 'uploading'}
+                                        previewLoading={attach.previewLoading(file)}
                                         error={file.status === 'error'}
                                         onRetry={draftLocked || !file.source ? undefined : () => attach.retry(file.key)}
                                         onRemove={
                                             draftLocked
                                                 ? undefined
                                                 : () => {
+                                                      edit(
+                                                          removeMentionsByIds(field.current?.getDoc() ?? doc, [
+                                                              file.key,
+                                                          ])
+                                                      );
                                                       attach.remove(file.key);
                                                       start?.journal?.setAttachments?.(
                                                           filesOf(key).flatMap(item =>
@@ -941,12 +1182,7 @@ export function Composer({
                             </div>
                         )}
 
-                        <div
-                            ref={fieldBox}
-                            className={styles.fieldBox}
-                            data-collapsed={collapsed || undefined}
-                            data-has-toggle={canCollapse || collapsed || undefined}
-                        >
+                        <div ref={fieldBox} className={styles.fieldBox} data-collapsed={collapsed || undefined}>
                             <RichInput
                                 ref={field}
                                 disabled={draftLocked}
@@ -971,22 +1207,22 @@ export function Composer({
                                 // Files before text, as the zone around the page does: a file copied in Finder also puts its name on the clipboard as text.
                                 onPasteFiles={pasted}
                             />
-                            {(canCollapse || collapsed) && (
-                                <Button
-                                    className={styles.collapse}
-                                    variant="filling"
-                                    color="secondary"
-                                    size="xs"
-                                    iconOnly
-                                    aria-label={collapsed ? 'Expand composer' : 'Collapse composer'}
-                                    aria-expanded={!collapsed}
-                                    tooltip={collapsed ? 'Expand composer' : 'Collapse composer'}
-                                    onPress={() => setCollapsed(value => !value)}
-                                >
-                                    {collapsed ? <ExpandAll /> : <CollapseAll />}
-                                </Button>
-                            )}
                         </div>
+                        {(canCollapse || collapsed) && (
+                            <Button
+                                className={styles.collapse}
+                                variant="filling"
+                                color="secondary"
+                                size="xs"
+                                iconOnly
+                                aria-label={collapsed ? 'Expand composer' : 'Collapse composer'}
+                                aria-expanded={!collapsed}
+                                tooltip={collapsed ? 'Expand composer' : 'Collapse composer'}
+                                onPress={() => setCollapsed(value => !value)}
+                            >
+                                {collapsed ? <CollapseAll /> : <ExpandAll />}
+                            </Button>
+                        )}
 
                         <div className={styles.row}>
                             <div className={styles.start}>
@@ -1029,7 +1265,7 @@ export function Composer({
 
                             <div className={styles.end}>
                                 {/* The model and the context belong to the chat, not to a message that is sent again: an edit frame has neither. */}
-                                {!editMode && (
+                                {!editMode && !simplified && (
                                     <>
                                         {!hideContextRing && <ContextRing chat={chat} run={run} />}
 
@@ -1080,7 +1316,7 @@ export function Composer({
             </div>
 
             {/* The mode stands at the end of the line under the card, where the chat's other starting controls are. It belongs to the chat, not to a message that is sent again: an edit frame has no line. */}
-            {!editMode && (
+            {!editMode && !simplified && (
                 <ChatControls
                     end={
                         // A thread has no mode to pick: it always runs in autopilot and has no tool to ask the person.

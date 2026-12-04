@@ -1,7 +1,7 @@
 import { useEffect, useId } from 'react';
 
 import type { ComposerMentionAttrs } from '@clowdy/components/RichInput';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 /** Retain a reference alongside its visible label for a copy from the conversation. */
 export function ClipboardChip({
@@ -28,7 +28,8 @@ export function ClipboardChip({
 
 /** Copy rich text with fully selected chips represented as composer mentions. */
 function copyMessageSelection(event: ClipboardEvent) {
-    const selection = window.getSelection();
+    const document = event.currentTarget as Document;
+    const selection = document.getSelection();
     if (!event.clipboardData || !selection || selection.isCollapsed || selection.rangeCount !== 1) return;
     const range = selection.getRangeAt(0);
     const chips = [...document.querySelectorAll<HTMLElement>('[data-copy-chip-id]')].filter(chip =>
@@ -89,14 +90,22 @@ function copyMessageSelection(event: ClipboardEvent) {
     event.preventDefault();
 }
 
-let subscribers = 0;
+const subscribers = new Map<Document, number>();
 
 /** Copy events target the focused element, which need not be inside the selection. */
-export function useCopyMessageSelection() {
+export function useCopyMessageSelection(content: RefObject<Element | null>) {
     useEffect(() => {
-        if (subscribers++ === 0) document.addEventListener('copy', copyMessageSelection);
+        const document = content.current?.ownerDocument;
+        if (!document) return;
+        const count = subscribers.get(document) ?? 0;
+        if (count === 0) document.addEventListener('copy', copyMessageSelection);
+        subscribers.set(document, count + 1);
         return () => {
-            if (--subscribers === 0) document.removeEventListener('copy', copyMessageSelection);
+            const left = (subscribers.get(document) ?? 1) - 1;
+            if (left === 0) {
+                subscribers.delete(document);
+                document.removeEventListener('copy', copyMessageSelection);
+            } else subscribers.set(document, left);
         };
-    }, []);
+    }, [content]);
 }

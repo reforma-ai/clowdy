@@ -1,5 +1,6 @@
 .badge {
     margin-inline-start: var(--spacing-sm);
+    padding-inline-start: calc((var(--spacing-24) - var(--spacing-sm) - 3px) / 2);
 }
 
 .popover {

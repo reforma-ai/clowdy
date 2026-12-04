@@ -16,7 +16,18 @@ import type { Transport } from '../../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const toasts = vi.hoisted(() => ({ error: vi.fn<(options: { message: string }) => void>(), success: vi.fn() }));
+const toasts = vi.hoisted(() => {
+    const queue = { add: vi.fn((_options: unknown) => 'progress'), close: vi.fn() };
+    return {
+        error: vi.fn<(options: { message: string }) => void>(),
+        success: vi.fn(),
+        queue,
+        progress: (options: unknown) => {
+            const key = queue.add(options);
+            return { close: () => queue.close(key) };
+        },
+    };
+});
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
@@ -89,6 +100,8 @@ function withAgent(id: string, change: (agent: AgentInfo) => void) {
 beforeEach(() => {
     toasts.error.mockClear();
     toasts.success.mockClear();
+    toasts.queue.add.mockReset().mockReturnValue('progress');
+    toasts.queue.close.mockClear();
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -101,148 +114,11 @@ afterEach(() => {
     store.dispose();
 });
 
-/** The section of the page that chooses who writes chat titles. */
-const chatTitles = () =>
-    [...container.querySelectorAll('section')].find(
-        section => section.querySelector('h2')?.textContent === 'Chat titles'
-    )!;
-const chatTitleSelect = () => chatTitles().querySelector<HTMLSelectElement>('select')!;
-/** What the select offers: the hidden form select also holds an empty option, which is no choice. */
-const chatTitleOptions = () => [...chatTitleSelect().options].filter(option => option.value !== '');
-const chooseChatTitles = (value: string) =>
-    act(async () => {
-        const select = chatTitleSelect();
-        select.value = value;
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-
-describe('the chat titles row', () => {
-    it('is the first thing on the page, one sentence with no period, and starts on the first words of the message', async () => {
+describe('chat titles', () => {
+    it('does not offer the global title provider setting', async () => {
         await start();
-
-        expect(chatTitles().textContent).toContain(
-            'The first message of a chat that its agent does not name itself is sent to this provider to write a short title'
-        );
-        expect(chatTitles().textContent).not.toMatch(/title\./);
-        expect(chatTitleSelect().value).toBe('$first-words');
-        expect(chatTitleOptions().map(option => [option.value, option.textContent])).toEqual([
-            ['$first-words', 'First words of the message'],
-            ['claude', 'Claude Code'],
-            ['codex', 'Codex'],
-            ['cursor', 'Cursor'],
-        ]);
-        // It comes before the cards.
-        expect(
-            chatTitles().compareDocumentPosition(card('Claude Code')) & Node.DOCUMENT_POSITION_FOLLOWING
-        ).toBeTruthy();
-    });
-
-    it('offers only the providers that can write a title', async () => {
-        await start(
-            withAgent('codex', agent => {
-                delete agent.chatTitles;
-            })
-        );
-
-        expect(chatTitleOptions().map(option => option.value)).toEqual(['$first-words', 'claude', 'cursor']);
-    });
-
-    it('sends the choice to the daemon, shows it chosen, and goes back to the first words', async () => {
-        await start();
-        await chooseChatTitles('cursor');
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'cursor')?.chatTitles).toEqual({ selected: true })
-        );
-        await draw();
-
-        expect(store.agents.filter(agent => agent.chatTitles?.selected).map(agent => agent.id)).toEqual(['cursor']);
-        expect(chatTitleSelect().value).toBe('cursor');
-
-        await chooseChatTitles('$first-words');
-        await vi.waitFor(() => expect(store.agents.some(agent => agent.chatTitles?.selected)).toBe(false));
-        await draw();
-
-        expect(chatTitleSelect().value).toBe('$first-words');
-    });
-
-    it('says why the chosen provider cannot write a title yet, and keeps its choice', async () => {
-        await start(
-            withAgent('codex', agent => {
-                agent.chatTitles = { selected: true };
-                agent.signIn = { status: 'signed-out', checkedAt: 1 };
-            })
-        );
-
-        expect(chatTitleSelect().value).toBe('codex');
-        expect(chatTitles().textContent).toContain(
-            'Codex is not signed in, so these chats keep the first words of the message'
-        );
-    });
-
-    it('says where the message goes when the chosen provider writes with the model the person set up in it, and does not claim it stays on the machine', async () => {
-        await start(
-            withAgent('cursor', agent => {
-                agent.chatTitles = { selected: true, ownModel: true };
-            })
-        );
-
-        expect(chatTitles().textContent).toContain(
-            'Cursor sends the message to the model you set up in it, which keeps it on this machine only if that model runs here'
-        );
-        expect(chatTitles().textContent).not.toMatch(/runs here\./);
-    });
-
-    it('says what a title costs when the chosen provider bills it, and nothing when it does not', async () => {
-        await start(
-            withAgent('cursor', agent => {
-                agent.chatTitles = { selected: true };
-                agent.textNote =
-                    'Each commit message, pull request description and chat title counts as one premium request';
-            })
-        );
-
-        expect(chatTitles().textContent).toContain(
-            'Each commit message, pull request description and chat title counts as one premium request'
-        );
-        expect(chatTitles().textContent).not.toContain('the model you set up');
-
-        await start(
-            withAgent('cursor', agent => {
-                agent.chatTitles = { selected: true };
-            })
-        );
-
-        expect(chatTitles().textContent).not.toContain('premium request');
-    });
-
-    it('says nothing of a model of the person when the provider writes with its own', async () => {
-        await start(
-            withAgent('cursor', agent => {
-                agent.chatTitles = { selected: true };
-            })
-        );
-
-        expect(chatTitles().textContent).not.toContain('the model you set up');
-    });
-
-    it('tells the person when the daemon refuses, and the choice stays as it was', async () => {
-        const refused = { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } } as const;
-
-        await start(overrideTransport(transport, { command: async () => refused }));
-        await chooseChatTitles('claude');
-        await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
-        await draw();
-
-        expect(chatTitleSelect().value).toBe('$first-words');
-    });
-
-    it('is not a switch on any card: a provider has no chat titles switch of its own', async () => {
-        await start();
-
-        for (const name of ['Claude Code', 'Codex', 'Cursor']) {
-            expect(named(card(name), 'input', 'Chat titles')).toBeNull();
-            expect(card(name).textContent).not.toContain('Chat titles');
-        }
+        expect(named(container, 'select', 'Title provider')).toBeNull();
+        expect(container.textContent).not.toContain('Title provider');
     });
 });
 
@@ -515,7 +391,7 @@ describe('the cards', () => {
         expect(button(document, 'Cancel')).toBeUndefined();
     });
 
-    it('opens an interactive update terminal and cancels its process', async () => {
+    it('closes an interactive update terminal without stopping its process', async () => {
         const base = withAgent('codex', agent => {
             agent.canUpdate = true;
             agent.maintenance = {
@@ -538,8 +414,15 @@ describe('the cards', () => {
         await start(base);
         await press(button(card('Codex'), 'Updating'));
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"] [data-terminal]')).not.toBeNull());
-        await press(button(document, 'Cancel'));
-        expect(close).toHaveBeenCalledWith('terminal-update');
+        await press(
+            [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
+                item => item.textContent?.trim() === 'Close'
+            )
+        );
+        expect(close).not.toHaveBeenCalled();
+        await vi.waitFor(() =>
+            expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }))
+        );
     });
 
     it('opens recent update output without expanding the provider card', async () => {
@@ -616,6 +499,48 @@ describe('the cards', () => {
 });
 
 describe('the switch of a provider', () => {
+    it.each(['disabled', 'missing', 'needs-runtime'] as const)(
+        'hides settings but lets the user save a program path when %s',
+        async state => {
+            await start(
+                withAgent('claude', agent => {
+                    if (state === 'disabled') agent.enabled = false;
+                    else agent.status = state;
+                })
+            );
+
+            const claude = card('Claude Code');
+            expect(claude.querySelector('[aria-label="Claude Code settings"]')).toBeNull();
+            expect(permissionSelect(claude)).toBeNull();
+            await press(button(claude, 'Advanced'));
+            await vi.waitFor(() => expect(claude.querySelector('input[type="text"]')).not.toBeNull());
+            const field = claude.querySelector<HTMLInputElement>('input[type="text"]')!;
+            await act(async () => {
+                field.focus();
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '/opt/claude');
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+                field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            });
+            await vi.waitFor(() =>
+                expect(store.agents.find(agent => agent.id === 'claude')?.overrides?.path).toBe('/opt/claude')
+            );
+        }
+    );
+
+    it('shows settings again when a provider is turned back on', async () => {
+        await start(
+            withAgent('claude', agent => {
+                agent.enabled = false;
+            })
+        );
+        expect(card('Claude Code').querySelector('[aria-label="Claude Code settings"]')).toBeNull();
+        await press(switchOf(card('Claude Code'), 'Use Claude Code in Clowdy'));
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'claude')?.enabled).toBe(true));
+        await draw();
+        expect(switchOf(card('Claude Code'), 'Memory')).not.toBeNull();
+        expect(permissionSelect(card('Claude Code'))).not.toBeNull();
+    });
+
     it('turns it off through the daemon, and then its usage is gone and the card says it is off', async () => {
         await start();
 
@@ -1191,7 +1116,7 @@ describe('the usage', () => {
         }
     });
 
-    it('says why there is nothing to show, and shows the last reading when a new one failed', async () => {
+    it('hides empty usage and shows the last reading when a new one failed', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.usage = {
@@ -1202,7 +1127,7 @@ describe('the usage', () => {
             })
         );
 
-        expect(card('Codex').textContent).toContain('there are no plan limits');
+        expect(card('Codex').querySelector('section[aria-label="Usage"]')).toBeNull();
         expect(card('Codex').querySelector('[role="progressbar"]')).toBeNull();
 
         act(() => reactRoot.unmount());
@@ -1219,7 +1144,7 @@ describe('the usage', () => {
         expect(card('Claude Code').querySelector('[data-stale]')).toBeNull();
     });
 
-    it('asks the person to sign in when the daemon has no limits and no words on why', async () => {
+    it('hides usage when no limits are available', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
@@ -1227,7 +1152,7 @@ describe('the usage', () => {
             })
         );
 
-        expect(card('Codex').textContent).toContain('Sign in to see your limits');
+        expect(card('Codex').querySelector('section[aria-label="Usage"]')).toBeNull();
     });
 });
 
@@ -1612,7 +1537,7 @@ describe('install and update operations', () => {
         expect(toasts.success).not.toHaveBeenCalled();
         expect(modal('codex')).not.toBeNull();
         expect(modal('codex')?.textContent).not.toContain('Updated from 0.100.0 to 0.166.0');
-        expect(modal('codex')?.textContent).toContain('Updating…');
+        expect(modal('codex')?.querySelector('[aria-hidden="true"]')).not.toBeNull();
         expect(agent.maintenance?.state).toBe('done');
         await act(async () => release());
         await vi.waitFor(() => expect(maintenanceOf('codex')?.message).toBe('Updated from 0.166.0 to 0.172.0'));
@@ -1694,6 +1619,249 @@ describe('install and update operations', () => {
         await vi.waitFor(() => expect(modal('codex')).toBeNull());
     });
 
+    it('reports a background failure after the providers page unmounts', async () => {
+        const { agent, base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update', log: 'Downloading' };
+        });
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        await act(async () => reactRoot.render(<></>));
+        expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }));
+        agent.maintenance = { state: 'failed', action: 'update', message: 'Update failed' };
+        await act(async () => store.refreshAgents());
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        expect(toasts.error).toHaveBeenCalledWith({ title: 'Codex', message: 'Update failed' });
+    });
+
+    it('stops watching and says so when the daemon no longer knows the operation', async () => {
+        const { agent, base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update' };
+        });
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        expect(modal('codex')).not.toBeNull();
+        delete agent.maintenance;
+        await act(async () => store.refreshAgents());
+        await draw();
+        expect(toasts.error).toHaveBeenCalledWith({ title: 'Codex', message: 'Update did not finish' });
+        await vi.waitFor(() => expect(modal('codex')).toBeNull());
+        expect(button(card('Codex'), 'Update available')).toBeDefined();
+        expect(button(card('Codex'), 'Updating')).toBeUndefined();
+    });
+
+    it('removes the background notice and stops watching when the root is disposed', async () => {
+        const { agent, base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update' };
+        });
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        await act(async () => reactRoot.render(<></>));
+        store.dispose();
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        agent.maintenance = { state: 'done', action: 'update' };
+        await act(async () => store.refreshAgents());
+        expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it('does not resume watching when the store is disposed during a pending start', async () => {
+        const { agent, base } = updatable();
+        let started = false;
+        const { transport, release } = held(base, () => {
+            started = true;
+        });
+        await start(transport);
+        await press(button(card('Codex'), 'Update available'));
+        await act(async () => reactRoot.render(<></>));
+        store.dispose();
+        await act(async () => release());
+        await vi.waitFor(() => expect(started).toBe(true));
+        agent.maintenance = { state: 'done', action: 'update' };
+        await act(async () => store.refreshAgents());
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it('reopens a pending start after remount and shows its failure', async () => {
+        const { agent, base } = updatable();
+        const { transport, release } = held(base, action => {
+            agent.maintenance = { state: 'failed', action, message: 'Update failed', log: 'Failure output' };
+        });
+        await start(transport);
+        await press(button(card('Codex'), 'Update available'));
+        await act(async () => reactRoot.render(<></>));
+        await draw();
+        await press(button(card('Codex'), 'Updating'));
+        await act(async () => release());
+        await vi.waitFor(() => expect(maintenanceOf('codex')?.state).toBe('failed'));
+        await draw();
+        expect(modal('codex')?.textContent).toContain('Failure output');
+        expect(modal('codex')?.textContent).toContain('Update failed');
+    });
+
+    it('removes the background notice when a hidden start is refused', async () => {
+        const { base } = updatable();
+        let release = () => {};
+        const gate = new Promise<void>(resolve => (release = resolve));
+        const refused = overrideTransport(base, {
+            command: async input => {
+                if (input.type !== 'agent.maintain') return base.command(input);
+                await gate;
+                return { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } };
+            },
+        });
+        await start(refused);
+        await press(button(card('Codex'), 'Update available'));
+        await press(
+            [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
+                item => item.textContent?.trim() === 'Close'
+            )
+        );
+        expect(toasts.queue.add).toHaveBeenCalledTimes(1);
+        await act(async () => release());
+        await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it('closes a reopened window when its start is refused after the page was shown again', async () => {
+        const { base } = updatable();
+        let release = () => {};
+        const gate = new Promise<void>(resolve => (release = resolve));
+        const refused = overrideTransport(base, {
+            command: async input => {
+                if (input.type !== 'agent.maintain') return base.command(input);
+                await gate;
+                return { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } };
+            },
+        });
+        await start(refused);
+        await press(button(card('Codex'), 'Update available'));
+        await act(async () => reactRoot.render(<></>));
+        await draw();
+        await press(button(card('Codex'), 'Updating'));
+        expect(modal('codex')).not.toBeNull();
+        await act(async () => release());
+        await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
+        await draw();
+        await vi.waitFor(() => expect(modal('codex')).toBeNull());
+        expect(button(card('Codex'), 'Update available')).toBeDefined();
+        await press(button(card('Codex'), 'Update available'));
+        expect(modal('codex')).not.toBeNull();
+    });
+
+    it('does not report a refusal after the root store is disposed', async () => {
+        const { base } = updatable();
+        let release = () => {};
+        const gate = new Promise<void>(resolve => (release = resolve));
+        const refused = overrideTransport(base, {
+            command: async input => {
+                if (input.type !== 'agent.maintain') return base.command(input);
+                await gate;
+                return { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } };
+            },
+        });
+        await start(refused);
+        await press(button(card('Codex'), 'Update available'));
+        await act(async () => reactRoot.render(<></>));
+        store.dispose();
+        await act(async () => release());
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        expect(toasts.error).not.toHaveBeenCalled();
+    });
+
+    it('reports a fast completion once after closing while the start is pending', async () => {
+        const { base } = updatable();
+        const { transport, release } = held(base);
+        await start(transport);
+        await press(button(card('Codex'), 'Update available'));
+        await press(
+            [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
+                item => item.textContent?.trim() === 'Close'
+            )
+        );
+        await act(async () => release());
+        await vi.waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+        expect(toasts.queue.close).toHaveBeenCalledWith('progress');
+        expect(toasts.error).not.toHaveBeenCalled();
+    });
+
+    it('replaces the notice on each close and clears it on reopen', async () => {
+        const { base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update' };
+        });
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        for (let index = 0; index < 2; index++) {
+            await press(
+                [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
+                    item => item.textContent?.trim() === 'Close'
+                )
+            );
+            await vi.waitFor(() => expect(modal('codex')).toBeNull());
+            await press(button(card('Codex'), 'Updating'));
+            await vi.waitFor(() => expect(modal('codex')).not.toBeNull());
+        }
+        expect(toasts.queue.add).toHaveBeenCalledTimes(2);
+        expect(toasts.queue.close).toHaveBeenCalledTimes(2);
+    });
+
+    it('reports each background provider independently', async () => {
+        const data = createFixtureData();
+        const codex = data.agents.find(agent => agent.id === 'codex')!;
+        const cursor = data.agents.find(agent => agent.id === 'cursor')!;
+        codex.maintenance = { state: 'running', action: 'update' };
+        cursor.maintenance = { state: 'running', action: 'update' };
+        toasts.queue.add.mockReturnValueOnce('codex-progress').mockReturnValueOnce('cursor-progress');
+        await start(new FixtureTransport({ data }));
+        await press(button(card('Codex'), 'Updating'));
+        await press(
+            [...modal('codex')!.querySelectorAll<HTMLElement>('button')].find(
+                item => item.textContent?.trim() === 'Close'
+            )
+        );
+        await vi.waitFor(() => expect(modal('codex')).toBeNull());
+        await press(button(card('Cursor'), 'Updating'));
+        await press(
+            [...modal('cursor')!.querySelectorAll<HTMLElement>('button')].find(
+                item => item.textContent?.trim() === 'Close'
+            )
+        );
+        codex.maintenance = { state: 'done', action: 'update', message: 'Codex updated' };
+        cursor.maintenance = { state: 'failed', action: 'update', message: 'Cursor failed' };
+        await act(async () => store.refreshAgents());
+        expect(toasts.queue.close.mock.calls.map(call => call[0])).toEqual(
+            expect.arrayContaining(['codex-progress', 'cursor-progress'])
+        );
+        expect(toasts.success).toHaveBeenCalledWith({ title: 'Codex', message: 'Codex updated' });
+        expect(toasts.error).toHaveBeenCalledWith({ title: 'Cursor', message: 'Cursor failed' });
+    });
+
+    it.each(['X', 'Escape', 'backdrop'] as const)('keeps the operation running when closed by %s', async method => {
+        const { base } = updatable(codex => {
+            codex.maintenance = { state: 'running', action: 'update' };
+        });
+        const close = vi.spyOn(base, 'closeTerminal');
+        await start(base);
+        await press(button(card('Codex'), 'Updating'));
+        const overlay = modal('codex') as HTMLElement;
+        await act(async () => {
+            if (method === 'X') {
+                const x = overlay.querySelector<HTMLElement>('[data-modal-close]')!;
+                x.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+                x.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+            } else if (method === 'Escape') {
+                overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            } else {
+                overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+                overlay.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+            }
+        });
+        await vi.waitFor(() =>
+            expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }))
+        );
+        expect(close).not.toHaveBeenCalled();
+    });
+
     it('says the installed version when the daemon gives none', async () => {
         const { agent, base } = fixture('cursor', cursor => {
             cursor.status = 'missing';
@@ -1709,7 +1877,7 @@ describe('install and update operations', () => {
         await start(transport);
         await press(button(card('Cursor'), 'Install'));
         expect(modal('cursor')?.textContent).toContain('Install Cursor');
-        expect(modal('cursor')?.textContent).toContain('Installing…');
+        expect(modal('cursor')?.querySelector('[aria-hidden="true"]')).not.toBeNull();
         await act(async () => release());
         await vi.waitFor(() =>
             expect(store.agents.find(candidate => candidate.id === 'cursor')?.version).toBe('2.1.325')
@@ -1729,6 +1897,47 @@ describe('the Install button', () => {
             delete agent.signIn;
             delete agent.usage;
         });
+
+    it('draws Install and its menu button as a secondary split button, with or without the global option', async () => {
+        for (const global of [false, true]) {
+            await start(
+                withAgent('codex', agent => {
+                    agent.status = 'missing';
+                    agent.canInstall = true;
+                    if (global) agent.canInstallGlobally = true;
+                    delete agent.path;
+                })
+            );
+            for (const name of ['Install', 'More installation actions']) {
+                const part = button(card('Codex'), name)!;
+                expect(part.getAttribute('data-variant')).toBe('filled');
+                expect(part.getAttribute('data-color')).toBe('secondary');
+            }
+        }
+    });
+
+    it('starts the global installation from the menu when supported', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.canInstall = true;
+                agent.canInstallGlobally = true;
+                delete agent.path;
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+        await press(button(card('Codex'), 'More installation actions'));
+        const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(row =>
+            row.textContent?.includes('Install globally')
+        );
+        await press(item);
+        expect(command).toHaveBeenCalledWith({
+            type: 'agent.maintain',
+            id: 'codex',
+            action: 'install',
+            mode: 'global',
+        });
+    });
 
     it('is called Install, with a menu of the installation guide and Check again, and no hint under the row', async () => {
         await start(missing());

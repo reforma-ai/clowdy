@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { ATTACHMENT_DRAG_TYPE } from './attachmentDrag';
 import { useFileDragHover } from './useFileDragHover';
 
 const open = vi.fn();
@@ -89,4 +90,11 @@ it('cancels when the drag leaves the window or the destination unmounts', () => 
     vi.advanceTimersByTime(1000);
     expect(open).not.toHaveBeenCalled();
     root = createRoot(host);
+});
+
+it('opens a chat while dragging a composer attachment', () => {
+    const chat = host.querySelector('[data-key="chat"]')!;
+    drag(chat, 'dragover', [ATTACHMENT_DRAG_TYPE]);
+    vi.advanceTimersByTime(1000);
+    expect(open).toHaveBeenCalledExactlyOnceWith('chat');
 });

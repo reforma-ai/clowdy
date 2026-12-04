@@ -154,8 +154,8 @@ export function QuestionPanel({ question, onAnswer, own: provided, onCancel, can
     // The words of an option can be selected, to carry a piece of one into the person's own answer. While a row is pressed the library keeps text from being
     // selected, so a press on the words does not reach the row, and a click that left nothing selected picks it instead.
     const keepFromRow = (event: PointerEvent<Element>) => event.stopPropagation();
-    const pickUnlessSelecting = (id: string) => {
-        if (!window.getSelection()?.toString()) select(id);
+    const pickUnlessSelecting = (id: string, document: Document) => {
+        if (!document.getSelection()?.toString()) select(id);
     };
 
     // A press anywhere in the block of the own answer picks it and puts the caret in the field, but the controls and the field itself keep their presses.
@@ -207,7 +207,9 @@ export function QuestionPanel({ question, onAnswer, own: provided, onCancel, can
                                         slot="label"
                                         className={styles.body}
                                         onPointerDown={keepFromRow}
-                                        onClick={() => pickUnlessSelecting(option.id)}
+                                        onClick={event =>
+                                            pickUnlessSelecting(option.id, event.currentTarget.ownerDocument)
+                                        }
                                     >
                                         <span>
                                             {option.id === recommended ? (

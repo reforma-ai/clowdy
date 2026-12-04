@@ -139,6 +139,8 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
     const label = `${running ? 'Viewing' : 'Viewed'} ${count === 1 ? 'image' : `${count} images`}${failed ? `, ${failed} failed` : ''}`;
     const previews = sources.flatMap(key => (resolved[key] ? [{ key, ...resolved[key] }] : []));
 
+    const gallery = previews.map(preview => ({ src: preview.src, alt: preview.name ?? 'Viewed image' }));
+
     return (
         <>
             {sources.map(source => (
@@ -148,7 +150,12 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
                 <Worked label={label} icon={<Gallery aria-hidden />} ruled>
                     <div className={styles.row}>
                         {previews.map(preview => (
-                            <Lightbox key={preview.key} src={preview.src} alt={preview.name ?? 'Viewed image'}>
+                            <Lightbox
+                                key={preview.key}
+                                src={preview.src}
+                                alt={preview.name ?? 'Viewed image'}
+                                gallery={gallery}
+                            >
                                 {open => (
                                     <button
                                         type="button"

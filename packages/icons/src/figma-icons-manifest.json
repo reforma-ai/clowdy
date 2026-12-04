@@ -3335,35 +3335,23 @@
                     "name": "error",
                     "sourceHash": "d2989c0b8f651aead48ec26d1316ee7b2eaf80f276868aa4ca9b8cfec269e253"
                 },
-                "13587:130732": {
-                    "file": "float-chat.svg",
-                    "fingerprint": "a6c617418cc28bad028285f1e79ddd9890fa41c5a9a474ac5cf855071bf11fc2",
-                    "name": "float-chat",
-                    "sourceHash": "efac98cfeda36a253f8279cf6cf717bdd834c475ae9863c90984f7864e4c4082"
-                },
-                "13587:137280": {
-                    "file": "float-chat-2.svg",
-                    "fingerprint": "32fcdd11b7407a938e843c32d0587e99c8db17f115afa96d3ba89928f86e0fd0",
-                    "name": "float-chat-2",
-                    "sourceHash": "6ac36f40ca0beb7943d8ff050bd43538e709545d73e7bcd96d41971c48cc6fc8"
-                },
                 "13589:115758": {
                     "file": "sidebar-left.svg",
                     "fingerprint": "74a4a929fb9ae6ee95169fb62bcaf38dce877664ca56cec7975081bd5f42e35d",
                     "name": "sidebar-left",
                     "sourceHash": "7f640a6e3721cee05f99337a084a69b45e6b2e1cc5ff10949332def3cbd1a21d"
                 },
+                "13587:137280": {
+                    "file": "undock.svg",
+                    "fingerprint": "996c270b59a2e71b7e1ec11e5911eea1e801a316c5cf75706890781773487152",
+                    "name": "undock",
+                    "sourceHash": "9797ba69fdd7b8e2be4cb69a36ed0b764dae14bd88ec52a12902e46ad5ca48aa"
+                },
                 "13589:55740": {
                     "file": "dock.svg",
                     "fingerprint": "3a81bcff88c189709b389f736e0a9a9c9d0c26a7dd36683dc925430452b31faa",
                     "name": "dock",
                     "sourceHash": "04ec25b1b89b2b0208eb8c5cc01f7eebe0179752abe726bdd19cffe329e183cc"
-                },
-                "13587:137420": {
-                    "file": "float-chat-3.svg",
-                    "fingerprint": "c31971fa79051ef6194148a0d35845e4c097def7c06168819fca9dcf0d1eb528",
-                    "name": "float-chat-3",
-                    "sourceHash": "9b6c5ee2afa8cedfdeae889745cb6a4a2364ed954c1ff4183db83b0e992f161c"
                 },
                 "14914:91226": {
                     "file": "braces.svg",

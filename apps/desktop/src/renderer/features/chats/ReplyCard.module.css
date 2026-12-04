@@ -35,6 +35,24 @@
     padding-block: var(--spacing-2);
 }
 
+.open {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.open:focus-visible {
+    @ruleset focus-ring;
+}
+
 /* Three lines of the words, then cut: a long answer is a reminder of what it was, not a copy of it. Line breaks fold into spaces. */
 .quote {
     @ruleset typography-text-sm;

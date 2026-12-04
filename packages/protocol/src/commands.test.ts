@@ -6,6 +6,16 @@ import { BLOCKED_LABEL, isBlockedLabel, labelKey, MAX_TASK_REFERENCES } from './
 
 const base = { requestId: 'req-00000001' };
 
+describe('agent.maintain installation mode', () => {
+    const install = { ...base, type: 'agent.maintain', id: 'codex', action: 'install' };
+    test('accepts only the explicit global installation mode', () => {
+        expect(commandSchema.safeParse(install).success).toBe(true);
+        expect(commandSchema.safeParse({ ...install, mode: 'global' }).success).toBe(true);
+        expect(commandSchema.safeParse({ ...install, mode: 'other' }).success).toBe(false);
+        expect(commandSchema.safeParse({ ...install, action: 'update', mode: 'global' }).success).toBe(false);
+    });
+});
+
 describe('run.answer', () => {
     const answer = { ...base, type: 'run.answer', runId: 'r1', questionId: 'q1' };
 

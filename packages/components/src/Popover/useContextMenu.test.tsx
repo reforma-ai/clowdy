@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Window } from 'happy-dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -63,4 +64,20 @@ describe('useContextMenu', () => {
         expect(event.defaultPrevented).toBe(true);
         expect(isOpen()).toBe(true);
     });
+});
+
+it('places a right-click trigger in the area document', async () => {
+    const child = new Window({ url: 'https://example.test/' });
+    const host = child.document.createElement('div');
+    child.document.body.append(host);
+    const childRoot = createRoot(host as unknown as HTMLElement);
+    act(() => childRoot.render(<Area />));
+    const area = child.document.querySelector('[data-area]')!;
+    act(() => area.dispatchEvent(new child.MouseEvent('contextmenu', { bubbles: true, clientX: 12, clientY: 8 })));
+    const trigger = child.document.body.lastElementChild!;
+    expect(trigger).not.toBe(host);
+    expect(trigger.getBoundingClientRect()).toMatchObject({ left: 12, top: 8 });
+    expect(document.body.lastElementChild).toBe(container);
+    act(() => childRoot.unmount());
+    await child.happyDOM.close();
 });

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Window } from 'happy-dom';
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,13 +21,13 @@ const onReply = vi.fn();
  * A list of two messages, a third one outside the list's scope, and a field that is no message; `SelectionReply` watches the list. The row of actions
  * under a message is left out: it is `user-select: none`, which a browser leaves out of `Selection.toString()` and happy-dom does not.
  */
-function Page() {
+function Page({ onSideChat }: { onSideChat?: (itemId: string, text: string) => void }) {
     const list = useRef<HTMLDivElement>(null);
 
     return (
         <>
             <div ref={list} data-testid="list">
-                <div data-message="" data-testid="first">
+                <div data-message="" data-message-id="message-1" data-testid="first">
                     <p>First message, the first paragraph.</p>
                     <p>And a second paragraph.</p>
                 </div>
@@ -41,7 +42,7 @@ function Page() {
             <div contentEditable data-testid="field">
                 Words in the message box
             </div>
-            <SelectionReply scope={list} onReply={onReply} />
+            <SelectionReply scope={list} onReply={onReply} onSideChat={onSideChat} />
         </>
     );
 }
@@ -113,12 +114,57 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
+describe('SelectionReply in another window', () => {
+    it('shows the reply toolbar in the conversation document', async () => {
+        const child = new Window();
+        const host = child.document.createElement('div');
+        child.document.body.append(host);
+        const childRoot = createRoot(host as unknown as HTMLElement);
+        await act(async () => childRoot.render(<Page />));
+        const message = child.document.querySelector('[data-testid="first"] p')!;
+        const range = child.document.createRange();
+        range.selectNodeContents(message);
+        const domRange = range as unknown as Range;
+        domRange.getClientRects = () =>
+            [{ left: 10, right: 110, top: 20, bottom: 40, width: 100, height: 20 }] as unknown as DOMRectList;
+        domRange.getBoundingClientRect = () =>
+            ({ left: 10, right: 110, top: 20, bottom: 40, width: 100, height: 20 }) as DOMRect;
+        const selection = child.document.getSelection()!;
+        selection.addRange(range);
+        child.document.dispatchEvent(new child.Event('selectionchange'));
+        await paint();
+        expect(child.document.querySelector('[role="toolbar"]')).not.toBeNull();
+        expect(document.querySelector('[role="toolbar"]')).toBeNull();
+        await act(async () =>
+            (child.document as unknown as Document).querySelector<HTMLButtonElement>('[role="toolbar"] button')!.click()
+        );
+        expect(onReply).toHaveBeenCalledExactlyOnceWith('First message, the first paragraph.');
+        expect(selection.isCollapsed).toBe(true);
+        await act(async () => childRoot.unmount());
+        await child.happyDOM.abort();
+    });
+});
+
 describe('SelectionReply', () => {
     beforeEach(async () => {
         await act(async () => root.render(<Page />));
     });
 
     describe('when it is offered', () => {
+        it('starts a side chat with the selected text and its source message', async () => {
+            const open = vi.fn();
+            await act(async () => root.render(<Page onSideChat={open} />));
+            select(textOf('first'), 6, textOf('first'), 13);
+            await paint();
+
+            const button = [...toolbar()!.querySelectorAll('button')].find(item =>
+                item.textContent?.includes('Open in Ask')
+            )!;
+            await act(async () => button.click());
+            expect(open).toHaveBeenCalledExactlyOnceWith('message-1', 'message');
+            expect(onReply).not.toHaveBeenCalled();
+        });
+
         it('shows a Reply button for words inside one message, once the frame is drawn', async () => {
             select(textOf('first'), 6, textOf('first'), 13);
 
@@ -475,6 +521,13 @@ describe('placeToolbar', () => {
 });
 
 describe('readSelection', () => {
+    it('identifies the message containing the selected text', async () => {
+        await act(async () => root.render(<Page />));
+        select(textOf('first'), 6, textOf('first'), 13);
+
+        expect(readSelection(part('list'))).toMatchObject({ text: 'message', itemId: 'message-1' });
+    });
+
     it('reads nothing without a list to look in', async () => {
         await act(async () => root.render(<Page />));
         select(textOf('first'), 6, textOf('first'), 13);

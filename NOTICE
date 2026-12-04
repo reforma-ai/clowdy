@@ -9,6 +9,9 @@ Version 2.0: the design system and its styles (packages/components, packages/sty
 the icon packs (packages/icons), the file tree and text editor (packages/file-manager),
 the Loader animation, and the Biome configuration (biome.json).
 
+The browser cookie import includes code adapted from BB, Copyright 2026 Michael Yong,
+under the MIT license; its notice and license are in THIRD-PARTY-LICENSES.md.
+
 The open source software that Clowdy is built with, and the licenses it comes under,
 is listed in THIRD-PARTY-LICENSES.md.
 

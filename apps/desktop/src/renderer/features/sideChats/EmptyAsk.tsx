@@ -1,0 +1,112 @@
+import { ContentColumn } from '@clowdy/components/ContentColumn';
+import { useRef, useState } from 'react';
+
+import { useProjectState, useProjectUi } from '../../stores';
+import { NewChatDrafts } from '../../stores/NewChatDrafts';
+import { resolveSelection, visibleChats } from '../agents/agentTree';
+import { ChatGreeting } from '../chats/ChatGreeting';
+import { Composer } from '../chats/Composer';
+import { saveDraft } from '../chats/composerDrafts';
+import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
+import styles from './SideChatsView.module.css';
+import { sideChatsOf } from './sideChatsStore';
+
+const draftStores = new Map<string, NewChatDrafts>();
+
+function draftsOf(projectId: string): NewChatDrafts {
+    let drafts = draftStores.get(projectId);
+    if (!drafts) {
+        drafts = new NewChatDrafts(`ask-${projectId}`);
+        draftStores.set(projectId, drafts);
+    }
+    return drafts;
+}
+
+export function EmptyAsk() {
+    const project = useProjectState();
+    const ui = useProjectUi();
+    const [drafts] = useState(() => draftsOf(project.id));
+    const side = sideChatsOf(project.id);
+    const selectionVersion = useRef<number | undefined>(undefined);
+    const [source] = useState(() => {
+        const chats = visibleChats([...project.chats.values()], ui.chatOrder);
+        return resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft);
+    });
+    const [draft] = useState(() => {
+        if (drafts.drafts[0]) return drafts.drafts[0];
+        const created = drafts.createOrOpen(
+            source.chat?.folderId ?? null,
+            source.chat?.workspace ? { mode: 'existing', path: source.chat.workspace.path } : null
+        );
+        drafts.updateHandoffChoice(
+            created.id,
+            source.chat?.engine ?? source.run?.engine,
+            source.chat?.model ?? source.run?.model,
+            source.chat?.effort ?? source.run?.effort
+        );
+        return drafts.get(created.id)!;
+    });
+    const current = drafts.get(draft.id) ?? draft;
+    const key = `@new-chat:ask-${project.id}:${draft.id}`;
+    const engine = draft.engine;
+    const model = draft.model;
+    const effort = draft.effort;
+    const sourceWorkspace = source.chat && project.chats.get(source.chat.id)?.workspace;
+    const workspace =
+        draft.workspace?.mode === 'existing' && sourceWorkspace?.path === draft.workspace.path
+            ? sourceWorkspace
+            : undefined;
+    return (
+        <div className={styles.empty}>
+            <ChatGreeting />
+            <ContentColumn className={styles.emptyComposer}>
+                <Composer
+                    chat={undefined}
+                    run={undefined}
+                    simplified
+                    minLines={3}
+                    onSendMessage={() => {
+                        selectionVersion.current = side.beginDraftSend();
+                    }}
+                    start={{
+                        projectId: project.id,
+                        sideChat: true,
+                        draftKey: key,
+                        draftDoc: current.doc,
+                        folderId: draft.folderId ?? undefined,
+                        workspace: draft.workspace ?? undefined,
+                        defaults: {
+                            ...startingChoice(project.project.settings, newChatDefaults),
+                            ...(engine && { engine }),
+                            ...(source.chat?.mode && { mode: source.chat.mode }),
+                        },
+                        ...(engine && model && { initialModel: { engine, model, effort } }),
+                        ...(workspace && !workspace.ready && { waiting: 'Wait until the worktree is ready' }),
+                        onDraftChange: doc => {
+                            saveDraft(key, doc);
+                            drafts.updateDoc(draft.id, doc);
+                        },
+                        journal: {
+                            key,
+                            get: () => drafts.get(draft.id),
+                            set: (operation, chat, firstMessage, attachments, reply) =>
+                                drafts.updateOperation(draft.id, operation, chat, firstMessage, attachments, reply),
+                            clearRefused: () => drafts.clearRefused(draft.id),
+                            setReply: reply => drafts.updateReply(draft.id, reply),
+                        },
+                        onStarted: chatId => {
+                            if (!drafts.remove(draft.id)) return false;
+                            side.add(
+                                chatId,
+                                false,
+                                selectionVersion.current !== undefined &&
+                                    side.isCurrentSelection(selectionVersion.current)
+                            );
+                            return true;
+                        },
+                    }}
+                />
+            </ContentColumn>
+        </div>
+    );
+}

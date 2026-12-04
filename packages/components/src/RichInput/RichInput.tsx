@@ -344,17 +344,18 @@ function isTextEntry(active: Element): boolean {
         return true;
     }
 
-    if (!(active instanceof HTMLIFrameElement)) {
+    if (active.tagName !== 'IFRAME') {
         return false;
     }
 
     try {
-        const inner = active.contentDocument?.activeElement;
+        const frame = active as HTMLIFrameElement;
+        const inner = frame.contentDocument?.activeElement;
 
         return Boolean(
             inner &&
-                inner !== active.contentDocument?.body &&
-                inner !== active.contentDocument?.documentElement &&
+                inner !== frame.contentDocument?.body &&
+                inner !== frame.contentDocument?.documentElement &&
                 inner.closest(FOREIGN_TEXT_ENTRY)
         );
     } catch {
@@ -367,10 +368,11 @@ function isTextEntry(active: Element): boolean {
  * out of a comment, code editor, or other field. First mount has no root yet and still autofocuses.
  */
 export function shouldYieldRichInputAutofocus(ownRoot: Element | null): boolean {
-    if (!ownRoot || typeof document === 'undefined') {
+    if (!ownRoot) {
         return false;
     }
 
+    const document = ownRoot.ownerDocument;
     const active = document.activeElement;
 
     if (!active || active === document.body || active === document.documentElement) {
@@ -448,12 +450,15 @@ export function RichInput({
     bridge.onEscape = onEscape;
 
     const triggerKey = triggers.map(t => `${t.char}:${t.position ?? 'any'}`).join('|');
+    const inputRoot = useRef<HTMLDivElement>(null);
     const focusInterrupted = useRef(false);
     const stopWatchingFocus = useRef<(() => void) | undefined>(undefined);
 
     // The editor is created after the first commit. A user may interact before it exists.
     useLayoutEffect(() => {
         focusInterrupted.current = false;
+        const document = inputRoot.current?.ownerDocument;
+        if (!document) return;
         const interrupt = () => {
             focusInterrupted.current = true;
         };
@@ -728,11 +733,19 @@ export function RichInput({
             getDoc: () => (editor?.getJSON() as ComposerDoc) ?? emptyComposerDoc(),
             getPlainText: () =>
                 docToPlainText((editor?.getJSON() as ComposerDoc) ?? emptyComposerDoc(), getBridge().serializeMention),
-            insertMentions: (attrs: readonly ComposerMentionAttrs[], point?: { x: number; y: number }) => {
-                if (!editor || attrs.length === 0) {
-                    return;
-                }
-
+            positionAtPoint: point => {
+                if (!editor) return undefined;
+                const rect = editor.view.dom.getBoundingClientRect();
+                if (point.x < rect.left || point.x > rect.right || point.y < rect.top || point.y > rect.bottom)
+                    return undefined;
+                return editor.view.posAtCoords({ left: point.x, top: point.y })?.pos;
+            },
+            insertMentions: (
+                attrs: readonly ComposerMentionAttrs[],
+                point?: { x: number; y: number },
+                position?: number
+            ) => {
+                if (!editor || attrs.length === 0) return;
                 const rect = editor.view.dom.getBoundingClientRect();
                 const inside =
                     point &&
@@ -740,9 +753,9 @@ export function RichInput({
                     point.x <= rect.right &&
                     point.y >= rect.top &&
                     point.y <= rect.bottom;
-                const dropPos = inside ? editor.view.posAtCoords({ left: point.x, top: point.y })?.pos : undefined;
+                const dropPos =
+                    position ?? (inside ? editor.view.posAtCoords({ left: point.x, top: point.y })?.pos : undefined);
                 const pos = clamp(1, dropPos ?? lastPosRef.current, editor.state.doc.content.size);
-
                 editor.chain().insertContentAt(pos, attrs.flatMap(mentionNodes)).focus().run();
                 rememberPos(editor);
             },
@@ -789,6 +802,7 @@ export function RichInput({
     return (
         <RichInputMentionContext value={mentionRenderer}>
             <div
+                ref={inputRoot}
                 className={cn(styles.root, className)}
                 data-rich-input-menu={menu?.items.length ? '' : undefined}
                 data-rich-input-suggestion={suggestion && !disabled ? '' : undefined}
@@ -802,6 +816,7 @@ export function RichInput({
                 )}
             </div>
             <RichInputTriggerMenu
+                ownerDocument={mountedEditorDom(editor)?.ownerDocument}
                 isOpen={Boolean(menu?.items.length)}
                 anchor={menu?.anchor ?? null}
                 placement={menu?.placement ?? 'auto'}

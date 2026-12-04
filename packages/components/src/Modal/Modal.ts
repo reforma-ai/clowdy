@@ -69,8 +69,9 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         return Array.from(this.list);
     }
 
+    /** The modals on screen that a new one stacks on. One that is closing is on its way out: a window made now must not be anchored to it, or it closes with it. */
     static get visible() {
-        return this.opened.filter(m => !m.hidden && m.type !== 'sidebar');
+        return this.opened.filter(m => !m.hidden && !m.isClosing && m.type !== 'sidebar');
     }
 
     /** Top visible modal, excluding `child`. Used to nest window-type dialogs. */
@@ -103,8 +104,8 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             });
         }
 
-        // Check for duplicates before creating the actual instance
-        const modals: Array<Modal> = Array.from(this.list);
+        // Check for duplicates before creating the actual instance. A modal that is closing is on its way out and must not be taken for the one to reuse.
+        const modals: Array<Modal> = Array.from(this.list).filter(modal => !modal.isClosing);
 
         const name = opts.name || opts.id;
         const createOptions: Partial<ModalOptions> = { ...opts, name };
@@ -245,10 +246,21 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
     #prevActiveElement: HTMLElement | null = null;
     #scrollPositions: WeakMap<HTMLElement, { top: number; left: number }>;
     #targetWatchInterval: number | null = null;
+    /**
+     * Set the moment `close` starts. From then on the opening must not run: neither on the frame it was deferred to, nor at the end of an animation that `close` cut short.
+     * Both would bring a modal back that is going away, and an opening animation that starts after the closing one replaces it, so `close` would wait for ever.
+     */
+    #closing = false;
+    #closed?: Promise<void>;
 
     #resizeObserver!: ResizeObserver;
     #disposers: Array<() => void> = [];
     interactions: ModalInteractions;
+
+    /** Whether `close` has started. A modal that is closing is not found again by `create`. */
+    get isClosing(): boolean {
+        return this.#closing;
+    }
 
     /**
      * Set tab options based on active tab ID
@@ -484,6 +496,11 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         });
 
         requestAnimationFrame(() => {
+            // Closed before its first frame: there is nothing left to draw or to open.
+            if (this.#closing) {
+                return;
+            }
+
             // Need to show loader immediately when opening the window
             if (options.loading) {
                 this.setLoader();
@@ -1047,6 +1064,10 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
      * @param {type} isNew Description
      */
     async open(isNew = false) {
+        if (this.#closing) {
+            return;
+        }
+
         const { options } = this;
         const overlay = this.overlay;
         const win = this.windowEl;
@@ -1092,6 +1113,11 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             this.updatePosition();
         }
 
+        // The layout can close the modal on the spot (its anchor is gone or hidden). An opening animation that starts now replaces the closing one, and `close` never ends.
+        if (this.#closing) {
+            return;
+        }
+
         if (shouldAnimate && win) {
             overlay.style.opacity = String(isOverlayStyle ? 0.6 : 0);
             overlay.style.visibility = 'visible';
@@ -1121,6 +1147,12 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             ];
 
             await Promise.all(animations);
+
+            // `close` started meanwhile: it owns the modal now.
+            if (this.#closing) {
+                return;
+            }
+
             complete();
         } else {
             complete();
@@ -1135,8 +1167,21 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
      * Close modal
      *
      * @param {boolean} [popstate] Need fire popstate event
+     *
+     * Closing twice does not run twice: the second call waits for the first one.
      */
-    async close(popstate = true, { restoreFocus = true }: CloseOptions = {}) {
+    close(popstate = true, closeOptions: CloseOptions = {}): Promise<void> {
+        if (this.#closing) {
+            return this.#closed ?? Promise.resolve();
+        }
+
+        this.#closing = true;
+        this.#closed = this.#close(popstate, closeOptions);
+
+        return this.#closed;
+    }
+
+    async #close(popstate: boolean, { restoreFocus = true }: CloseOptions) {
         const { options } = this;
 
         const isOverlayStyle = options.type === 'overlay';
@@ -1202,7 +1247,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
         // Opened from another window, show it
         if (options.fromModal) {
-            options.fromModal.enable();
+            this.#returnToParent(options.fromModal);
 
             return;
         }
@@ -1727,9 +1772,11 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
     /**
      * Make window active
+     *
+     * @param {boolean} [focus] Take the focus too. Off when another modal is on top and has it.
      */
     @action
-    enable() {
+    enable({ focus = true }: { focus?: boolean } = {}) {
         const win = this.windowEl;
 
         if (win) {
@@ -1737,7 +1784,40 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         }
 
         this.disabled = false;
-        this.focus();
+
+        if (focus) {
+            this.focus();
+        }
+    }
+
+    /**
+     * Hands the window this one was opened from back to the person, as this one closes.
+     *
+     * Another modal may have been made meanwhile, while this one was still going away (its animation takes 150 ms):
+     * - one opened from the same window disabled it itself and enables it when it closes. Enabling it now would let Tab and Escape reach the window beneath it;
+     * - one that stands on top without being its child leaves the window enabled, as it was, but the focus stays where that one has it. What that one would give the focus back to
+     *   may be in this window, which is gone: the window beneath is the next place.
+     * With nothing else on top the window gets the focus back.
+     */
+    #returnToParent(parent: Modal) {
+        const list = Array.from(Modal.list);
+
+        if (list.some(modal => !modal.isClosing && modal.options.fromModal === parent)) {
+            return;
+        }
+
+        // The list is in the order the modals were made, which is the order they are stacked in.
+        const above = list
+            .slice(list.indexOf(parent) + 1)
+            .filter(modal => !modal.isClosing && !modal.hidden && modal.type !== 'sidebar');
+
+        for (const modal of above) {
+            if (modal.#prevActiveElement && this.overlay?.contains(modal.#prevActiveElement)) {
+                modal.#prevActiveElement = parent.overlay ?? null;
+            }
+        }
+
+        parent.enable({ focus: above.length === 0 });
     }
 
     /**

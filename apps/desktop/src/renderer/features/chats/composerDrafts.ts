@@ -222,3 +222,9 @@ export function quotedMessage(quoted: string, message: string): string {
 
     return message ? `${quote}\n\n${message}` : quote;
 }
+
+/** The serialized card prefix, if this message still begins with that card's quote. */
+export function replyPrefix(message: string, quoted: string): string | undefined {
+    const prefix = quotedMessage(quoted, '');
+    return prefix && (message === prefix || message.startsWith(`${prefix}\n\n`)) ? prefix : undefined;
+}

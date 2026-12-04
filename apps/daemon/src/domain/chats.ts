@@ -114,6 +114,7 @@ export function choiceOf(run: Run): ChatChoice {
 /** What a new chat may be given beyond its title, mode and agent. */
 export interface NewChat extends ChatChoice {
     projectId: string;
+    sideChat?: boolean;
     /** The id the chat is to have, when its caller needs it before the chat exists (a branch named after the chat); made when absent. */
     id?: string;
     title?: string;
@@ -214,6 +215,7 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
         return saveChat(store, {
             id,
             projectId: input.projectId,
+            ...(input.sideChat && { sideChat: true }),
             title: input.title?.trim() || DEFAULT_CHAT_TITLE,
             mode: input.mode ?? 'autopilot',
             ...(input.engine && { engine: input.engine }),
@@ -312,6 +314,7 @@ export function stoppedSubtree(store: Store, chat: Chat): Chat[] {
 export function deleteChat(store: Store, chatId: string, attachments: AttachmentsService): string[] {
     return store.tx(() => {
         const chats = stoppedSubtree(store, requireChat(store, chatId));
+        store.assertIdleSessionsStopped({ chatIds: new Set(chats.map(chat => chat.id)) });
         for (const each of chats) assertChatAvailable(store, each.id);
         const workspaceIds = new Set(chats.flatMap(each => (each.workspace ? [each.workspace.id] : [])));
         const runIds = chats.reverse().flatMap(each => {

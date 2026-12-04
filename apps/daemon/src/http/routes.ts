@@ -34,7 +34,7 @@ import { projectWorktrees } from '../domain/worktrees';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
-import { projectFolderGit } from '../git/state';
+import { folderHead, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
@@ -43,6 +43,7 @@ import { commandResponse, failure, json } from './responses';
 import { eventStream, gitCloneStream, gitSyncStream } from './sse';
 
 import type {
+    GitErrorDetails,
     GitPullRequestArchiveRequest,
     GitRemoteAction,
     GitViewedMark,
@@ -178,6 +179,7 @@ const gitMergeBody = z.discriminatedUnion('action', [
     z.object({
         ...gitMergeSelection,
         action: z.literal('merge'),
+        autoSync: z.boolean().optional(),
         sourceCommit: gitCommitHash,
         targetCommit: gitCommitHash,
         expectedMode: z.enum(['up-to-date', 'fast-forward', 'merge-commit', 'squash', 'rebase']).optional(),
@@ -590,6 +592,15 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/head$/,
+            handle: async (_request, url, [id]) => {
+                const { path } = gitPlaceOf(id, url);
+
+                return json((await workingTreeRoot(path)) ? ((await folderHead(path)) ?? {}) : {});
+            },
+        },
+        {
+            method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/status$/,
             handle: async (_request, url, [id]) => {
                 const place = gitPlaceOf(id, url);
@@ -882,7 +893,36 @@ export function createRoutes(context: RouteContext): Route[] {
 
                 return gitOperation(async () => {
                     try {
-                        return json(await services.gitBranchMerge.run(place, body));
+                        const result = await services.gitBranchMerge.run(place, body);
+                        if (body.action !== 'merge' || !body.autoSync || result.state !== 'done' || !result.canPush)
+                            return json(result);
+
+                        let syncCommit = result.commit;
+                        try {
+                            const sync = await services.gitRemote.sync(
+                                place,
+                                { branch: result.target, commit: result.commit, destination: true },
+                                step => {
+                                    if (step.phase === 'push') syncCommit = step.commit;
+                                },
+                                target => services.pullRequests.forget(target).catch(() => undefined)
+                            );
+                            return json({ ...result, sync });
+                        } catch (error) {
+                            const hint =
+                                error instanceof CommandError
+                                    ? (error.details as GitErrorDetails | undefined)?.hint
+                                    : undefined;
+                            return json({
+                                ...result,
+                                commit: syncCommit,
+                                sync: {
+                                    state: 'failed',
+                                    message: error instanceof CommandError ? error.message : "Couldn't sync the branch",
+                                    ...(typeof hint === 'string' && { hint }),
+                                },
+                            });
+                        }
                     } finally {
                         if (body.action !== 'preview') await services.pullRequests.forget(place).catch(() => undefined);
                     }

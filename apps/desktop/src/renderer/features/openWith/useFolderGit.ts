@@ -11,6 +11,7 @@ interface Read {
     /** The folder's own head, `undefined` when the answer has no such folder. */
     git: FolderGit | undefined;
     workspaces: ProjectWorkspaceInfo[] | undefined;
+    head?: { branch?: string; detached?: boolean };
 }
 
 /** Last answers belong to a transport and a particular place, and idle places are bounded. */
@@ -50,21 +51,51 @@ class FolderGitStore {
         for (const [key] of idle.slice(0, Math.max(0, idle.length - 8))) this.entries.delete(key);
     }
 
-    refresh(key: string, projectId: ProjectId, folderId: FolderId) {
+    refresh(key: string, projectId: ProjectId, folderId: FolderId, workspace?: WorkspaceRef) {
         const entry = this.entry(key);
         // Move recently used places to the end of the idle eviction order.
         this.entries.delete(key);
         this.entries.set(key, entry);
         this.trim();
         const request = ++entry.request;
+        let answeredHead = false;
+        if ((!workspace || workspace.ready) && typeof this.transport.getGitHead === 'function') {
+            void this.transport
+                .getGitHead(projectId, {
+                    folderId,
+                    ...(workspace && { workspaceId: workspace.id }),
+                })
+                .then(
+                    head => {
+                        if (request !== entry.request || this.entries.get(key) !== entry) return;
+                        answeredHead = true;
+                        const workspaces = entry.read?.workspaces;
+                        entry.read = {
+                            git: entry.read?.git,
+                            workspaces:
+                                workspace && head.branch && workspaces
+                                    ? workspaces.map(row =>
+                                          row.workspaceId === workspace.id ? { ...row, exists: true } : row
+                                      )
+                                    : workspaces,
+                            head: head.branch ? head : undefined,
+                        };
+                        for (const listener of entry.listeners) listener();
+                    },
+                    () => undefined
+                );
+        }
         this.transport.getProjectsInfo(projectId).then(
             infos => {
                 if (request !== entry.request || this.entries.get(key) !== entry) return;
                 const info = infos.find(candidate => candidate.projectId === projectId);
                 const folder = info?.folders.find(candidate => candidate.folderId === folderId);
+                const foundWorkspace = workspace && info?.workspaces?.find(row => row.workspaceId === workspace.id);
+                const missing = folder?.exists === false || foundWorkspace?.exists === false;
                 entry.read = {
                     git: folder && { remoteUrl: folder.remoteUrl, branch: folder.branch, detached: folder.detached },
                     workspaces: info?.workspaces,
+                    head: answeredHead && !missing ? entry.read?.head : undefined,
                 };
                 for (const listener of entry.listeners) listener();
             },
@@ -113,7 +144,8 @@ export function onFolderGitRefresh(listener: (projectId: ProjectId, folderId: Fo
 export function useFolderGit(
     projectId: ProjectId,
     folderId: FolderId,
-    workspace?: WorkspaceRef
+    workspace?: WorkspaceRef,
+    enabled = true
 ): (FolderGit & { checkoutBranch?: string }) | undefined {
     const store = storeOf(useRootStore().transport);
     const key = JSON.stringify([projectId, folderId, workspace?.id ?? null, workspace?.ready ?? null]);
@@ -122,7 +154,8 @@ export function useFolderGit(
     const current = useSyncExternalStore(subscribe, snapshot);
 
     useEffect(() => {
-        const readGit = () => store.refresh(key, projectId, folderId);
+        if (!enabled) return;
+        const readGit = () => store.refresh(key, projectId, folderId, workspace);
         const onRefresh = (changedProject: ProjectId, changedFolder: FolderId) => {
             if (changedProject === projectId && changedFolder === folderId) readGit();
         };
@@ -137,13 +170,26 @@ export function useFolderGit(
             window.removeEventListener('focus', readGit);
             listeners.delete(onRefresh);
         };
-    }, [store, projectId, folderId, key, workspace?.id, workspace?.ready]);
+    }, [store, projectId, folderId, key, workspace?.id, workspace?.ready, enabled]);
 
-    if (!workspace) return current?.git;
+    if (!enabled) return undefined;
+
+    if (!workspace)
+        return current?.head
+            ? { ...current.git, ...current.head, detached: current.head.detached === true }
+            : current?.git;
 
     const head = workspaceHead(workspace, current?.workspaces);
 
     const checkoutBranch = current?.git?.detached ? undefined : current?.git?.branch;
 
-    return head && { remoteUrl: current?.git?.remoteUrl, ...head, checkoutBranch };
+    return (
+        (head || current?.head) && {
+            remoteUrl: current?.git?.remoteUrl,
+            ...head,
+            ...current?.head,
+            ...(current?.head && { detached: current.head.detached === true }),
+            checkoutBranch,
+        }
+    );
 }

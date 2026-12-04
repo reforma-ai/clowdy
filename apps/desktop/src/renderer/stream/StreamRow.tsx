@@ -1,7 +1,9 @@
-import { Fragment, useMemo } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ApprovalCard } from './ApprovalCard';
 import { AssistantMessage } from './AssistantMessage';
+import { BrowserSitePreview } from './BrowserSitePreview';
+import { browserNavigationUrl } from './browserTool';
 import { CompactionLine } from './CompactionLine';
 import { COMPACT_TOOL } from './compaction';
 import { EditMessage } from './EditMessage';
@@ -12,7 +14,7 @@ import { ReasoningLine } from './ReasoningLine';
 import { SubagentCard } from './SubagentCard';
 import { isSubagentTool } from './subagents';
 import { ThreadMessageCard, ThreadNoticeCards } from './ThreadCards';
-import { ToolCard, ToolImages } from './ToolCard';
+import { ToolCard, ToolImage, ToolImages, ToolImageThumbnail } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
 import { workflowLine } from './threadMessages';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
@@ -94,6 +96,7 @@ export function StreamRow({
                     animateEntry={animateEntry}
                     turn={item.id}
                     text={body.text}
+                    reply={body.reply}
                     attachments={body.attachments}
                     at={item.at}
                     actions={actions}
@@ -130,6 +133,11 @@ export function StreamRow({
                 );
             }
 
+            {
+                const url = browserNavigationUrl(body);
+                if (url) return <BrowserNavigationRow url={url} item={item} call={body} />;
+            }
+
             return <ToolCard call={body} item={item} />;
         case 'note':
             return <NoteLine text={body.text} at={item.at} />;
@@ -154,16 +162,53 @@ export function StreamRow({
     }
 }
 
+function BrowserNavigationRow({
+    url,
+    item,
+    call,
+}: {
+    url: string;
+    item: StreamItem;
+    call: Extract<StreamItem['body'], { kind: 'tool' }>;
+}) {
+    const [source, setSource] = useState<string>();
+    const updateSource = useCallback((_key: string, value?: string) => setSource(value), []);
+    return (
+        <>
+            <BrowserSitePreview
+                url={url}
+                image={
+                    call.images?.[0] && (
+                        <ToolImage image={call.images[0]} item={item} index={0} onSourceChange={updateSource} />
+                    )
+                }
+            />
+            <ToolCard
+                call={call}
+                item={item}
+                skipFirstImage
+                trailingScreenshot={source && <ToolImageThumbnail src={source} index={0} action />}
+            />
+        </>
+    );
+}
+
 /** The work of a finished turn under its "Worked for" line. The tool runs are grouped only when the block changes, and `Worked` mounts them only while open. */
 export function WorkedRow({
     block,
     context,
+    reveal,
 }: {
     block: Extract<StreamBlock, { kind: 'worked' }>;
     context: StreamRowContext;
+    reveal?: boolean;
 }) {
+    const [open, setOpen] = useState(reveal === true);
+    useEffect(() => {
+        if (reveal) setOpen(true);
+    }, [reveal]);
     return (
-        <Worked label={block.label}>
+        <Worked label={block.label} open={open} onOpenChange={setOpen}>
             {groupToolRuns(
                 block.items.map((item): ItemBlock => ({ kind: 'item', item })),
                 context.childCalls
@@ -197,6 +242,7 @@ function rowActions(
         onEdit,
         editBusy,
         onReply,
+        onSideChat,
         onQuote: _onQuote,
         ...shared
     } = messageActions;
@@ -204,7 +250,9 @@ function rowActions(
     const actions: MessageActionsConfig = { ...shared, show };
 
     // The reply says who wrote the message: the person, or the agent whose answer it is.
-    if (onReply) actions.onReply = text => onReply({ role: body.kind === 'user' ? 'user' : 'assistant', text });
+    if (onReply)
+        actions.onReply = text => onReply({ role: body.kind === 'user' ? 'user' : 'assistant', text, itemId: id });
+    if (onSideChat && answer && body.kind === 'assistant') actions.onSideChat = () => onSideChat(id, body.text);
 
     if (onFork && canFork && answer) {
         actions.onFork = () => onFork(id);

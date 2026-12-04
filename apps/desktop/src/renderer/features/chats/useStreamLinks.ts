@@ -3,6 +3,8 @@ import { useMemo } from 'react';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { chatPlace, placePath } from '../sidePanel/currentPlace';
 import { openChat, openRun } from './archiveChat';
+import { chatProvider } from './chatProvider';
+import { openMessage } from './messageNavigation';
 import { useSkillLookup } from './useSkillLookup';
 
 import type { Attachment, Chat } from '@clowdy/protocol';
@@ -41,7 +43,18 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
             },
             hasChat: (chatId: string) => project.chats.has(chatId),
             chatOfId: (chatId: string) => project.chats.get(chatId),
+            agentNameOfChat: (chatId: string) => {
+                const source = project.chats.get(chatId);
+                if (!source) return undefined;
+                const run = source.orchestratorRunId ? project.runs.get(source.orchestratorRunId) : undefined;
+                const engine = chatProvider(source, run);
+                return root.agents.find(agent => agent.id === engine)?.name;
+            },
             onOpenChat: (chatId: string) => void openChat(root, project, ui, chatId),
+            onOpenMessage: (chatId: string, itemId: string) => {
+                if (!project.chats.has(chatId)) return;
+                void openMessage(root, project, chatId, itemId);
+            },
             onOpenRun: (runId: string) => void openRun(root, project, ui, runId),
         }),
         [project, ui, root, skillOfName, chat]

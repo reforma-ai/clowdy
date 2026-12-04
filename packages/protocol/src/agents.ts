@@ -30,6 +30,8 @@ export interface AgentInfo {
     /** Latest stable release check in the selected environment. */
     release?: AgentRelease;
     canInstall?: boolean;
+    /** Whether the provider offers an interactive install into the selected user environment. */
+    canInstallGlobally?: boolean;
     installLabel?: string;
     maintenanceUnavailable?: string;
     maintenanceNote?: string;

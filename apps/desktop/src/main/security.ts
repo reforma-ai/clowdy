@@ -1,6 +1,12 @@
 import { WINDOW_MATERIAL_ARGUMENT } from '../shared/bridge';
 
-import type { BrowserWindowConstructorOptions, CustomScheme, Session, WebContents } from 'electron';
+import type {
+    BrowserWindowConstructorOptions,
+    CustomScheme,
+    Session,
+    WebContents,
+    WindowOpenHandlerResponse,
+} from 'electron';
 
 /** The page's top band, in CSS pixels. Windows centers its caption buttons in an overlay of this height. */
 const TITLE_BAR_HEIGHT = 44;
@@ -122,13 +128,16 @@ export function isTrustedUrl(url: string | undefined, trustedOrigin: string): bo
     return url !== undefined && originOf(url) === trustedOrigin;
 }
 
-/** The window stays on the trusted origin; `https:` links leave for the system browser. */
+/** The app window stays on the trusted origin; web links are handed to the configured browser. */
 function navigationDecision(url: string, trustedOrigin: string): 'allow' | 'external' | 'deny' {
     if (isTrustedUrl(url, trustedOrigin)) return 'allow';
 
     const external = URL.parse(url);
 
-    return external?.protocol === 'https:' && external.hostname && !external.username && !external.password
+    return (external?.protocol === 'https:' || external?.protocol === 'http:') &&
+        external.hostname &&
+        !external.username &&
+        !external.password
         ? 'external'
         : 'deny';
 }
@@ -140,7 +149,8 @@ function navigationDecision(url: string, trustedOrigin: string): 'allow' | 'exte
 export function lockNavigation(
     contents: Pick<WebContents, 'on' | 'setWindowOpenHandler'>,
     trustedOrigin: string,
-    openExternal: (url: string) => void
+    openExternal: (url: string) => void,
+    allowOverlay?: (url: string, frameName: string) => WindowOpenHandlerResponse | undefined
 ): void {
     let lastExternalOpen = Number.NEGATIVE_INFINITY;
     const openOutside = (url: string) => {
@@ -161,7 +171,9 @@ export function lockNavigation(
         if (decision === 'external') openOutside(event.url);
     });
 
-    contents.setWindowOpenHandler(({ url }) => {
+    contents.setWindowOpenHandler(({ url, frameName }) => {
+        const overlay = allowOverlay?.(url, frameName);
+        if (overlay) return overlay;
         if (navigationDecision(url, trustedOrigin) === 'external') openOutside(url);
 
         return { action: 'deny' };

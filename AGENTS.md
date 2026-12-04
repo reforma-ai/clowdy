@@ -9,6 +9,8 @@ UI text that is a phrase or a single sentence ends without a period: a label, de
 
 Use natural phrases and separate independent metadata with layout or ordinary punctuation. Avoid decorative middle dots in product copy. A primary action names the requested operation. Automatic follow-up actions such as Sync are described in settings and when they are running or fail.
 
+Ongoing work in a toast uses `toast.progress` and a horizontal bar. Set `initialValue: null` when progress is unknown; do not use a spinner in a toast.
+
 Interactive list rows must use the shared `@clowdy/components/List` components: `Menu`/`MenuItem`, `ListBox`/`ListBoxItem`, or `GridList`/`GridListItem`, as appropriate. Keep the shared sliding hover and keyboard highlight across rows and groups; do not replace list items with standalone buttons, hand-built rows, or separate hover backgrounds. If a list needs behavior the components lack, extend the shared components instead of building a parallel list.
 
 ## Layout

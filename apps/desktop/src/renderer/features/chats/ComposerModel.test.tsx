@@ -138,8 +138,10 @@ const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"
 const optionNamed = (name: string) => options().find(option => option.textContent === name)!;
 const tabs = () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')];
 const tabNames = () => tabs().map(tab => tab.getAttribute('aria-label'));
-const flyout = () => document.querySelector<HTMLElement>('[data-model-flyout]');
-const flyoutOptions = () => [...(flyout()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
+const reveal = () =>
+    [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find(
+        button => button.getAttribute('aria-expanded') !== null
+    );
 const stored = () => localStorage.getItem('clowdy:model-choice');
 /** The Autopilot line under the box: a button that is pressed while Autopilot is on. */
 const autopilot = () => container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]');
@@ -207,12 +209,12 @@ async function pickModel(name: string, provider?: string) {
     await press(optionNamed(name));
 }
 
-/** Picks a model that is behind "More models", from the flyout. */
+/** Picks a model that is behind "More models", from the expanded list. */
 async function pickMoreModel(name: string) {
     await press(selectModel());
-    await press(optionNamed('More models'));
+    await press(reveal());
     await settle();
-    await press(flyoutOptions().find(option => option.textContent === name));
+    await press(optionNamed(name));
 }
 
 /** A chat that has a choice of its own, with or without its orchestrator started. */
@@ -585,7 +587,6 @@ describe('on the new-chat page', () => {
             'Fable 5.2',
             'Sonnet 5.5',
             'Haiku 5.5',
-            'More models',
         ]);
     });
 
@@ -601,7 +602,6 @@ describe('on the new-chat page', () => {
             'GPT-6 Luna',
             'GPT-6 Mini',
             'GPT-6 Codex',
-            'More models',
         ]);
         expect(trigger()!.getAttribute('aria-label')).toBe('Model: Opus 5.5, High');
         expect(stored()).toBeNull();
@@ -619,23 +619,21 @@ describe('on the new-chat page', () => {
         });
     });
 
-    it('picks a model from the flyout of the provider the strip shows', async () => {
+    it('picks a model from the expanded list of the provider the strip shows', async () => {
         await mount();
         await openPicker();
         await press(selectModel());
         await press(tabs()[2]);
-        await press(optionNamed('More models'));
+        await press(reveal());
         await settle();
 
-        expect(flyoutOptions().map(option => option.textContent)).toEqual([
-            'Claude Opus 5',
-            'Claude Opus 4.8',
-            'Gemini 4 Carbon',
-            'GPT-5.5',
-            'Muse Wonder 1.0',
-        ]);
+        expect(
+            options()
+                .slice(-5)
+                .map(option => option.textContent)
+        ).toEqual(['Claude Opus 5', 'Claude Opus 4.8', 'Gemini 4 Carbon', 'GPT-5.5', 'Muse Wonder 1.0']);
 
-        await press(flyoutOptions().find(option => option.textContent === 'Gemini 4 Carbon'));
+        await press(optionNamed('Gemini 4 Carbon'));
         type('Go');
         await pressEnter();
 
@@ -1012,11 +1010,15 @@ describe('in a chat', () => {
                 .every(option => option.getAttribute('data-engine') === 'codex')
         ).toBe(true);
 
-        await press(optionNamed('More models'));
+        await press(reveal());
         await settle();
 
         // The rest of Codex's models, and nothing of another provider's.
-        expect(flyoutOptions().map(option => option.textContent)).toEqual(['GPT-5.5', 'GPT-5.5 Mini', 'GPT-5.4']);
+        expect(
+            options()
+                .slice(-3)
+                .map(option => option.textContent)
+        ).toEqual(['GPT-5.5', 'GPT-5.5 Mini', 'GPT-5.4']);
     });
 
     it('can change the provider too while there is no orchestrator yet, and sends it', async () => {
@@ -1166,22 +1168,5 @@ describe('pressing the card', () => {
         await press(selectModel());
 
         expect((await mouseDown(optionNamed('Fable 5.2'))).defaultPrevented).toBe(false);
-    });
-
-    it('leaves a press inside the flyout of "More models" to the flyout, which is outside the card, and does not move the caret to the text', async () => {
-        await mount({ chat: chatOn(), run: runOf() });
-        await openPicker();
-        await press(selectModel());
-        await press(optionNamed('More models'));
-        await settle();
-        (document.activeElement as HTMLElement | null)?.blur();
-
-        const row = flyoutOptions()[0]!;
-
-        expect((await mouseDown(row)).defaultPrevented).toBe(false);
-        expect((await mouseDown(flyout()!)).defaultPrevented).toBe(false);
-        expect(document.activeElement).not.toBe(field());
-        // The press did not take the popover with it.
-        expect(dialog()).not.toBeNull();
     });
 });

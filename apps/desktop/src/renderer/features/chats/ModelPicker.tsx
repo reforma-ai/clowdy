@@ -8,7 +8,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/10';
-import { Check, ChevronLeft, ChevronRight } from '@clowdy/icons/14';
+import { Check } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
 import {
@@ -60,7 +60,7 @@ export interface ModelPickerProps {
     /** Non-model choices offered in the same picker, such as a role inheriting its default. */
     alternatives?: {
         selected?: string;
-        options: readonly { id: string; label: string }[];
+        options: readonly { id: string; label: string; icon?: ReactNode }[];
         onPick: (id: string) => void;
     };
     label?: string;
@@ -80,8 +80,6 @@ interface Held {
     level: string | undefined;
     /** The provider's list has not answered yet. */
     loading: boolean;
-    /** The list was read and has no such model: a retired or older id. */
-    missing: boolean;
     /** There is no model: the agent runs on its own default. */
     defaulted: boolean;
 }
@@ -104,7 +102,6 @@ function holdOf(choice: ModelChoice, providers: readonly PickerProvider[]): Held
         levels: model?.efforts ?? [],
         level,
         loading,
-        missing: choice.model !== undefined && answer?.state === 'ok' && model === undefined,
         defaulted: choice.model === undefined && !loading,
     };
 }
@@ -126,7 +123,9 @@ function noteOf(provider: PickerProvider): { busy: true } | { busy: false; text:
 
     if (list.status === 'failed') return { busy: false, text: `The models could not be read. ${list.error}`.trim() };
 
-    if (!answer) return { busy: true };
+    // An answer with no rows (the agent said why it cannot list, or listed nothing) does not stand in for a newer read under way: Retry on a slow agent must show it is working.
+    if (!answer || (list.status === 'loading' && !(answer.state === 'ok' && answer.models.length > 0)))
+        return { busy: true };
 
     if (answer.state !== 'ok') return { busy: false, text: answer.detail ?? `${name} cannot list its models` };
 
@@ -202,12 +201,12 @@ function Trigger({
     );
 }
 
-/** What lies outside the popover's own box and still belongs to it: a listbox (a press on a row) and the "More models" flyout, which is portalled. */
-const OWN_LAYERS = '[role="listbox"], [data-model-flyout]';
+/** What lies outside the popover's own box and still belongs to it: a listbox (a press on a row). */
+const OWN_LAYERS = '[role="listbox"]';
 
 /**
  * The popover keeps the trigger's rectangle for as long as it is open: the label changes width as a model is chosen, and an anchor that
- * moved would make it jump. A press (or focus) that lands in a list, or in the flyout of "More models", is the picker's own, not an outside press.
+ * moved would make it jump. A press (or focus) that lands in a list is the picker's own, not an outside press.
  */
 function FrozenPopover({ children }: { children: ReactNode }) {
     const isOpen = use(OverlayTriggerStateContext)!.isOpen;
@@ -224,7 +223,7 @@ function FrozenPopover({ children }: { children: ReactNode }) {
             spacing="none"
             width={320}
             aria-label="Model and reasoning effort"
-            shouldCloseOnInteractOutside={target => !(target instanceof Element && target.closest(OWN_LAYERS))}
+            shouldCloseOnInteractOutside={target => !target.closest(OWN_LAYERS)}
             getTargetRect={target => {
                 frozen.current ??= target.getBoundingClientRect();
 
@@ -241,18 +240,6 @@ interface FaceProps {
     held: Held;
     buttonRef: RefObject<HTMLButtonElement | HTMLAnchorElement | null>;
     onOpenList: () => void;
-}
-
-/** What the face says under the model when it has no level to show: the agent's own default, the model's description, or that the model has gone. */
-function faceNote(held: Held): string | undefined {
-    if (held.levels.length > 0) return undefined;
-
-    if (held.defaulted) return `Runs on ${held.provider?.name ?? 'the provider'}'s own default until you pick a model`;
-
-    return (
-        held.model?.description ??
-        (held.missing ? `${held.provider?.name ?? 'The provider'} does not list this model anymore` : undefined)
-    );
 }
 
 /** The initial composer pane: a model button that opens the list. */
@@ -279,28 +266,42 @@ function Face({ choice, held, buttonRef, onOpenList }: FaceProps) {
     );
 }
 
-function EffortFooter({ held, onLevel }: { held: Held; onLevel: (level: string) => void }) {
-    const note = faceNote(held);
+function EffortFooter({
+    held,
+    onLevel,
+    disabled = false,
+}: {
+    held: Held;
+    onLevel: (level: string) => void;
+    disabled?: boolean;
+}) {
     return (
-        <Show when={held.level !== undefined || Boolean(note)}>
-            <div className={styles.reasoning}>
+        <Show when={disabled || held.level !== undefined}>
+            <div className={styles.reasoning} data-disabled={disabled || undefined}>
                 {/* The level is there for a model with levels: a slider to move along them, or its only one as text. */}
-                <Show when={held.level}>
-                    {level => (
-                        <>
-                            <Text variant="label" color="secondary">
-                                Reasoning effort
-                            </Text>
-                            {held.levels.length > 1 ? (
-                                <ReasoningSlider levels={held.levels} value={level} onChange={onLevel} />
-                            ) : (
-                                <Text className={styles.faceText}>{levelLabel(level)}</Text>
-                            )}
-                        </>
-                    )}
-                </Show>
-
-                <Show when={note}>{text => <Text className={styles.faceText}>{text}</Text>}</Show>
+                {disabled ? (
+                    <>
+                        <Text variant="label" color="secondary">
+                            Reasoning effort
+                        </Text>
+                        <ReasoningSlider levels={['1', '2', '3', '4', '5']} value="3" onChange={onLevel} disabled />
+                    </>
+                ) : (
+                    <Show when={held.level}>
+                        {level => (
+                            <>
+                                <Text variant="label" color="secondary">
+                                    Reasoning effort
+                                </Text>
+                                {held.levels.length > 1 ? (
+                                    <ReasoningSlider levels={held.levels} value={level} onChange={onLevel} />
+                                ) : (
+                                    <Text className={styles.faceText}>{levelLabel(level)}</Text>
+                                )}
+                            </>
+                        )}
+                    </Show>
+                )}
             </div>
         </Show>
     );
@@ -357,73 +358,48 @@ function ProviderStrip({ tabs, value, active, onChange }: StripProps) {
     };
 
     return (
-        <div ref={strip} className={styles.strip} role="tablist" aria-label="Provider" onKeyDown={onKeyDown}>
-            <For each={tabs}>
-                {item => {
-                    const tab = (
-                        <button
-                            key={item.id}
-                            type="button"
-                            role="tab"
-                            className={styles.tab}
-                            aria-label={item.name}
-                            aria-selected={item.id === value}
-                            tabIndex={item.id === value ? 0 : -1}
-                            data-tab={item.id}
-                            onClick={() => onChange(item.id)}
-                        >
-                            {item.icon}
-                        </button>
-                    );
+        <Scrollable className={styles.stripScroll} horizontal vertical={false} scrollbar={false} edgeFade>
+            <div ref={strip} className={styles.strip} role="tablist" aria-label="Provider" onKeyDown={onKeyDown}>
+                <For each={tabs}>
+                    {item => {
+                        const tab = (
+                            <button
+                                key={item.id}
+                                type="button"
+                                role="tab"
+                                className={styles.tab}
+                                aria-label={item.name}
+                                aria-selected={item.id === value}
+                                tabIndex={item.id === value ? 0 : -1}
+                                data-tab={item.id}
+                                onClick={() => onChange(item.id)}
+                            >
+                                {item.icon}
+                            </button>
+                        );
 
-                    return active ? (
-                        <Tooltip key={item.id} content={item.name} placement="bottom">
-                            {tab}
-                        </Tooltip>
-                    ) : (
-                        tab
-                    );
-                }}
-            </For>
-        </div>
+                        return active ? (
+                            <Tooltip key={item.id} content={item.name} placement="bottom">
+                                {tab}
+                            </Tooltip>
+                        ) : (
+                            tab
+                        );
+                    }}
+                </For>
+            </div>
+        </Scrollable>
     );
 }
+
+/** The key of a choice of the picker's own (a delegation role's "Inherit orchestrator"), apart from the keys of models. */
+const alternativeKey = (id: string) => `alternative:${id}`;
 
 /**
- * The body of the flyout: it hears the flyout's keys and puts the focus on the first row of its list once the rows are there. React Aria's
- * own `autoFocus` of the list runs before the rows exist and the popover then takes the focus for itself, which leaves the arrows with
- * nothing to move.
+ * A row is picked as the pointer lets go of it, before the popover can read the press as one outside it. The list selects on release too
+ * (`shouldSelectOnPressUp`) but reports nothing when the row already selected is released, so the row's own release carries that pick; `ModelPanel`
+ * lets the second report of one gesture pass. Only the primary button picks: a secondary press is the system's (a context menu), not the person's choice.
  */
-function FlyoutBody({ children, onKeyDown }: { children: ReactNode; onKeyDown: (event: KeyboardEvent) => void }) {
-    const box = useRef<HTMLDivElement>(null);
-
-    useEffect(() => {
-        let frame = 0;
-        let tries = 0;
-
-        const focusFirst = () => {
-            const row = box.current?.querySelector<HTMLElement>('[role="option"]');
-
-            if (row) row.focus();
-            else if (tries++ < 20) frame = requestAnimationFrame(focusFirst);
-        };
-
-        focusFirst();
-
-        return () => cancelAnimationFrame(frame);
-    }, []);
-
-    return (
-        <div ref={box} className={styles.flyoutBody} onKeyDown={onKeyDown}>
-            {children}
-        </div>
-    );
-}
-
-/** The row that opens the flyout. It is a row of the list (the arrows reach it) that picks nothing. */
-const MORE_KEY = 'more';
-
-/** Only the primary button lets go of a row as a pick: a secondary press is the system's (a context menu), not the person's choice. */
 const primary = (action: () => void) => (event: PointerEvent) => {
     if (event.button === 0) action();
 };
@@ -434,43 +410,30 @@ interface ListProps {
     providers: readonly PickerProvider[];
     /** The models the person picked last, the latest first: the strip's first tab, when there are several providers to turn between. */
     recent: readonly RecentModel[];
-    /** The list is the pane in view. When it is not, what the person did in it (the provider they turned to, the flyout) is let go. */
+    /** The list is the pane in view. When it is not, what the person did in it (the provider they turned to, the expanded models) is let go. */
     active: boolean;
-    onBack?: () => void;
     alternatives?: ModelPickerProps['alternatives'];
     onPickModel: (provider: PickerProvider, model: AgentModel) => void;
     onPickDefault: (provider: PickerProvider) => void;
 }
 
 /**
- * The second pane: a head row (back, the title and, when there are several providers, their strip at its end), then the main models of the one the strip shows and a "More models"
- * row that opens a flyout with the rest, or what that provider says instead (it is being read, or why it gives no models). The strip's first
+ * The second pane: a head row (the title and, when there are several providers, their strip at its end), then the main models of the one the strip shows and a "More models"
+ * button that reveals the rest, or what that provider says instead (it is being read, or why it gives no models). The strip's first
  * tab is the models picked last, across the providers; it opens first when the model in force is one of them.
  */
-function ModelList({
-    choice,
-    held,
-    providers,
-    recent,
-    active,
-    onBack,
-    onPickModel,
-    onPickDefault,
-    alternatives,
-}: ListProps) {
+function ModelList({ choice, held, providers, recent, active, onPickModel, onPickDefault, alternatives }: ListProps) {
     const [viewed, setViewed] = useState<string>();
-    const [flyoutFor, setFlyoutFor] = useState<string>();
+    const [expandedFor, setExpandedFor] = useState<string>();
     const [wasActive, setWasActive] = useState(active);
-    const moreRow = useRef<HTMLDivElement>(null);
-    const focusRowOnClose = useRef(false);
 
-    // Out of view the list forgets its tab and its flyout, so the next opening starts on the provider in force.
+    // Out of view the list forgets its tab and expanded models, so the next opening starts on the provider in force.
     if (active !== wasActive) {
         setWasActive(active);
 
         if (!active) {
             setViewed(undefined);
-            setFlyoutFor(undefined);
+            setExpandedFor(undefined);
         }
     }
 
@@ -498,8 +461,19 @@ function ModelList({
         : shown
           ? noteOf(shown)
           : undefined;
-    const defaultSelected =
-        shown && shown.id === choice.engine && !choice.model && rows.length === 0 && note && !note.busy;
+    // A remembered model that is not currently listed must be clearable even while discovery is pending or other models are available.
+    const missingChoice = choice.model !== undefined && held.model === undefined;
+    // A picker with choices of its own (a delegation role keeps only a model, and clears it with "Use default" or "Inherit orchestrator") has no "provider default": its pick would be ignored.
+    const defaultProvider = alternatives
+        ? undefined
+        : shown
+          ? (shown.id === choice.engine && missingChoice) || (main.length === 0 && note && !note.busy)
+              ? shown
+              : undefined
+          : recentView && missingChoice
+            ? held.provider
+            : undefined;
+    const defaultSelected = defaultProvider && defaultProvider.id === choice.engine && !choice.model;
     const selected =
         held.provider && held.model && (recentView || held.provider.id === shown?.id)
             ? rowKey(held.provider.id, held.model.id)
@@ -517,35 +491,27 @@ function ModelList({
             icon: <ProviderIcon agentId={provider.id} size={16} aria-hidden="true" />,
         })),
     ];
-    const flyoutOpen = active && shown !== undefined && flyoutFor === shown.id && moreRows.length > 0;
-
-    const openFlyout = () => {
-        if (shown) setFlyoutFor(shown.id);
-    };
-
-    // Escape and ArrowLeft in the flyout give the focus back to the row that opened it; a press outside it does not take the focus anywhere.
-    // The row is out of reach (`inert`) while the flyout is open, so the focus goes once it is closed.
-    const closeFlyout = (restoreFocus: boolean) => {
-        focusRowOnClose.current = restoreFocus;
-        setFlyoutFor(undefined);
-    };
-
-    useEffect(() => {
-        if (flyoutOpen || !focusRowOnClose.current) return;
-
-        focusRowOnClose.current = false;
-        moreRow.current?.focus();
-    }, [flyoutOpen]);
+    const selectedKeys =
+        alternatives?.selected !== undefined
+            ? [alternativeKey(alternatives.selected)]
+            : selected !== undefined && (byKey.has(selected) || selected === 'default-provider')
+              ? [selected]
+              : [];
+    const expanded = shown !== undefined && expandedFor === shown.id;
 
     const pickKey = (key: unknown) => {
-        if (key === 'default-provider' && shown) {
-            onPickDefault(shown);
+        // Keep the currently viewed tab when a saved choice changes under this open list.
+        setViewed(recentView ? RECENT_TAB : shown?.id);
+        const alternative = alternatives?.options.find(option => key === alternativeKey(option.id));
+
+        if (alternative) {
+            alternatives?.onPick(alternative.id);
 
             return;
         }
 
-        if (key === MORE_KEY) {
-            openFlyout();
+        if (key === 'default-provider' && defaultProvider) {
+            onPickDefault(defaultProvider);
 
             return;
         }
@@ -553,7 +519,6 @@ function ModelList({
         const entry = typeof key === 'string' ? byKey.get(key) : undefined;
 
         if (entry) {
-            if (flyoutOpen) closeFlyout(false);
             onPickModel(entry.provider, entry.model);
         }
     };
@@ -570,68 +535,38 @@ function ModelList({
                 text={model.name}
                 icon={<ProviderIcon agentId={provider.id} size={16} aria-hidden="true" />}
                 endAffix={key === selected ? <Check aria-hidden="true" /> : undefined}
-                // A press on a row picks it as the pointer lets go, before the popover can read the press as one outside it.
                 onPointerUp={primary(() => pickKey(key))}
             />
         );
     };
 
-    // ArrowRight on "More models" opens the flyout, as it would a submenu. It is read here, on the rows, and not on the pane, which also
-    // hears what happens in the flyout (a React event goes up through its portal).
-    const onRowsKeyDown = (event: KeyboardEvent) => {
-        if (event.key !== 'ArrowRight' || !(event.target instanceof Element) || !event.target.closest('[data-more]'))
-            return;
-
-        event.preventDefault();
-        event.stopPropagation();
-        openFlyout();
-    };
-
-    const onFlyoutKeyDown = (event: KeyboardEvent) => {
-        if (event.key !== 'Escape' && event.key !== 'ArrowLeft') return;
-
-        event.preventDefault();
-        event.stopPropagation();
-        closeFlyout(true);
-    };
-
     return (
         <div className={styles.models}>
             <div className={styles.listHead}>
-                {onBack && (
-                    <Button size="sm" iconOnly variant="filling" color="secondary" aria-label="Back" onPress={onBack}>
-                        <ChevronLeft aria-hidden="true" />
-                    </Button>
-                )}
                 <Text className={styles.listTitle}>Select model</Text>
 
                 <Show when={providers.length > 1 && (recentView ? RECENT_TAB : shown?.id)}>
-                    {current => <ProviderStrip tabs={tabs} value={current} active={active} onChange={setViewed} />}
+                    {current => (
+                        <ProviderStrip
+                            tabs={tabs}
+                            value={current}
+                            active={active}
+                            onChange={id => {
+                                setExpandedFor(undefined);
+                                setViewed(id);
+                            }}
+                        />
+                    )}
                 </Show>
             </div>
 
-            <Scrollable className={styles.modelScroll} onKeyDown={onRowsKeyDown}>
-                {alternatives && (
-                    <div className={styles.alternatives}>
-                        {alternatives.options.map(option => (
-                            <Button
-                                key={option.id}
-                                size="sm"
-                                variant="inline"
-                                aria-pressed={option.id === alternatives.selected}
-                                onPress={() => alternatives.onPick(option.id)}
-                            >
-                                {option.label}
-                            </Button>
-                        ))}
-                    </div>
-                )}
+            <Scrollable className={styles.modelScroll}>
                 {!shown && !recentView && (
                     <div className={styles.note}>
                         <Text className={styles.noteText}>No available provider</Text>
                     </div>
                 )}
-                <Show when={main.length > 0 || (shown !== undefined && note !== undefined && !note.busy)}>
+                <Show when={main.length > 0 || defaultProvider !== undefined || Boolean(alternatives?.options.length)}>
                     {/* One list per provider: the rows of another provider would otherwise be matched to the key the old list had focused, and Tab would land on its last row. */}
                     <ListBox
                         key={shown?.id ?? RECENT_TAB}
@@ -640,46 +575,63 @@ function ModelList({
                         size="sm"
                         selectionMode="single"
                         disallowEmptySelection
-                        selectedKeys={
-                            selected !== undefined && (byKey.has(selected) || selected === 'default-provider')
-                                ? [selected]
-                                : []
-                        }
+                        shouldSelectOnPressUp
+                        selectedKeys={selectedKeys}
                         onSelectionChange={keys => {
                             if (keys !== 'all') pickKey([...keys][0]);
                         }}
                     >
+                        {alternatives?.options.map(option => (
+                            <ListBoxItem
+                                key={alternativeKey(option.id)}
+                                id={alternativeKey(option.id)}
+                                data-alternative={option.id}
+                                text={option.label}
+                                icon={option.icon ?? <span className={styles.markSlot} aria-hidden="true" />}
+                                endAffix={
+                                    option.id === alternatives.selected ? <Check aria-hidden="true" /> : undefined
+                                }
+                                onPointerUp={primary(() => pickKey(alternativeKey(option.id)))}
+                            />
+                        ))}
                         <For each={main}>{entry => renderRow(entry)}</For>
-                        {shown && main.length === 0 && note && !note.busy && (
+                        {expanded && <For each={moreRows}>{entry => renderRow(entry)}</For>}
+                        {defaultProvider && (
                             <ListBoxItem
                                 id="default-provider"
-                                data-engine={shown.id}
+                                data-engine={defaultProvider.id}
                                 text="Use provider default"
-                                icon={<ProviderIcon agentId={shown.id} size={16} aria-hidden="true" />}
+                                aria-label={recentView ? `Use provider default, ${defaultProvider.name}` : undefined}
+                                icon={<ProviderIcon agentId={defaultProvider.id} size={16} aria-hidden="true" />}
                                 endAffix={
-                                    choice.engine === shown.id && !choice.model ? (
+                                    choice.engine === defaultProvider.id && !choice.model ? (
                                         <Check aria-hidden="true" />
                                     ) : undefined
                                 }
                                 onPointerUp={primary(() => pickKey('default-provider'))}
                             />
                         )}
-
-                        <Show when={moreRows.length > 0}>
-                            <ListBoxItem
-                                key={MORE_KEY}
-                                id={MORE_KEY}
-                                ref={moreRow}
-                                data-more=""
-                                text="More models"
-                                // The room of a mark, so the words stand under the names above.
-                                icon={<span className={styles.markSlot} aria-hidden="true" />}
-                                endAffix={<ChevronRight aria-hidden="true" />}
-                                onPointerUp={primary(openFlyout)}
-                            />
-                        </Show>
                     </ListBox>
                 </Show>
+
+                {shown && moreRows.length > 0 && (
+                    <Button
+                        variant="inline"
+                        color="secondary"
+                        fullWidth
+                        className={styles.reveal}
+                        contentClassName={styles.revealContent}
+                        aria-expanded={expanded}
+                        onPress={() => setExpandedFor(expanded ? undefined : shown.id)}
+                    >
+                        <ChevronDown
+                            className={styles.revealChevron}
+                            data-expanded={expanded || undefined}
+                            aria-hidden="true"
+                        />
+                        {expanded ? 'Show fewer models' : 'Show all models'}
+                    </Button>
+                )}
 
                 <Show when={note}>
                     {current => (
@@ -703,42 +655,6 @@ function ModelList({
                     )}
                 </Show>
             </Scrollable>
-
-            {/* The flyout is a popover of its own, beside the row, and may reach past the picker's edge: it is where there is room. */}
-            <Show when={shown && moreRows.length > 0}>
-                <Popover
-                    isOpen={flyoutOpen}
-                    onOpenChange={open => {
-                        if (!open) closeFlyout(false);
-                    }}
-                    triggerRef={moreRow}
-                    placement="right top"
-                    offset={16}
-                    spacing="none"
-                    width={240}
-                    className={styles.flyout}
-                    aria-label="More models"
-                    data-model-flyout=""
-                >
-                    <FlyoutBody onKeyDown={onFlyoutKeyDown}>
-                        <Scrollable className={styles.flyoutScroll}>
-                            <ListBox
-                                className={styles.modelList}
-                                aria-label="More models"
-                                size="sm"
-                                selectionMode="single"
-                                disallowEmptySelection
-                                selectedKeys={[]}
-                                onSelectionChange={keys => {
-                                    if (keys !== 'all') pickKey([...keys][0]);
-                                }}
-                            >
-                                <For each={moreRows}>{entry => renderRow(entry)}</For>
-                            </ListBox>
-                        </Scrollable>
-                    </FlyoutBody>
-                </Popover>
-            </Show>
         </div>
     );
 }
@@ -854,28 +770,37 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
         if (!direct) setPicking(false);
     };
 
+    const pickAlternative = (id: string) => {
+        if (settled.current) return;
+
+        settled.current = true;
+        alternatives?.onPick(id);
+        overlay.close();
+    };
+
     // Escape in the list goes back to the face first; on the face it closes the popover, as ever. Enter or Space on the model in force
     // does the same: the listbox reports no change when its selected row is chosen again, so nothing else would answer the key. It is
     // read in the capture phase because a row's press handling stops its own Enter and Space before they bubble.
     const onListKeyDown = (event: KeyboardEvent) => {
-        // A pick moves the focus to the model button while Enter is still down, and on a Mac neither the list nor the flyout cancels Enter's own
-        // action, which is a click on whatever has the focus by then: it would press that button and open the list again. This is read
-        // before the next check because the flyout's rows are meant too.
-        if (
-            !direct &&
-            event.key === 'Enter' &&
-            event.target instanceof Element &&
-            event.target.closest('[role="option"]')
-        )
-            event.preventDefault();
+        const target = event.target;
+        const element = target && typeof (target as Element).closest === 'function' ? (target as Element) : null;
+        // A pick moves the focus to the model button while Enter is still down, and on a Mac the list does not cancel Enter's own
+        // action, which is a click on whatever has the focus by then: it would press that button and open the list again.
+        if (!direct && event.key === 'Enter' && element?.closest('[role="option"]')) event.preventDefault();
 
-        // What happens in the flyout comes up through its portal to here: it is the flyout's own (it closes itself on Escape).
         if (!event.currentTarget.contains(event.target as Node)) return;
 
-        const inForce =
-            (event.key === 'Enter' || event.key === ' ') &&
-            event.target instanceof Element &&
-            event.target.closest('[role="option"][aria-selected="true"]') !== null;
+        const chosen = element?.closest<HTMLElement>('[role="option"][aria-selected="true"]') ?? null;
+        const inForce = (event.key === 'Enter' || event.key === ' ') && chosen !== null;
+
+        // A choice of the picker's own that is in force is picked again by its key, as a press does, and the picker closes.
+        if (inForce && chosen.dataset.alternative !== undefined) {
+            event.preventDefault();
+            event.stopPropagation();
+            pickAlternative(chosen.dataset.alternative);
+
+            return;
+        }
 
         if (direct || (event.key !== 'Escape' && !inForce)) return;
 
@@ -883,6 +808,14 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
         event.stopPropagation();
         setPicking(false);
     };
+
+    const effort = (
+        <EffortFooter
+            held={held}
+            disabled={alternatives?.selected !== undefined}
+            onLevel={level => onPick({ ...choice, effort: level })}
+        />
+    );
 
     return (
         <>
@@ -913,24 +846,13 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
                         providers={providers}
                         recent={recent}
                         active={picking}
-                        onBack={direct ? undefined : () => setPicking(false)}
-                        alternatives={
-                            alternatives && {
-                                ...alternatives,
-                                onPick: id => {
-                                    alternatives.onPick(id);
-                                    overlay.close();
-                                },
-                            }
-                        }
+                        alternatives={alternatives && { ...alternatives, onPick: pickAlternative }}
                         onPickModel={pickModel}
                         onPickDefault={pickDefault}
                     />
                 </div>
             </div>
-            {alternatives?.selected === undefined && (
-                <EffortFooter held={held} onLevel={level => onPick({ ...choice, effort: level })} />
-            )}
+            {direct ? <div className={styles.reasoningSlot}>{effort}</div> : effort}
         </>
     );
 }

@@ -96,6 +96,8 @@ export class RootStore {
     #activityQueue: ClowdyEvent[] | undefined;
     #activityTargetCursor: number | undefined;
     #feedCursor = 0;
+    disposed = false;
+    readonly #disposeCallbacks = new Set<() => void>();
     #spaceSwitch: ((apply: () => void) => void) | undefined;
 
     constructor(
@@ -354,8 +356,22 @@ export class RootStore {
         return result;
     }
 
+    /** Registers work tied to this store, returning a function that unregisters it. */
+    onDispose(callback: () => void): () => void {
+        if (this.disposed) {
+            callback();
+            return () => {};
+        }
+        this.#disposeCallbacks.add(callback);
+        return () => this.#disposeCallbacks.delete(callback);
+    }
+
     /** Ends the feed and the timers: for a replaced store (hot reload) and for tests. */
     dispose(): void {
+        if (this.disposed) return;
+        this.disposed = true;
+        for (const callback of this.#disposeCallbacks) callback();
+        this.#disposeCallbacks.clear();
         this.#activityRefreshId++;
         clearTimeout(this.#activityRetryTimer);
         this.activity.dispose();

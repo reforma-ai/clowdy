@@ -2,7 +2,7 @@ import { toast } from '@clowdy/components/Toast';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
-import { editDraftKey } from './composerDrafts';
+import { editDraftKey, replyPrefix } from './composerDrafts';
 import { beginEditSession, endEditSession } from './editSession';
 
 import type { Attachment, Chat, Command, ProjectId } from '@clowdy/protocol';
@@ -102,6 +102,10 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
         }) => {
             if (itemId === undefined || busy.current) return;
 
+            const item = stream?.item(itemId);
+            const originalReply = item?.body.kind === 'user' ? item.body.reply : undefined;
+            const reply = originalReply && replyPrefix(text, originalReply.text) ? originalReply : undefined;
+
             busy.current = true;
             setPending(true);
 
@@ -111,6 +115,7 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
                     chatId: chat.id,
                     itemId,
                     text,
+                    ...(reply && { reply }),
                     ...(handoffs?.length && { handoffs, handoffDoc }),
                     ...(attachmentIds.length > 0 && { attachmentIds }),
                 });
@@ -122,7 +127,7 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
                 setPending(false);
             }
         },
-        [itemId, root, chat.id, close]
+        [itemId, root, chat.id, close, stream]
     );
 
     return {

@@ -90,6 +90,11 @@ const launchKey = (agent: ResolvedAgent): string => [agent.program, agent.comman
  * After that, a completed session may retain its transport briefly for a late title or prompt suggestion (`linger`), unrecorded.
  */
 export class AcpSession implements EngineSession {
+    retainIdle(): boolean {
+        if (this.deps.agentId !== 'claude' || !(this.layer instanceof V2Layer) || this.signal.aborted) return false;
+        this.layer.retainIdle();
+        return true;
+    }
     private closing = new AbortController();
     private signal: AbortSignal;
     private exited: Promise<void> = Promise.resolve();

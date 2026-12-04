@@ -68,6 +68,7 @@ export function AnswerField({ draftKey, chatId, folders, place, field, attach, c
                                 preview: file.preview,
                             }}
                             loading={file.status === 'uploading'}
+                            previewLoading={attach.previewLoading(file)}
                             error={file.status === 'error'}
                             onRetry={() => attach.retry(file.key)}
                             onRemove={() => attach.remove(file.key)}

@@ -8,7 +8,6 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
-import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
@@ -19,6 +18,7 @@ import { TerminalHost } from '../../terminal/TerminalHost';
 import { TerminalSession } from '../../terminal/TerminalsStore';
 import { useTerminalsStore } from '../../terminal/useTerminalsStore';
 import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
+import { acceptOperation, currentOperation, dropOperation, operationWatch, showOperation } from './operationWatch';
 import styles from './ProviderCard.module.css';
 import { ProviderIcon } from './ProviderIcon';
 import { PermissionPresets, ProviderAdvanced, ProviderSettings } from './ProviderSettings';
@@ -58,7 +58,9 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
     const [operation, setOperation] = useState<Operation>();
     const operationId = useRef(0);
     const starting = useRef(false);
-    const reported = useRef(0);
+    const watched = currentOperation(root, agent.id);
+    const agentRef = useRef(agent);
+    agentRef.current = agent;
     const terminals = useTerminalsStore();
     // Until the daemon has taken the command the card knows nothing of the operation: what it holds is the last one's, which the window must not show.
     const fresh = !operation || operation.accepted;
@@ -72,49 +74,62 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
         },
         [terminal]
     );
-    // An operation that ended well closes its window and says what it came to; one that failed leaves the window open with its output. It reads the store, not
-    // the props: the card is drawn again after the agents were fetched, but the press that marks the operation taken can be drawn first, with the agent as it was.
     useEffect(() => {
-        const latest = root.agents.find(candidate => candidate.id === agent.id);
-        const ended = latest?.maintenance;
-        if (!latest || !operation?.watching || !operation.accepted || reported.current === operation.id) return;
-        if (!ended || ended.action !== operation.action || ended.state === 'running') return;
-        reported.current = operation.id;
-        setOperation({ ...operation, watching: false });
-        if (ended.state === 'failed') return;
-        setShowUpdate(false);
-        toast.success({
-            title: latest.name,
-            message:
-                ended.message ||
-                (operation.action === 'update'
-                    ? `Updated${latest.version ? ` to ${latest.version}` : ''}`
-                    : `Installed${latest.version ? ` ${latest.version}` : ''}`),
-        });
-    }, [root, operation, agent.id, agent.maintenance]);
+        return () => {
+            const watch = currentOperation(root, agent.id);
+            if (watch) {
+                watch.notify = undefined;
+                watch.onAccepted = undefined;
+                watch.onDropped = undefined;
+                showOperation(watch, agentRef.current, false);
+            }
+        };
+    }, [root, agent.id]);
+    const attach = (watch: ReturnType<typeof operationWatch>) => {
+        watch.onAccepted = () =>
+            setOperation(current => (current?.watching ? { ...current, accepted: true } : current));
+        watch.notify = success => {
+            setOperation(current => (current ? { ...current, watching: false } : current));
+            if (success) setShowUpdate(false);
+        };
+        watch.onDropped = () => {
+            setOperation(undefined);
+            setShowUpdate(false);
+        };
+    };
     const begin = (action: Action, accepted: boolean) => {
         const id = ++operationId.current;
+        const watch = operationWatch(root, agent, action);
+        attach(watch);
         setOperation({ id, action, accepted, watching: true });
         setShowUpdate(true);
-        return id;
+        showOperation(watch, agent, true);
+        if (accepted && !watch.accepted) acceptOperation(root, agent.id, watch);
+        return { id, watch };
     };
-    const maintain = async (action: Action) => {
-        // One at a time: a second press while the first is on its way, or while one runs, must not replace it, nor close its window if the daemon refuses it.
-        if (starting.current || agent.maintenance?.state === 'running') return;
+    const maintain = async (action: Action, mode?: 'global') => {
+        if (starting.current || agent.maintenance?.state === 'running' || currentOperation(root, agent.id)) return;
         starting.current = true;
-        const id = begin(action, false);
-        const taken = await commands.maintain(action);
+        const { watch } = begin(action, false);
+        const taken = await commands.maintain(action, mode);
         starting.current = false;
-        if (taken) setOperation(current => (current?.id === id ? { ...current, accepted: true } : current));
-        else {
-            setOperation(current => (current?.id === id ? undefined : current));
-            setShowUpdate(false);
-        }
+        if (taken) acceptOperation(root, agent.id, watch);
+        else dropOperation(root, agent.id, watch);
     };
-    /** Shows the window of the operation that runs; one the card did not start (another window's, or a bulk update's) is watched from here on. */
     const open = () => {
-        if (agent.maintenance?.state === 'running' && !operation?.watching) begin(agent.maintenance.action, true);
+        const watch = currentOperation(root, agent.id);
+        if (watch) {
+            attach(watch);
+            setOperation({ id: ++operationId.current, action: watch.action, accepted: watch.accepted, watching: true });
+            showOperation(watch, agent, true);
+            setShowUpdate(true);
+        } else if (agent.maintenance?.state === 'running') begin(agent.maintenance.action, true);
         else setShowUpdate(true);
+    };
+    const changeOpen = (visible: boolean) => {
+        setShowUpdate(visible);
+        const watch = currentOperation(root, agent.id);
+        if (watch) showOperation(watch, agent, visible);
     };
     const update = () => void maintain('update');
     const rescanning = commands.pending.has('rescan');
@@ -126,6 +141,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
     const usage = isOn ? agent.usage : undefined;
     const updating =
         (agent.maintenance?.state === 'running' && agent.maintenance.action === 'update') ||
+        watched?.action === 'update' ||
         commands.pending.has('maintain:update');
     // A CLI that updates itself is asked even when nothing says a newer version exists (no release list for it, or it could not be read): it knows.
     const updateUnchecked =
@@ -157,7 +173,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             (agent.release?.state === 'unknown' ||
                                 agent.release?.state === 'current' ||
                                 agent.release?.state === 'checking') && (
-                                <Text as="span" variant="xs" color="secondary">
+                                <Text as="span" variant="xs" color="secondary" className={styles.checkUpdates}>
                                     <Button
                                         variant="inline"
                                         isPending={rescanning || agent.release?.state === 'checking'}
@@ -223,11 +239,12 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             </Button>
                         </Tooltip>
                     )}
-                    {agent.canInstall && agent.maintenance?.state !== 'running' && (
+                    {(agent.canInstall || agent.canInstallGlobally) && agent.maintenance?.state !== 'running' && (
                         <SplitButton
                             variant="filled"
-                            color="primary"
+                            color="secondary"
                             size="sm"
+                            isDisabled={!agent.canInstall}
                             isPending={commands.pending.has('maintain:install')}
                             spinnerPlacement="start"
                             onPress={() => void maintain('install')}
@@ -240,6 +257,12 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             menuIcon={rescanning ? <Spinner size="inherit" aria-hidden="true" /> : undefined}
                             menu={
                                 <Menu aria-label="Installation actions" size="sm">
+                                    {agent.canInstallGlobally && (
+                                        <MenuItem
+                                            text="Install globally"
+                                            onAction={() => void maintain('install', 'global')}
+                                        />
+                                    )}
                                     {agent.installGuide && (
                                         <MenuItem
                                             href={agent.installGuide}
@@ -259,7 +282,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                             Install
                         </SplitButton>
                     )}
-                    {!agent.canInstall && agent.installGuide && (
+                    {!agent.canInstall && !agent.canInstallGlobally && agent.installGuide && (
                         <>
                             <Button
                                 variant="bordered"
@@ -309,7 +332,9 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                         {agent.maintenanceUnavailable}
                     </Text>
                 )}
-                {agent.maintenance?.state === 'running' && agent.maintenance.action === 'install' && (
+                {((agent.maintenance?.state === 'running' && agent.maintenance.action === 'install') ||
+                    commands.pending.has('maintain:install') ||
+                    watched?.action === 'install') && (
                     <Text as="div" variant="xs" color="secondary" className={styles.signIn} role="status">
                         <Button variant="inline" onPress={open}>
                             Installing
@@ -355,72 +380,64 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 name={`provider-update-${agent.id}`}
                 width={720}
                 isOpen={showUpdate}
-                onOpenChange={setShowUpdate}
+                onOpenChange={changeOpen}
                 closeButton
                 closeOnEscape
                 clickOut
             >
                 <DialogLayout
-                    title={`${action === 'install' ? 'Install' : 'Update'} ${agent.name}`}
-                    description={
-                        running ? (
-                            <span className={styles.operationStatus}>
-                                <Spinner size="xs" aria-hidden="true" />
-                                {action === 'install' ? 'Installing…' : 'Updating…'}
-                            </span>
-                        ) : undefined
+                    title={
+                        <span className={styles.operationStatus}>
+                            {`${action === 'install' ? 'Install' : 'Update'} ${agent.name}`}
+                            {running && <Spinner size="xs" aria-hidden="true" />}
+                        </span>
                     }
                     actions={
-                        terminal?.isRunning && maintenance?.state === 'running' ? (
-                            <Button
-                                variant="bordered"
-                                size="sm"
-                                onPress={() => {
-                                    setShowUpdate(false);
-                                    void terminals.close(terminal);
-                                }}
-                            >
-                                Cancel
-                            </Button>
-                        ) : undefined
+                        <Button variant="bordered" size="sm" onPress={() => changeOpen(false)}>
+                            Close
+                        </Button>
                     }
                 >
-                    {terminal ? (
-                        <div className={styles.operationTerminal}>
-                            <TerminalHost session={terminal} onGone={() => terminals.forget(terminal)} />
+                    <div className={styles.operationTerminal}>
+                        <div className={styles.operationOutput}>
+                            {terminal ? (
+                                <TerminalHost session={terminal} onGone={() => terminals.forget(terminal)} />
+                            ) : (
+                                <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
+                                    {maintenance?.log || maintenance?.message || 'Starting operation'}
+                                </Text>
+                            )}
+                            {maintenance?.state === 'failed' &&
+                                maintenance.message &&
+                                (terminal || maintenance.log) && (
+                                    <Text variant="sm" color="danger">
+                                        {maintenance.message}
+                                    </Text>
+                                )}
                         </div>
-                    ) : (
-                        <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
-                            {maintenance?.log || maintenance?.message || 'Starting operation'}
-                        </Text>
-                    )}
-                    {maintenance && maintenance.state !== 'running' && maintenance.message && (
-                        <Text variant="sm" color={maintenance.state === 'failed' ? 'danger' : 'secondary'}>
-                            {maintenance.message}
-                        </Text>
-                    )}
+                    </div>
                 </DialogLayout>
             </Dialog>
 
-            {usage && (
+            {usage && usage.windows.length > 0 && (
                 <SettingsLayout.Block>
                     <UsageBlock usage={usage} />
                 </SettingsLayout.Block>
             )}
 
-            {(agent.permissions?.presets.length ?? 0) > 0 && (
-                <SettingsLayout.Block data-dim={!isOn || undefined} className={styles.settings}>
+            {isOn && (agent.permissions?.presets.length ?? 0) > 0 && (
+                <SettingsLayout.Block>
                     <PermissionPresets agent={agent} commands={commands} />
                 </SettingsLayout.Block>
             )}
 
-            {settings.length > 0 && (
-                <SettingsLayout.Block data-dim={!isOn || undefined} className={styles.settings}>
+            {isOn && settings.length > 0 && (
+                <SettingsLayout.Block>
                     <ProviderSettings name={agent.name} settings={settings} commands={commands} />
                 </SettingsLayout.Block>
             )}
 
-            <SettingsLayout.Block data-dim={!isOn || undefined} className={styles.settings}>
+            <SettingsLayout.Block>
                 <ProviderAdvanced agent={agent} commands={commands} />
             </SettingsLayout.Block>
         </SettingsLayout.Card>

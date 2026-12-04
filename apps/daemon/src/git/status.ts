@@ -359,6 +359,7 @@ export async function placeStatus(place: Place, options: BaseOptions = {}): Prom
             : commit === undefined
               ? { kind: 'unborn', name: branch }
               : { kind: 'branch', name: branch, commit };
+    const mainWorktree = place.workspace && head.kind === 'branch' ? await compareMainWorktree(place, head) : undefined;
     const truncated = status.truncated || entries.length > MAX_GIT_STATUS_ENTRIES;
 
     return {
@@ -373,7 +374,28 @@ export async function placeStatus(place: Place, options: BaseOptions = {}): Prom
         ...(merging && { merging }),
         ...(rebasing && { rebasing: true as const }),
         base,
+        ...(mainWorktree && { mainWorktree }),
     };
+}
+
+/** Compare the pinned worktree HEAD with the branch actually checked out in the folder. */
+async function compareMainWorktree(
+    place: Place,
+    head: Extract<GitHead, { kind: 'branch' }>
+): Promise<{ branch: string; ahead: number } | undefined> {
+    try {
+        const ref = await gitAnswer(place.folder.path, ['symbolic-ref', '--quiet', 'HEAD']);
+        if (!ref?.startsWith('refs/heads/')) return undefined;
+        const branch = ref.slice('refs/heads/'.length);
+        if (!branch || branch === head.name) return undefined;
+        const target = await commitAt(place.path, `refs/heads/${branch}`);
+        if (!target) return undefined;
+        const count = await gitAnswer(place.path, ['rev-list', '--count', `${target}..${head.commit}`]);
+        if (!count || !/^\d+$/.test(count)) return undefined;
+        return { branch, ahead: Number(count) };
+    } catch {
+        return undefined;
+    }
 }
 
 /** A merge that is in progress, with how many paths are still unmerged and the first line of the message git prepared. Nothing when no merge is. */

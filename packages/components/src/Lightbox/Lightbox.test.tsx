@@ -1,0 +1,341 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import Modal from '../Modal/Modal';
+import { Lightbox, type LightboxImage } from './Lightbox';
+
+// Browsers mark a cancelled animation's `finished` rejection as handled; happy-dom does not.
+const cancelAnimation = Animation.prototype.cancel;
+
+Animation.prototype.cancel = function (this: Animation) {
+    this.finished.catch(() => undefined);
+    cancelAnimation.call(this);
+};
+
+let host: HTMLDivElement;
+let root: Root;
+
+async function nextFrame() {
+    await act(async () => {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+    });
+}
+
+async function closeAll() {
+    await act(async () => {
+        await Promise.all(Modal.opened.map(modal => modal.close(false, { restoreFocus: false })));
+    });
+}
+
+const GALLERY: LightboxImage[] = ['a', 'b', 'c'].map(name => ({
+    src: `https://cdn.test/${name}.png`,
+    alt: `Image ${name}`,
+    ...(name === 'b' ? { description: 'About b' } : {}),
+}));
+
+async function render(src: string, isOpen = true, gallery?: LightboxImage[]) {
+    act(() => {
+        root.render(<Lightbox src={src} alt="Preview" isOpen={isOpen} gallery={gallery} />);
+    });
+    await nextFrame();
+}
+
+function thumbs(): HTMLButtonElement[] {
+    return [...document.body.querySelectorAll<HTMLButtonElement>('[data-slot="lightbox-thumb"]')];
+}
+
+function activeThumb(): number {
+    return thumbs().findIndex(thumb => thumb.hasAttribute('aria-current'));
+}
+
+function pressKey(key: string, init: KeyboardEventInit = {}) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+
+    act(() => {
+        document.body.dispatchEvent(event);
+    });
+
+    return event;
+}
+
+function clickThumb(position: number) {
+    act(() => {
+        thumbs()[position]?.click();
+    });
+}
+
+function stage(): HTMLElement {
+    const element = document.body.querySelector('[data-status]');
+
+    if (!(element instanceof HTMLElement)) {
+        throw new Error('missing lightbox stage');
+    }
+
+    return element;
+}
+
+function image(): HTMLImageElement {
+    const element = stage().querySelector('img');
+
+    if (!element) {
+        throw new Error('missing lightbox image');
+    }
+
+    return element;
+}
+
+function spinner(): Element | null {
+    return document.body.querySelector('[role="status"]');
+}
+
+function fire(type: 'load' | 'error') {
+    act(() => {
+        image().dispatchEvent(new Event(type));
+    });
+}
+
+beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+
+afterEach(async () => {
+    vi.restoreAllMocks();
+    act(() => root.unmount());
+    await closeAll();
+    host.remove();
+});
+
+describe('Lightbox', () => {
+    it('shows a spinner until the image loads', async () => {
+        await render('https://cdn.test/a.png');
+
+        expect(spinner()).not.toBeNull();
+
+        fire('load');
+
+        expect(spinner()).toBeNull();
+        expect(stage().dataset.status).toBe('loaded');
+    });
+
+    it('shows a message instead of a blank stage when the image fails', async () => {
+        await render('https://cdn.test/broken.png');
+        fire('error');
+
+        expect(spinner()).toBeNull();
+        expect(stage().dataset.status).toBe('error');
+        expect(stage().querySelector('[role="alert"]')?.textContent?.trim()).toBeTruthy();
+    });
+
+    it('tries a failed image again when it is reopened', async () => {
+        await render('https://cdn.test/broken.png');
+        fire('error');
+        await render('https://cdn.test/broken.png', false);
+        await closeAll();
+        await render('https://cdn.test/broken.png');
+
+        expect(stage().dataset.status).toBe('loading');
+        expect(spinner()).not.toBeNull();
+    });
+
+    it('loads again for each new src while open', async () => {
+        await render('https://cdn.test/a.png');
+        fire('load');
+
+        await render('https://cdn.test/b.png');
+        expect(spinner()).not.toBeNull();
+        fire('load');
+        expect(spinner()).toBeNull();
+
+        await render('https://cdn.test/a.png');
+        expect(spinner()).not.toBeNull();
+    });
+
+    it('shows an image that finished loading before it mounted', async () => {
+        vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+        vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(640);
+
+        await render('https://cdn.test/cached.png');
+
+        expect(spinner()).toBeNull();
+        expect(stage().dataset.status).toBe('loaded');
+    });
+
+    describe('with a gallery', () => {
+        it('lists a thumbnail per image, marks the open one and shows another when it is clicked', async () => {
+            await render(GALLERY[1]!.src, true, GALLERY);
+
+            expect(thumbs()).toHaveLength(3);
+            expect(activeThumb()).toBe(1);
+            expect(image().src).toBe(GALLERY[1]!.src);
+            expect(image().alt).toBe('Image b');
+
+            clickThumb(2);
+            expect(activeThumb()).toBe(2);
+            expect(image().src).toBe(GALLERY[2]!.src);
+
+            clickThumb(0);
+            expect(image().src).toBe(GALLERY[0]!.src);
+        });
+
+        it('keeps the selected image when earlier previews arrive or disappear', async () => {
+            await render(GALLERY[0]!.src, true, [GALLERY[0]!, GALLERY[2]!]);
+            clickThumb(1);
+            await render(GALLERY[0]!.src, true, GALLERY);
+
+            expect(image().src).toBe(GALLERY[2]!.src);
+            expect(activeThumb()).toBe(2);
+
+            await render(GALLERY[0]!.src, true, [GALLERY[0]!, GALLERY[1]!]);
+            expect(image().src).toBe(GALLERY[0]!.src);
+            expect(activeThumb()).toBe(0);
+        });
+
+        it('steps with the arrow keys and consumes them', async () => {
+            await render(GALLERY[0]!.src, true, GALLERY);
+
+            expect(pressKey('ArrowRight').defaultPrevented).toBe(true);
+            expect(image().src).toBe(GALLERY[1]!.src);
+
+            pressKey('ArrowDown');
+            expect(image().src).toBe(GALLERY[2]!.src);
+
+            pressKey('ArrowLeft');
+            pressKey('ArrowUp');
+            expect(image().src).toBe(GALLERY[0]!.src);
+        });
+
+        it('wraps around past either end', async () => {
+            await render(GALLERY[0]!.src, true, GALLERY);
+
+            pressKey('ArrowLeft');
+            expect(image().src).toBe(GALLERY[2]!.src);
+
+            pressKey('ArrowRight');
+            expect(image().src).toBe(GALLERY[0]!.src);
+        });
+
+        it('loads each image it steps to', async () => {
+            await render(GALLERY[0]!.src, true, GALLERY);
+            fire('load');
+
+            pressKey('ArrowRight');
+
+            expect(stage().dataset.status).toBe('loading');
+            expect(activeThumb()).toBe(1);
+        });
+
+        it('shows the description of the image on show, and none for one without', async () => {
+            await render(GALLERY[0]!.src, true, GALLERY);
+            expect(document.body.textContent).not.toContain('About b');
+
+            pressKey('ArrowRight');
+            expect(document.body.textContent).toContain('About b');
+
+            pressKey('ArrowRight');
+            expect(document.body.textContent).not.toContain('About b');
+        });
+
+        it('lets keys with a modifier pass', async () => {
+            await render(GALLERY[0]!.src, true, GALLERY);
+
+            expect(pressKey('ArrowRight', { shiftKey: true }).defaultPrevented).toBe(false);
+            expect(image().src).toBe(GALLERY[0]!.src);
+        });
+
+        it('starts again from the opened image after it closes', async () => {
+            await render(GALLERY[0]!.src, true, GALLERY);
+            pressKey('ArrowRight');
+            await render(GALLERY[0]!.src, false, GALLERY);
+            await closeAll();
+            await render(GALLERY[0]!.src, true, GALLERY);
+
+            expect(image().src).toBe(GALLERY[0]!.src);
+        });
+
+        it('stops listening to keys once closed', async () => {
+            await render(GALLERY[0]!.src, true, GALLERY);
+            await render(GALLERY[0]!.src, false, GALLERY);
+            await closeAll();
+
+            expect(pressKey('ArrowRight').defaultPrevented).toBe(false);
+        });
+    });
+
+    describe('with one image', () => {
+        it('has no thumbnails and leaves the arrow keys alone', async () => {
+            await render('https://cdn.test/a.png');
+
+            expect(thumbs()).toHaveLength(0);
+            expect(pressKey('ArrowRight').defaultPrevented).toBe(false);
+        });
+
+        it('shows its description', async () => {
+            act(() => {
+                root.render(
+                    <Lightbox src="https://cdn.test/a.png" alt="Preview" description="Why it matters" isOpen />
+                );
+            });
+            await nextFrame();
+
+            expect(document.body.textContent).toContain('Why it matters');
+        });
+
+        it('ignores a gallery that does not hold the opened image', async () => {
+            await render('https://cdn.test/elsewhere.png', true, GALLERY);
+
+            expect(image().src).toBe('https://cdn.test/elsewhere.png');
+            expect(thumbs()).toHaveLength(0);
+        });
+    });
+
+    describe('with a very tall image', () => {
+        async function renderTall(gallery?: LightboxImage[]) {
+            vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+            vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(1000);
+            vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(4000);
+
+            await render(GALLERY[0]!.src, true, gallery);
+        }
+
+        it('lets the stage scroll', async () => {
+            await renderTall();
+
+            expect(stage().hasAttribute('data-long')).toBe(true);
+        });
+
+        it('scrolls with up and down instead of stepping, and still steps with left and right', async () => {
+            const scrollBy = vi.spyOn(HTMLElement.prototype, 'scrollBy').mockImplementation(() => undefined);
+
+            await renderTall(GALLERY);
+
+            expect(pressKey('ArrowDown').defaultPrevented).toBe(true);
+            expect(scrollBy).toHaveBeenCalledWith(expect.objectContaining({ top: expect.any(Number) }));
+            expect(image().src).toBe(GALLERY[0]!.src);
+
+            pressKey('ArrowRight');
+            expect(image().src).toBe(GALLERY[1]!.src);
+        });
+
+        it('leaves up and down alone for a single tall image with nothing to step to', async () => {
+            vi.spyOn(HTMLElement.prototype, 'scrollBy').mockImplementation(() => undefined);
+            await renderTall();
+
+            expect(pressKey('ArrowRight').defaultPrevented).toBe(false);
+        });
+    });
+
+    it('shows the title under the image and offers a close button', async () => {
+        act(() => {
+            root.render(<Lightbox src="https://cdn.test/a.png" alt="Preview" label="Heritage print shop" isOpen />);
+        });
+        await nextFrame();
+
+        expect(document.body.textContent).toContain('Heritage print shop');
+        expect(document.body.querySelector('[data-modal-close]')).not.toBeNull();
+    });
+});

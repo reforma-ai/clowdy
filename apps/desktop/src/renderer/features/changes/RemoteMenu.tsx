@@ -8,8 +8,10 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
 import { MERGE_LABELS, openBranchMergeDialog } from './BranchMergeDialog';
+import { baseDisplayName } from './baseName';
 import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBasePicker } from './ComparisonBasePicker';
+import { changeComparisonBase } from './changeComparisonBase';
 import { commitsWords, isFetchFirst, remoteActions, type SyncView, syncButton, updateFromBase } from './changesActions';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import styles from './RemoteMenu.module.css';
@@ -108,14 +110,32 @@ export function RemoteMenu({
     checkoutBranch?: string;
     model: PlaceChanges;
 }) {
-    const { transport } = useRootStore();
+    const root = useRootStore();
+    const { transport } = root;
     const remote = useRemoteActions(facts);
     const now = useNow();
     const anchor = useRef<HTMLDivElement>(null);
     const [baseOpen, setBaseOpen] = useState(false);
     const detailId = useId();
     const status = facts.status.value;
-    const view = syncButton(status, remote.running, now, remote.syncPhase);
+    const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
+    const destination = facts.key.workspaceId && checkoutBranch !== current ? checkoutBranch : undefined;
+    const normalView = syncButton(status, remote.running, now, remote.syncPhase);
+    const mainComparison = status?.isRepository ? status.mainWorktree : undefined;
+    const mergePrimary =
+        normalView?.kind === 'fetch' &&
+        !!destination &&
+        current !== undefined &&
+        mainComparison?.branch === destination &&
+        mainComparison.ahead > 0 &&
+        !facts.status.stale &&
+        !facts.status.loading;
+    const view: SyncView | undefined =
+        facts.changingBase && normalView
+            ? { kind: 'running', label: 'Changing base' }
+            : mergePrimary && normalView
+              ? { ...normalView, label: 'Merge into main worktree…', action: undefined }
+              : normalView;
 
     const failure = remote.failure;
     useEffect(() => {
@@ -137,14 +157,15 @@ export function RemoteMenu({
     const update = updateFromBase(status);
     const { running, notice } = remote;
     const creating = facts.creatingPullRequest;
-    const off = running === undefined && (creating || view.action === undefined || facts.switching);
+    const off =
+        running === undefined &&
+        !facts.changingBase &&
+        (creating || (!mergePrimary && view.action === undefined) || facts.switching);
     const offHint = creating
         ? 'A pull request is being created'
         : facts.switching
           ? 'The branch is being changed'
           : view.title;
-    const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
-    const destination = facts.key.workspaceId && checkoutBranch !== current ? checkoutBranch : undefined;
     const hasOrigin = status?.isRepository === true && status.origin;
     const updateBlocked = !hasOrigin || facts.switching || creating || remote.isPending('update');
     const tip = off || running !== undefined ? undefined : view.title;
@@ -155,10 +176,12 @@ export function RemoteMenu({
         !base && facts.status.loading
             ? 'Loading…'
             : base?.state === 'no_base' && selectedBase
-              ? `${selectedBase} (unavailable)`
+              ? `${baseDisplayName(selectedBase)} (unavailable)`
               : base?.state === 'no_merge_base'
-                ? `${base.name} (no common history)`
-                : (selectedBase ?? 'Unavailable');
+                ? `${baseDisplayName(base.name)} (no common history)`
+                : selectedBase !== undefined
+                  ? baseDisplayName(selectedBase)
+                  : 'Unavailable';
     const sync = () => {
         if (current !== undefined) void remote.sync({ branch: current });
     };
@@ -206,7 +229,7 @@ export function RemoteMenu({
                 contentClassName={styles.content}
                 isDisabled={off}
                 disabledReason={off ? offHint : undefined}
-                isPending={running !== undefined}
+                isPending={running !== undefined || facts.changingBase}
                 spinnerPlacement="none"
                 aria-label={view.label}
                 aria-describedby={detail ? detailId : undefined}
@@ -215,11 +238,12 @@ export function RemoteMenu({
                 tooltipDisabled
                 tooltipPlacement="bottom"
                 onPress={() => {
-                    if (creating || facts.switching) return;
-                    if (view.action === 'sync') sync();
+                    if (creating || facts.switching || facts.changingBase) return;
+                    if (mergePrimary) run('merge-into-checkout');
+                    else if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);
                 }}
-                isMenuDisabled={creating}
+                isMenuDisabled={creating || facts.changingBase}
                 menuLabel="More source control actions"
                 menuTooltip="Source control actions"
                 menuWidth={220}
@@ -252,6 +276,7 @@ export function RemoteMenu({
                             icon={<Version aria-hidden="true" />}
                             preserveLabel
                             text="Change base"
+                            isDisabled={remote.busy}
                             endAffix={
                                 <Text variant="xs" color="secondary" truncate title={baseLabel}>
                                     {baseLabel}
@@ -291,13 +316,19 @@ export function RemoteMenu({
                 ) : (
                     <Counts ahead={view.ahead} behind={view.behind} />
                 )}
-                {running !== undefined && <Spinner size="xxs" className={styles.spinner} aria-hidden />}
+                {(running !== undefined || facts.changingBase) && (
+                    <Spinner size="xxs" className={styles.spinner} aria-hidden />
+                )}
             </SplitButton>
             {baseOpen && (
                 <ComparisonBasePicker
                     facts={facts}
                     selected={selectedBase}
                     anchor={anchor.current}
+                    onPick={base => {
+                        setBaseOpen(false);
+                        void changeComparisonBase(root, facts, base);
+                    }}
                     onClose={() => setBaseOpen(false)}
                 />
             )}

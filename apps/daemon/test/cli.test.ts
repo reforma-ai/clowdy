@@ -674,6 +674,14 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect((await json(`clowdy chat find ${target.id} --text assistant`)).matches).toMatchObject([
             { field: '/text', excerpt: 'assistant' },
         ]);
+        const liveField = await json(
+            `clowdy chat field ${target.id} --item ${selected.id} --field /text --offset 18000`
+        );
+        expect(liveField.text.startsWith('needle')).toBe(true);
+        const liveHistory = await json(`clowdy chat read ${target.id} --limit 1`);
+        expect(liveHistory.messages.some((message: { text?: string }) => message.text === 'later-only assistant')).toBe(
+            true
+        );
         expect(h.store.headCursor()).toBe(before);
         const other = h.ok('chat.create', { projectId: h.openRepo('private-find').id, title: 'Private' }).chat as Chat;
         expect((await shell(`clowdy chat find ${other.id} --text needle`)).code).toBe(1);

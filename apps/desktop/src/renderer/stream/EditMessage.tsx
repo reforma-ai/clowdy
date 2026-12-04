@@ -22,7 +22,7 @@ export interface EditMessageProps {
  */
 export function EditMessage({ turn, onCancel, children }: EditMessageProps) {
     return (
-        <div className={styles.root} role="group" aria-label="Editing message" data-turn={turn}>
+        <div className={styles.root} role="group" aria-label="Editing message" data-turn={turn} data-message-id={turn}>
             <div className={styles.cap}>
                 <EditPen aria-hidden className={styles.icon} />
                 <Text variant="xs" className={styles.title}>

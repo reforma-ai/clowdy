@@ -121,7 +121,7 @@ describe('what the reading area shows', () => {
         expect(listStateOf(model)).toEqual({
             kind: 'empty',
             title: 'No changes',
-            description: 'Nothing differs from origin/main',
+            description: 'Nothing differs from main',
         });
     });
 

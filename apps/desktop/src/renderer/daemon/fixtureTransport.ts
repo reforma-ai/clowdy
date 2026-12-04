@@ -120,6 +120,7 @@ import type {
     ProjectWorkspaceInfo,
     QueuedMessage,
     QueuedMessageMode,
+    ReplyReference,
     RootSnapshot,
     Run,
     RunId,
@@ -227,6 +228,7 @@ function userBody(item: QueuedMessage): StreamItemBody {
     return {
         kind: 'user',
         text,
+        ...(item.reply && { reply: item.reply }),
         ...(item.attachments && { attachments: item.attachments }),
         ...(item.from && { from: item.from }),
     };
@@ -490,6 +492,15 @@ export class FixtureTransport implements Transport {
         return structuredClone(fixtureProjectWorktrees(this.#project(projectId), this.#data));
     }
 
+    async getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
+        const { head, workspace } = this.#gitPlace(projectId, place);
+        const git = fixtureGitStatus(head, workspace, this.#gitWrites.settledOf(place.workspaceId ?? ''));
+        if (!git.isRepository) return {};
+        return git.head.kind === 'detached'
+            ? { branch: git.head.commit.slice(0, 7), detached: true }
+            : { branch: git.head.name };
+    }
+
     async getGitStatus(projectId: ProjectId, place: PlaceRef): Promise<GitStatus> {
         const { folder, head, workspace } = this.#gitPlace(projectId, place);
 
@@ -529,6 +540,24 @@ export class FixtureTransport implements Transport {
         }
 
         if (!workspace) return structuredClone(this.#branches.dirtied(status));
+
+        if (status.isRepository && status.head.kind === 'branch' && head && !head.detached) {
+            const checkout = this.#branches.list(this.#branchPlace(projectId, folder, head, undefined));
+            const target = checkout.local.find(branch => branch.current)?.name;
+            if (target && target !== status.head.name) {
+                const sourceKey = `${projectId}/${folder.id}/${status.head.name}`;
+                const targetKey = `${projectId}/${folder.id}/${target}`;
+                const sourceCommit =
+                    this.#branchMerges.get(sourceKey)?.commit ??
+                    this.#gitRemote.updatedHeadOf(remotePlace)?.commit ??
+                    mergeCommitId(`refs/heads/${sourceKey}`);
+                const merged = this.#branchMerges.get(targetKey);
+                status.mainWorktree = {
+                    branch: target,
+                    ahead: merged?.sourceCommit === sourceCommit ? 0 : FIXTURE_GIT_COMMITS.length,
+                };
+            }
+        }
 
         if (this.#branches.merged && status.isRepository && status.base.state === 'ready')
             status.base = { ...status.base, ahead: 0, commits: [] };
@@ -754,6 +783,9 @@ export class FixtureTransport implements Transport {
 
         const sourceCommit =
             (isRemote ? undefined : this.#branchMerges.get(refKey(source))?.commit) ??
+            (source === current
+                ? this.#gitRemote.updatedHeadOf(this.#remotePlace(head, workspace, place))?.commit
+                : undefined) ??
             mergeCommitId(refKey(isRemote ? `refs/remotes/${source}` : `refs/heads/${source}`));
         const targetCommit = merged?.commit ?? mergeCommitId(refKey(`refs/heads/${target}`));
         const outgoingConflict = request.direction === 'into' && this.#branches.mergeConflict;
@@ -2523,6 +2555,7 @@ export class FixtureTransport implements Transport {
                 const chat: Chat = {
                     id,
                     projectId: command.projectId,
+                    ...(command.sideChat && { sideChat: true }),
                     title: command.title ?? task?.title ?? 'New chat',
                     mode: command.mode ?? 'autopilot',
                     ...(command.engine && { engine: command.engine }),
@@ -2737,7 +2770,8 @@ export class FixtureTransport implements Transport {
                     command.chatId,
                     command.text,
                     command.attachmentIds ?? [],
-                    command.mode ?? 'queue'
+                    command.mode ?? 'queue',
+                    command.reply
                 );
             case 'chat.removeQueued':
                 return this.#removeQueued(command.chatId, command.itemId, command.keepFiles === true);
@@ -2750,7 +2784,13 @@ export class FixtureTransport implements Transport {
             case 'chat.fork':
                 return this.#forkChat(command.chatId, command.itemId);
             case 'chat.edit':
-                return this.#editMessage(command.chatId, command.itemId, command.text, command.attachmentIds ?? []);
+                return this.#editMessage(
+                    command.chatId,
+                    command.itemId,
+                    command.text,
+                    command.attachmentIds ?? [],
+                    command.reply
+                );
 
             case 'task.location.add':
             case 'task.location.update':
@@ -2933,7 +2973,14 @@ export class FixtureTransport implements Transport {
             }
             case 'agent.maintain': {
                 const agent = data.agents.find(candidate => candidate.id === command.id);
-                if (!agent || (command.action === 'install' ? !agent.canInstall : !agent.canUpdate))
+                if (command.mode === 'global' && !agent?.canInstallGlobally)
+                    return fail('invalid', 'Global installation is not available');
+                if (
+                    !agent ||
+                    (command.action === 'install'
+                        ? !(command.mode === 'global' ? agent.canInstallGlobally : agent.canInstall)
+                        : !agent.canUpdate)
+                )
                     return fail('invalid', 'Automatic installation is not available');
                 if (agent.maintenance?.state === 'running')
                     return fail('conflict', 'An installation is already running');
@@ -3180,7 +3227,13 @@ export class FixtureTransport implements Transport {
         return ok({ project: structuredClone(project) });
     }
 
-    #sendMessage(chatId: string, rawText: string, attachmentIds: string[], mode: QueuedMessageMode): Outcome {
+    #sendMessage(
+        chatId: string,
+        rawText: string,
+        attachmentIds: string[],
+        mode: QueuedMessageMode,
+        reply?: ReplyReference
+    ): Outcome {
         const data = this.#data;
         const chat = data.chats.find(candidate => candidate.id === chatId);
         const text = rawText.trim();
@@ -3217,6 +3270,7 @@ export class FixtureTransport implements Transport {
                 id: this.#id('q'),
                 mode,
                 text,
+                ...(reply && { reply }),
                 ...(attachments.length > 0 && { attachments }),
                 content: text,
                 createdAt: Date.now(),
@@ -3257,7 +3311,12 @@ export class FixtureTransport implements Transport {
         }
 
         this.#emit(chat.projectId, { type: 'chat.upserted', chat });
-        this.#startTurn(chat, run, { kind: 'user', text, ...(attachments.length > 0 && { attachments }) });
+        this.#startTurn(chat, run, {
+            kind: 'user',
+            text,
+            ...(reply && { reply }),
+            ...(attachments.length > 0 && { attachments }),
+        });
 
         return ok({ chatId: chat.id, runId: run.id });
     }
@@ -3364,7 +3423,13 @@ export class FixtureTransport implements Transport {
      * a new session (none for the first message of the chat) and forgets its context reading, `stream.truncated` is announced, and the new text goes as an
      * ordinary turn, so the new message takes the freed number under a new id. Everything is checked before anything changes.
      */
-    #editMessage(chatId: string, itemId: string, rawText: string, attachmentIds: string[]): Outcome {
+    #editMessage(
+        chatId: string,
+        itemId: string,
+        rawText: string,
+        attachmentIds: string[],
+        reply?: ReplyReference
+    ): Outcome {
         const data = this.#data;
         const chat = data.chats.find(candidate => candidate.id === chatId);
 
@@ -3451,7 +3516,7 @@ export class FixtureTransport implements Transport {
         if (chat.forkedFrom && chat.forkedFrom.atSeq >= edited.seq)
             chat.forkedFrom = { ...chat.forkedFrom, atSeq: edited.seq - 1 };
 
-        return this.#sendMessage(chat.id, rawText, attachmentIds, 'queue');
+        return this.#sendMessage(chat.id, rawText, attachmentIds, 'queue', reply);
     }
 
     /** A turn of a chat's orchestrator: the message that starts it, a canned reply, and the end of the turn, after which the queue gives the next one. */

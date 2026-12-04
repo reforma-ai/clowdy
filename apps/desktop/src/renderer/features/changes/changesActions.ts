@@ -1,3 +1,5 @@
+import { baseDisplayName } from './baseName';
+
 import type {
     GitBase,
     GitHubRepo,
@@ -294,7 +296,7 @@ export const RUNNING_WORDS: Record<RemoteActionId, string> = {
 export function githubBaseName(base: GitBase | undefined): string | undefined {
     if (base?.state !== 'ready' && base?.state !== 'no_merge_base') return undefined;
 
-    const name = base.name.startsWith(`${ORIGIN}/`) ? base.name.slice(ORIGIN.length + 1) : base.name;
+    const name = baseDisplayName(base.name);
 
     return /^[0-9a-f]{7,40}$/i.test(name) ? undefined : name;
 }
@@ -360,7 +362,7 @@ export function pullRequestPushState(status: GitStatus | undefined): 'push' | 'r
     return tracking.upstream.ahead > 0 ? 'push' : 'ready';
 }
 
-/** GitLab chooses the target. Offer its form when the branch can be published to this project under its own name. */
+/** Open GitLab's form with the comparison base as its target when known. */
 export function gitLabMergeRequestLink(
     status: GitStatus | undefined,
     repo: GitHubRepo | undefined
@@ -368,21 +370,26 @@ export function gitLabMergeRequestLink(
     if (repo?.host !== 'gitlab.com' || status?.isRepository !== true || !status.origin || status.head.kind !== 'branch')
         return undefined;
 
-    if (!pullRequestPushState(status)) return undefined;
+    if (!canCreatePullRequest(status)) return undefined;
 
     const project = [...repo.owner.split('/'), repo.name].map(encodeURIComponent).join('/');
     const query = new URLSearchParams({ 'merge_request[source_branch]': status.head.name });
+    const base = githubBaseName(status.base);
+    if ('name' in status.base && status.base.name && !base) return undefined;
+    if (base) query.set('merge_request[target_branch]', base);
     return `https://gitlab.com/${project}/-/merge_requests/new?${query}`;
 }
 
-/** GitHub chooses the base. Offer its form when the branch can be published to this repository under its own name. */
+/** Open GitHub's form with the comparison base when known. */
 export function gitHubPullRequestLink(status: GitStatus | undefined, repo: GitHubRepo | undefined): string | undefined {
     if (repo?.host !== 'github.com' || status?.isRepository !== true || !status.origin || status.head.kind !== 'branch')
         return undefined;
 
-    if (!pullRequestPushState(status)) return undefined;
+    if (!canCreatePullRequest(status)) return undefined;
 
-    return `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/compare/${encodeURIComponent(status.head.name)}?quick_pull=1`;
+    const base = githubBaseName(status.base);
+    if ('name' in status.base && status.base.name && !base) return undefined;
+    return `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/compare/${base ? `${encodeURIComponent(base)}...` : ''}${encodeURIComponent(status.head.name)}?quick_pull=1`;
 }
 
 /** What a commit goes to: the branch checked out (`detached HEAD` for none), and whether it is the branch the work is compared with, which is where a commit goes straight to the base. */

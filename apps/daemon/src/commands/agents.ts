@@ -84,9 +84,9 @@ export const agentsHandlers: Pick<
 
             return { provider };
         }),
-    'agent.maintain': (services, { id, action }) => {
+    'agent.maintain': (services, { id, action, mode }) => {
         try {
-            services.providers.maintain(id, action);
+            services.providers.maintain(id, action, mode);
         } catch (error) {
             throw invalid(error instanceof Error ? error.message : String(error));
         }

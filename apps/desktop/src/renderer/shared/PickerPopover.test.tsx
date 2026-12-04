@@ -28,12 +28,14 @@ function Owner({
     anchor = true,
     options = OPTIONS,
     empty,
+    loading,
     footer,
 }: {
     selectedIds?: string[];
     anchor?: boolean;
     options?: PickerOption[];
     empty?: string;
+    loading?: boolean;
     footer?: string;
 }) {
     const [isOpen, setIsOpen] = useState(true);
@@ -47,6 +49,7 @@ function Owner({
                 aria-label="Change status"
                 placeholder="Change status…"
                 empty={empty}
+                loading={loading}
                 footer={footer && <p role="status">{footer}</p>}
                 onPick={id => picks.push(id)}
                 onClose={() => {
@@ -128,12 +131,36 @@ describe('PickerPopover', () => {
         expect(document.body.textContent).toContain('Nothing found');
     });
 
-    it('says what the owner says when nothing is left, and what it says when there is nothing to list yet', async () => {
-        await open({ options: [], empty: 'Loading branches' });
+    it('says what the owner says when there is nothing to list', async () => {
+        await open({ options: [], empty: 'No branches to show' });
 
         expect(rows()).toHaveLength(0);
-        expect(document.body.textContent).toContain('Loading branches');
+        expect(document.body.textContent).toContain('No branches to show');
         expect(document.body.textContent).not.toContain('Nothing found');
+    });
+
+    it('shows a spinner with no words at the end of the search field while the options are read, and nothing under it', async () => {
+        await open({ options: [], empty: 'No branches to show', loading: true });
+
+        const spinner = search().closest('[role="group"]')?.querySelector('[role="status"]');
+
+        expect(spinner).not.toBeNull();
+        expect(spinner?.textContent).toBe('');
+        expect(spinner?.getAttribute('slot')).toBe('suffix');
+        expect(rows()).toHaveLength(0);
+        expect(document.body.textContent).not.toContain('No branches to show');
+        expect(document.body.textContent).not.toContain('Nothing found');
+    });
+
+    it('keeps the options on show with the spinner while they are read again, and drops the spinner once they are', async () => {
+        await open({ loading: true });
+
+        expect(rows()).toHaveLength(OPTIONS.length);
+        expect(document.body.querySelectorAll('[data-picker-popover] [role="status"]')).toHaveLength(1);
+
+        await act(async () => root.render(<Owner loading={false} />));
+
+        expect(document.body.querySelector('[data-picker-popover] [role="status"]')).toBeNull();
     });
 
     it('draws what the owner gives as a footer under the list, inside the popover', async () => {

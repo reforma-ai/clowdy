@@ -3,6 +3,8 @@ import { Menu, MenuItem } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
+import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { observable, runInAction } from 'mobx';
@@ -102,6 +104,14 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         const gitFacts = gitFactsOf(transport);
         const release = gitFacts.observe(facts.key);
         const request = kind === 'generated' ? new AbortController() : undefined;
+        const progress = request
+            ? toast.progress({
+                  title: 'Creating pull request',
+                  total: 1,
+                  initialValue: null,
+                  format: () => 'Creating pull request',
+              })
+            : undefined;
         runInAction(() => {
             facts.creatingPullRequest = true;
             creation.request = request;
@@ -177,6 +187,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     },
                     request?.signal
                 );
+                toast.success({ message: 'Pull request created' });
             } else if (link) {
                 openEffects.openUrl(link);
             }
@@ -189,6 +200,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     });
                 });
         } finally {
+            progress?.close();
             runInAction(() => {
                 creation.phase = undefined;
                 creation.request = undefined;
@@ -228,6 +240,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                                 : 'Opening GitLab'
                             : 'Create merge request'}
                     </Text>
+                    {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
                 </Button>
             </>
         );
@@ -262,6 +275,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                         : 'Opening GitHub'
                     : 'Create PR on GitHub'}
             </Text>
+            {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
         </Button>
     );
 

@@ -590,6 +590,7 @@ export async function removeChatWorkspace(
             if (activeRunInWorktree(store, record.path)) {
                 throw conflict('A run is still working in this worktree');
             }
+            store.assertIdleSessionsStopped({ chatIds: allowed, path: record.path });
             const release = reserveRemoval(store, chat.projectId, record.path, allowed);
             try {
                 await removeWorktreeAndBranch(store, config, verdict);
@@ -836,6 +837,8 @@ export async function removeWorktree(
             if (activeRunInWorktree(store, request.path)) {
                 throw conflict('A run is still working in this worktree');
             }
+
+            store.assertIdleSessionsStopped({ chatIds: affected.ids, path: request.path });
 
             const record = current.record;
             if (record) mark(record.id);

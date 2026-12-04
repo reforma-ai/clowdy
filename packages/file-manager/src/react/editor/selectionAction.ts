@@ -122,7 +122,7 @@ export function selectionAction({ label, onAction }: SelectionActionOptions): Ex
                 Button,
                 {
                     variant: 'filling',
-                    size: 'sm',
+                    size: 'xs',
                     preventFocusOnPress: true,
                     'aria-label': label,
                     onPress: () => run(view, onAction),

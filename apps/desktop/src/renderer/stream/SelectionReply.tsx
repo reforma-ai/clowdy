@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Hotkey } from '@clowdy/components/Hotkey';
-import { Reply } from '@clowdy/icons/14';
+import { Separator } from '@clowdy/components/Separator';
+import { NewChat, Reply } from '@clowdy/icons/14';
 import { type MouseEvent, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -14,6 +15,7 @@ export interface SelectionReplyProps {
     scope: RefObject<HTMLElement | null>;
     /** Reply: called with the selected words as they are drawn. The caller quotes them and moves the focus. */
     onReply: (text: string) => void;
+    onSideChat?: (itemId: string, text: string) => void;
 }
 
 /**
@@ -24,12 +26,12 @@ export interface SelectionReplyProps {
  * still selected when it acts. It quotes what is drawn, not the Markdown it came from: a part of a message cannot be traced back to its source, so a whole
  * message is quoted from its row instead.
  */
-export function SelectionReply({ scope, onReply }: SelectionReplyProps) {
+export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyProps) {
     const [selected, setSelected] = useState<SelectedText | null>(null);
     const box = useRef<HTMLDivElement>(null);
     const hotkeyScope = `selection-reply-${useId()}`;
     const reply = (text: string) => {
-        window.getSelection()?.removeAllRanges();
+        scope.current?.ownerDocument.getSelection()?.removeAllRanges();
         setSelected(null);
         onReply(text);
     };
@@ -48,6 +50,9 @@ export function SelectionReply({ scope, onReply }: SelectionReplyProps) {
     );
 
     useEffect(() => {
+        const document = scope.current?.ownerDocument;
+        const window = document?.defaultView;
+        if (!document || !window) return;
         let frame = 0;
         let pressed = false;
 
@@ -137,7 +142,7 @@ export function SelectionReply({ scope, onReply }: SelectionReplyProps) {
         >
             <Button
                 variant="filling"
-                size="sm"
+                size="xs"
                 preventFocusOnPress
                 onPress={() => {
                     // Clear before the caller moves focus, so clearing cannot take the composer's caret.
@@ -148,7 +153,25 @@ export function SelectionReply({ scope, onReply }: SelectionReplyProps) {
                 Reply
                 <Hotkey hotkey={commandPresses(command)[0]} />
             </Button>
+            {onSideChat && selected.itemId && (
+                <>
+                    <Separator orientation="vertical" spacing="xs" aria-hidden="true" />
+                    <Button
+                        variant="filling"
+                        size="xs"
+                        preventFocusOnPress
+                        onPress={() => {
+                            scope.current?.ownerDocument.getSelection()?.removeAllRanges();
+                            setSelected(null);
+                            onSideChat(selected.itemId!, selected.text);
+                        }}
+                    >
+                        <NewChat />
+                        Open in Ask
+                    </Button>
+                </>
+            )}
         </div>,
-        document.body
+        scope.current?.ownerDocument.body ?? document.body
     );
 }

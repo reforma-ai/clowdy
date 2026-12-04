@@ -70,7 +70,7 @@ export function useRowContextMenu({ rowSelector, isKnown }: UseRowContextMenuOpt
 
         const rect = row.getBoundingClientRect();
 
-        menu.openAt(rect.left, rect.bottom);
+        menu.openAt(rect.left, rect.bottom, row.ownerDocument);
     };
 
     return { ...menu, areaProps: { onContextMenu, onKeyDown }, rowKey };

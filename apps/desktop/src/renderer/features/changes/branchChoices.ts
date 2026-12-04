@@ -37,7 +37,8 @@ export function heldRowWords(holder: GitBranchHolder, home: string | undefined):
 }
 
 /**
- * Pin the default branch above the recent and remaining branches. Prefer local rows and show the rest from origin with their remote prefix.
+ * Pin the default branch above the recent and remaining branches. Prefer local rows and show the rest from origin with their remote prefix, except for a comparison, which names a
+ * branch the same way whether it is local or only on origin (its id still says which ref it is).
  * Branches checked out in another worktree go last, with the reason under each name.
  */
 export function branchOptions(listing: BranchListing, home?: string, comparison = false): PickerOption[] {
@@ -51,7 +52,7 @@ export function branchOptions(listing: BranchListing, home?: string, comparison 
 
         const local = localByName.get(name);
 
-        if ((!local && !remoteNames.has(name)) || (comparison && !local)) return;
+        if (!local && !remoteNames.has(name)) return;
 
         taken.add(name);
 
@@ -67,7 +68,7 @@ export function branchOptions(listing: BranchListing, home?: string, comparison 
         } else {
             options.push({
                 id: comparison && !local ? `origin/${name}` : name,
-                label: local ? name : `origin/${name}`,
+                label: local || comparison ? name : `origin/${name}`,
                 group,
             });
         }
@@ -81,14 +82,7 @@ export function branchOptions(listing: BranchListing, home?: string, comparison 
 
     for (const name of localByName.keys()) add(name, otherGroup);
 
-    if (comparison) {
-        // A comparison can target either ref, even when a local branch tracks it.
-        for (const { name } of listing.origin ?? listing.remote) {
-            options.push({ id: `origin/${name}`, label: `origin/${name}`, group: otherGroup });
-        }
-    } else {
-        for (const name of remoteNames) add(name, otherGroup);
-    }
+    for (const name of remoteNames) add(name, otherGroup);
 
     return [...options, ...unavailable];
 }

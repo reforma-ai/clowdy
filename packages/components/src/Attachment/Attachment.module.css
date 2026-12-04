@@ -57,6 +57,10 @@
         }
     }
 
+    .attachment[draggable='true'] {
+        -webkit-user-drag: element;
+    }
+
     @media (hover: hover) {
         .attachment.pressable {
             transition:
@@ -110,6 +114,19 @@
     }
 
     /* Behind the bitmap only: transparent pixels need a checker. Icon previews stay flat. */
+    .previewImageContainer {
+        position: relative;
+    }
+
+    .previewImageLoading {
+        position: absolute;
+        inset: 0;
+    }
+
+    .previewImg[data-image-loading] {
+        visibility: hidden;
+    }
+
     .previewImg {
         border-radius: calc(var(--attachment-radius) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
@@ -144,7 +161,7 @@
         opacity: 1;
     }
 
-    /* Spinner only, in place of the image or file icon. */
+    /* Neutral placeholder while the file is loading. */
     .previewLoading {
         flex-shrink: 0;
     }
@@ -186,11 +203,19 @@
         --clowdy-button-color--hover: var(--color-text);
         border-radius: calc(var(--clowdy-button-radius) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
+        opacity: 0;
+        pointer-events: none;
 
         svg {
             width: var(--spacing-12);
             height: var(--spacing-12);
         }
+    }
+
+    .attachment:hover .removeButton,
+    .attachment:focus-within .removeButton {
+        opacity: 1;
+        pointer-events: auto;
     }
 
     .showMore {

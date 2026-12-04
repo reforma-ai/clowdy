@@ -10,7 +10,7 @@ export interface UseContextMenuResult {
     };
 
     /** Opens the menu at a point of the window, for a press that is not a right-click (a click with ⌘ or Ctrl held, say). */
-    openAt: (clientX: number, clientY: number) => void;
+    openAt: (clientX: number, clientY: number, ownerDocument?: Document) => void;
 
     /** Spread onto `<Popover>` to control open state and positioning. */
     popoverProps: Pick<PopoverProps, 'isOpen' | 'onOpenChange'> & {
@@ -29,7 +29,7 @@ export interface UseContextMenuResult {
  * RAC Popover uses ResizeObserver on the trigger, so the object
  * must satisfy the Element interface enough for `observe()` to work.
  */
-function createVirtualTrigger(x: number, y: number): Element {
+function createVirtualTrigger(x: number, y: number, document: Document): Element {
     const rect = new DOMRect(x, y, 0, 0);
     const element = document.createElement('div');
 
@@ -76,20 +76,20 @@ export function useContextMenu(): UseContextMenuResult {
     const triggerRef = useRef<Element>(null);
     const [isOpen, setIsOpen] = useState(false);
 
-    const openAt = useCallback((clientX: number, clientY: number) => {
+    const openAt = useCallback((clientX: number, clientY: number, ownerDocument: Document = document) => {
         // Remove previous virtual trigger if any
         if (triggerRef.current?.parentNode) {
             triggerRef.current.parentNode.removeChild(triggerRef.current);
         }
 
-        (triggerRef as { current: Element }).current = createVirtualTrigger(clientX, clientY);
+        (triggerRef as { current: Element }).current = createVirtualTrigger(clientX, clientY, ownerDocument);
         setIsOpen(true);
     }, []);
 
     const onContextMenu = useCallback(
         (e: MouseEvent) => {
             e.preventDefault();
-            openAt(e.clientX, e.clientY);
+            openAt(e.clientX, e.clientY, e.currentTarget.ownerDocument);
         },
         [openAt]
     );

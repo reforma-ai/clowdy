@@ -1,6 +1,7 @@
 import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import { Link, Settings } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -201,8 +202,10 @@ export const DelegationPage = observer(function DelegationPage() {
                                 : (selected?.kind ?? (role === 'default' ? 'inherit' : 'default'));
                         const choice = selected?.kind === 'model' ? selected : { engine: models.choice?.engine ?? '' };
                         const options = [
-                            ...(role === 'default' ? [] : [{ id: 'default', label: 'Use default' }]),
-                            { id: 'inherit', label: 'Inherit orchestrator' },
+                            ...(role === 'default'
+                                ? []
+                                : [{ id: 'default', label: 'Use default', icon: <Settings aria-hidden="true" /> }]),
+                            { id: 'inherit', label: 'Inherit orchestrator', icon: <Link aria-hidden="true" /> },
                         ];
                         return (
                             <SettingsLayout.Row

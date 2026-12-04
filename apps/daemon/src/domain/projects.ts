@@ -554,6 +554,8 @@ export function deleteProject(
             throw stillWorking();
         }
 
+        store.assertIdleSessionsStopped({ projectId });
+
         attachments.removeOfProject(projectId);
         deleteProjectRow(store.db, projectId);
         store.emit(projectId, { type: 'project.deleted' });

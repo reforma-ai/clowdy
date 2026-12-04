@@ -54,50 +54,46 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
     }
 
     return (
-        <SettingsLayout.Section title="Chat titles">
-            <SettingsLayout.Card>
-                <SettingsLayout.Row
-                    title="Title provider"
-                    description="The first message of a chat that its agent does not name itself is sent to this provider to write a short title"
-                    footer={
-                        (problem || ownModel || cost) && (
-                            <>
-                                {problem && (
-                                    <Text variant="sm" color="secondary">
-                                        {problem}, so these chats keep the first words of the message
-                                    </Text>
-                                )}
-                                {ownModel && (
-                                    <Text variant="sm" color="secondary">
-                                        {selected?.name} sends the message to the model you set up in it, which keeps it
-                                        on this machine only if that model runs here
-                                    </Text>
-                                )}
-                                {cost && (
-                                    <Text variant="sm" color="secondary">
-                                        {cost}
-                                    </Text>
-                                )}
-                            </>
-                        )
-                    }
-                >
-                    <Select
-                        aria-busy={saving || undefined}
-                        size="sm"
-                        isDisabled={saving || isDisabled}
-                        items={options}
-                        selectedKey={selected?.id ?? FIRST_WORDS}
-                        onSelectionChange={(key: unknown) => {
-                            const choice = options.find(option => option.id === key);
+        <SettingsLayout.Row
+            title="Title provider"
+            description="The first message of a chat that its agent does not name itself is sent to this provider to write a short title"
+            footer={
+                (problem || ownModel || cost) && (
+                    <>
+                        {problem && (
+                            <Text as="p" variant="sm" color="secondary">
+                                {problem}, so these chats keep the first words of the message
+                            </Text>
+                        )}
+                        {ownModel && (
+                            <Text as="p" variant="sm" color="secondary">
+                                {selected?.name} sends the message to the model you set up in it, which keeps it on this
+                                machine only if that model runs here
+                            </Text>
+                        )}
+                        {cost && (
+                            <Text as="p" variant="sm" color="secondary">
+                                {cost}
+                            </Text>
+                        )}
+                    </>
+                )
+            }
+        >
+            <Select
+                aria-busy={saving || undefined}
+                size="sm"
+                isDisabled={saving || isDisabled}
+                items={options}
+                selectedKey={selected?.id ?? FIRST_WORDS}
+                onSelectionChange={(key: unknown) => {
+                    const choice = options.find(option => option.id === key);
 
-                            if (choice) void choose(choice.provider);
-                        }}
-                    >
-                        {option => <ListBoxItem id={option.id} text={option.label} />}
-                    </Select>
-                </SettingsLayout.Row>
-            </SettingsLayout.Card>
-        </SettingsLayout.Section>
+                    if (choice) void choose(choice.provider);
+                }}
+            >
+                {option => <ListBoxItem id={option.id} text={option.label} />}
+            </Select>
+        </SettingsLayout.Row>
     );
 }

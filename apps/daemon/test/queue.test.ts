@@ -93,6 +93,39 @@ async function setup(
 const brief = (item: QueuedMessage) => [item.mode, item.text];
 
 describe('a message to a busy orchestrator', () => {
+    test('starts a new conversation with a live source reference', async () => {
+        const { engine, send, bodies } = await setup();
+        const reply = { chatId: 'source-chat', itemId: 'source-item', role: 'assistant' as const, text: 'Original' };
+        const { runId } = send('Explain', { reply });
+        await waitFor(() => engine.turns.length === 1, 'the first turn');
+
+        expect(bodies(runId)).toContainEqual({ kind: 'user', text: 'Explain', reply });
+        expect(engine.turns[0]?.prompt).toContain('source-chat');
+        expect(engine.turns[0]?.prompt).toContain('source-item');
+        expect(engine.turns[0]?.prompt).not.toContain('--checkpoint');
+    });
+
+    test('retains a reply reference while queued and gives the agent live source access', async () => {
+        const { engine, send, queue, bodies, start, release } = await setup();
+        const runId = await start();
+        const reply = {
+            chatId: 'source-chat',
+            itemId: 'source-item',
+            role: 'assistant' as const,
+            text: 'Selected text',
+        };
+
+        send('Why?', { mode: 'queue', reply });
+        expect(queue()[0]).toMatchObject({ reply });
+        release(1);
+        await waitFor(() => engine.turns.length === 2, 'the queued turn');
+
+        expect(bodies(runId)).toContainEqual({ kind: 'user', text: 'Why?', reply });
+        expect(engine.turns[1]?.prompt).toContain('source-chat');
+        expect(engine.turns[1]?.prompt).toContain('source-item');
+        expect(engine.turns[1]?.prompt).not.toContain('--checkpoint');
+    });
+
     test('gives a new chat the editor context without putting it in the user bubble', async () => {
         const { engine, send, people, h } = await setup();
         const editorContext = { path: '/work/handoff.md', dirty: false };
@@ -293,9 +326,10 @@ describe('Stop and failure', () => {
 
     test('a turn the daemon lost in a restart holds the queue as failed', async () => {
         const { h, chat, send, start } = await setup();
+        const reply = { chatId: 'source-chat', itemId: 'source-item', role: 'assistant' as const, text: 'Original' };
 
         await start();
-        send('after the restart');
+        send('after the restart', { reply });
         await h.stop();
 
         const restarted = await restartHarness(h, { engines: scriptEngines(new ScriptEngine(gatedTurns().script)) });
@@ -304,7 +338,7 @@ describe('Stop and failure', () => {
 
         expect(getChat(restarted.store.db, chat.id)).toMatchObject({
             queuePaused: 'failed',
-            queue: [{ text: 'after the restart' }],
+            queue: [{ text: 'after the restart', reply }],
         });
 
         // A queue that holds already is not written again by the next start.

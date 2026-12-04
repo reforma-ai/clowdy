@@ -3,6 +3,7 @@ import { observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SETTINGS_COMMAND, SETTINGS_KEYS } from '../features/settings/commands';
+import { sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { SIDE_PANEL_EXPAND_KEYS, SIDE_PANEL_KEYS, sidePanelTabKeys } from '../features/sidePanel';
 import { installDispatcher } from '../hotkeys/dispatcher';
 import { commandHint } from '../hotkeys/react';
@@ -452,6 +453,18 @@ describe('back and forward', () => {
 });
 
 describe('the keymap', () => {
+    it('toggles the floating side chats with the shortcut', () => {
+        const sideChats = sideChatsOf('p');
+        if (sideChats.visible) sideChats.toggle();
+        if (sideChats.docked) sideChats.setDocked(false);
+        if (sideChats.visible) sideChats.toggle();
+
+        press({ key: 'E', code: 'KeyE', metaKey: true, shiftKey: true });
+        expect(sideChats.visible).toBe(true);
+        press({ key: 'E', code: 'KeyE', metaKey: true, shiftKey: true });
+        expect(sideChats.visible).toBe(false);
+    });
+
     it('has no key conflicts and unique ids', () => {
         const probe = createRegistry('win32');
 
@@ -465,6 +478,7 @@ describe('the keymap', () => {
             'help.open',
             'settings.open',
             'chats.new',
+            'sideChats.toggle',
             'sidePanel.toggle',
             'sidePanel.expand',
             'sidePanel.terminal',
@@ -474,6 +488,7 @@ describe('the keymap', () => {
             'sidePanel.tab.docs',
             'sidePanel.tab.terminal',
             'sidePanel.tab.tasks',
+            'sidePanel.tab.browser',
             ...Array.from({ length: PROJECT_SLOTS }, (_, slot) => projectSwitchCommand(slot)),
             'chats.switchRecent',
             'nav.back',
@@ -826,7 +841,7 @@ describe('the tabs of the side panel', () => {
         runInAction(() => {
             screen.shown = true;
         });
-        digit('6');
+        digit('7');
         digit('1', { shiftKey: true });
         digit('1', { metaKey: false });
         digit('1', { altKey: true });
@@ -838,6 +853,7 @@ describe('the tabs of the side panel', () => {
         expect(commandPresses({ keys: sidePanelTabKeys('info') }, 'win32')).toEqual([['ctrl', '0']]);
         expect(commandPresses({ keys: sidePanelTabKeys('terminal') }, 'win32')).toEqual([['ctrl', '4']]);
         expect(commandPresses({ keys: sidePanelTabKeys('tasks') }, 'win32')).toEqual([['ctrl', '5']]);
+        expect(commandPresses({ keys: sidePanelTabKeys('browser') }, 'win32')).toEqual([['ctrl', '6']]);
         expect(commandPresses({ keys: sidePanelTabKeys('changes') }, 'win32')).toEqual([['ctrl', '2']]);
         expect(commandHint('sidePanel.tab.files', registry)).toEqual([['meta', '1']]);
 

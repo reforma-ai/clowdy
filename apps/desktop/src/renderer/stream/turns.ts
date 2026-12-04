@@ -1,3 +1,4 @@
+import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { COMPACT_TOOL } from './compaction';
 import { isImageView } from './imageViews';
 import { isSubagentTool } from './subagents';
@@ -53,7 +54,11 @@ const needsAttention = (item: StreamItem) =>
     item.body.kind === 'question' ||
     (item.body.kind === 'tool' &&
         !isImageView(item.body) &&
-        (isImageGenerationTool(item.body.name) || item.body.images !== undefined || Boolean(item.body.imageError))) ||
+        (Boolean(browserNavigationUrl(item.body)) ||
+            isVisualAction(item.body) ||
+            isImageGenerationTool(item.body.name) ||
+            item.body.images !== undefined ||
+            Boolean(item.body.imageError))) ||
     (item.body.kind === 'approval' && item.body.state === 'open');
 
 function plain(turn: StreamItem[], answer?: StreamItem): StreamBlock[] {
@@ -188,8 +193,9 @@ export function streamBlocks(
 const isRunItem = (item: StreamItem, childCalls: ReadonlySet<string>) =>
     item.body.kind === 'reasoning' ||
     (item.body.kind === 'tool' &&
+        !browserNavigationUrl(item.body) &&
         !isImageGenerationTool(item.body.name) &&
-        item.body.images === undefined &&
+        (item.body.images === undefined || isVisualAction(item.body)) &&
         !item.body.imageError &&
         item.body.name !== COMPACT_TOOL &&
         item.body.name !== WORKSPACE_TOOL &&

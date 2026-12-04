@@ -35,9 +35,16 @@
     cursor: default;
 }
 
+.main[data-has-toggle] > .files {
+    padding-inline-end: var(--spacing-32);
+}
+
+.main[data-has-toggle] > [role='group'] {
+    margin-inline-end: var(--spacing-32);
+}
+
 /* The text stands one step further in than the plates (the card's inset and this margin), and one step down from the card's edge when nothing is above it. */
 .fieldBox {
-    position: relative;
     width: auto;
     margin-inline: var(--spacing-sm);
 }
@@ -58,14 +65,10 @@
     max-height: calc(4 * var(--spacing-20));
 }
 
-.fieldBox[data-has-toggle] .field :global([contenteditable='true']) {
-    padding-inline-end: var(--spacing-32);
-}
-
 .collapse {
     position: absolute;
-    inset-block-start: 0;
-    inset-inline-end: 0;
+    inset-block-start: var(--spacing-sm);
+    inset-inline-end: var(--spacing-sm);
 }
 
 .row {

@@ -1023,10 +1023,11 @@ describe('Fork in a chat', () => {
         const row = forkButtons()[0].closest('[data-message]')!;
 
         expect(row.textContent).toContain(ANSWER);
-        // Reply and Copy stay before it.
+        // Copy and Reply stay before it.
         expect([...row.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual([
-            'Reply',
             'Copy message',
+            'Reply',
+            'Reply in Ask',
             'Fork',
         ]);
     });
@@ -1506,8 +1507,46 @@ describe('Edit in a chat', () => {
         saveDraft('c-2', emptyComposerDoc());
     });
 
+    it('keeps a reply source when editing the words after its quote', async () => {
+        const reply = { chatId: 'c-1', itemId: 'source-item', role: 'assistant' as const, text: 'Original' };
+        await start(undefined, fixtures => {
+            withTurns()(fixtures);
+            const message = fixtures.items['r-orch-2'].find(
+                item => item.body.kind === 'user' && item.body.text === SECOND
+            )!;
+            message.body = { kind: 'user', text: '> Original\n\nWhy?', reply };
+        });
+        await draw('c-2');
+        await openEdit('Why?');
+        await typeIn(editField()!, ' now');
+        const command = stubEdit(() => accepted);
+
+        await act(async () => submitButton()!.click());
+
+        expect(editsSent(command)[0][0]).toMatchObject({ type: 'chat.edit', reply });
+    });
+
+    it('drops the reply source when the edited message no longer contains its quote', async () => {
+        const reply = { chatId: 'c-1', itemId: 'source-item', role: 'assistant' as const, text: 'Original' };
+        await start(undefined, fixtures => {
+            withTurns()(fixtures);
+            const message = fixtures.items['r-orch-2'].find(
+                item => item.body.kind === 'user' && item.body.text === SECOND
+            )!;
+            message.body = { kind: 'user', text: '> Original\n\nWhy?', reply };
+        });
+        await draw('c-2');
+        await openEdit('Why?');
+        await act(async () => editField()!.editor.commands.setContent('<p>Changed</p>'));
+        const command = stubEdit(() => accepted);
+
+        await act(async () => submitButton()!.click());
+
+        expect(editsSent(command)[0][0]).not.toHaveProperty('reply');
+    });
+
     describe('the button', () => {
-        it("is drawn under the person's messages the daemon marked, between Reply and Copy, and under no other", async () => {
+        it("is drawn under the person's messages the daemon marked, after Reply, and under no other", async () => {
             await start(undefined, withTurns());
             await draw('c-2');
 
@@ -1517,9 +1556,9 @@ describe('Edit in a chat', () => {
 
             expect(row.textContent).toContain(FIRST);
             expect([...row.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual([
+                'Copy message',
                 'Reply',
                 'Edit message',
-                'Copy message',
             ]);
             // The steer has a row and no flag.
             expect(

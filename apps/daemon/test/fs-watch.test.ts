@@ -305,34 +305,34 @@ describe('watch', () => {
     });
 });
 
+function watching(files: Record<string, string>, options: ConstructorParameters<typeof FolderWatch>[1]) {
+    const dir = realpathSync(tempDir('watcher'));
+
+    put(dir, files);
+
+    const watcher = new FolderWatch(dir, options);
+    const events: FsWatchEvent[] = [];
+
+    watcher.subscribe({ send: event => events.push(event), end: () => undefined });
+    watcher.start();
+    cleanup.push(() => watcher.close());
+
+    // Files made just before the watch began may still be reported by the platform; a watcher that knows the folder tells nothing of them.
+    const ready = new Promise<void>(resolve =>
+        setTimeout(() => {
+            events.length = 0;
+            resolve();
+        }, 300)
+    );
+
+    return { dir, events, ready };
+}
+
+const cleanup: Array<() => void> = [];
+
+afterEach(() => cleanup.splice(0).forEach(close => close()));
+
 describe('a watcher that cannot tell exactly', () => {
-    function watching(files: Record<string, string>, options: ConstructorParameters<typeof FolderWatch>[1]) {
-        const dir = realpathSync(tempDir('watcher'));
-
-        put(dir, files);
-
-        const watcher = new FolderWatch(dir, options);
-        const events: FsWatchEvent[] = [];
-
-        watcher.subscribe({ send: event => events.push(event), end: () => undefined });
-        watcher.start();
-        cleanup.push(() => watcher.close());
-
-        // Files made just before the watch began may still be reported by the platform; a watcher that knows the folder tells nothing of them.
-        const ready = new Promise<void>(resolve =>
-            setTimeout(() => {
-                events.length = 0;
-                resolve();
-            }, 300)
-        );
-
-        return { dir, events, ready };
-    }
-
-    const cleanup: Array<() => void> = [];
-
-    afterEach(() => cleanup.splice(0).forEach(close => close()));
-
     test('answers a burst bigger than it works through with resync, and goes on telling the changes after it', async () => {
         const { dir, events, ready } = watching({ 'a.txt': '1' }, { maxBurst: 5 });
 
@@ -398,5 +398,103 @@ describe('a watcher that cannot tell exactly', () => {
         // The walk tells 2000 of the 2100 files at most. macOS tells nothing more, so the folder and the 2000 are all; on Linux the inotify watches report the rest of the files too, each path once.
         expect(created.length).toBeLessThanOrEqual(process.platform === 'darwin' ? 2001 : 2101);
         expect(new Set(created.map(change => change.path)).size).toBe(created.length);
+    });
+});
+
+describe('a watcher that watches folder by folder', () => {
+    test('tells a folder deleted and made again for what it holds now, and nothing from node_modules', async () => {
+        const { dir, events, ready } = watching(
+            { 'out/old.txt': '1', 'out/sub/gone.txt': '1', 'keep.txt': '1' },
+            { pruned: true }
+        );
+
+        await ready;
+
+        rmSync(join(dir, 'out'), { recursive: true });
+        put(dir, { 'out/new.txt': '2', 'out/sub/fresh.txt': '3', 'out/node_modules/p/index.js': '4' });
+
+        await waitFor(
+            () => changesOf(events).some(change => change.path === 'out/sub/fresh.txt') && events,
+            'the news'
+        );
+        await new Promise(resolve => setTimeout(resolve, 300));
+
+        expect(sorted(changesOf(events)).map(change => `${change.type} ${change.path}`)).toEqual([
+            'created out/new.txt',
+            'created out/node_modules',
+            'deleted out/old.txt',
+            'created out/sub/fresh.txt',
+            'deleted out/sub/gone.txt',
+        ]);
+    });
+
+    test('goes on telling a folder made after it started, and what is made in it', async () => {
+        const { dir, events, ready } = watching({ 'a.txt': '1' }, { pruned: true });
+
+        await ready;
+
+        put(dir, { 'made/deep/first.txt': '1' });
+        await waitFor(
+            () => changesOf(events).some(change => change.path === 'made/deep/first.txt') && events,
+            'the folder'
+        );
+        await new Promise(resolve => setTimeout(resolve, 300));
+        events.length = 0;
+
+        writeFileSync(join(dir, 'made/deep/second.txt'), '2');
+
+        await waitFor(() => changesOf(events).length > 0 && events, 'the file in the new folder');
+
+        expect(changesOf(events).map(change => `${change.type} ${change.path}`)).toEqual([
+            'created made/deep/second.txt',
+        ]);
+    });
+
+    test('a watch that is lost again and again is restarted after longer and longer pauses, and after a whole start after the shortest', async () => {
+        const watcher = new FolderWatch(realpathSync(tempDir('watcher')), {});
+        const internals = watcher as unknown as {
+            attach(): void;
+            resync(): void;
+            lost(): void;
+            tree?: unknown;
+            restartDelay: number;
+        };
+        const pauses: number[] = [];
+        const realSetTimeout = globalThis.setTimeout;
+        const idle = { watched: () => [], close: () => undefined };
+
+        // The pauses are only recorded, and cut short so that the test need not wait for them.
+        globalThis.setTimeout = ((handler: () => void, ms?: number, ...rest: unknown[]) => {
+            if ((ms ?? 0) < 1000) {
+                return realSetTimeout(handler, ms, ...rest);
+            }
+
+            pauses.push(ms as number);
+
+            return realSetTimeout(handler, 1, ...rest);
+        }) as typeof setTimeout;
+
+        try {
+            // Folder by folder, running out of watches shows after the watch is made: it starts, and is lost before it is whole.
+            internals.attach = function (this: typeof internals) {
+                this.tree = { ...idle, ready: new Promise<void>(resolve => realSetTimeout(resolve, 8)) };
+                realSetTimeout(() => this.lost(), 2);
+            };
+            internals.resync = () => undefined;
+            internals.lost();
+
+            await waitFor(() => pauses.length >= 7, 'seven restarts');
+
+            expect(pauses.slice(0, 7)).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]);
+
+            internals.attach = function (this: typeof internals) {
+                this.tree = { ...idle, ready: Promise.resolve() };
+            };
+
+            await waitFor(() => internals.restartDelay === 1000, 'a whole start');
+        } finally {
+            globalThis.setTimeout = realSetTimeout;
+            watcher.close();
+        }
     });
 });

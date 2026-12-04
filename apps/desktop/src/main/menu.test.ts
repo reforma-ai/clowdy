@@ -1,8 +1,10 @@
+import { EventEmitter } from 'node:events';
 import { BrowserWindow } from 'electron';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { IPC_CHANNELS } from '../shared/bridge';
-import { createAppMenu } from './menu';
+import { attachAskOverlay } from './askOverlay';
+import { createAppMenu, createUpdateMenuState } from './menu';
 
 const { send, getFocusedWindow, getAllWindows } = vi.hoisted(() => ({
     send: vi.fn(),
@@ -20,6 +22,7 @@ interface Item {
     label?: string;
     accelerator?: string;
     role?: string;
+    enabled?: boolean;
     click?: () => void;
     submenu?: Item[];
 }
@@ -45,6 +48,67 @@ describe('the View menu', () => {
         expect(view.find(item => item.role === 'resetZoom')?.accelerator).toBe('CmdOrCtrl+0');
         expect(view.some(item => item.accelerator === 'CmdOrCtrl+Alt+0')).toBe(false);
     });
+
+    test('routes View actions to the owning window while Ask has focus', () => {
+        const contents = {
+            reload: vi.fn(),
+            reloadIgnoringCache: vi.fn(),
+            toggleDevTools: vi.fn(),
+            getZoomLevel: vi.fn(() => 1),
+            setZoomLevel: vi.fn(),
+        };
+        const owner = {
+            isDestroyed: () => false,
+            webContents: contents,
+            isFullScreen: () => false,
+            setFullScreen: vi.fn(),
+        };
+        const menu = createAppMenu({ viewOwner: owner as never }) as unknown as Item[];
+        for (const id of [
+            'ask-reload',
+            'ask-force-reload',
+            'ask-devtools',
+            'ask-reset-zoom',
+            'ask-zoom-in',
+            'ask-zoom-out',
+            'ask-fullscreen',
+        ])
+            findItem(id, menu)!.click!();
+        expect(contents.reload).toHaveBeenCalledOnce();
+        expect(contents.reloadIgnoringCache).toHaveBeenCalledOnce();
+        expect(contents.toggleDevTools).toHaveBeenCalledOnce();
+        expect(contents.setZoomLevel.mock.calls).toEqual([[0], [1.5], [0.5]]);
+        expect(owner.setFullScreen).toHaveBeenCalledExactlyOnceWith(true);
+    });
+
+    test('routes the Window menu and Close Ask shortcut to the owning window', () => {
+        const owner = {
+            isDestroyed: () => false,
+            webContents: { send: vi.fn() },
+            minimize: vi.fn(),
+            isMaximized: () => false,
+            maximize: vi.fn(),
+            unmaximize: vi.fn(),
+        };
+        const menu = createAppMenu({ viewOwner: owner as never }) as unknown as Item[];
+        expect(findItem('ask-close', menu)?.accelerator).toBe('CmdOrCtrl+W');
+        findItem('ask-close', menu)!.click!();
+        findItem('ask-minimize', menu)!.click!();
+        findItem('ask-window-zoom', menu)!.click!();
+        expect(owner.webContents.send).toHaveBeenCalledExactlyOnceWith(IPC_CHANNELS.browserPagePointer);
+        expect(owner.minimize).toHaveBeenCalledOnce();
+        expect(owner.maximize).toHaveBeenCalledOnce();
+        expect(owner.unmaximize).not.toHaveBeenCalled();
+        expect(items().some(item => item.role === 'windowMenu')).toBe(true);
+    });
+
+    test('does not run a View action after the owning window closes', () => {
+        const reload = vi.fn();
+        const owner = { isDestroyed: () => true, webContents: { reload } };
+        const menu = createAppMenu({ viewOwner: owner as never }) as unknown as Item[];
+        findItem('ask-reload', menu)!.click!();
+        expect(reload).not.toHaveBeenCalled();
+    });
 });
 
 describe('Find in the Edit menu', () => {
@@ -59,6 +123,22 @@ describe('Find in the Edit menu', () => {
         expect(findItem('find-next')).toMatchObject({ label: 'Find Next', accelerator: 'CmdOrCtrl+G' });
         expect(findItem('find-previous')).toMatchObject({ label: 'Find Previous', accelerator: 'CmdOrCtrl+Shift+G' });
         expect(items().some(item => item.role === 'editMenu')).toBe(false);
+    });
+
+    test('routes Find from the Ask child to its app window', () => {
+        const contents = Object.assign(new EventEmitter(), { id: 701, send });
+        const parent = Object.assign(new EventEmitter(), { webContents: contents, isDestroyed: () => false });
+        const child = Object.assign(new EventEmitter(), {
+            webContents: new EventEmitter(),
+            isDestroyed: () => false,
+            hide: vi.fn(),
+        });
+        attachAskOverlay(parent as never);
+        contents.emit('did-create-window', child);
+        getFocusedWindow.mockReturnValue(child);
+        findItem('find')!.click!();
+        expect(send).toHaveBeenCalledExactlyOnceWith(IPC_CHANNELS.findCommand, 'open');
+        parent.emit('closed');
     });
 
     test('tells the focused window, or the only window, to find', () => {
@@ -80,5 +160,38 @@ describe('Find in the Edit menu', () => {
         expect(other.webContents.send).toHaveBeenNthCalledWith(1, IPC_CHANNELS.findCommand, 'next');
         expect(other.webContents.send).toHaveBeenNthCalledWith(2, IPC_CHANNELS.findCommand, 'previous');
         expect(BrowserWindow.getAllWindows).toHaveBeenCalled();
+    });
+});
+
+describe('Check for Updates', () => {
+    test('stays disabled across focus-driven menu rebuilds until its check finishes', async () => {
+        let finish!: () => void;
+        const checking = new Promise<void>(resolve => {
+            finish = resolve;
+        });
+        const check = vi.fn(() => checking);
+        let menu: Item[] = [];
+        const owner = { isDestroyed: () => false };
+        let focusAsk = false;
+        const refresh = () => {
+            menu = createAppMenu({
+                updateCheck: state,
+                viewOwner: focusAsk ? (owner as never) : undefined,
+            }) as unknown as Item[];
+        };
+        const state = createUpdateMenuState(check, refresh);
+        refresh();
+        const original = findItem('check-for-updates', menu)!;
+        expect(original.enabled).toBe(true);
+        original.click!();
+        expect(findItem('check-for-updates', menu)?.enabled).toBe(false);
+        focusAsk = true;
+        refresh();
+        expect(findItem('check-for-updates', menu)?.enabled).toBe(false);
+        original.click!();
+        await Promise.resolve();
+        expect(check).toHaveBeenCalledOnce();
+        finish();
+        await vi.waitFor(() => expect(findItem('check-for-updates', menu)?.enabled).toBe(true));
     });
 });

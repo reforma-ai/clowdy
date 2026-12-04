@@ -116,6 +116,26 @@ describe('the track maths', () => {
 });
 
 describe('the slider', () => {
+    it('does not respond to pointer or keyboard input while disabled', async () => {
+        const onChange = vi.fn();
+        await act(async () => {
+            root.render(<ReasoningSlider levels={LEVELS[5]} value="high" onChange={onChange} disabled />);
+        });
+        aim();
+        const before = progress();
+
+        await pointer('pointerdown', 285);
+        await pointer('pointermove', 285);
+        await pointer('pointerup', 285);
+        await key('End');
+
+        expect(slider().getAttribute('aria-disabled')).toBe('true');
+        expect(slider().tabIndex).toBe(-1);
+        expect(slider().setPointerCapture).not.toHaveBeenCalled();
+        expect(progress()).toBe(before);
+        expect(onChange).not.toHaveBeenCalled();
+    });
+
     it('is a slider with a stop for each level and the level in force as its value, named as the person reads it', async () => {
         await draw(LEVELS[6], 'xhigh');
 

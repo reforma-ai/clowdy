@@ -13,6 +13,7 @@ import {
 import { Button } from '../Button';
 import { ProgressBar } from '../ProgressBar';
 import { Show } from '../Show';
+import { Spinner } from '../Spinner';
 import styles from './Toast.module.css';
 
 import type { ReactNode } from 'react';
@@ -26,6 +27,8 @@ export type ToastOptions = {
     /** Where the toast comes from, such as a space with its icon, written after the message as plain text. */
     source?: { label: string; icon?: ReactNode };
     progress?: ToastProgress;
+    /** Shows ongoing work beside the toast text. */
+    spinner?: boolean;
     cancel?: { label: string; onPress: () => void };
     /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
     action?: { label: string; onPress: () => void };
@@ -44,11 +47,10 @@ interface ToastProgress {
 
 function ToastProgressContent({ progress, title }: { progress: ToastProgress; title?: string }) {
     const { value } = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
+    const description = progress.format ? progress.format(value) : `${value} of ${progress.total} processed`;
     return (
         <>
-            <Text slot="description">
-                {progress.format ? progress.format(value) : `${value} of ${progress.total} processed`}
-            </Text>
+            {description !== title && <Text slot="description">{description}</Text>}
             <ProgressBar
                 className={styles.progress}
                 aria-label={title ?? 'Progress'}
@@ -176,6 +178,7 @@ export function ToastRegion({ wheelInversion }: { wheelInversion?: (event: Wheel
                     )}
                     <div className={styles.body}>
                         <div className={styles.line} aria-hidden />
+                        {t.content.spinner && <Spinner size="xs" aria-hidden="true" />}
                         <div className={styles.content}>
                             <AriaToastContent>
                                 <Show when={t.content.title != null}>

@@ -151,6 +151,8 @@ export type SessionTitle =
     | { keep: string };
 
 export interface EngineSession extends AsyncIterable<EngineEvent> {
+    /** Retains a Claude ACP session after its turn for adapter-managed idle compaction. */
+    retainIdle?(): boolean;
     /**
      * `false` when the session can take no steer at all (the agent did not say in its handshake that it can), so a steer will never be taken however early
      * it is asked; `true` or absent when it can, or when that is not known yet (an agent before its handshake). It says nothing of the turn: a steer that

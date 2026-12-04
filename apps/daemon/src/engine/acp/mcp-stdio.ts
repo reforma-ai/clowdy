@@ -25,7 +25,7 @@ const FALLBACK_PROTOCOL = '2025-06-18';
 
 export interface McpBridgeIo {
     input: AsyncIterable<string | Uint8Array>;
-    write(line: string): void;
+    write(line: string): void | Promise<void>;
     env: BridgeEnv;
     fetch: typeof fetch;
 }
@@ -91,6 +91,12 @@ export async function runMcpBridge(io: McpBridgeIo): Promise<void> {
             }
             case 'tools/call': {
                 const controller = new AbortController();
+                const deliveryId =
+                    typeof params.name === 'string' && params.name.startsWith('browser_')
+                        ? crypto.randomUUID()
+                        : undefined;
+                let mayNeedAck = !!deliveryId;
+                let safeToAck = true;
 
                 calls.set(id, controller);
 
@@ -178,7 +184,11 @@ export async function runMcpBridge(io: McpBridgeIo): Promise<void> {
                     const response = await io.fetch(`${base}/call`, {
                         method: 'POST',
                         headers,
-                        body: JSON.stringify({ name: params.name, arguments: params.arguments }),
+                        body: JSON.stringify({
+                            name: params.name,
+                            arguments: params.arguments,
+                            ...(deliveryId && { deliveryId }),
+                        }),
                         signal: controller.signal,
                         timeout: false,
                     });
@@ -189,13 +199,25 @@ export async function runMcpBridge(io: McpBridgeIo): Promise<void> {
                         return;
                     }
 
-                    const { isError, text, content } = (await response.json()) as {
+                    const { isError, text, content, deliveryTicket } = (await response.json()) as {
                         isError: boolean;
                         text: string;
                         content?: object[];
+                        deliveryTicket?: string;
                     };
-
-                    reply(id, { content: content ?? [{ type: 'text', text }], ...(isError && { isError: true }) });
+                    if (!deliveryTicket) mayNeedAck = false;
+                    if (deliveryTicket) {
+                        if (deliveryTicket !== deliveryId) throw new Error('Invalid browser delivery ticket');
+                        if (!controller.signal.aborted) {
+                            safeToAck = false;
+                            await io.write(
+                                `${JSON.stringify({ jsonrpc: '2.0', id, result: { content: content ?? [{ type: 'text', text }], ...(isError && { isError: true }) } })}\n`
+                            );
+                            safeToAck = true;
+                        }
+                    } else if (!controller.signal.aborted) {
+                        reply(id, { content: content ?? [{ type: 'text', text }], ...(isError && { isError: true }) });
+                    }
                 } catch (error) {
                     if (!controller.signal.aborted) {
                         reply(id, {
@@ -206,6 +228,16 @@ export async function runMcpBridge(io: McpBridgeIo): Promise<void> {
                         });
                     }
                 } finally {
+                    if (deliveryId && mayNeedAck && safeToAck) {
+                        await io
+                            .fetch(`${base}/delivery-ack`, {
+                                method: 'POST',
+                                headers,
+                                body: JSON.stringify({ ticket: deliveryId }),
+                                timeout: false,
+                            })
+                            .catch(() => undefined);
+                    }
                     calls.delete(id);
                 }
 
@@ -256,7 +288,10 @@ export async function runMcpBridge(io: McpBridgeIo): Promise<void> {
 if (import.meta.main) {
     await runMcpBridge({
         input: process.stdin,
-        write: line => void process.stdout.write(line),
+        write: line =>
+            new Promise<void>((resolve, reject) =>
+                process.stdout.write(line, error => (error ? reject(error) : resolve()))
+            ),
         env: process.env as BridgeEnv,
         fetch,
     });

@@ -64,6 +64,10 @@ export interface ResolvedAgent {
     systemPromptEnv?: AgentSpec['systemPromptEnv'];
     /** The `_meta` of the client capabilities in `initialize` (see `AgentSpec.clientMeta`). */
     clientMeta?: Record<string, unknown>;
+    /** A model the run names that the session does not offer is an error (see `AgentSpec.strictModelSelection`). */
+    strictModelSelection?: boolean;
+    /** `AgentSpec.resumeModelConfigId`: a confirmed model selection fallback for an otherwise opaque resumed session. */
+    resumeModelConfigId?: string;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
     /** The permission preset the agent runs on and what it means for this start: the person's choice, else the provider's default. */
@@ -157,6 +161,15 @@ export class AgentRegistry {
     /** The search path agents get: the login shell's, then the private Node.js of Clowdy (see `providers/node-runtime.ts`). */
     path(): Promise<string> {
         return this.discovery.path();
+    }
+
+    systemNode() {
+        return this.discovery.systemNode(true);
+    }
+
+    /** The selected user's path without Clowdy's private runtime. */
+    systemPath(): Promise<string> {
+        return this.discovery.systemPath();
     }
 
     /**
@@ -635,6 +648,8 @@ export class AgentRegistry {
             ...(spec.systemPromptMeta && { systemPromptMeta: spec.systemPromptMeta }),
             ...(spec.systemPromptEnv && { systemPromptEnv: spec.systemPromptEnv }),
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
+            ...(spec.strictModelSelection && { strictModelSelection: true }),
+            ...(spec.resumeModelConfigId && { resumeModelConfigId: spec.resumeModelConfigId }),
             ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
             permission: permit.permission,

@@ -5,7 +5,7 @@ import {
     CollapsibleTrigger,
     useCollapsible,
 } from '@clowdy/components/Collapsible';
-import { Lightbox } from '@clowdy/components/Lightbox';
+import { Lightbox, type LightboxImage } from '@clowdy/components/Lightbox';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
@@ -32,9 +32,10 @@ import {
 } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
-import { use, useEffect, useState } from 'react';
+import { use, useCallback, useEffect, useState } from 'react';
 
 import { useRootStore } from '../stores';
+import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';
 import { parseOutput } from './clowdyActivity/output';
 import { TaskKeyChip } from './markdown/TaskKeyChip';
@@ -51,7 +52,7 @@ import {
 } from './toolView';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
-import type { ComponentType, CSSProperties, SVGProps } from 'react';
+import type { ComponentType, CSSProperties, ReactNode, SVGProps } from 'react';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
@@ -223,6 +224,9 @@ function Header({ call }: { call: ToolBody }) {
 export interface ToolCardProps {
     call: ToolBody;
     item?: StreamItem;
+    hideImages?: boolean;
+    skipFirstImage?: boolean;
+    trailingScreenshot?: ReactNode;
 }
 
 type ImageResult = { id: string; mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' };
@@ -234,12 +238,18 @@ export function ToolImage({
     index,
     thumbnail = false,
     viewed = false,
+    gallery,
+    onSourceChange,
+    action = false,
 }: {
     image: ImageResult;
     item: StreamItem;
     index: number;
     thumbnail?: boolean;
     viewed?: boolean;
+    gallery?: readonly LightboxImage[];
+    onSourceChange?: (key: string, src?: string) => void;
+    action?: boolean;
 }) {
     const { transport } = useRootStore();
     const [src, setSrc] = useState<string>();
@@ -280,6 +290,12 @@ export function ToolImage({
         };
     }, [transport, item.runId, item.id, image.id, image.mimeType, attempt]);
 
+    const sourceKey = JSON.stringify([item.runId, item.id, image.id, index]);
+    useEffect(() => {
+        if (src && !failed) onSourceChange?.(sourceKey, src);
+        return () => onSourceChange?.(sourceKey);
+    }, [src, failed, sourceKey, onSourceChange]);
+
     if (failed && thumbnail)
         return (
             <button
@@ -310,31 +326,87 @@ export function ToolImage({
 
     if (thumbnail)
         return (
-            <Lightbox src={src} alt={`${viewed ? 'Viewed' : 'Generated'} image ${index + 1}`}>
-                {open => (
-                    <button
-                        type="button"
-                        className={styles.thumbnail}
-                        onClick={open}
-                        aria-label={`View ${viewed ? 'viewed' : 'generated'} image ${index + 1}`}
-                    >
-                        <img src={src} alt="" onError={() => setFailed(true)} />
-                    </button>
-                )}
-            </Lightbox>
+            <ToolImageThumbnail
+                src={src}
+                index={index}
+                action={action}
+                viewed={viewed}
+                gallery={gallery}
+                onError={() => setFailed(true)}
+            />
         );
 
     return <img className={styles.image} src={src} alt={`Tool result ${index + 1}`} onError={() => setFailed(true)} />;
 }
 
+/** Reuses an already loaded image for the activity strip without another daemon request. */
+export function ToolImageThumbnail({
+    src,
+    index,
+    action = false,
+    viewed = false,
+    gallery,
+    onError,
+}: {
+    src: string;
+    index: number;
+    action?: boolean;
+    viewed?: boolean;
+    gallery?: readonly LightboxImage[];
+    onError?: () => void;
+}) {
+    const label = action ? `Action screenshot ${index + 1}` : `${viewed ? 'Viewed' : 'Generated'} image ${index + 1}`;
+    return (
+        <Lightbox src={src} alt={label} gallery={gallery}>
+            {open => {
+                const button = (
+                    <button
+                        type="button"
+                        className={styles.thumbnail}
+                        onClick={open}
+                        aria-label={`View ${label.toLowerCase()}`}
+                    >
+                        <img src={src} alt="" onError={onError} />
+                    </button>
+                );
+                return action ? (
+                    <Tooltip
+                        content={<img className={styles.hoverImage} src={src} alt="" />}
+                        placement="top"
+                        delay={250}
+                    >
+                        {button}
+                    </Tooltip>
+                ) : (
+                    button
+                );
+            }}
+        </Lightbox>
+    );
+}
+
 function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem }) {
     const [expanded, setExpanded] = useState(false);
+    const [sources, setSources] = useState<Record<string, string>>({});
+    const onSourceChange = useCallback((key: string, src?: string) => {
+        setSources(current => {
+            if (current[key] === src) return current;
+            const next = { ...current };
+            if (src) next[key] = src;
+            else delete next[key];
+            return next;
+        });
+    }, []);
     const running = call.state === 'running';
     const failed = call.state === 'error' || Boolean(call.imageError);
     const revised =
         typeof call.output === 'string' ? /^Revised prompt:\s*([\s\S]+)$/i.exec(call.output.trim())?.[1] : undefined;
     const prompt = revised?.trim() || firstString(call.input, ['prompt', 'description'])?.trim();
     const images = call.images ?? [];
+    const gallery = images.flatMap((image, index) => {
+        const src = sources[JSON.stringify([item.runId, item.id, image.id, index])];
+        return src ? [{ src, alt: `Generated image ${index + 1}` }] : [];
+    });
     const title = running
         ? 'Generating image'
         : failed
@@ -358,9 +430,16 @@ function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem 
                             <div
                                 className={styles.thumbnailSlot}
                                 style={{ '--i': index } as CSSProperties}
-                                key={`${image.id}-${index}`}
+                                key={JSON.stringify([item.runId, item.id, image.id, index])}
                             >
-                                <ToolImage image={image} item={item} index={index} thumbnail />
+                                <ToolImage
+                                    image={image}
+                                    item={item}
+                                    index={index}
+                                    thumbnail
+                                    gallery={gallery}
+                                    onSourceChange={onSourceChange}
+                                />
                             </div>
                         ))
                     ) : (
@@ -407,13 +486,35 @@ function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem 
 }
 
 /** Image results stay visible even when a call's details are closed. */
-export function ToolImages({ call, item }: { call: ToolBody; item: StreamItem }) {
+export function ToolImages({
+    call,
+    item,
+    hideImages = false,
+    skipFirstImage = false,
+    trailingScreenshot,
+}: {
+    call: ToolBody;
+    item: StreamItem;
+    hideImages?: boolean;
+    skipFirstImage?: boolean;
+    trailingScreenshot?: ReactNode;
+}) {
+    const action = isVisualAction(call) || (skipFirstImage && Boolean(browserNavigationUrl(call)));
+    const images = hideImages ? [] : (call.images ?? []).slice(skipFirstImage ? 1 : 0);
     return (
         <>
-            {call.images && call.images.length > 0 && (
-                <div className={styles.images}>
-                    {call.images.map((image, index) => (
-                        <ToolImage key={`${image.id}-${index}`} image={image} item={item} index={index} />
+            {(images.length > 0 || trailingScreenshot) && (
+                <div className={styles.images} data-action={action || undefined}>
+                    {trailingScreenshot}
+                    {images.map((image, index) => (
+                        <ToolImage
+                            key={`${image.id}-${index}`}
+                            image={image}
+                            item={item}
+                            index={index + (skipFirstImage ? 1 : 0)}
+                            thumbnail={action}
+                            action={action}
+                        />
                     ))}
                 </div>
             )}
@@ -473,7 +574,13 @@ function ActivityDisclosure({ activity }: { activity: ClowdyActivity }) {
 }
 
 /** One tool call as a line of the turn, with details available on opening. */
-export function ToolCard({ call, item }: ToolCardProps) {
+export function ToolCard({
+    call,
+    item,
+    hideImages = false,
+    skipFirstImage = false,
+    trailingScreenshot,
+}: ToolCardProps) {
     const { taskOfKey } = use(StreamLinksContext);
     if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const activity = clowdyActivity(call.name, call.input, call.output, call.state, call.error);
@@ -540,11 +647,24 @@ export function ToolCard({ call, item }: ToolCardProps) {
     const oldText = icon === 'edit' && input && input.old_string;
     const newText = icon === 'edit' && input && (input.new_string ?? input.content);
     const args = icon === 'skill' ? firstString(input, ['args', 'arguments']) : undefined;
+    const visual =
+        Boolean(trailingScreenshot) ||
+        (!hideImages &&
+            (isVisualAction(call) || (skipFirstImage && Boolean(browserNavigationUrl(call)))) &&
+            (call.images?.length ?? 0) > (skipFirstImage ? 1 : 0));
 
     return (
-        <Collapsible className={styles.root} data-state={call.state}>
+        <Collapsible className={styles.root} data-state={call.state} data-visual={visual || undefined}>
             <Header call={call} />
-            {item && <ToolImages call={call} item={item} />}
+            {item && (
+                <ToolImages
+                    call={call}
+                    item={item}
+                    hideImages={hideImages}
+                    skipFirstImage={skipFirstImage}
+                    trailingScreenshot={trailingScreenshot}
+                />
+            )}
             {!fileOperation && (
                 <CollapsibleMotionContent className={styles.collapse}>
                     <div className={styles.content}>

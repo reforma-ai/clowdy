@@ -128,14 +128,6 @@
     }
 }
 
-.alternatives {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--spacing-xs);
-    padding: var(--spacing-lg) var(--spacing-lg) 0;
-}
-
 /* ---------------------------------- The face ---------------------------------- */
 
 .face {
@@ -173,6 +165,20 @@
     padding: 0 calc(var(--spacing-lg) + var(--spacing-md)) calc(var(--spacing-lg) + var(--spacing-md));
 }
 
+.reasoning[data-disabled] {
+    opacity: 0.4;
+}
+
+.stage:has(.listLayer[data-open]) + .reasoning,
+.stage:has(.listLayer[data-open]) + .reasoningSlot > .reasoning {
+    padding-block-start: var(--spacing-sm);
+}
+
+/* The room of the reasoning block under a delegation role's list, kept while it holds none, so a choice that has no levels does not resize the popover. */
+.reasoningSlot {
+    min-height: calc(var(--spacing-24) * 4);
+}
+
 .faceText {
     @ruleset typography-text-sm;
     color: var(--color-secondary-muted-text);
@@ -190,23 +196,28 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
-    min-height: var(--spacing-30);
+    min-height: calc(var(--spacing-30) + 2 * var(--spacing-sm));
     padding: var(--spacing-sm);
+    padding-inline-start: var(--spacing-xxl);
 }
 
 .listTitle {
     @ruleset typography-heading-6;
     color: var(--color-text);
+    white-space: nowrap;
 }
 
 /* The marks of the providers, at the far end of the head row: one tab each, the selected one on a plate. */
+.stripScroll {
+    margin-inline-start: auto;
+    min-width: 0;
+}
+
 .strip {
     display: flex;
     align-items: center;
     gap: var(--spacing-xs);
-    margin-inline-start: auto;
-    min-width: 0;
-    overflow-x: auto;
+    width: max-content;
 }
 
 .tab {
@@ -279,7 +290,7 @@
     gap: var(--spacing-md);
 }
 
-/* The "More models" row has no mark; this is the room of one, so its words stand under the names above. */
+/* The room of a mark for an alternative choice without a provider icon. */
 .markSlot {
     display: block;
     flex-shrink: 0;
@@ -287,22 +298,17 @@
     height: var(--spacing-16);
 }
 
-/*
- * The flyout of "More models": a popover of its own that opens beside the row (to its right, where there is room; React Aria turns it
- * to the other side where there is not) and may reach past the picker's edge. The list scrolls inside it, within what the window leaves,
- * and inside the popover's own cap, which React Aria sets from the room it has.
- */
-.flyout {
-    overflow: clip;
+.reveal {
+    justify-content: flex-start;
+    padding: var(--spacing-md) var(--spacing-xxl);
 }
 
-.flyoutBody {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
+.revealContent {
+    flex: 1;
+    justify-content: flex-start;
+    gap: var(--spacing-md);
 }
 
-.flyoutScroll {
-    min-height: 0;
-    max-height: min(360px, calc(100vh - 3rem));
+.revealChevron[data-expanded] {
+    transform: rotate(180deg);
 }

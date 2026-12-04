@@ -103,6 +103,28 @@ describe('the parts of the listing', () => {
 });
 
 describe('GET /v1/projects/:id/git/branches', () => {
+    test('reads the head of the folder and an existing worktree independently', async () => {
+        const h = await start();
+        const { path } = repository();
+        const tree = join(tempDir('git-head'), 'tree');
+        git(path, 'worktree', 'add', '-q', '-b', 'feature/fast', tree);
+        const { project, folderId } = await open(path, h);
+        const workspaceId = (
+            (await h.okAsync('chat.create', { projectId: project.id, workspace: { mode: 'existing', path: tree } }))
+                .chat.workspace as { id: string }
+        ).id;
+        const head = (place: Record<string, string> = {}) =>
+            h.fetch(`/v1/projects/${project.id}/git/head?${new URLSearchParams({ folderId, ...place })}`);
+        expect(await json(await head())).toEqual({ branch: 'main' });
+        expect(await json(await head({ workspaceId }))).toEqual({ branch: 'feature/fast' });
+        git(tree, 'switch', '-q', '--detach');
+        expect(await json(await head({ workspaceId }))).toEqual({
+            branch: git(tree, 'rev-parse', '--short', 'HEAD').trim(),
+            detached: true,
+        });
+        expect((await head({ workspaceId: 'missing' })).status).toBe(404);
+    });
+
     test('lists the local branches with the current and the default one, the upstream and the newest first', async () => {
         const h = await start();
         const { path } = repository();

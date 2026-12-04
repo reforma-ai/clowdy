@@ -44,6 +44,50 @@ const draw = (props: { active?: boolean; working?: boolean }) =>
 const worked = () =>
     [...container.querySelectorAll('button')].find(button => button.textContent?.startsWith('Worked for'));
 
+describe('message navigation', () => {
+    it('opens the source of a sent reply card', async () => {
+        const open = vi.fn();
+        const reply = { chatId: 'source-chat', itemId: 'source-item', role: 'assistant' as const, text: 'Original' };
+        const message = item(0, { kind: 'user', text: '> Original\n\nWhy?', reply });
+        await act(async () =>
+            root.render(<StreamView items={[message]} links={{ hasChat: () => true, onOpenMessage: open }} />)
+        );
+
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('[aria-label="Go to quoted message"]')!.click()
+        );
+
+        expect(open).toHaveBeenCalledExactlyOnceWith('source-chat', 'source-item');
+    });
+
+    it('reveals a message inside folded work before navigating to it', async () => {
+        const revealed = vi.fn();
+        const rects = vi
+            .spyOn(HTMLElement.prototype, 'getClientRects')
+            .mockImplementation(() => [{ top: 100, height: 20, width: 100 }] as unknown as DOMRectList);
+        const scroll = vi.spyOn(HTMLElement.prototype, 'scrollTo').mockImplementation(() => {});
+        try {
+            await act(async () =>
+                root.render(<StreamView items={items} revealMessage="i-1" onMessageRevealed={revealed} />)
+            );
+            await vi.waitFor(() => expect(revealed).toHaveBeenCalledWith(true));
+            expect(container.querySelector('[data-message-id="i-1"]')).not.toBeNull();
+            expect(scroll).toHaveBeenCalled();
+        } finally {
+            rects.mockRestore();
+            scroll.mockRestore();
+        }
+    });
+
+    it('reports a source message that no longer exists', async () => {
+        const revealed = vi.fn();
+        await act(async () =>
+            root.render(<StreamView items={items} revealMessage="missing" onMessageRevealed={revealed} />)
+        );
+        expect(revealed).toHaveBeenCalledWith(false);
+    });
+});
+
 it('identifies an automatic continuation in the conversation', async () => {
     await act(async () =>
         root.render(
@@ -1186,6 +1230,15 @@ describe('StreamView', () => {
             expect(container.querySelector('[aria-label="Copy message"]')).toBeNull();
         });
 
+        it('opens a side chat from an assistant answer', async () => {
+            const onSideChat = vi.fn();
+            await drawWith(items, { active: false, messageActions: { onSideChat } });
+            const buttons = container.querySelectorAll<HTMLButtonElement>('[aria-label="Reply in Ask"]');
+            expect(buttons).toHaveLength(1);
+            await act(async () => buttons[0].click());
+            expect(onSideChat).toHaveBeenCalledExactlyOnceWith('i-3', 'The form is fixed.');
+        });
+
         it("keeps the turn rail's mark on the root of the person's message, with the row inside it", async () => {
             await drawWith(items, { active: false, messageActions: {} });
 
@@ -1286,8 +1339,8 @@ describe('StreamView', () => {
 
                 // Who wrote it goes with the words: the person, or the agent whose answer it is.
                 expect(onReply.mock.calls).toEqual([
-                    [{ role: 'user', text: 'Now **the** table' }],
-                    [{ role: 'assistant', text: 'The table is done.' }],
+                    [{ role: 'user', text: 'Now **the** table', itemId: 'i-4' }],
+                    [{ role: 'assistant', text: 'The table is done.', itemId: 'i-5' }],
                 ]);
             });
 
@@ -1329,8 +1382,8 @@ describe('StreamView', () => {
                 await quiet();
 
                 expect(onReply.mock.calls).toEqual([
-                    [{ role: 'user', text: 'Fix the form' }],
-                    [{ role: 'assistant', text: 'The table is done.' }],
+                    [{ role: 'user', text: 'Fix the form', itemId: 'i-0' }],
+                    [{ role: 'assistant', text: 'The table is done.', itemId: 'i-5' }],
                 ]);
             });
 
@@ -1379,7 +1432,7 @@ describe('StreamView', () => {
                     await drawWith(twoTurns, { active: false, messageActions: { onQuote: vi.fn() } });
                     await selectIn('[data-turn="i-0"]', 'the form');
 
-                    expect(toolbar()?.textContent).toBe('Reply');
+                    expect(toolbar()?.textContent).toContain('Reply');
 
                     // A whole-message reply is no reason for the toolbar: it quotes words, and has a handler of its own.
                     window.getSelection()!.removeAllRanges();
@@ -1811,7 +1864,7 @@ describe('StreamView', () => {
 
                     await selectIn('[data-turn="i-0"]');
 
-                    expect(toolbar()?.textContent).toBe('Reply');
+                    expect(toolbar()?.textContent).toContain('Reply');
                 } finally {
                     window.getSelection()!.removeAllRanges();
                     vi.unstubAllGlobals();

@@ -213,7 +213,7 @@ function ProviderUsage({ agent, now, onOpenProviders, isRefreshing, onRefresh }:
     const isSignedIn = agent.signIn?.status === 'signed-in';
     const isSignedOut = agent.signIn?.status === 'signed-out';
     const { usage } = agent;
-    const who = isSignedIn ? line.text : agent.name;
+    const who = (isSignedIn && (agent.signIn?.account?.email || agent.signIn?.account?.name)) || agent.name;
 
     return (
         <section className={styles.provider} aria-label={agent.name}>

@@ -7,6 +7,8 @@ const MESSAGE = '[data-message]';
 export interface SelectedText {
     /** The selection as it is drawn (`Selection.toString()`), trimmed. */
     text: string;
+    /** The stream item containing the selection, when the message has one. */
+    itemId?: string;
     /** The middle of the selection, across. */
     x: number;
     /** The top of its first line. */
@@ -18,12 +20,18 @@ export interface SelectedText {
 export function sameSelection(a: SelectedText | null, b: SelectedText | null): boolean {
     return (
         a === b ||
-        (a !== null && b !== null && a.text === b.text && a.x === b.x && a.above === b.above && a.below === b.below)
+        (a !== null &&
+            b !== null &&
+            a.text === b.text &&
+            a.itemId === b.itemId &&
+            a.x === b.x &&
+            a.above === b.above &&
+            a.below === b.below)
     );
 }
 
 const messageAround = (node: Node): HTMLElement | null =>
-    (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(MESSAGE) ?? null;
+    (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest<HTMLElement>(MESSAGE) ?? null;
 
 /**
  * The message of `scope` a range lies inside. A range may start or end just outside it with nothing but line breaks between its words and that
@@ -53,14 +61,15 @@ function messageHolding(range: Range, scope: Element): HTMLElement | null {
 
 /** The selection of the page when it is words inside one message of `scope`, else null: nothing selected, a collapsed caret, words of two messages, or words of anything but a message (the message box, an input). */
 export function readSelection(scope: Element | null): SelectedText | null {
-    const selection = window.getSelection();
+    const selection = scope?.ownerDocument.getSelection();
 
     if (!scope || !selection || selection.isCollapsed || selection.rangeCount === 0) return null;
 
     const range = selection.getRangeAt(0);
 
     // The cheap test first: a selection somewhere else (the whole page, a long document) is turned into text only when it is a message's.
-    if (!messageHolding(range, scope)) return null;
+    const message = messageHolding(range, scope);
+    if (!message) return null;
 
     const text = selection.toString().trim();
 
@@ -75,7 +84,13 @@ export function readSelection(scope: Element | null): SelectedText | null {
 
     const box = range.getBoundingClientRect();
 
-    return { text, x: box.left + box.width / 2, above: first.top, below: last.bottom };
+    return {
+        text,
+        itemId: message.dataset.messageId,
+        x: box.left + box.width / 2,
+        above: first.top,
+        below: last.bottom,
+    };
 }
 
 /** A box on screen, in viewport pixels. */
@@ -116,7 +131,7 @@ export function visibleBounds(element: Element): Bounds {
     return {
         left: Math.max(0, rect.left),
         top: Math.max(0, rect.top),
-        right: Math.min(window.innerWidth, rect.right),
-        bottom: Math.min(window.innerHeight, rect.bottom),
+        right: Math.min(element.ownerDocument.defaultView?.innerWidth ?? 0, rect.right),
+        bottom: Math.min(element.ownerDocument.defaultView?.innerHeight ?? 0, rect.bottom),
     };
 }

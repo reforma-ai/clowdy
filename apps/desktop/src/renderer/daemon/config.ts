@@ -44,6 +44,7 @@ const unconfigured: Transport = {
     getProjectSnapshot: noDaemon,
     getProjectsInfo: noDaemon,
     getFolderGit: noDaemon,
+    getGitHead: noDaemon,
     getGitStatus: noDaemon,
     getGitChanges: noDaemon,
     getGitFile: noDaemon,

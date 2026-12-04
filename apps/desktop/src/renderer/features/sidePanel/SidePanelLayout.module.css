@@ -23,7 +23,9 @@
 /* The line of the edge between the plates, which shows while it is hovered or dragged, runs the plates' height: the edge's own is the window's, and reaches into the room under the plates. */
 .edge::after {
     bottom: var(--plate-inset);
-    transition: none;
+    background-color: var(--color-primary-light);
+    opacity: 0;
+    transition: opacity var(--transition-duration-fast) var(--ease) 0s;
 }
 
 /* The edge between the page and the panel lies under the expanded panel: it is not there to be seen, reached by key or dragged. It keeps its place, so nothing moves. */
@@ -33,15 +35,32 @@
 
 /* The button stays visible when the pointer moves from the resize edge to it. */
 .edge:hover + [data-slot='resizable-panel'] .side :global([data-side-panel-size]),
-.side :global([data-side-panel-size]:hover),
-.side :global([data-side-panel-size]:focus-visible) {
+.side :global([data-side-panel-size]:hover) {
     opacity: 1;
     pointer-events: auto;
+    transition-delay: 0s, 0s, 0s, 0s, var(--transition-delay-fast);
 }
 
 /* The line and button show together over the edge and the whole button. */
 .edge:hover::after,
 .layout:has(:global([data-side-panel-size]:hover)) .edge:not(.edgeCovered)::after {
-    background-color: var(--color-primary-light);
+    opacity: 1;
+    transition-delay: var(--transition-delay-fast);
+}
+
+.edge[data-separator='active']::after,
+.layout:has(:global([data-side-panel-size]:focus-visible)) .edge:not(.edgeCovered)::after {
+    opacity: 1;
+    transition-delay: 0s;
+}
+
+.edge[data-separator='active'] + [data-slot='resizable-panel'] .side :global([data-side-panel-size]) {
+    opacity: 1;
+    transition-delay: 0s;
+}
+
+.side :global([data-side-panel-size]:focus-visible) {
+    opacity: 1;
+    pointer-events: auto;
     transition-delay: 0s;
 }

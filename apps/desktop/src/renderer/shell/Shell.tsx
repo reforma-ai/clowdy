@@ -4,9 +4,11 @@ import { cn } from '@clowdy/lib';
 import { useEffect } from 'react';
 
 import { Screen as AgentsScreen } from '../features/agents';
+import { BrowserLinks } from '../features/browser/BrowserLinks';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { RemoteBanner } from '../features/remote';
 import { SettingsDialog } from '../features/settings';
+import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { useRootStore } from '../stores';
@@ -41,7 +43,7 @@ export function Shell() {
     );
 
     return (
-        <div className={styles.shell}>
+        <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
             <div className={styles.window}>
                 <TitleBand />
                 <RemoteBanner />
@@ -61,6 +63,8 @@ export function Shell() {
                 </div>
             </div>
             <SidePanelRail />
+            <BrowserLinks />
+            <FloatingSideChats />
             <SyncBanner />
             <ChordHud />
             <FindBar />

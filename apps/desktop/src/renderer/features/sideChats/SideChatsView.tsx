@@ -1,0 +1,140 @@
+import { Button } from '@clowdy/components/Button';
+import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
+import { Popover, PopoverScroll } from '@clowdy/components/Popover';
+import { Spinner } from '@clowdy/components/Spinner';
+import { Tab, TabStrip } from '@clowdy/components/TabStrip';
+import { Close, Message } from '@clowdy/icons/14';
+import { Dock, Plus, Undock } from '@clowdy/icons/16';
+
+import { useProjectState, useRootStore } from '../../stores';
+import { ChatView } from '../chats/ChatView';
+import { EmptyAsk } from './EmptyAsk';
+import styles from './SideChatsView.module.css';
+import { isSideChat, sideChatsOf } from './sideChatsStore';
+import { startBlankSideChat } from './startSideChat';
+
+export function SideChatsView({
+    docked,
+    onDock,
+    onClose,
+}: {
+    docked: boolean;
+    onDock: () => void;
+    onClose: () => void;
+}) {
+    const project = useProjectState();
+    const root = useRootStore();
+    const store = sideChatsOf(project.id);
+    const chat = store.selected ? project.chats.get(store.selected) : undefined;
+    const closed = [...project.chats.values()].filter(
+        item => isSideChat(item) && item.archivedAt === undefined && !store.tabs.includes(item.id)
+    );
+    return (
+        <div className={styles.view}>
+            <TabStrip
+                aria-label="Ask"
+                afterTabs={
+                    <div className={styles.afterTabs}>
+                        {store.pending > 0 && <Spinner size="xs" aria-label="Opening chat" />}
+                        {(store.tabs.length > 0 || closed.length > 0) && (
+                            <MenuTrigger>
+                                <Button
+                                    className={styles.add}
+                                    variant="filling"
+                                    color="secondary"
+                                    size="sm"
+                                    iconOnly
+                                    aria-label="New or reopen chat"
+                                    tooltip="New or reopen chat"
+                                    tooltipPlacement="bottom"
+                                >
+                                    <Plus />
+                                </Button>
+                                <Popover placement="bottom start" spacing="xs" width={240}>
+                                    <PopoverScroll maxHeight={360}>
+                                        <Menu
+                                            aria-label="Closed chats"
+                                            size="sm"
+                                            onAction={key => {
+                                                if (key === 'new') {
+                                                    void startBlankSideChat(root, project.id);
+                                                    return;
+                                                }
+                                                const item = project.chats.get(String(key));
+                                                if (item && item.archivedAt === undefined) store.add(item.id);
+                                            }}
+                                        >
+                                            {store.tabs.length > 0 && (
+                                                <MenuItem id="new" text="New chat" icon={<Plus />} />
+                                            )}
+                                            {closed.map(item => (
+                                                <MenuItem
+                                                    key={item.id}
+                                                    id={item.id}
+                                                    text={item.title}
+                                                    icon={<Message />}
+                                                />
+                                            ))}
+                                        </Menu>
+                                    </PopoverScroll>
+                                </Popover>
+                            </MenuTrigger>
+                        )}
+                    </div>
+                }
+                end={
+                    <div className={styles.actions}>
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            iconOnly
+                            aria-label={docked ? 'Undock Ask' : 'Dock Ask'}
+                            tooltip={docked ? 'Undock Ask' : 'Dock Ask'}
+                            onPress={onDock}
+                        >
+                            {docked ? <Undock /> : <Dock />}
+                        </Button>
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            iconOnly
+                            aria-label="Close Ask"
+                            tooltip="Close Ask"
+                            onPress={onClose}
+                        >
+                            <Close />
+                        </Button>
+                    </div>
+                }
+            >
+                {store.tabs.map(id => {
+                    const tab = project.chats.get(id);
+                    const label = tab?.title ?? 'Chat';
+                    return (
+                        <Tab
+                            key={id}
+                            label={label}
+                            icon={<Message />}
+                            active={store.selected === id}
+                            closeLabel={`Close ${label}`}
+                            onSelect={() => store.select(id)}
+                            onClose={() => store.close(id)}
+                        />
+                    );
+                })}
+            </TabStrip>
+            {chat ? (
+                <ChatView key={chat.id} chat={chat} sideChat />
+            ) : store.pending ? (
+                <PanelLoadingState />
+            ) : store.selected ? (
+                <PanelEmptyState title="Chat unavailable" description="Close this tab to remove it from the list" />
+            ) : (
+                <EmptyAsk key={project.id} />
+            )}
+        </div>
+    );
+}

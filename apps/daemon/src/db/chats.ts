@@ -11,6 +11,7 @@ import type { EmbeddedWorkspaceRow } from './workspaces';
 interface ChatRow extends EmbeddedWorkspaceRow {
     id: string;
     project_id: string;
+    side_chat: number;
     title: string;
     mode: Chat['mode'];
     engine: string | null;
@@ -38,6 +39,7 @@ const toChat = (row: ChatRow): Chat =>
     clean({
         id: row.id,
         projectId: row.project_id,
+        sideChat: row.side_chat ? true : null,
         title: row.title,
         mode: row.mode,
         engine: row.engine,
@@ -117,15 +119,16 @@ export function searchChats(
  */
 export function upsertChat(db: Database, chat: Chat): void {
     db.query(`
-        INSERT INTO chats (id, project_id, title, mode, engine, model, effort, orchestrator_run_id, parent_chat_id, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
+        INSERT INTO chats (id, project_id, side_chat, title, mode, engine, model, effort, orchestrator_run_id, parent_chat_id, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
             archived_at, queue, queue_paused, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, engine = excluded.engine, model = excluded.model, effort = excluded.effort,
             orchestrator_run_id = excluded.orchestrator_run_id, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
             updated_at = excluded.updated_at
     `).run(
         chat.id,
         chat.projectId,
+        chat.sideChat ? 1 : 0,
         chat.title,
         chat.mode,
         chat.engine ?? null,

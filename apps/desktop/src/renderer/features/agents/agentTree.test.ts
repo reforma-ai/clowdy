@@ -65,6 +65,19 @@ describe('visibleChats', () => {
         expect(visibleChats(list).map(candidate => candidate.id)).toEqual(['chat-1', 'chat-3']);
     });
 
+    it('excludes server-marked side chats from the list and main selection', () => {
+        const side = { ...chat('remote-side', 'remote-run'), projectId: 'remote-project', sideChat: true };
+        const normal = { ...chat('normal'), projectId: 'remote-project' };
+        const listed = visibleChats([side, normal]);
+        const all = new Map([
+            [side.id, side],
+            [normal.id, normal],
+        ]);
+        const runs = new Map([['remote-run', run('remote-run', 'running', { projectId: 'remote-project' })]]);
+        expect(listed.map(item => item.id)).toEqual(['normal']);
+        expect(resolveSelection(all, listed, runs, side.id, 'remote-run').chat?.id).toBe('normal');
+    });
+
     it('puts the newest chat first until the person changes the order', () => {
         const made = [
             { ...chats[0], createdAt: 10 },

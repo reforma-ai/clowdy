@@ -24,11 +24,35 @@ export async function findChipFiles(
 ): Promise<string[]> {
     if (relative === '') return [];
 
-    const matches = await root.transport.getProjectFiles(projectId, relative, SEARCH_LIMIT, place.workspace?.id);
-    const tail = `/${relative.toLowerCase()}`;
+    const tail = `/${relative.replaceAll('\\', '/').toLowerCase()}`;
+    const matchesTail = (path: string) => path.toLowerCase().endsWith(tail);
+    try {
+        const changes = await root.transport.getGitChanges(
+            projectId,
+            { folderId: place.folder.id, workspaceId: place.workspace?.id },
+            'all'
+        );
+        if (changes.isRepository && !changes.truncated) {
+            const changed = changes.files.filter(file => file.kind !== 'deleted' && matchesTail(file.path));
+            if (changed.length) return changed.map(file => file.path);
+        }
+    } catch {
+        // A folder without a readable Git comparison can still have searchable files.
+    }
+
+    const matches = await root.transport.getProjectFiles(
+        projectId,
+        relative.replaceAll('\\', '/'),
+        SEARCH_LIMIT,
+        place.workspace?.id
+    );
+
+    // The search limit applies before suffix and folder filtering. It cannot establish
+    // a unique match if more results might have been omitted.
+    if (matches.length >= SEARCH_LIMIT) throw new Error('File search results are incomplete');
 
     return matches
-        .filter(match => match.folderId === place.folder.id && match.path.toLowerCase().endsWith(tail))
+        .filter(match => match.folderId === place.folder.id && matchesTail(match.path))
         .map(match => match.path);
 }
 

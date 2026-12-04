@@ -198,7 +198,6 @@ describe('what a page can reach in remote mode', () => {
             'app://evil/remote/connect?id=env_a',
             'javascript:window.desktop.remote.connect("env_a")',
             'file:///Users/me/.ssh/id_ed25519',
-            'http://127.0.0.1:51000/',
             'data:text/html,<script>1</script>',
         ]) {
             const event = { url, preventDefault: vi.fn() };
@@ -209,8 +208,14 @@ describe('what a page can reach in remote mode', () => {
             expect(windowOpen({ url }).action).toBe('deny');
         }
 
-        // Only the system browser may be handed an https link, never a custom scheme.
+        // Custom schemes must never be forwarded to the browser.
         expect(opened).toEqual([]);
+
+        // A local web link may be handed to the chosen browser, but cannot navigate the app itself.
+        const local = { url: 'http://127.0.0.1:51000/', preventDefault: vi.fn() };
+        handlers.get('will-navigate')!(local);
+        expect(local.preventDefault).toHaveBeenCalledOnce();
+        expect(opened).toEqual(['http://127.0.0.1:51000/']);
 
         const attach = { preventDefault: vi.fn(), url: '' };
 

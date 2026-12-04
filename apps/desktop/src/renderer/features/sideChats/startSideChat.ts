@@ -1,0 +1,103 @@
+import { toast } from '@clowdy/components/Toast';
+import { runInAction, when } from 'mobx';
+
+import { resolveSelection, visibleChats } from '../agents/agentTree';
+import { setReplyQuote } from '../chats/composerQuotes';
+import { sideChatsOf } from './sideChatsStore';
+
+import type { Chat, Run } from '@clowdy/protocol';
+import type { RootStore } from '../../stores';
+
+const creating = new Set<string>();
+
+/** Start a blank chat in the current chat's worktree, or in the space's main folder. */
+export async function startBlankSideChat(root: RootStore, projectId: string): Promise<void> {
+    const project = root.projectState(projectId);
+    if (!project) return;
+    const ui = root.ui.forProject(projectId);
+    const chats = visibleChats([...project.chats.values()], ui.chatOrder);
+    const current = resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft);
+    await createSideChat(root, projectId, current.chat, current.run);
+}
+
+/** Create an independent chat with a live reference to the source. */
+export async function startSideChat(
+    root: RootStore,
+    source: Chat,
+    run: Run | undefined,
+    itemId: string,
+    text: string,
+    role: 'user' | 'assistant'
+): Promise<void> {
+    await createSideChat(root, source.projectId, source, run, { itemId, text, role });
+}
+
+async function createSideChat(
+    root: RootStore,
+    projectId: string,
+    source?: Chat,
+    run?: Run,
+    quote?: { itemId: string; text: string; role: 'user' | 'assistant' }
+): Promise<void> {
+    if (source?.workspace && !source.workspace.ready) {
+        toast.error({ message: 'Wait until the worktree is ready' });
+        return;
+    }
+    const key = quote ? `${source!.id}:${quote.itemId}` : `blank:${projectId}`;
+    if (creating.has(key)) return;
+    creating.add(key);
+    const ui = root.ui.forProject(projectId);
+    const currentProject = root.projectState(projectId);
+    if (currentProject && !ui.draft) {
+        const chats = visibleChats([...currentProject.chats.values()], ui.chatOrder);
+        const current = resolveSelection(
+            currentProject.chats,
+            chats,
+            currentProject.runs,
+            ui.chatId,
+            ui.runId,
+            ui.draft
+        );
+        const selectedRun = ui.runId === null ? undefined : currentProject.runs.get(ui.runId);
+        const showingRun = selectedRun && current.chat?.orchestratorRunId === selectedRun.rootRunId;
+        if (current.chat && ui.chatId !== current.chat.id && !showingRun) {
+            // Remember the displayed fallback without navigating or changing the side panel.
+            runInAction(() => {
+                ui.chatId = current.chat!.id;
+            });
+        }
+    }
+    const store = sideChatsOf(projectId);
+    const selectionVersion = store.start();
+    if (store.docked) {
+        store.rememberPanelTab(ui.sidePanelTab);
+        ui.openSidePanelTab('sideChats');
+    }
+    try {
+        const result = await root.command({
+            type: 'chat.create',
+            projectId,
+            sideChat: true,
+            ...(source?.folderId && { folderId: source?.folderId }),
+            ...(source?.workspace && { workspace: { mode: 'existing', path: source.workspace.path } }),
+            ...((source?.engine ?? run?.engine) ? { engine: source?.engine ?? run?.engine } : {}),
+            ...((source?.model ?? run?.model) ? { model: source?.model ?? run?.model } : {}),
+            ...((source?.effort ?? run?.effort) ? { effort: source?.effort ?? run?.effort } : {}),
+            ...(source?.mode && { mode: source?.mode }),
+        });
+        if (!result.ok) {
+            toast.error({ message: result.error.message || "Couldn't open chat" });
+            return;
+        }
+        const { chat } = result.data as { chat: Chat };
+        if (quote && source) setReplyQuote(chat.id, { chatId: source.id, ...quote });
+        store.add(chat.id, false, store.isCurrentSelection(selectionVersion));
+        const project = root.projectState(projectId);
+        if (project && !project.chats.has(chat.id)) {
+            await when(() => project.chats.has(chat.id), { timeout: 5000 }).catch(() => undefined);
+        }
+    } finally {
+        creating.delete(key);
+        store.finish();
+    }
+}

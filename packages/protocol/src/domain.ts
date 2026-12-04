@@ -200,6 +200,8 @@ export function projectChatMode(settings: ProjectSettings): ChatMode | undefined
 }
 
 export interface Chat {
+    /** A conversation belonging to the side chats panel. */
+    sideChat?: boolean;
     id: ChatId;
     projectId: ProjectId;
     title: string;
@@ -435,6 +437,14 @@ export type QueuePause = 'stopped' | 'failed';
 /** A request the person made with a button instead of words: `compact` runs the agent's own compact command (`chat.compact`). */
 export type QueuedCommand = 'compact';
 
+/** A quoted message's location and the text shown in its reply card. */
+export interface ReplyReference {
+    chatId: ChatId;
+    itemId: string;
+    role: 'user' | 'assistant';
+    text: string;
+}
+
 /**
  * A message waiting for a busy orchestrator. It reaches the agent as the next turn when the orchestrator rests (one message per turn, steers first),
  * or earlier as a steer of the running turn. The stream shows the person's message only from the moment the agent got it.
@@ -453,6 +463,7 @@ export interface QueuedMessage {
     attachments?: Attachment[];
     /** What the agent is told: the text and, after a blank line, where the files are (as `chat.send` tells it). */
     content: string;
+    reply?: ReplyReference;
     handoffs?: { chatId: string; through: string; checkpoint: string }[];
     handoffDoc?: unknown;
     /** Set when another thread wrote it, or it reports threads that stopped (`text` is then a one-line summary): the stream's `user` item carries it. */
@@ -855,6 +866,7 @@ export type StreamItemBody =
     | {
           kind: 'user';
           text: string;
+          reply?: ReplyReference;
           attachments?: Attachment[];
           from?: MessageSource;
           handoffs?: { chatId: string; through: string; checkpoint: string }[];

@@ -15,7 +15,7 @@ const listeners = new Set<() => void>();
 const changed = () => listeners.forEach(listener => listener());
 export const syncReplyQuote = changed;
 
-function subscribe(listener: () => void): () => void {
+export function subscribeReplyQuotes(listener: () => void): () => void {
     listeners.add(listener);
 
     return () => void listeners.delete(listener);
@@ -55,5 +55,5 @@ export function restoreReplyQuote(key: string, message: ReplyMessage): void {
 }
 
 export function useReplyQuote(key: string): ReplyMessage | undefined {
-    return useSyncExternalStore(subscribe, () => replyQuoteOf(key));
+    return useSyncExternalStore(subscribeReplyQuotes, () => replyQuoteOf(key));
 }

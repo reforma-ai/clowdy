@@ -15,6 +15,7 @@ import {
     nativeTheme,
     net,
     protocol,
+    safeStorage,
     session,
     shell,
     autoUpdater as squirrel,
@@ -22,10 +23,22 @@ import {
 import { autoUpdater } from 'electron-updater';
 
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
+import { browserAddress } from '../shared/browser';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
+import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
 import { type BootWindow, showBootWindow } from './bootWindow';
+import { BrowserViews, browserUrl, browserUserAgent, installBrowserPermissions, parseBrowserCommand } from './browser';
+import { isChromiumImportSession, readChromiumStorage } from './browser-import/chromium-storage';
+import { configureSnapshotDirectory } from './browser-import/cookie-database';
+import { importFirefoxStorage, writeSiteStorage } from './browser-import/firefox-storage-writer';
+import { BrowserImportService } from './browser-import/service';
+import { BrowserSessionGate } from './browser-import/session-gate';
+import { BrowserControl } from './browserControl';
+import { popupAction } from './browserPopup';
+import { attachBrowserRendererLifecycle } from './browserRendererLifecycle';
+import { BrowserSessionStore } from './browserSessionStore';
 import { bundleRuntime, installBun, installedRipgrep, installedRtk, pruneBunCopies, updatesDir } from './bundle';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
 import {
@@ -50,7 +63,7 @@ import {
     sourcesChangedSince,
 } from './daemonKeeper';
 import { registerIpc } from './ipc';
-import { createAppMenu } from './menu';
+import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { attachNativeScroll } from './nativeScroll';
 import { createOpenWith, systemOpenWithDeps } from './openWith';
 import { createOta, type Ota, type RunningBundle } from './ota';
@@ -65,12 +78,14 @@ import {
     appScheme,
     captionSymbolColor,
     hasLaunchSwitches,
+    isTrustedUrl,
     lockNavigation,
     restrictPermissions,
     windowOptions,
     windowsBuild,
 } from './security';
 import { createUpdater } from './updater';
+import { zoomBounds } from './zoomBounds';
 
 const OTA_CHECK_INTERVAL_MS = 60 * 60_000;
 /** How long the app waits at launch for the remote environment it was left on, before it asks what to do. */
@@ -85,6 +100,42 @@ const ownRendererRoot = app.isPackaged
     ? path.join(app.getAppPath(), 'renderer')
     : (process.env.CLOWDY_RENDERER_DIR ?? path.join(app.getAppPath(), 'dist/renderer'));
 const trustedOrigin = APP_ORIGIN;
+let browserSession: Electron.Session | undefined;
+let browserSessionGate: BrowserSessionGate | undefined;
+let browserImportService: BrowserImportService | undefined;
+let internalLinks = false;
+let quitRequested = false;
+let restartRequested = false;
+const closingBrowserWindows = new Set<number>();
+const browsers = new Map<number, BrowserViews>();
+const browserActiveChats = new Map<number, string>();
+const browserInitializations = new Map<number, Promise<BrowserViews>>();
+let browserSessionStore: BrowserSessionStore | undefined;
+let browserSessionSaveFailed = false;
+let menuOptions: AppMenuOptions = {};
+
+/** Native View roles must target the owning app window while the Ask child has focus. */
+function refreshAppMenu(focused = BrowserWindow.getFocusedWindow()): void {
+    const owner = focused && askOverlayOwner(focused);
+    Menu.setApplicationMenu(
+        createAppMenu({ ...menuOptions, viewOwner: focused && owner && owner !== focused ? owner : undefined })
+    );
+}
+
+function saveBrowserState(browser: BrowserViews): void {
+    if (browser.closingAll || !browserSessionStore) return;
+    const state = browser.state();
+    // A leased tab cannot be restored as an interactive user tab before its outstanding agent delivery is fenced.
+    const tabs = state.tabs.filter(tab => !tab.control);
+    browserSessionStore.schedule({
+        tabs: tabs.map(tab => ({
+            url: browserUrl(tab.url) && !tab.url.startsWith('blob:') ? tab.url : 'about:blank',
+            title: tab.title,
+            ...(tab.interrupted && { interrupted: true }),
+        })),
+        selected: tabs.findIndex(tab => tab.id === state.selectedId),
+    });
+}
 
 /** The editors, terminals and file managers a folder or a file can be opened in: the page asks which this computer has, and which one to use. */
 const openWith = createOpenWith(
@@ -125,6 +176,11 @@ if (app.isPackaged && hasLaunchSwitches(process.argv.slice(1))) {
 
 function start(): void {
     protocol.registerSchemesAsPrivileged([appScheme]);
+    registerAskOverlayIpc(ipcMain);
+    app.on('browser-window-focus', (_event, focused) => refreshAppMenu(focused));
+    // A browser popup is a BaseWindow and need not emit browser-window-focus.
+    // Restore ordinary roles after focus has settled, including on app blur.
+    app.on('browser-window-blur', () => setImmediate(() => refreshAppMenu()));
     // The ID the installer gives its shortcuts (`appId`), so Windows groups the window and notifications under them.
     if (process.platform === 'win32') app.setAppUserModelId('app.clowdy.desktop');
 
@@ -132,8 +188,25 @@ function start(): void {
     // opened then would load without a daemon and be followed by a second one.
     let firstWindowOpen = false;
 
+    app.on('before-quit', () => {
+        quitRequested = true;
+    });
+
     app.on('web-contents-created', (_event, contents) => {
-        lockNavigation(contents, trustedOrigin, url => void shell.openExternal(url));
+        if (isChromiumImportSession(contents.session)) return;
+        if (browserSession && contents.session === browserSession) {
+            browserSessionGate?.observe(contents);
+            return;
+        }
+        lockNavigation(
+            contents,
+            trustedOrigin,
+            url => {
+                if (internalLinks && !contents.isDestroyed()) contents.send(IPC_CHANNELS.browserOpenLink, url);
+                else void shell.openExternal(url);
+            },
+            (url, frameName) => allowAskOverlay(contents, url, frameName)
+        );
     });
 
     // On macOS the app outlives its window, so a second launch may find none.
@@ -161,7 +234,181 @@ function start(): void {
 
     void app.whenReady().then(async () => {
         restrictPermissions(session.defaultSession, trustedOrigin);
-        Menu.setApplicationMenu(createAppMenu());
+        browserSession = session.fromPartition('persist:clowdy-browser');
+        browserSession.webRequest.onBeforeRequest((details, callback) => {
+            callback({
+                cancel:
+                    details.webContentsId !== undefined &&
+                    [...browsers.values()].some(browser =>
+                        browser.blocksRemoteRequest(details.webContentsId!, details.url)
+                    ),
+            });
+        });
+        browserSessionStore = new BrowserSessionStore(
+            path.join(app.getPath('userData'), 'browser-session.enc'),
+            safeStorage,
+            () => {
+                browserSessionSaveFailed = true;
+                for (const [id, browser] of browsers) {
+                    const window = BrowserWindow.fromId(id);
+                    if (window && !window.isDestroyed())
+                        window.webContents.send(IPC_CHANNELS.browserState, {
+                            ...browser.state(),
+                            sessionRestoreAvailable: false,
+                        });
+                }
+            }
+        );
+        browserSession.setUserAgent(browserUserAgent(browserSession.getUserAgent(), app.getName()));
+        const importCache = path.join(app.getPath('userData'), 'browser-import');
+        await configureSnapshotDirectory(importCache).catch(() => undefined);
+        const storageGate = new BrowserSessionGate(browserSession);
+        browserSessionGate = storageGate;
+        const importSession = browserSession;
+        const browserImport = new BrowserImportService(browserSession, {
+            siteStorage: async (profile, engine) => {
+                const lease = storageGate.acquire();
+                if (!lease) return { status: 'closeTabs', imported: 0, skipped: 0, skippedOrigins: 0 };
+                try {
+                    const result =
+                        engine === 'firefox'
+                            ? await importFirefoxStorage(
+                                  profile,
+                                  importCache,
+                                  importSession,
+                                  lease.createView,
+                                  lease.signal
+                              )
+                            : await writeSiteStorage(
+                                  await readChromiumStorage(profile, importCache, lease.signal),
+                                  importSession,
+                                  lease.createView,
+                                  lease.signal
+                              );
+                    if (!(await lease.release())) result.status = 'failed';
+                    return result;
+                } catch (error) {
+                    await lease.release();
+                    throw error;
+                }
+            },
+        });
+        browserImportService = browserImport;
+        ipcMain.handle(IPC_CHANNELS.browserImportSources, event => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin)
+            )
+                throw new Error('Untrusted sender');
+            return browserImport.list();
+        });
+        ipcMain.handle(IPC_CHANNELS.browserImport, (event, id: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin)
+            )
+                throw new Error('Untrusted sender');
+            if (quitRequested || restartRequested || closingBrowserWindows.size > 0)
+                return { ok: false, reason: 'busy' };
+            return browserImport.import(id);
+        });
+        ipcMain.on('browser-popup-action', (event, action: unknown, value: unknown) =>
+            popupAction(event.sender.id, action, value, input => {
+                const url = browserAddress(input);
+                return url && browserUrl(url);
+            })
+        );
+        installBrowserPermissions(browserSession, id => {
+            for (const browser of browsers.values()) {
+                const window = browser.windowFor(id);
+                if (window) return window;
+            }
+            return undefined;
+        });
+        ipcMain.handle(IPC_CHANNELS.browserLinkPreference, (event, enabled: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                typeof enabled !== 'boolean'
+            )
+                throw new Error('Untrusted sender');
+            internalLinks = enabled;
+        });
+        ipcMain.handle(IPC_CHANNELS.browserActiveChat, (event, chatId: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                (chatId !== null && (typeof chatId !== 'string' || chatId.length > 200))
+            )
+                throw new Error('Untrusted sender');
+            const window = BrowserWindow.fromWebContents(event.sender);
+            if (!window) throw new Error('Browser window unavailable');
+            if (typeof chatId === 'string') browserActiveChats.set(window.id, chatId);
+            else browserActiveChats.delete(window.id);
+            browsers.get(window.id)?.revokeOtherChats(typeof chatId === 'string' ? chatId : null);
+        });
+        ipcMain.handle(IPC_CHANNELS.browserCommand, async (event, input: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin)
+            )
+                throw new Error('Untrusted sender');
+            const window = BrowserWindow.fromWebContents(event.sender);
+            if (!window || !browserSession) throw new Error('Browser window unavailable');
+            const [width, height] = window.getContentSize();
+            const zoom = window.webContents.getZoomFactor();
+            const command = parseBrowserCommand(input, Math.ceil(width / zoom), Math.ceil(height / zoom));
+            if (command.type === 'bounds' && command.bounds)
+                command.bounds = zoomBounds(command.bounds, zoom, width, height);
+            if (storageGate.busy && command.type !== 'state' && command.type !== 'bounds')
+                throw new Error('Browser site data import is in progress');
+            let initialization = browserInitializations.get(window.id);
+            if (!initialization) {
+                const currentSession = browserSession;
+                initialization = (async () => {
+                    const saved = await browserSessionStore?.load();
+                    while (storageGate.busy) await storageGate.whenIdle();
+                    if (window.isDestroyed() || closingBrowserWindows.has(window.id))
+                        throw new Error('Browser window unavailable');
+                    let restoring = true;
+                    const browser = new BrowserViews(window, currentSession, state => {
+                        if (!restoring) saveBrowserState(browser);
+                        if (!window.isDestroyed())
+                            window.webContents.send(IPC_CHANNELS.browserState, {
+                                ...state,
+                                sessionRestoreAvailable: browserSessionStore?.available && !browserSessionSaveFailed,
+                            });
+                    });
+                    browsers.set(window.id, browser);
+                    if (saved) browser.restore(saved);
+                    restoring = false;
+                    window.once('closed', () => {
+                        browsers.delete(window.id);
+                        browserInitializations.delete(window.id);
+                        browserActiveChats.delete(window.id);
+                    });
+                    attachBrowserRendererLifecycle(window.webContents, browser);
+                    return browser;
+                })();
+                browserInitializations.set(window.id, initialization);
+                void initialization.catch(() => browserInitializations.delete(window.id));
+            }
+            const browser = await initialization;
+            if (window.isDestroyed() || closingBrowserWindows.has(window.id))
+                throw new Error('Browser window unavailable');
+            if (storageGate.busy && command.type !== 'state' && command.type !== 'bounds')
+                throw new Error('Browser site data import is in progress');
+            return {
+                ...browser.execute(command),
+                sessionRestoreAvailable: browserSessionStore?.available && !browserSessionSaveFailed,
+            };
+        });
+        refreshAppMenu();
 
         const release = releaseConfig(app.isPackaged, process.env);
         // The environments of remote hosts and the tunnel to the one in use. Made first: a relaunch ends its `ssh` too.
@@ -179,8 +426,8 @@ function start(): void {
         remote.onChange(state =>
             BrowserWindow.getAllWindows().forEach(window => window.webContents.send(REMOTE_CHANNELS.changed, state))
         );
-        // No `ssh` outlives the app: not a quit, not a relaunch for an update (which skips `before-quit`).
-        app.on('before-quit', () => remote.dispose());
+        // A canceled window close must keep its SSH tunnel; dispose only when the quit will complete.
+        app.on('will-quit', () => remote.dispose());
 
         const { dataDir } = currentContext();
         const updates = updatesDir(dataDir);
@@ -209,11 +456,35 @@ function start(): void {
                 return undefined;
             },
             relaunch: () => {
-                // `app.exit` skips the shutdown that writes the page's recent storage (what the UI remembers) to disk.
-                session.defaultSession.flushStorageData();
-                remote.dispose();
-                app.relaunch();
-                app.exit(0);
+                if (restartRequested) return;
+                restartRequested = true;
+                const restart = () => {
+                    session.defaultSession.flushStorageData();
+                    browserSession?.flushStorageData();
+                    remote.dispose();
+                    app.relaunch();
+                    app.quit();
+                };
+                if (
+                    !browserImport.busy &&
+                    !storageGate.busy &&
+                    ![...browsers.values()].some(browser => browser.hasPages())
+                ) {
+                    restart();
+                    return;
+                }
+                void browserImport
+                    .whenIdle()
+                    .then(() => storageGate.whenIdle())
+                    .then(closeAllBrowsers)
+                    .then(allowed => {
+                        if (allowed) restart();
+                        else restartRequested = false;
+                    })
+                    .catch(error => {
+                        restartRequested = false;
+                        console.warn('Could not close browser pages for restart:', error);
+                    });
             },
             onInstalled: version => changeUpdateStatus({ ready: version }),
             log: message => console.info(message),
@@ -276,6 +547,78 @@ function start(): void {
             return undefined;
         });
         const context = currentContext(runtime);
+        const browserControl = new BrowserControl(
+            async (request, isRemote, valid) => {
+                if (isRemote) throw new Error('Browser control is unavailable for remote environments');
+                const window = BrowserWindow.getAllWindows().find(
+                    candidate =>
+                        !candidate.isDestroyed() &&
+                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
+                        browserActiveChats.get(candidate.id) === request.chatId
+                );
+                if (!window) throw new Error('Browser window is unavailable');
+                window.webContents.send(IPC_CHANNELS.browserControlRequested, request.chatId);
+                // The renderer opens the panel and initializes its native view and bounds.
+                const deadline = Date.now() + 10_000;
+                let browser = browsers.get(window.id);
+                while (
+                    (!browser || !browser.controlVisible) &&
+                    Date.now() < deadline &&
+                    valid() &&
+                    !window.isDestroyed()
+                ) {
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                    browser = browsers.get(window.id);
+                }
+                if (!valid() || browserActiveChats.get(window.id) !== request.chatId)
+                    throw new Error('Browser control was revoked');
+                if (!browser?.controlVisible || browserSessionGate?.busy) throw new Error('Browser is unavailable');
+                browser.onTakeover = leaseId => browserControl.takeover(leaseId);
+                return browser.controlAction(
+                    request.leaseId,
+                    request.chatId,
+                    request.action,
+                    isRemote,
+                    () => valid() && browserActiveChats.get(window.id) === request.chatId
+                );
+            },
+            (leaseId, disconnected) => {
+                for (const browser of browsers.values()) browser.revokeControl(leaseId, disconnected);
+            },
+            leaseId => {
+                for (const browser of browsers.values()) browser.releaseControl(leaseId);
+            }
+        );
+        let controlRefresh = false;
+        const refreshControl = async () => {
+            if (controlRefresh) return;
+            controlRefresh = true;
+            try {
+                const source = remote.source();
+                const address =
+                    source === 'local'
+                        ? await attachDaemon(context).then(info => info && daemonAddress(info))
+                        : source === 'tunnel'
+                          ? remote.address()
+                          : undefined;
+                if (source !== remote.source()) return;
+                browserControl.setDaemon(address, source !== 'local');
+            } catch {
+                browserControl.setDaemon(undefined, false);
+            } finally {
+                controlRefresh = false;
+            }
+        };
+        const controlTimer = setInterval(() => void refreshControl(), 2000);
+        remote.onChange(() => {
+            browserControl.close();
+            void refreshControl();
+        });
+        void refreshControl();
+        app.on('will-quit', () => {
+            clearInterval(controlTimer);
+            browserControl.close();
+        });
         // Set when the keeper starts, below; a page cannot ask for a replacement before it has loaded.
         let keeper: DaemonKeeper | undefined;
 
@@ -393,7 +736,9 @@ function start(): void {
 async function showSheet(options: MessageBoxOptions): Promise<number> {
     const window =
         BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find(candidate => candidate.isVisible());
-    const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+    const { response } = window
+        ? await dialog.showMessageBox(askOverlayOwner(window), options)
+        : await dialog.showMessageBox(options);
 
     return response;
 }
@@ -489,16 +834,8 @@ function startUpdates(release: ReleaseConfig, ota: Ota, bundle: RunningBundle): 
             );
     }
 
-    Menu.setApplicationMenu(
-        createAppMenu({
-            checkForUpdates: item => {
-                item.enabled = false;
-                void checkForUpdates().finally(() => {
-                    item.enabled = true;
-                });
-            },
-        })
-    );
+    menuOptions = { updateCheck: createUpdateMenuState(checkForUpdates, refreshAppMenu) };
+    refreshAppMenu();
     void updates?.start();
     void checkBundles();
     setInterval(() => void checkBundles(), OTA_CHECK_INTERVAL_MS);
@@ -638,6 +975,56 @@ function reloadAfterRendererBuilds(root: string): void {
     }
 }
 
+/** Give the user a chance to keep their open pages when the encrypted snapshot cannot be saved. */
+async function flushBrowserState(window: BrowserWindow | undefined, hasPages: boolean): Promise<boolean> {
+    try {
+        await browserSessionStore?.flush();
+        return true;
+    } catch {
+        if (!hasPages && !browserSessionStore?.preservingExisting) return true;
+        const options: MessageBoxOptions = {
+            type: 'warning',
+            message: 'Browser tabs couldn’t be saved',
+            detail: 'If you close Clowdy, these tabs may be lost or older tabs may reopen next time',
+            buttons: ['Keep open', 'Close anyway'],
+            defaultId: 0,
+            cancelId: 0,
+        };
+        const { response } =
+            window && !window.isDestroyed()
+                ? await dialog.showMessageBox(window, options)
+                : await dialog.showMessageBox(options);
+        return response === 1;
+    }
+}
+
+/** Ask each browser page before a restart; a canceled page keeps the app open. */
+async function closeAllBrowsers(): Promise<boolean> {
+    const completed: BrowserViews[] = [];
+    try {
+        for (const browser of browsers.values()) saveBrowserState(browser);
+        if (
+            !(await flushBrowserState(
+                BrowserWindow.getAllWindows()[0],
+                [...browsers.values()].some(browser => browser.hasPages())
+            ))
+        )
+            return false;
+        for (const browser of browsers.values()) {
+            if (!(await browser.closeAll())) {
+                for (const previous of completed) previous.resumeAfterClose();
+                for (const current of browsers.values()) saveBrowserState(current);
+                return false;
+            }
+            completed.push(browser);
+        }
+        return true;
+    } catch (error) {
+        for (const previous of completed) previous.resumeAfterClose();
+        throw error;
+    }
+}
+
 function openWindow(): BrowserWindow {
     const window = new BrowserWindow(
         windowOptions(
@@ -648,6 +1035,95 @@ function openWindow(): BrowserWindow {
         )
     );
 
+    attachAskOverlay(window);
+    let approved = false;
+    let closing = false;
+    const cancelApprovedClose = () => {
+        if (!approved || window.isDestroyed()) return;
+        approved = false;
+        closingBrowserWindows.delete(window.id);
+        quitRequested = false;
+        const browser = browsers.get(window.id);
+        browser?.resumeAfterClose();
+        if (browser) saveBrowserState(browser);
+    };
+    window.once('closed', () => closingBrowserWindows.delete(window.id));
+    window.webContents.on('will-prevent-unload', event => {
+        setImmediate(() => {
+            if (!event.defaultPrevented && !closing && !window.isDestroyed()) {
+                cancelApprovedClose();
+                closingBrowserWindows.delete(window.id);
+                quitRequested = false;
+            }
+        });
+    });
+    window.on('close', event => {
+        if (approved) {
+            setImmediate(() => {
+                if (event.defaultPrevented) cancelApprovedClose();
+            });
+            return;
+        }
+        if (closing) {
+            event.preventDefault();
+            return;
+        }
+        // A renderer can still send IPC while its own unload is in flight.
+        closingBrowserWindows.add(window.id);
+        setImmediate(() => {
+            if (event.defaultPrevented && !closing && !approved && !window.isDestroyed())
+                closingBrowserWindows.delete(window.id);
+        });
+        if (browserImportService?.busy || browserSessionGate?.busy) {
+            event.preventDefault();
+            closing = true;
+            void (async () => {
+                await browserImportService?.whenIdle();
+                await browserSessionGate?.whenIdle();
+            })()
+                .then(() => {
+                    closing = false;
+                    closingBrowserWindows.delete(window.id);
+                    if (window.isDestroyed()) return;
+                    if (quitRequested) app.quit();
+                    else window.close();
+                })
+                .catch(error => {
+                    closing = false;
+                    closingBrowserWindows.delete(window.id);
+                    quitRequested = false;
+                    console.warn('Could not finish browser import before closing:', error);
+                });
+            return;
+        }
+        const browser = browsers.get(window.id);
+        if (!browser) return;
+        event.preventDefault();
+        closing = true;
+        saveBrowserState(browser);
+        void (async () => {
+            if (!(await flushBrowserState(window, browser.hasPages()))) return false;
+            return browser.closeAll();
+        })()
+            .then(allowed => {
+                closing = false;
+                if (!allowed || window.isDestroyed()) {
+                    closingBrowserWindows.delete(window.id);
+                    quitRequested = false;
+                    if (!window.isDestroyed()) saveBrowserState(browser);
+                    return;
+                }
+                approved = true;
+                if (quitRequested) app.quit();
+                else window.close();
+            })
+            .catch(() => {
+                closing = false;
+                closingBrowserWindows.delete(window.id);
+                quitRequested = false;
+                browser.resumeAfterClose();
+            });
+    });
     attachNativeScroll(window);
     window.once('ready-to-show', () => window.show());
     window.loadURL(`${APP_ORIGIN}/`).catch((error: unknown) => console.error('The window did not load:', error));

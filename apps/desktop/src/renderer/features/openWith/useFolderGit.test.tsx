@@ -54,6 +54,98 @@ afterEach(() => {
 });
 
 describe('useFolderGit', () => {
+    it('shows the quick head before the project and its worktrees finish loading, then reuses it on remount', async () => {
+        const reads: Array<(head: { branch?: string }) => void> = [];
+        const daemon = {
+            getGitHead: vi.fn(() => new Promise<{ branch?: string }>(resolve => reads.push(resolve))),
+            getProjectsInfo: vi.fn(() => new Promise<ProjectInfo[]>(() => undefined)),
+        };
+        const store = { transport: daemon } as unknown as RootStore;
+        draw(store, 'f-a');
+        expect(shown()).toBe('none');
+        await act(async () => reads[0]!({ branch: 'next' }));
+        expect(shown()).toBe('next');
+        act(() => root.render(null));
+        draw(store, 'f-a');
+        expect(shown()).toBe('next');
+        expect(daemon.getGitHead).toHaveBeenCalledTimes(2);
+        expect(daemon.getGitHead).toHaveBeenLastCalledWith('p-1', { folderId: 'f-a' });
+    });
+
+    it('uses a fresh project answer when the quick head fails, instead of keeping an older quick answer', async () => {
+        const slow: Array<(value: ProjectInfo[]) => void> = [];
+        const daemon = {
+            getGitHead: vi.fn().mockResolvedValueOnce({ branch: 'old' }).mockRejectedValueOnce(new Error('offline')),
+            getProjectsInfo: vi.fn(() => new Promise<ProjectInfo[]>(resolve => slow.push(resolve))),
+        };
+        const store = { transport: daemon } as unknown as RootStore;
+        draw(store, 'f-a');
+        await act(async () => undefined);
+        expect(shown()).toBe('old');
+        act(() => void window.dispatchEvent(new Event('focus')));
+        await act(async () => slow[1]!(info({ 'f-a': 'new' })));
+        expect(shown()).toBe('new');
+        await act(async () => slow[0]!(info({ 'f-a': 'older' })));
+        expect(shown()).toBe('new');
+    });
+
+    it('clears a stale detached flag when the fast read finds a branch', async () => {
+        let answer: (head: { branch: string }) => void = () => undefined;
+        const daemon = {
+            getGitHead: vi.fn(() => new Promise<{ branch: string }>(resolve => (answer = resolve))),
+            getProjectsInfo: vi.fn(async () => [
+                {
+                    ...info({ 'f-a': 'deadbee' })[0]!,
+                    folders: [{ folderId: 'f-a', exists: true, branch: 'deadbee', detached: true, chats: 0 }],
+                },
+            ]),
+        };
+        const store = { transport: daemon } as unknown as RootStore;
+        const Head = () => {
+            const git = useFolderGit('p-1', 'f-a');
+            return (
+                <span>
+                    {git?.branch} {String(git?.detached)}
+                </span>
+            );
+        };
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Head />
+                </RootStoreProvider>
+            )
+        );
+        await act(async () => undefined);
+        expect(shown()).toBe('deadbee true');
+        await act(async () => answer({ branch: 'main' }));
+        expect(shown()).toBe('main false');
+    });
+
+    it('does not read or return a cached branch when disabled', async () => {
+        const daemon = transport();
+        const store = { transport: daemon } as unknown as RootStore;
+        const BranchIfEnabled = ({ enabled }: { enabled: boolean }) => (
+            <span>{useFolderGit('p-1', 'f-a', undefined, enabled)?.branch ?? 'none'}</span>
+        );
+        const render = (enabled: boolean) =>
+            act(() =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <BranchIfEnabled enabled={enabled} />
+                    </RootStoreProvider>
+                )
+            );
+        render(true);
+        await daemon.answer(0, info({ 'f-a': 'main' }));
+        render(false);
+        expect(shown()).toBe('none');
+        act(() => void window.dispatchEvent(new Event('focus')));
+        expect(daemon.getProjectsInfo).toHaveBeenCalledTimes(1);
+        render(true);
+        expect(shown()).toBe('main');
+    });
+
     it('reads the branch of one project when drawn, and again each time the window gets focus', async () => {
         const daemon = transport();
         const store = { transport: daemon } as unknown as RootStore;
@@ -140,6 +232,21 @@ describe('useFolderGit', () => {
                     </RootStoreProvider>
                 )
             );
+
+        it('reads the worktree head independently of the project listing and forgets it when the worktree goes missing', async () => {
+            const reads: Array<(value: ProjectInfo[]) => void> = [];
+            const daemon = {
+                getGitHead: vi.fn().mockResolvedValue({ branch: 'feature/fast' }),
+                getProjectsInfo: vi.fn(() => new Promise<ProjectInfo[]>(resolve => reads.push(resolve))),
+            };
+            const store = { transport: daemon } as unknown as RootStore;
+            drawHead(store, { id: 'wks_1', ready: true });
+            await act(async () => undefined);
+            expect(shown()).toBe('feature/fast');
+            expect(daemon.getGitHead).toHaveBeenCalledWith('p-1', { folderId: 'f-a', workspaceId: 'wks_1' });
+            await act(async () => reads[0]!(worktreeInfo([{ workspaceId: 'wks_1', exists: false }])));
+            expect(shown()).toBe('none');
+        });
 
         it("answers the branch the worktree has now, read like the folder's, and again when the window gets focus", async () => {
             const daemon = transport();

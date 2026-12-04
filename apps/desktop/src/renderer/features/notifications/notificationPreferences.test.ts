@@ -77,10 +77,11 @@ describe('notification preferences', () => {
         const storage = memory({
             'clowdy:notifications-indicator': '"macos"',
             'clowdy:notifications-scope': '"everywhere"',
-            'clowdy:notifications-completion-sound': '"horse-neigh"',
+            'clowdy:notifications-completion-sound': '"interface-back"',
+            'clowdy:notifications-attention-sound': '"koto-hit"',
         });
         const p = new NotificationPreferences(storage);
-        p.setAttentionSound('horse-neigh');
+        p.setAttentionSound('koto-hit');
         expect([p.indicator, p.scope, p.completionSound, p.attentionSound]).toEqual([
             'header',
             'chats',

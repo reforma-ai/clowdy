@@ -53,4 +53,24 @@ describe('RailItem', () => {
         expect(button.querySelector('[role="img"]')).toBeNull();
         expect(button.textContent).toBe('Files');
     });
+
+    it('draws the label under the glyph, and has no name of its own unless there is a dot', () => {
+        const button = draw();
+
+        expect(button.querySelector('[class*="label"]')?.textContent).toBe('Files');
+        expect(button.getAttribute('aria-label')).toBeNull();
+    });
+
+    it('drops the label on request and says the name on the button instead, with the dot after it', () => {
+        const plain = draw({ showLabel: false });
+
+        expect(plain.querySelector('[class*="label"]')).toBeNull();
+        expect(plain.textContent).toBe('');
+        expect(plain.getAttribute('aria-label')).toBe('Files');
+
+        const dotted = draw({ showLabel: false, dot: { label: '3 uncommitted files' } });
+
+        expect(dotted.textContent).toBe('');
+        expect(dotted.getAttribute('aria-label')).toBe('Files, 3 uncommitted files');
+    });
 });
