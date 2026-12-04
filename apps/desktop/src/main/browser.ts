@@ -20,6 +20,7 @@ interface Tab {
     savedUrl?: string;
     savedTitle?: string;
     lazy?: boolean;
+    /** A tab opened for an agent of a remote environment may not reach loopback addresses. Nothing opens one while remote control is refused. */
     remoteRestricted?: boolean;
 }
 

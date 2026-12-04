@@ -55,11 +55,9 @@ export class BrowserBroker {
     }
 
     /** Whether the connection spoke this version of the contract and answers the action: anything else gets no request. */
-    #speaks(connection: BrowserConnection, action?: BrowserAction): boolean {
+    #speaks(connection: BrowserConnection, action: BrowserAction): boolean {
         const hello = this.#hellos.get(connection);
-        return (
-            hello?.version === BROWSER_CONTRACT_VERSION && (action === undefined || hello.actions.includes(action.type))
-        );
+        return hello?.version === BROWSER_CONTRACT_VERSION && hello.actions.includes(action.type);
     }
 
     stop(): void {
