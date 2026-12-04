@@ -234,6 +234,10 @@ export class BrowserViews {
             if (!browserUrl(event.url)) event.preventDefault();
         });
         contents.on('will-attach-webview', event => event.preventDefault());
+        contents.on('before-mouse-event', (_event, input) => {
+            if (input.type === 'mouseDown' && !this.#window.isDestroyed())
+                this.#window.webContents.send(IPC_CHANNELS.browserPagePointer);
+        });
         contents.on('before-input-event', (event, input) => {
             if (input.type !== 'keyDown' || input.isAutoRepeat) return;
             const modifier = process.platform === 'darwin' ? input.meta : input.control;

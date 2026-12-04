@@ -9,6 +9,7 @@ export const IPC_CHANNELS = {
     browserCommand: 'desktop:browser-command',
     browserState: 'desktop:browser-state',
     browserFocusAddress: 'desktop:browser-focus-address',
+    browserPagePointer: 'desktop:browser-page-pointer',
     browserOpenLink: 'desktop:browser-open-link',
     browserLinkPreference: 'desktop:browser-link-preference',
     browserImportSources: 'desktop:browser-import-sources',
@@ -200,6 +201,7 @@ export interface DesktopBridge {
         importData: (id: string) => Promise<BrowserImportResult>;
         onState: (listener: (state: BrowserState) => void) => () => void;
         onFocusAddress: (listener: () => void) => () => void;
+        onPagePointer?: (listener: () => void) => () => void;
         onOpenLink: (listener: (url: string) => void) => () => void;
         setOpenLinksInternally: (enabled: boolean) => Promise<void>;
     };

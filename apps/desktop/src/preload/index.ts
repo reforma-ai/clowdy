@@ -54,6 +54,11 @@ const desktop: DesktopBridge = {
             ipcRenderer.on(IPC_CHANNELS.browserState, handler);
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserState, handler);
         },
+        onPagePointer: listener => {
+            const handler = () => listener();
+            ipcRenderer.on(IPC_CHANNELS.browserPagePointer, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserPagePointer, handler);
+        },
         onFocusAddress: listener => {
             const handler = () => listener();
             ipcRenderer.on(IPC_CHANNELS.browserFocusAddress, handler);

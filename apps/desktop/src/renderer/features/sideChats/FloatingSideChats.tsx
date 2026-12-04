@@ -62,6 +62,12 @@ export function FloatingSideChats() {
             document.removeEventListener('keydown', onKeyDown, true);
         };
     }, [open, store]);
+    useEffect(() => {
+        if (!open || !store) return;
+        return window.desktop?.browser?.onPagePointer?.(() => {
+            if (store.visible && !store.docked) store.toggle();
+        });
+    }, [open, store]);
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const closing =
         !open && !reducedMotion && root.showsProjectScreen && !store?.docked && retainedProject === projectId;

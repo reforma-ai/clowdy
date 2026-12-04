@@ -14,6 +14,17 @@ vi.mock('./SideChatsView', () => ({ SideChatsView: () => <div>Side chat content<
 
 it('dismisses with Escape and outside clicks without closing its tabs', async () => {
     const motion = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
+    let onPagePointer: (() => void) | undefined;
+    vi.stubGlobal('desktop', {
+        browser: {
+            onPagePointer: (listener: () => void) => {
+                onPagePointer = listener;
+                return () => {
+                    onPagePointer = undefined;
+                };
+            },
+        },
+    });
     const store = new RootStore(new FixtureTransport());
     await store.load();
     const side = sideChatsOf(store.selectedProjectId!);
@@ -65,8 +76,42 @@ it('dismisses with Escape and outside clicks without closing its tabs', async ()
     expect(side.visible).toBe(true);
     expect(container.querySelector('[aria-hidden="true"]')).toBeNull();
     expect(container.textContent).toContain('Side chat content');
+    await act(async () => {
+        onPagePointer?.();
+        onPagePointer?.();
+    });
+    expect(side.visible).toBe(false);
+    expect(side.tabs).toContain('c-1');
     act(() => root.unmount());
     container.remove();
     store.dispose();
     motion.mockRestore();
+    vi.unstubAllGlobals();
+});
+
+it('keeps Ask usable with a bridge that predates page pointer events', async () => {
+    vi.stubGlobal('desktop', { browser: {} });
+    const store = new RootStore(new FixtureTransport());
+    await store.load();
+    const side = sideChatsOf(store.selectedProjectId!);
+    side.setDocked(false);
+    side.add('c-1');
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const View = observer(FloatingSideChats);
+    await act(async () =>
+        root.render(
+            <RootStoreProvider value={store}>
+                <View />
+            </RootStoreProvider>
+        )
+    );
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(side.visible).toBe(false);
+    expect(side.tabs).toContain('c-1');
+    act(() => root.unmount());
+    container.remove();
+    store.dispose();
+    vi.unstubAllGlobals();
 });
