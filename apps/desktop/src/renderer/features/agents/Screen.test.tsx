@@ -1985,6 +1985,25 @@ describe('threads', () => {
     const depthOf = (key: string) => rowOf(key).getAttribute('data-depth');
     const dotOf = (key: string) => rowOf(key).querySelector('[role="img"]')?.getAttribute('aria-label');
 
+    it('shows the draft icon on a new chat with text or attachments', async () => {
+        await draw(() => ui().openDraft());
+        const id = ui().draftId!;
+        const row = `@draft:${id}`;
+        const key = `@new-chat:${project().id}:${id}`;
+
+        expect(dotOf(row)).toBeUndefined();
+        await draw(() => ui().newChatDrafts.updateDoc(id, plainTextToDoc('Unsent')));
+        expect(dotOf(row)).toBe('Unsent draft');
+        await draw(() => ui().newChatDrafts.updateDoc(id, emptyComposerDoc()));
+        expect(dotOf(row)).toBeUndefined();
+        await act(async () =>
+            setFiles(key, [{ key: 'file', name: 'a.txt', mediaType: 'text/plain', size: 1, status: 'ready' }])
+        );
+        expect(dotOf(row)).toBe('Unsent draft');
+        await act(async () => setFiles(key, []));
+        expect(dotOf(row)).toBeUndefined();
+    });
+
     it('shows the draft icon when text or attachments are added and hides it when cleared', async () => {
         const icon = () => rowOf('c-4').querySelector('[aria-label="Unsent draft"] svg');
 

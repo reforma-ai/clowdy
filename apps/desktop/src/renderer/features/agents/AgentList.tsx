@@ -734,6 +734,12 @@ export function AgentList({
     };
 
     const renderDraft = (draft: NewChatDraft) => {
+        const draftKey = `@new-chat:${project.id}:${draft.id}`;
+        const hasContent =
+            messageOf(draft.doc) !== '' ||
+            Boolean(draft.attachments?.length) ||
+            filesOf(draftKey).length > 0 ||
+            ui.pendingFilesFor(draft.id).length > 0;
         const label =
             draft.workspace?.mode === 'new'
                 ? 'New worktree'
@@ -750,26 +756,29 @@ export function AgentList({
                 className={styles.chatRow}
                 data-depth={0}
                 endAffix={
-                    !isDraftSending(`@new-chat:${project.id}:${draft.id}`) &&
-                    !draft.operation &&
-                    !draft.firstMessage &&
-                    isUntouched(draft) &&
-                    !draft.attachments?.length &&
-                    !draft.reply &&
-                    filesOf(`@new-chat:${project.id}:${draft.id}`).length === 0 &&
-                    ui.pendingFilesFor(draft.id).length === 0 ? (
-                        <RowControls className={styles.actionControls}>
-                            <RowActionButton
-                                icon={<Close />}
-                                label="Close draft"
-                                onPress={() => {
-                                    ui.newChatDrafts.remove(draft.id);
-                                    if (ui.draftId === draft.id && !root.history.backInProject())
-                                        ui.openChat(ui.chatId);
-                                }}
-                            />
-                        </RowControls>
-                    ) : undefined
+                    <>
+                        {!isDraftSending(draftKey) &&
+                        !draft.operation &&
+                        !draft.firstMessage &&
+                        isUntouched(draft) &&
+                        !draft.attachments?.length &&
+                        !draft.reply &&
+                        filesOf(`@new-chat:${project.id}:${draft.id}`).length === 0 &&
+                        ui.pendingFilesFor(draft.id).length === 0 ? (
+                            <RowControls className={styles.actionControls}>
+                                <RowActionButton
+                                    icon={<Close />}
+                                    label="Close draft"
+                                    onPress={() => {
+                                        ui.newChatDrafts.remove(draft.id);
+                                        if (ui.draftId === draft.id && !root.history.backInProject())
+                                            ui.openChat(ui.chatId);
+                                    }}
+                                />
+                            </RowControls>
+                        ) : null}
+                        {hasContent && <ChatStatus run={undefined} draft />}
+                    </>
                 }
             >
                 <span className={styles.title}>{label ? `New chat — ${label}` : 'New chat'}</span>
