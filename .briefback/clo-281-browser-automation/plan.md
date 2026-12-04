@@ -23,6 +23,7 @@ Why this shape: models behave best on the tool shape they were trained on, and t
 - Every call carries a required `title` in the user's language. The chat draws one row per call, owned by the daemon, and groups consecutive browser calls as "Used the browser".
 - The user's input never revokes control or closes the page. Stop pauses the agent (soft), the agent hands off with `tab.requestUserTakeover(reason)`, and when a run ends the page stays as an ordinary tab that the chat's next run re-attaches to. This replaces the close-the-page takeover that `CLO-546` built, for local control. The CDP debugger stays attached for the lease so the viewport and the cursor survive.
 - Build the control stack from a clean slate. Stage 2 deletes the old stack (the eight tools, the result-delivery barrier, the broker's release handshake, the desktop control code), and Stage 3 writes the new control in its own module, `apps/desktop/src/main/browserAgent.ts`. `browser.ts` keeps only what belongs to the embedded browser itself: views, tabs, popups, downloads, permissions, import. Nothing is adapted or kept alive next to the new code (see the Cut list).
+- The result-delivery barrier is deleted (`withResultGuard`, `withResultDelivery`, the `/delivery-ack` relay handshake). The user approved: a late result after a pause or takeover does not matter to them while the feature is in alpha, and the barrier was never complete (`research/direct-control.md`). The broker's epoch fence and the serial order of handoff replace it.
 - The agent cursor is an in-page overlay in an isolated world (closed shadow root, `popover="manual"`), moved before each dispatch. If a page's ability to detect it becomes a requirement, switch to a transparent child window like the Ask overlay (`apps/desktop/src/main/askOverlay.ts`).
 - Site access is per origin and per chat, asked the first time. A Settings option, default "Ask once per site", can be switched to "Allow all sites". The user chose this.
 - The action contract lives once in `packages/protocol`, with a handshake. The shell (Electron main) ships only with a shell release while the daemon ships by OTA, so a new daemon meets an old main process: the tool must say "update Clowdy" instead of failing on an unknown action.
@@ -37,7 +38,6 @@ Why this shape: models behave best on the tool shape they were trained on, and t
 - One agent tab per chat; popups are denied and reported to the script; downloads are cancelled and reported; file uploads are not offered.
 - The manual is sent once per run (turn), not once per chat, because a provider may compact the context between turns.
 - A JPEG for the chat of at most 1280 px on the long side, quality 70.
-- **Needs the user's yes before Stage 2:** the result-delivery barrier is deleted (`withResultGuard`, `withResultDelivery`, the `/delivery-ack` relay handshake). It existed so that no result could reach the agent after a takeover had destroyed the page, and `research/direct-control.md` records that it was never complete. With no destruction, the broker's epoch fence and the serial order of handoff replace it. This drops a guarantee that `CLO-546` and `CLO-544` assume.
 
 ## Tasks
 
@@ -103,7 +103,7 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 | Delete | Where | Stage | Why it goes |
 | --- | --- | --- | --- |
 | The eight tools `browser_open`, `browser_navigate`, `browser_inspect`, `browser_click`, `browser_type`, `browser_key`, `browser_scroll`, `browser_screenshot` and their registration | `apps/daemon/src/runs/browser-tools.ts` (108 lines), `apps/daemon/src/runs/tools.ts` | 2 | Replaced by one tool in Stage 6. Coordinates from screenshots and `innerText` are the shape being replaced |
-| The result-delivery barrier | `apps/daemon/src/engine/tool-result.ts` (`withResultGuard`, `withResultDelivery`), `apps/daemon/src/engine/acp/bridge.ts` (`deliveries`, `/delivery-ack`, ticket checks), `apps/daemon/src/engine/acp/mcp-stdio.ts` (delivery ticket and acknowledgement logic), the broker's `delivery()` | 2 | Exists only to fence results after a destructive takeover. See the unconfirmed choice above |
+| The result-delivery barrier | `apps/daemon/src/engine/tool-result.ts` (`withResultGuard`, `withResultDelivery`), `apps/daemon/src/engine/acp/bridge.ts` (`deliveries`, `/delivery-ack`, ticket checks), `apps/daemon/src/engine/acp/mcp-stdio.ts` (delivery ticket and acknowledgement logic), the broker's `delivery()` | 2 | Exists only to fence results after a destructive takeover; the user approved deleting it |
 | The broker's release handshake and revoke-by-destruction | `apps/daemon/src/browser/broker.ts` (`#releasing`, `#released`, `#closing`, `takeover`, the `revoke` and `released` messages) | 2 | Replaced by lease states and an epoch (Stage 3) |
 | The three copies of the action type | `broker.ts`, `request()` in `browserControl.ts`, `NativeBrowserAction` in `browser.ts` | 2 | One contract in `packages/protocol` |
 | The desktop control code | `apps/desktop/src/main/browser.ts` (`controlAction`, `#dispatchInput`, `#takeoverContents`, `revokeControl`, `releaseControl`, `revokeOtherChats`, the takeover hooks on `before-input-event` and `before-mouse-event`, the navigation block in `execute`, `contents.once('destroyed')` bookkeeping) and `browserControl.ts` (`takingOver`, release bookkeeping) | 2 | Rewritten in `browserAgent.ts` (Stage 3). Destroying the page on user input, per-dispatch debugger attach and `inspect` as `innerText` do not carry over |
@@ -155,7 +155,7 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 ## Stage 2 — Cut the old control stack, define one contract, add a version handshake
 
-**Depends on:** None. Needs the user's yes on the delivery barrier (see Unconfirmed choices).
+**Depends on:** None.
 
 **This stage:** Delete what the new design replaces so that nothing is adapted: the eight tools and their registration, the result-delivery barrier, the broker's release handshake and the desktop control code (see the Cut list). Then define the actions, results, error codes and lease states of the Contract section once in `packages/protocol`, replacing the three copies of `BrowserAction`, validated on both sides. The desktop sends a hello with a contract version and its supported actions; the broker refuses actions on a connection without a current hello with `Update Clowdy to use the browser`, because the shell ships only with a shell release while the daemon ships by OTA. Until Stage 3 the desktop answers every action `unsupported`, and until Stage 6 agents have no browser tool (accepted by the user: the feature is in alpha).
 
