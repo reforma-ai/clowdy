@@ -95,6 +95,11 @@ export function useNativeAskOverlay(
             const right = Math.min(window.innerWidth, Math.ceil(rect.right + INSET));
             const bottom = Math.min(window.innerHeight, Math.ceil(rect.bottom + INSET));
             if (right <= x || bottom <= y) return;
+            const style = child.document.documentElement.style;
+            style.setProperty('--ask-inset-left', `${Math.max(0, rect.left - x)}px`);
+            style.setProperty('--ask-inset-top', `${Math.max(0, rect.top - y)}px`);
+            style.setProperty('--ask-inset-right', `${Math.max(0, right - rect.right)}px`);
+            style.setProperty('--ask-inset-bottom', `${Math.max(0, bottom - rect.bottom)}px`);
             void bridge.setBounds({ x, y, width: right - x, height: bottom - y }).catch(console.error);
         };
         const observer = new MutationObserver(update);

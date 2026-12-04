@@ -1,5 +1,8 @@
+import { screen } from 'electron';
+
 import { IPC_CHANNELS } from '../shared/bridge';
 import { APP_ORIGIN, isTrustedUrl } from './security';
+import { zoomBounds } from './zoomBounds';
 
 import type { BrowserWindow, IpcMain, WebContents } from 'electron';
 import type { BrowserBounds } from '../shared/browser';
@@ -61,11 +64,14 @@ function update(entry: Entry) {
         return;
     }
     const origin = entry.parent.getContentBounds();
-    if (entry.bounds.x + entry.bounds.width > origin.width || entry.bounds.y + entry.bounds.height > origin.height) {
+    const zoom = entry.parent.webContents.getZoomFactor();
+    const bounds = zoomBounds(entry.bounds, zoom, origin.width, origin.height);
+    if (bounds.width <= 0 || bounds.height <= 0) {
         child.hide();
         return;
     }
-    child.setBounds({ ...entry.bounds, x: origin.x + entry.bounds.x, y: origin.y + entry.bounds.y });
+    child.webContents.setZoomFactor(zoom);
+    child.setBounds({ ...bounds, x: origin.x + bounds.x, y: origin.y + bounds.y });
     if (!child.isVisible()) child.showInactive();
 }
 
@@ -111,6 +117,25 @@ export function attachAskOverlay(parent: BrowserWindow): void {
 
 /** Geometry is relative to the app content and limited to that window. */
 export function registerAskOverlayIpc(ipcMain: IpcMain): void {
+    ipcMain.on(IPC_CHANNELS.askOverlayCursor, event => {
+        const entry = entries.get(event.sender.id);
+        if (
+            !entry ||
+            !entry.child ||
+            entry.child.isDestroyed() ||
+            entry.parent.isDestroyed() ||
+            !entry.parent.isVisible() ||
+            entry.parent.isMinimized() ||
+            !entry.child.isVisible() ||
+            (!entry.parent.isFocused() && !entry.child.isFocused()) ||
+            event.senderFrame !== event.sender.mainFrame ||
+            !isTrustedUrl(event.senderFrame?.url, APP_ORIGIN)
+        ) {
+            event.returnValue = null;
+            return;
+        }
+        event.returnValue = { ...screen.getCursorScreenPoint(), zoom: entry.parent.webContents.getZoomFactor() };
+    });
     ipcMain.handle(IPC_CHANNELS.askOverlayBounds, (event, input: unknown) => {
         const entry = entries.get(event.sender.id);
         if (!entry || event.senderFrame !== event.sender.mainFrame || !isTrustedUrl(event.senderFrame?.url, APP_ORIGIN))
@@ -122,6 +147,7 @@ export function registerAskOverlayIpc(ipcMain: IpcMain): void {
         }
         const bounds = input as BrowserBounds;
         const [width, height] = entry.parent.getContentSize();
+        const zoom = entry.parent.webContents.getZoomFactor();
         if (
             !bounds ||
             !['x', 'y', 'width', 'height'].every(key => Number.isSafeInteger(bounds[key as keyof BrowserBounds])) ||
@@ -129,8 +155,8 @@ export function registerAskOverlayIpc(ipcMain: IpcMain): void {
             bounds.y < 0 ||
             bounds.width <= 0 ||
             bounds.height <= 0 ||
-            bounds.x + bounds.width > width ||
-            bounds.y + bounds.height > height
+            bounds.x + bounds.width > Math.ceil(width / zoom) ||
+            bounds.y + bounds.height > Math.ceil(height / zoom)
         )
             throw new Error('Invalid overlay bounds');
         entry.bounds = bounds;

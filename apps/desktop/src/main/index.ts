@@ -84,6 +84,7 @@ import {
     windowsBuild,
 } from './security';
 import { createUpdater } from './updater';
+import { zoomBounds } from './zoomBounds';
 
 const OTA_CHECK_INTERVAL_MS = 60 * 60_000;
 /** How long the app waits at launch for the remote environment it was left on, before it asks what to do. */
@@ -332,7 +333,10 @@ function start(): void {
             const window = BrowserWindow.fromWebContents(event.sender);
             if (!window || !browserSession) throw new Error('Browser window unavailable');
             const [width, height] = window.getContentSize();
-            const command = parseBrowserCommand(input, width, height);
+            const zoom = window.webContents.getZoomFactor();
+            const command = parseBrowserCommand(input, Math.ceil(width / zoom), Math.ceil(height / zoom));
+            if (command.type === 'bounds' && command.bounds)
+                command.bounds = zoomBounds(command.bounds, zoom, width, height);
             if (storageGate.busy && command.type !== 'state' && command.type !== 'bounds')
                 throw new Error('Browser site data import is in progress');
             let initialization = browserInitializations.get(window.id);

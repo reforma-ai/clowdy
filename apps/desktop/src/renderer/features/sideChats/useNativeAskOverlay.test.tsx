@@ -97,3 +97,40 @@ it('reports an unexpectedly closed native window once', async () => {
     vi.unstubAllGlobals();
     await popup.happyDOM.close();
 });
+
+it('preserves the panel edge and the clipped shadow inset at the top of the window', async () => {
+    const popup = new HappyWindow({ url: 'https://example.test/' });
+    const setBounds = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('desktop', { askOverlay: { setBounds } });
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+        left: 8,
+        top: 0,
+        right: 508,
+        bottom: 700,
+    } as DOMRect);
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const View = () => {
+        const anchor = useRef<HTMLDivElement>(null);
+        useNativeAskOverlay(true, anchor, 500, 700, () => {});
+        return <div ref={anchor} />;
+    };
+    await act(async () => root.render(<View />));
+    await act(async () => popup.dispatchEvent(new popup.Event('load')));
+    expect(setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 516, height: 708 });
+    const style = popup.document.documentElement.style;
+    expect([
+        style.getPropertyValue('--ask-inset-left'),
+        style.getPropertyValue('--ask-inset-top'),
+        style.getPropertyValue('--ask-inset-right'),
+        style.getPropertyValue('--ask-inset-bottom'),
+    ]).toEqual(['8px', '0px', '8px', '8px']);
+    await act(async () => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    await popup.happyDOM.close();
+});

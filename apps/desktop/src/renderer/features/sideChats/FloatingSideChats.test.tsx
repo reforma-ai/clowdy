@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Window as HappyWindow } from 'happy-dom';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -9,6 +10,8 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { FloatingSideChats } from './FloatingSideChats';
 import { sideChatsOf } from './sideChatsStore';
 
+const native = vi.hoisted(() => ({ child: null as Window | null }));
+vi.mock('./useNativeAskOverlay', () => ({ useNativeAskOverlay: () => native.child }));
 vi.mock('./SideChatsView', () => ({ SideChatsView: () => <div>Side chat content</div> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -169,3 +172,120 @@ it('resizes from layout dimensions during an animation without changing the othe
     container.remove();
     store.dispose();
 });
+
+it('resizes a native Ask from the physical cursor without movement feedback', async () => {
+    const popup = new HappyWindow();
+    native.child = popup as unknown as Window;
+    let point = { x: 1000, y: 200, zoom: 1.25 };
+    const cursorPosition = vi.fn(() => point);
+    vi.stubGlobal('desktop', { askOverlay: { cursorPosition }, browser: {} });
+    const store = new RootStore(new FixtureTransport());
+    await store.load();
+    const side = sideChatsOf(store.selectedProjectId!);
+    side.setDocked(false);
+    side.add('c-1');
+    side.resize(480, 736);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const View = observer(FloatingSideChats);
+    await act(async () =>
+        root.render(
+            <RootStoreProvider value={store}>
+                <View />
+            </RootStoreProvider>
+        )
+    );
+    const horizontal = popup.document.querySelector('[aria-label="Resize Ask horizontally"]') as unknown as HTMLElement;
+    Object.defineProperty(horizontal, 'setPointerCapture', { value: () => {} });
+    const pointer = (type: string, screenX: number) =>
+        horizontal.dispatchEvent(
+            new PointerEvent(type, {
+                bubbles: true,
+                pointerId: 7,
+                pointerType: 'mouse',
+                screenX,
+            })
+        );
+    await act(async () => pointer('pointerdown', 1000));
+    point = { x: 950, y: 200, zoom: 1.25 };
+    await act(async () => pointer('pointermove', 900));
+    await act(async () => pointer('pointermove', 800));
+    expect([side.width, side.height]).toEqual([520, 736]);
+    await act(async () => pointer('pointerup', 800));
+    point = { x: 800, y: 200, zoom: 1.25 };
+    await act(async () => pointer('pointermove', 700));
+    expect(side.width).toBe(520);
+    await act(async () => pointer('pointerdown', 700));
+    point = { x: 790, y: 200, zoom: 0.8 };
+    await act(async () => pointer('pointermove', 690));
+    expect(side.width).toBe(520);
+    await act(async () => root.unmount());
+    host.remove();
+    store.dispose();
+    native.child = null;
+    vi.unstubAllGlobals();
+    await popup.happyDOM.close();
+});
+
+it.each([
+    { pointerType: 'touch', label: 'Resize Ask horizontally', expected: [520, 736] },
+    { pointerType: 'pen', label: 'Resize Ask vertically', expected: [480, 776] },
+])(
+    'defers native $pointerType resizing until release and cancels interrupted gestures',
+    async ({ pointerType, label, expected }) => {
+        const popup = new HappyWindow();
+        native.child = popup as unknown as Window;
+        let zoom = 1.25;
+        vi.stubGlobal('desktop', { askOverlay: { cursorPosition: () => ({ x: 0, y: 0, zoom }) }, browser: {} });
+        const store = new RootStore(new FixtureTransport());
+        await store.load();
+        const side = sideChatsOf(store.selectedProjectId!);
+        side.setDocked(false);
+        side.add('c-1');
+        side.resize(480, 736);
+        const host = document.createElement('div');
+        document.body.append(host);
+        const root = createRoot(host);
+        const View = observer(FloatingSideChats);
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <View />
+                </RootStoreProvider>
+            )
+        );
+        const handle = popup.document.querySelector(`[aria-label="${label}"]`) as unknown as HTMLElement;
+        Object.defineProperty(handle, 'setPointerCapture', { value: () => {} });
+        const pointer = (type: string, x: number, y: number) =>
+            handle.dispatchEvent(
+                new PointerEvent(type, {
+                    bubbles: true,
+                    pointerId: 8,
+                    pointerType,
+                    screenX: x,
+                    screenY: y,
+                })
+            );
+        await act(async () => pointer('pointerdown', 1000, 800));
+        await act(async () => pointer('pointermove', 950, 750));
+        expect([side.width, side.height]).toEqual([480, 736]);
+        await act(async () => pointer('pointerup', 950, 750));
+        expect([side.width, side.height]).toEqual(expected);
+        await act(async () => pointer('pointerdown', 1000, 800));
+        await act(async () => pointer('pointercancel', 900, 700));
+        expect([side.width, side.height]).toEqual(expected);
+        await act(async () => pointer('pointerdown', 1000, 800));
+        zoom = 0.8;
+        await act(async () => pointer('pointermove', 900, 700));
+        zoom = 1.25;
+        await act(async () => pointer('pointerup', 900, 700));
+        expect([side.width, side.height]).toEqual(expected);
+        await act(async () => root.unmount());
+        host.remove();
+        store.dispose();
+        native.child = null;
+        vi.unstubAllGlobals();
+        await popup.happyDOM.close();
+    }
+);

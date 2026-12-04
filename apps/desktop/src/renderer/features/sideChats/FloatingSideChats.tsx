@@ -9,13 +9,22 @@ import { SideChatsView } from './SideChatsView';
 import { sideChatsOf } from './sideChatsStore';
 import { useNativeAskOverlay } from './useNativeAskOverlay';
 
-import type { PointerEvent } from 'react';
+import type { CSSProperties, PointerEvent } from 'react';
 
 type Edge = 'top' | 'left' | 'corner';
 
 export function FloatingSideChats() {
     const root = useRootStore();
-    const drag = useRef<{ edge: Edge; x: number; y: number; width: number; height: number } | null>(null);
+    const drag = useRef<{
+        edge: Edge;
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        pointerId: number;
+        zoom: number | null;
+        deferred: boolean;
+    } | null>(null);
     const windowRef = useRef<HTMLDivElement>(null);
     const [retainedProject, setRetainedProject] = useState<string | null>(null);
     const projectId = root.selectedProjectId;
@@ -86,34 +95,75 @@ export function FloatingSideChats() {
             if (store.visible && !store.docked) store.toggle();
         });
     }, [open, store]);
+    useEffect(() => {
+        const onResize = () => {
+            const current = drag.current;
+            if (!current || current.zoom === null) return;
+            const cursor = window.desktop?.askOverlay?.cursorPosition?.();
+            if (!cursor || cursor.zoom !== current.zoom) drag.current = null;
+        };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+    }, []);
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const closing =
         !open && !reducedMotion && root.showsProjectScreen && !store?.docked && retainedProject === projectId;
     if ((!open && !closing) || !store || !projectId) return null;
     const ui = root.ui.forProject(projectId);
+    // Geometry is measured once when opening: the invisible anchor must not animate.
+    const anchorStyle: CSSProperties = {
+        width: store.width,
+        height: store.height,
+        visibility: 'hidden',
+        transform: 'none',
+        transition: 'none',
+    };
     const start = (edge: Edge) => (event: PointerEvent<HTMLDivElement>) => {
+        const native = !!child;
+        const cursor = native ? window.desktop?.askOverlay?.cursorPosition?.() : undefined;
+        if (native && !cursor) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
         const width = windowRef.current?.offsetWidth || store.width;
         const height = windowRef.current?.offsetHeight || store.height;
+        const deferred = native && event.pointerType !== 'mouse';
         drag.current = {
             edge,
-            x: event.screenX,
-            y: event.screenY,
+            x: deferred ? event.screenX : (cursor?.x ?? event.screenX),
+            y: deferred ? event.screenY : (cursor?.y ?? event.screenY),
+            deferred,
+            pointerId: event.pointerId,
+            zoom: cursor?.zoom ?? null,
             width: edge === 'top' ? store.width : width,
             height: edge === 'left' ? store.height : height,
         };
     };
     const move = (event: PointerEvent<HTMLDivElement>) => {
         const current = drag.current;
-        if (!current) return;
+        if (!current || current.pointerId !== event.pointerId) return;
+        const cursor = current.zoom === null ? undefined : window.desktop?.askOverlay?.cursorPosition?.();
+        if (current.zoom !== null && (!cursor || cursor.zoom !== current.zoom)) {
+            drag.current = null;
+            return;
+        }
+        if (current.deferred) return;
+        const zoom = current.zoom ?? 1;
         store.resize(
-            current.width + (current.edge === 'top' ? 0 : current.x - event.screenX),
-            current.height + (current.edge === 'left' ? 0 : current.y - event.screenY)
+            current.width + (current.edge === 'top' ? 0 : (current.x - (cursor?.x ?? event.screenX)) / zoom),
+            current.height + (current.edge === 'left' ? 0 : (current.y - (cursor?.y ?? event.screenY)) / zoom)
         );
     };
-    const end = () => {
+    const end = (event: PointerEvent<HTMLDivElement>) => {
+        const current = drag.current;
+        if (!current || current.pointerId !== event.pointerId) return;
         drag.current = null;
+        if (!current.deferred || event.type !== 'pointerup') return;
+        const cursor = window.desktop?.askOverlay?.cursorPosition?.();
+        if (!cursor || cursor.zoom !== current.zoom) return;
+        store.resize(
+            current.width + (current.edge === 'top' ? 0 : (current.x - event.screenX) / cursor.zoom),
+            current.height + (current.edge === 'left' ? 0 : (current.y - event.screenY) / cursor.zoom)
+        );
     };
     const content = (
         <div
@@ -153,6 +203,7 @@ export function FloatingSideChats() {
                 onPointerMove={move}
                 onPointerUp={end}
                 onPointerCancel={end}
+                onLostPointerCapture={end}
             />
             <div
                 className={styles.left}
@@ -172,6 +223,7 @@ export function FloatingSideChats() {
                 onPointerMove={move}
                 onPointerUp={end}
                 onPointerCancel={end}
+                onLostPointerCapture={end}
             />
             <div
                 className={styles.corner}
@@ -179,28 +231,20 @@ export function FloatingSideChats() {
                 onPointerMove={move}
                 onPointerUp={end}
                 onPointerCancel={end}
+                onLostPointerCapture={end}
             />
         </div>
     );
     if (!child)
         return (
             <>
-                <div
-                    ref={anchor}
-                    className={styles.window}
-                    style={{ width: store.width, height: store.height, visibility: 'hidden' }}
-                />
+                <div ref={anchor} className={styles.window} style={anchorStyle} />
                 {content}
             </>
         );
     return (
         <>
-            <div
-                ref={anchor}
-                data-native-overlay
-                className={styles.window}
-                style={{ width: store.width, height: store.height, visibility: 'hidden' }}
-            />
+            <div ref={anchor} data-native-overlay className={styles.window} style={anchorStyle} />
             {createPortal(
                 <UNSAFE_PortalProvider getContainer={() => child.document.body}>{content}</UNSAFE_PortalProvider>,
                 child.document.body

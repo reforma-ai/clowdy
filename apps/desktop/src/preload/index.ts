@@ -45,7 +45,10 @@ const remote: RemoteBridge = {
 };
 
 const desktop: DesktopBridge = {
-    askOverlay: { setBounds: bounds => ipcRenderer.invoke(IPC_CHANNELS.askOverlayBounds, bounds) },
+    askOverlay: {
+        setBounds: bounds => ipcRenderer.invoke(IPC_CHANNELS.askOverlayBounds, bounds),
+        cursorPosition: () => ipcRenderer.sendSync(IPC_CHANNELS.askOverlayCursor),
+    },
     browser: {
         command: command => ipcRenderer.invoke(IPC_CHANNELS.browserCommand, command),
         importSources: () => ipcRenderer.invoke(IPC_CHANNELS.browserImportSources),
