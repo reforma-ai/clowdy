@@ -30,8 +30,7 @@ const BrowserTab = lazy(() => import('../browser/BrowserTab'));
  */
 export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; animateOnMount: boolean }) {
     const ui = useProjectUi();
-    const { sidePanelTab: chosen } = ui;
-    const { noHalf, setSize } = useSidePanel();
+    const { tab: chosen, noHalf, setSize } = useSidePanel();
 
     return (
         <aside

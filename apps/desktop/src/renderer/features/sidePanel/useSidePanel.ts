@@ -1,4 +1,6 @@
 import { type NoHalfReason, type SidePanelSize, type SidePanelTab, useRootStore } from '../../stores';
+import { alwaysShowInfo } from './alwaysShowInfo';
+import { infoChat } from './infoSelection';
 
 export interface SidePanelControl {
     /** The window shows a project's screen (Settings may be open over it), so the panel and the project's tabs of the rail can be there. */
@@ -27,15 +29,18 @@ export function useSidePanel(): SidePanelControl {
     const root = useRootStore();
     const ui =
         root.projectScreenReady && root.selectedProjectId ? root.ui.forProject(root.selectedProjectId) : undefined;
+    const hasChat = !!(alwaysShowInfo.enabled && ui && root.selectedProject && infoChat(root.selectedProject, ui));
+    const hiddenInfo = !!(alwaysShowInfo.enabled && ui?.sidePanelTab === 'info' && !hasChat);
+    const fallback = !!(alwaysShowInfo.enabled && ui && !ui.sidePanelOpen && hasChat);
 
     return {
         available: ui !== undefined,
         railShown: root.phase === 'ready',
-        open: ui?.sidePanelOpen === true,
-        tab: ui?.sidePanelTab ?? 'files',
+        open: (ui?.sidePanelOpen === true && !hiddenInfo) || fallback,
+        tab: fallback ? 'info' : (ui?.sidePanelTab ?? 'files'),
         expanded: ui?.sidePanelCoversChat === true,
-        noHalf: ui?.sidePanelNoHalf ?? null,
-        tabHasTree: ui?.sidePanelTabHasTree === true,
+        noHalf: fallback ? null : (ui?.sidePanelNoHalf ?? null),
+        tabHasTree: !fallback && ui?.sidePanelTabHasTree === true,
         toggle: () => ui?.toggleSidePanel(),
         setSize: size => ui?.setSidePanelSize(size),
         toggleTab: tab => ui?.toggleSidePanelTab(tab),

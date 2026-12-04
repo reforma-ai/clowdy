@@ -14,6 +14,7 @@ import {
     TERMINAL_COMMAND,
     TERMINAL_KEYS,
 } from '../features/sidePanel';
+import { panelTabBeforeAsk } from '../features/sidePanel/infoSelection';
 import { SIDE_PANEL_TABS } from '../stores';
 import {
     PROJECT_SLOTS,
@@ -106,7 +107,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
                 const store = sideChatsOf(root.selectedProjectId);
                 if (store.docked) {
                     const ui = root.ui.forProject(root.selectedProjectId);
-                    store.rememberPanelTab(ui.sidePanelTab);
+                    store.rememberPanelTab(panelTabBeforeAsk(root.selectedProject, ui));
                     ui.toggleSidePanelTab('sideChats');
                 } else store.toggle();
             },
