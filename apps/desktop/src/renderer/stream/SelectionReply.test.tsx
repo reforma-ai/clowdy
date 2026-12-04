@@ -124,9 +124,10 @@ describe('SelectionReply in another window', () => {
         const message = child.document.querySelector('[data-testid="first"] p')!;
         const range = child.document.createRange();
         range.selectNodeContents(message);
-        range.getClientRects = () =>
+        const domRange = range as unknown as Range;
+        domRange.getClientRects = () =>
             [{ left: 10, right: 110, top: 20, bottom: 40, width: 100, height: 20 }] as unknown as DOMRectList;
-        range.getBoundingClientRect = () =>
+        domRange.getBoundingClientRect = () =>
             ({ left: 10, right: 110, top: 20, bottom: 40, width: 100, height: 20 }) as DOMRect;
         const selection = child.document.getSelection()!;
         selection.addRange(range);
@@ -134,7 +135,9 @@ describe('SelectionReply in another window', () => {
         await paint();
         expect(child.document.querySelector('[role="toolbar"]')).not.toBeNull();
         expect(document.querySelector('[role="toolbar"]')).toBeNull();
-        await act(async () => child.document.querySelector<HTMLButtonElement>('[role="toolbar"] button')!.click());
+        await act(async () =>
+            (child.document as unknown as Document).querySelector<HTMLButtonElement>('[role="toolbar"] button')!.click()
+        );
         expect(onReply).toHaveBeenCalledExactlyOnceWith('First message, the first paragraph.');
         expect(selection.isCollapsed).toBe(true);
         await act(async () => childRoot.unmount());

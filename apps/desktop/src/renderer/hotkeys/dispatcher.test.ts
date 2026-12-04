@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Window } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installDispatcher } from './dispatcher';
@@ -970,4 +971,44 @@ describe('physical macOS dead-key shortcuts', () => {
             0,
         ]);
     });
+});
+
+it('handles shortcuts from a separate document and removes its listener', () => {
+    const child = document.implementation.createHTMLDocument('child');
+    const handler = define('x');
+    const stop = installDispatcher(registry, child);
+    press(child.body, 'x');
+    stop();
+    press(child.body, 'x');
+    expect(handler).toHaveBeenCalledTimes(1);
+});
+
+it('does not run single-key commands from child text fields or behind a child modal', () => {
+    const child = document.implementation.createHTMLDocument('child');
+    const field = child.createElement('input');
+    child.body.append(field);
+    const handler = define('x');
+    const stop = installDispatcher(registry, child);
+    press(field, 'x');
+    const modal = child.createElement('div');
+    modal.setAttribute('data-modal-overlay', '');
+    child.body.append(modal);
+    press(child.body, 'x');
+    expect(handler).not.toHaveBeenCalled();
+    modal.remove();
+    press(child.body, 'x');
+    expect(handler).toHaveBeenCalledTimes(1);
+    stop();
+});
+
+it('clears a pending chord when its window loses focus', async () => {
+    const child = new Window();
+    define('g c');
+    const stop = installDispatcher(registry, child.document as unknown as Document);
+    press(child.document.body, 'g');
+    expect(registry.pending).not.toBeNull();
+    child.dispatchEvent(new child.Event('blur'));
+    expect(registry.pending).toBeNull();
+    stop();
+    await child.happyDOM.close();
 });

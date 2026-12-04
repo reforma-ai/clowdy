@@ -21,6 +21,7 @@ export type RichInputTriggerAnchor = {
 };
 
 export type RichInputTriggerMenuProps = {
+    ownerDocument?: Document;
     isOpen: boolean;
     anchor: RichInputTriggerAnchor | null;
     placement?: RichInputTriggerPlacement;
@@ -70,10 +71,11 @@ function groupItems(items: readonly RichInputTriggerItem[]): TriggerSection[] {
 function clampMenuPosition(
     anchor: RichInputTriggerAnchor,
     measuredWidth: number,
-    placement: RichInputTriggerPlacement
+    placement: RichInputTriggerPlacement,
+    view: Window
 ): MenuPos {
-    const vh = window.innerHeight;
-    const vw = window.innerWidth;
+    const vh = view.innerHeight;
+    const vw = view.innerWidth;
     const spaceBelow = vh - VIEWPORT_PAD - MENU_GAP - anchor.bottom;
     const spaceAbove = anchor.top - VIEWPORT_PAD - MENU_GAP;
     const openAbove = placement === 'top' || spaceAbove > spaceBelow;
@@ -104,6 +106,7 @@ function clampMenuPosition(
  * side with more room.
  */
 export function RichInputTriggerMenu({
+    ownerDocument,
     isOpen,
     anchor,
     placement = 'auto',
@@ -112,13 +115,15 @@ export function RichInputTriggerMenu({
     accessibilityLabel,
     onSelect,
 }: RichInputTriggerMenuProps): ReactNode {
+    const targetDocument = ownerDocument ?? (typeof document === 'undefined' ? undefined : document);
+    const view = targetDocument?.defaultView;
     const menuRef = useRef<HTMLDivElement>(null);
     const [pos, setPos] = useState<MenuPos | null>(null);
     const sections = groupItems(items);
     const hasItems = items.length > 0;
 
     useLayoutEffect(() => {
-        if (!isOpen || !anchor || !hasItems) {
+        if (!isOpen || !anchor || !hasItems || !view) {
             setPos(null);
 
             return;
@@ -130,7 +135,7 @@ export function RichInputTriggerMenu({
             return;
         }
 
-        const next = clampMenuPosition(anchor, el.offsetWidth || MENU_MIN_WIDTH, placement);
+        const next = clampMenuPosition(anchor, el.offsetWidth || MENU_MIN_WIDTH, placement, view);
 
         setPos(prev => {
             if (
@@ -145,14 +150,14 @@ export function RichInputTriggerMenu({
 
             return next;
         });
-    }, [isOpen, anchor, items, hasItems, placement]);
+    }, [isOpen, anchor, items, hasItems, placement, view]);
 
     // No empty / loading chrome — only paint when there is something to pick.
-    if (!isOpen || !anchor || !hasItems || typeof document === 'undefined') {
+    if (!isOpen || !anchor || !hasItems || !targetDocument || !view) {
         return null;
     }
 
-    const placed = pos ?? clampMenuPosition(anchor, MENU_MIN_WIDTH, placement);
+    const placed = pos ?? clampMenuPosition(anchor, MENU_MIN_WIDTH, placement, view);
     const style: CSSProperties = {
         position: 'fixed',
         left: placed.left,
@@ -226,6 +231,6 @@ export function RichInputTriggerMenu({
                 </For>
             </ListBox>
         </Scrollable>,
-        document.body
+        targetDocument.body
     );
 }
