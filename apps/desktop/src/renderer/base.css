@@ -28,6 +28,7 @@ body {
 }
 
 body:has([data-side-rail-compact]) {
+    --plate-inset: var(--spacing-4);
     --side-rail-width: var(--spacing-44);
 }
 
