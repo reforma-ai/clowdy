@@ -251,6 +251,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         ...base,
         type: z.literal('chat.create'),
         projectId: z.string(),
+        sideChat: z.boolean().optional(),
         taskId: z.string().min(1).optional(),
         title: z.string().optional(),
         mode: chatMode.optional(),

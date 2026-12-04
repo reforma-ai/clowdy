@@ -3,9 +3,10 @@ import { makeAutoObservable, reaction } from 'mobx';
 import { browserStorage, readStored, writeStored } from '../../stores/storage';
 import { SIDE_PANEL_TABS, type SidePanelTab } from '../../stores/UiStore';
 
+import type { Chat } from '@clowdy/protocol';
+
 interface SavedSideChats {
     tabs: string[];
-    chats?: string[];
     selected?: string;
     docked?: boolean;
     width?: number;
@@ -16,7 +17,6 @@ interface SavedSideChats {
 /** The open tabs belong to the space, independently of the chat shown behind them. */
 export class SideChatsStore {
     tabs: string[] = [];
-    chats: string[] = [];
     selected: string | undefined;
     visible = false;
     pending = 0;
@@ -30,8 +30,6 @@ export class SideChatsStore {
         const saved = readStored(browserStorage(), `clowdy:side-chats:${projectId}`) as SavedSideChats | undefined;
         if (saved && Array.isArray(saved.tabs)) {
             this.tabs = [...new Set(saved.tabs.filter(id => typeof id === 'string'))];
-            const chats = Array.isArray(saved.chats) ? saved.chats.filter(id => typeof id === 'string') : [];
-            this.chats = [...new Set([...chats, ...this.tabs])];
             this.selected = this.tabs.includes(saved.selected ?? '') ? saved.selected : this.tabs.at(-1);
             this.docked = saved.docked === true;
             if (
@@ -49,7 +47,6 @@ export class SideChatsStore {
         reaction(
             () => ({
                 tabs: [...this.tabs],
-                chats: [...this.chats],
                 selected: this.selected,
                 docked: this.docked,
                 width: this.width,
@@ -61,7 +58,6 @@ export class SideChatsStore {
     }
 
     add(chatId: string, show = true, select = true): void {
-        if (!this.chats.includes(chatId)) this.chats.push(chatId);
         if (!this.tabs.includes(chatId)) this.tabs.push(chatId);
         if (select || !this.selected) this.selected = chatId;
         if (show) this.visible = true;
@@ -123,4 +119,8 @@ export function sideChatsOf(projectId: string): SideChatsStore {
         stores.set(projectId, store);
     }
     return store;
+}
+
+export function isSideChat(chat: Chat): boolean {
+    return chat.sideChat === true;
 }

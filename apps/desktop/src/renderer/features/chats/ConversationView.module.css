@@ -36,3 +36,7 @@
     overscroll-behavior-y: contain;
     padding: 0 var(--spacing-xxl) var(--spacing-xs);
 }
+
+.overlay[data-compact] {
+    padding: 0 var(--spacing-md) var(--spacing-md);
+}

@@ -13,6 +13,7 @@ import {
 } from '@clowdy/protocol';
 
 import { isRunActive } from '../chats/chatRun';
+import { isSideChat } from '../sideChats/sideChatsStore';
 
 import type { StatusTone } from '../../shared';
 
@@ -351,7 +352,10 @@ export function visibleChats(chatList: readonly Chat[], order: readonly ChatId[]
 
     return chatList
         .filter(
-            chat => chat.archivedAt === undefined && (chat.parentChatId === undefined || !inUse.has(chat.parentChatId))
+            chat =>
+                chat.archivedAt === undefined &&
+                !isSideChat(chat) &&
+                (chat.parentChatId === undefined || !inUse.has(chat.parentChatId))
         )
         .sort((a, b) => (rank.get(a.id) ?? -1) - (rank.get(b.id) ?? -1) || b.createdAt - a.createdAt);
 }
@@ -554,11 +558,13 @@ export function resolveSelection(
     const run = runId === null ? undefined : runs.get(runId);
     const owner = run ? chatOfRun(chats.values(), run) : undefined;
 
-    if (run && owner && owner.archivedAt === undefined)
+    if (run && owner && owner.archivedAt === undefined && !isSideChat(owner))
         return { chat: owner, run: run.parentRunId === undefined ? undefined : run, draft: false };
 
     const remembered = chatId === null ? undefined : chats.get(chatId);
-    const chat = (remembered?.archivedAt === undefined ? remembered : undefined) ?? chatList[0];
+    const chat =
+        (remembered?.archivedAt === undefined && remembered && !isSideChat(remembered) ? remembered : undefined) ??
+        chatList[0];
 
     return { chat, run: undefined, draft: chat === undefined };
 }

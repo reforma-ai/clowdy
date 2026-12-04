@@ -200,6 +200,8 @@ export function projectChatMode(settings: ProjectSettings): ChatMode | undefined
 }
 
 export interface Chat {
+    /** A conversation belonging to the side chats panel. */
+    sideChat?: boolean;
     id: ChatId;
     projectId: ProjectId;
     title: string;

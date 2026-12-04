@@ -70,6 +70,7 @@ export interface ConversationViewProps
      * (a sub-agent's) says it here.
      */
     backgroundLine?: string;
+    compactComposer?: boolean;
     ref?: Ref<StreamViewHandle>;
 }
 
@@ -90,6 +91,7 @@ export function ConversationView({
     banners,
     bottom,
     backgroundLine,
+    compactComposer = false,
     ref,
     ...streamProps
 }: ConversationViewProps) {
@@ -235,6 +237,7 @@ export function ConversationView({
             <ContentColumn
                 ref={overlay}
                 className={styles.overlay}
+                data-compact={compactComposer || undefined}
                 onScroll={event => {
                     const element = event.currentTarget;
                     overlayAtBottom.current = element.scrollHeight - element.clientHeight - element.scrollTop < 2;

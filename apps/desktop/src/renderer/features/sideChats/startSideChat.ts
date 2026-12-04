@@ -77,6 +77,7 @@ async function createSideChat(
         const result = await root.command({
             type: 'chat.create',
             projectId,
+            sideChat: true,
             ...(source?.folderId && { folderId: source?.folderId }),
             ...(source?.workspace && { workspace: { mode: 'existing', path: source.workspace.path } }),
             ...((source?.engine ?? run?.engine) ? { engine: source?.engine ?? run?.engine } : {}),
@@ -90,11 +91,11 @@ async function createSideChat(
         }
         const { chat } = result.data as { chat: Chat };
         if (quote && source) setReplyQuote(chat.id, { chatId: source.id, ...quote });
+        store.add(chat.id, false, store.isCurrentSelection(selectionVersion));
         const project = root.projectState(projectId);
         if (project && !project.chats.has(chat.id)) {
             await when(() => project.chats.has(chat.id), { timeout: 5000 }).catch(() => undefined);
         }
-        store.add(chat.id, false, store.isCurrentSelection(selectionVersion));
     } finally {
         creating.delete(key);
         store.finish();

@@ -6,13 +6,11 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { Close, Message } from '@clowdy/icons/14';
 import { Dock, Plus, Undock } from '@clowdy/icons/16';
-import { useEffect, useRef } from 'react';
 
 import { useProjectState, useRootStore } from '../../stores';
-import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { ChatView } from '../chats/ChatView';
 import styles from './SideChatsView.module.css';
-import { sideChatsOf } from './sideChatsStore';
+import { isSideChat, sideChatsOf } from './sideChatsStore';
 import { startBlankSideChat } from './startSideChat';
 
 export function SideChatsView({
@@ -26,31 +24,11 @@ export function SideChatsView({
 }) {
     const project = useProjectState();
     const root = useRootStore();
-    const attempted = useRef(false);
     const store = sideChatsOf(project.id);
-    const ui = root.ui.forProject(project.id);
-    const source = resolveSelection(
-        project.chats,
-        visibleChats([...project.chats.values()], ui.chatOrder),
-        project.runs,
-        ui.chatId,
-        ui.runId,
-        ui.draft
-    ).chat;
-    const waitingForWorktree = !!source?.workspace && !source.workspace.ready;
-    useEffect(() => {
-        if (store.selected) attempted.current = false;
-        else if (waitingForWorktree) attempted.current = false;
-        else if (!store.pending && !attempted.current) {
-            attempted.current = true;
-            void startBlankSideChat(root, project.id);
-        }
-    }, [store.selected, store.pending, root, project.id, waitingForWorktree]);
     const chat = store.selected ? project.chats.get(store.selected) : undefined;
-    const closed = store.chats.flatMap(id => {
-        const item = project.chats.get(id);
-        return item && item.archivedAt === undefined && !store.tabs.includes(id) ? [item] : [];
-    });
+    const closed = [...project.chats.values()].filter(
+        item => isSideChat(item) && item.archivedAt === undefined && !store.tabs.includes(item.id)
+    );
     return (
         <div className={styles.view}>
             <TabStrip
@@ -140,14 +118,15 @@ export function SideChatsView({
             </TabStrip>
             {chat ? (
                 <ChatView key={chat.id} chat={chat} sideChat />
-            ) : store.pending || (!store.selected && waitingForWorktree) ? (
+            ) : store.pending ? (
                 <PanelLoadingState />
             ) : store.selected ? (
                 <PanelEmptyState title="Chat unavailable" description="Close this tab to remove it from the list" />
-            ) : closed.length > 0 ? (
-                <PanelEmptyState title="No open chats" description="Use + to create or reopen a chat" />
             ) : (
-                <PanelEmptyState title="No chats yet" description="Use + to start a new chat" />
+                <PanelEmptyState
+                    title="No open chats"
+                    action={<Button onPress={() => void startBlankSideChat(root, project.id)}>New chat</Button>}
+                />
             )}
         </div>
     );

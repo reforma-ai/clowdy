@@ -4,7 +4,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { createFixtureData, FIXTURE_WORKSPACE_CHAT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { SideChatsView } from './SideChatsView';
@@ -50,9 +49,10 @@ afterEach(() => {
 it('reopens a closed conversation and omits one that no longer exists', async () => {
     const side = sideChatsOf(root.selectedProjectId!);
     act(() => {
-        side.chats = [];
         side.tabs = [];
         side.selected = undefined;
+        const project = root.selectedProject!;
+        project.chats.set('c-1', { ...project.chats.get('c-1')!, sideChat: true });
         side.add('c-1');
         side.close('c-1');
         side.add('missing');
@@ -82,7 +82,6 @@ it('shows a pending creation while retaining the current conversation', async ()
     const side = sideChatsOf(root.selectedProjectId!);
     act(() => {
         side.tabs = [];
-        side.chats = [];
         side.selected = undefined;
         side.pending = 0;
         side.add('c-1');
@@ -101,14 +100,13 @@ it('shows a pending creation while retaining the current conversation', async ()
     act(() => side.finish());
 });
 
-it('opens a blank conversation when there are no tabs', async () => {
+it('shows an empty state after closing the last tab and creates a chat only on request', async () => {
     const side = sideChatsOf(root.selectedProjectId!);
     act(() => {
         side.tabs = [];
-        side.chats = [];
         side.selected = undefined;
         side.pending = 0;
-        side.setDocked(false);
+        side.add('c-1');
     });
     await act(async () =>
         reactRoot.render(
@@ -117,28 +115,26 @@ it('opens a blank conversation when there are no tabs', async () => {
             </RootStoreProvider>
         )
     );
+    act(() => side.close('c-1'));
+    expect(side.tabs).toEqual([]);
+    expect(side.pending).toBe(0);
+    const button = [...container.querySelectorAll('button')].find(item => item.textContent === 'New chat')!;
+    expect(button).toBeTruthy();
+    await press(button);
     await act(async () => {
         await vi.waitFor(() => expect(side.selected).toBeDefined());
     });
     expect(side.tabs).toEqual([side.selected]);
-    expect(root.selectedProject?.chats.get(side.selected!)?.parentChatId).toBeUndefined();
 });
 
-it('waits for the current worktree before creating the first chat', async () => {
+it('offers side chats created by another client for reopening', async () => {
     const project = root.selectedProject!;
-    const source = project.chats.get('c-1')!;
-    const workspace = withFixtureWorkspace(createFixtureData()).chats.find(
-        chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID
-    )!.workspace!;
     const side = sideChatsOf(project.id);
     act(() => {
         side.tabs = [];
-        side.chats = [];
         side.selected = undefined;
         side.pending = 0;
-        side.setDocked(false);
-        root.ui.forProject(project.id).openChat(source.id);
-        project.chats.set(source.id, { ...source, workspace: { ...workspace, ready: false } });
+        project.chats.set('c-2', { ...project.chats.get('c-2')!, sideChat: true });
     });
     await act(async () =>
         reactRoot.render(
@@ -147,13 +143,12 @@ it('waits for the current worktree before creating the first chat', async () => 
             </RootStoreProvider>
         )
     );
-    expect(side.selected).toBeUndefined();
-    expect(container.querySelector('[role="status"]')).not.toBeNull();
-    await act(async () => {
-        project.chats.set(source.id, { ...source, workspace: { ...workspace, ready: true } });
-    });
-    await act(async () => {
-        await vi.waitFor(() => expect(side.selected).toBeDefined());
-    });
-    expect(project.chats.get(side.selected!)?.workspace?.path).toBe(workspace.path);
+    await press(container.querySelector<HTMLElement>('[aria-label="New or reopen chat"]')!);
+    const menu = document.querySelector('[aria-label="Closed chats"]')!;
+    const item = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(element =>
+        element.textContent?.includes('First version')
+    )!;
+    expect(item).toBeTruthy();
+    await press(item);
+    expect(side.selected).toBe('c-2');
 });

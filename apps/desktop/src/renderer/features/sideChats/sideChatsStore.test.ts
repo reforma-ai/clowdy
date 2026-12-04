@@ -25,10 +25,7 @@ describe('side chat tabs', () => {
         restored.close('chat-1');
         expect({ tabs: restored.tabs, selected: restored.selected }).toEqual({ tabs: ['chat-2'], selected: 'chat-2' });
         const afterRestart = new SideChatsStore('first');
-        expect({ chats: afterRestart.chats, tabs: afterRestart.tabs }).toEqual({
-            chats: ['chat-1', 'chat-2'],
-            tabs: ['chat-2'],
-        });
+        expect(afterRestart.tabs).toEqual(['chat-2']);
         afterRestart.add('chat-1');
         expect({ tabs: afterRestart.tabs, selected: afterRestart.selected }).toEqual({
             tabs: ['chat-2', 'chat-1'],

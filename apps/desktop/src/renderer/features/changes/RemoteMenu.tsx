@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
 import { MERGE_LABELS, openBranchMergeDialog } from './BranchMergeDialog';
+import { baseDisplayName } from './baseName';
 import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBasePicker } from './ComparisonBasePicker';
 import { changeComparisonBase } from './changeComparisonBase';
@@ -175,10 +176,12 @@ export function RemoteMenu({
         !base && facts.status.loading
             ? 'Loading…'
             : base?.state === 'no_base' && selectedBase
-              ? `${selectedBase} (unavailable)`
+              ? `${baseDisplayName(selectedBase)} (unavailable)`
               : base?.state === 'no_merge_base'
-                ? `${base.name} (no common history)`
-                : (selectedBase ?? 'Unavailable');
+                ? `${baseDisplayName(base.name)} (no common history)`
+                : selectedBase !== undefined
+                  ? baseDisplayName(selectedBase)
+                  : 'Unavailable';
     const sync = () => {
         if (current !== undefined) void remote.sync({ branch: current });
     };

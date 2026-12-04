@@ -1020,10 +1020,10 @@ describe('the rows of the environment', () => {
         await start();
         const switchBranch = vi.spyOn(store.transport, 'switchGitBranch');
         await open();
-        await press(rowIn('Workspace', 'Comparison base origin/main'));
+        await press(rowIn('Workspace', 'Comparison base main'));
         await settle();
         const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
-        expect(document.activeElement).toBe(input);
+        await vi.waitFor(() => expect(document.activeElement).toBe(input));
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await settle();
         const result = await store.transport.getGitStatus(FIXTURE_PROJECT_ID, {
@@ -1038,12 +1038,12 @@ describe('the rows of the environment', () => {
     it('returns focus to comparison base after closing its picker', async () => {
         await start();
         await open();
-        const row = rowIn('Workspace', 'Comparison base origin/main');
+        const row = rowIn('Workspace', 'Comparison base main');
         await act(async () => row.focus());
         await key(row, 'Enter');
         await settle();
         const search = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
-        expect(document.activeElement).toBe(search);
+        await vi.waitFor(() => expect(document.activeElement).toBe(search));
         await key(search, 'Escape');
         await settle();
         expect(document.activeElement).toBe(row);
@@ -1059,7 +1059,7 @@ describe('the rows of the environment', () => {
                 : command(input)
         );
         await open();
-        await press(rowIn('Workspace', 'Comparison base origin/main'));
+        await press(rowIn('Workspace', 'Comparison base main'));
         await settle();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await settle();
@@ -1082,7 +1082,7 @@ describe('the rows of the environment', () => {
             },
         });
         await open();
-        await press(rowIn('Workspace', 'Comparison base origin/main'));
+        await press(rowIn('Workspace', 'Comparison base main'));
         await settle();
         expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
         await draw('c-10');
@@ -1490,7 +1490,7 @@ describe('the rows of the changes group', () => {
         await open();
         await vi.waitFor(() => expect(railLines()).toContain('9 commits to push'));
 
-        expect(railLines()).toEqual(['30 commits not in origin/main', '9 commits to push', '3+ uncommitted files']);
+        expect(railLines()).toEqual(['30 commits not in main', '9 commits to push', '3+ uncommitted files']);
         expect(text('Workspace')).toContain('30 commits');
         expect(text('Workspace')).toContain('4 files');
         expect(commitLines().sort()).toEqual(['3+ uncommitted files', '9 commits to push']);

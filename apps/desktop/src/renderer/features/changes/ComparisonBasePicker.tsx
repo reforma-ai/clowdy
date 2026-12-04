@@ -1,11 +1,11 @@
-import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { errorMessage } from '@clowdy/lib';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { PickerList, PickerPopover } from '../../shared/PickerPopover';
 import { useRootStore } from '../../stores';
 import styles from './BranchPicker.module.css';
+import { baseDisplayName } from './baseName';
 import { type BranchListing, branchOptions } from './branchChoices';
 import { cachedBranchListing, readBranchListing } from './branchListings';
 
@@ -73,14 +73,8 @@ export function ComparisonBasePicker({
                         });
                     }}
                 >
-                    {listing && <ComparisonList listing={listing} selected={selected} onPick={onPick} />}
-                    {loading && (
-                        <div className={styles.status} role="status">
-                            <Spinner size="xs" />
-                            <Text variant="xs" color="secondary">
-                                Loading branches
-                            </Text>
-                        </div>
+                    {(listing || loading) && (
+                        <ComparisonList listing={listing} loading={loading} selected={selected} onPick={onPick} />
                     )}
                     {error && (
                         <div className={styles.reason} role="alert">
@@ -97,22 +91,26 @@ export function ComparisonBasePicker({
 
 function ComparisonList({
     listing,
+    loading,
     selected,
     onPick,
 }: {
-    listing: BranchListing;
+    listing: BranchListing | undefined;
+    loading: boolean;
     selected?: string;
     onPick: (name: string) => void;
 }) {
-    const localName = selected?.startsWith('origin/') ? selected.slice('origin/'.length) : selected;
-    const selectedId = listing.local.some(branch => branch.name === localName) ? localName : selected;
+    const options = useMemo(() => (listing ? branchOptions(listing, undefined, true) : []), [listing]);
+    const localName = selected === undefined ? undefined : baseDisplayName(selected);
+    const selectedId = listing?.local.some(branch => branch.name === localName) ? localName : selected;
     return (
         <PickerList
-            options={branchOptions(listing, undefined, true)}
+            options={options}
             selectedIds={selectedId ? [selectedId] : []}
             highlightSelected
             aria-label="Branches"
             placeholder="Filter branches"
+            loading={loading}
             onPick={onPick}
         />
     );

@@ -661,21 +661,12 @@ function BranchMergeDialog({
             }
         >
             {!result && (loading || listing) && (
-                <FormField layout="horizontal" labelAlign="start">
+                <FormField layout="vertical">
                     <FormField.Label>
                         <Text variant="xs" weight="medium">
                             {direction === 'from' ? 'Source branch' : 'Destination branch'}
                         </Text>
                     </FormField.Label>
-                    <FormField.Description>
-                        <Text variant="xs">
-                            {direction === 'into'
-                                ? 'Receives changes from the current branch'
-                                : strategy === 'rebase'
-                                  ? 'The current branch is rebased onto this branch'
-                                  : 'Changes are merged into the current branch'}
-                        </Text>
-                    </FormField.Description>
                     <Button
                         ref={pickerAnchor}
                         contentClassName={styles.branchValue}
@@ -687,11 +678,15 @@ function BranchMergeDialog({
                         isDisabled={isWorking || choices.length === 0}
                         onPress={() => setPickerOpen(true)}
                     >
-                        {choice?.label ?? (loading ? 'Loading branches…' : 'Select a branch')} <ChevronDown />
+                        <span className={styles.branchLabel}>
+                            {choice?.label ?? (loading ? 'Loading branches…' : 'Select a branch')}
+                        </span>
+                        <ChevronDown aria-hidden="true" />
                     </Button>
                     {pickerOpen && (
                         <PickerPopover
                             anchor={pickerAnchor.current}
+                            width="trigger"
                             options={choices}
                             selectedIds={selected ? [selected] : []}
                             aria-label={direction === 'from' ? 'Source branch' : 'Destination branch'}

@@ -1,3 +1,5 @@
+import { baseDisplayName } from './baseName';
+
 import type {
     GitBase,
     GitHubRepo,
@@ -294,7 +296,7 @@ export const RUNNING_WORDS: Record<RemoteActionId, string> = {
 export function githubBaseName(base: GitBase | undefined): string | undefined {
     if (base?.state !== 'ready' && base?.state !== 'no_merge_base') return undefined;
 
-    const name = base.name.startsWith(`${ORIGIN}/`) ? base.name.slice(ORIGIN.length + 1) : base.name;
+    const name = baseDisplayName(base.name);
 
     return /^[0-9a-f]{7,40}$/i.test(name) ? undefined : name;
 }

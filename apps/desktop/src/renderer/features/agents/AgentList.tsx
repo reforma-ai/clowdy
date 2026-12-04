@@ -54,6 +54,7 @@ import { isDraftSending } from '../chats/draftSending';
 import { forkChat } from '../chats/forkChat';
 import { startHandoff } from '../chats/handoff';
 import { workspaceHead } from '../openWith/workspaceHead';
+import { isSideChat } from '../sideChats/sideChatsStore';
 import { taskDraftDoc } from '../tasks/commands';
 import styles from './AgentList.module.css';
 import { WorktreeArchiveButton } from './ArchiveButton';
@@ -411,8 +412,10 @@ export function AgentList({
     const archivedByFolder = new Map<string, (Chat & { archivedAt: number })[]>();
     const allArchived: (Chat & { archivedAt: number })[] = [];
     const archivedByCard = new Map<string, (Chat & { archivedAt: number })[]>();
+    const belongsToSideChat = (chat: Chat) =>
+        isSideChat(chat) || ancestorChats(project.chats, chat.id).some(isSideChat);
     for (const chat of project.chats.values()) {
-        if (chat.archivedAt === undefined) continue;
+        if (chat.archivedAt === undefined || belongsToSideChat(chat)) continue;
         const archived = chat as Chat & { archivedAt: number };
         allArchived.push(archived);
         const folderId = groupFolderOf(project.chats, folders, chat.id);
@@ -446,6 +449,7 @@ export function AgentList({
                       : card.linkedChats.filter(
                             chat =>
                                 chat.parentChatId &&
+                                !belongsToSideChat(chat) &&
                                 !card.roots.some(root => root.id === chat.id) &&
                                 !ancestorChats(project.chats, chat.id).some(ancestor =>
                                     card.roots.some(root => root.id === ancestor.id)

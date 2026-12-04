@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { ChatDropZone } from '../chats/ChatDropZone';
+import { ChatGreeting } from '../chats/ChatGreeting';
 import { Composer, type ComposerHandle } from '../chats/Composer';
 import { saveDraft } from '../chats/composerDrafts';
 import { useDraftSending } from '../chats/draftSending';
@@ -154,7 +155,7 @@ export function DraftChat({
         <ChatDropZone disabled={locked} onFiles={files => composer.current?.addFiles(files)}>
             <div className={styles.draft}>
                 <div className={styles.center}>
-                    <Text variant="heading-3">What should we work on?</Text>
+                    <ChatGreeting />
 
                     <ContentColumn className={styles.composerSlot}>
                         <Composer

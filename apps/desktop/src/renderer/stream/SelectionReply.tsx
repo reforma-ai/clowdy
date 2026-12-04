@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Hotkey } from '@clowdy/components/Hotkey';
+import { Separator } from '@clowdy/components/Separator';
 import { NewChat, Reply } from '@clowdy/icons/14';
 import { type MouseEvent, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -153,19 +154,22 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
                 <Hotkey hotkey={commandPresses(command)[0]} />
             </Button>
             {onSideChat && selected.itemId && (
-                <Button
-                    variant="filling"
-                    size="xs"
-                    preventFocusOnPress
-                    onPress={() => {
-                        scope.current?.ownerDocument.getSelection()?.removeAllRanges();
-                        setSelected(null);
-                        onSideChat(selected.itemId!, selected.text);
-                    }}
-                >
-                    <NewChat />
-                    Open in Ask
-                </Button>
+                <>
+                    <Separator orientation="vertical" spacing="xs" aria-hidden="true" />
+                    <Button
+                        variant="filling"
+                        size="xs"
+                        preventFocusOnPress
+                        onPress={() => {
+                            scope.current?.ownerDocument.getSelection()?.removeAllRanges();
+                            setSelected(null);
+                            onSideChat(selected.itemId!, selected.text);
+                        }}
+                    >
+                        <NewChat />
+                        Open in Ask
+                    </Button>
+                </>
             )}
         </div>,
         scope.current?.ownerDocument.body ?? document.body

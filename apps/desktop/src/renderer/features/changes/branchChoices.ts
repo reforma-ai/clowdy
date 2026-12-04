@@ -37,7 +37,8 @@ export function heldRowWords(holder: GitBranchHolder, home: string | undefined):
 }
 
 /**
- * Pin the default branch above the recent and remaining branches. Prefer local rows and show the rest from origin with their remote prefix.
+ * Pin the default branch above the recent and remaining branches. Prefer local rows and show the rest from origin with their remote prefix, except for a comparison, which names a
+ * branch the same way whether it is local or only on origin (its id still says which ref it is).
  * Branches checked out in another worktree go last, with the reason under each name.
  */
 export function branchOptions(listing: BranchListing, home?: string, comparison = false): PickerOption[] {
@@ -67,7 +68,7 @@ export function branchOptions(listing: BranchListing, home?: string, comparison 
         } else {
             options.push({
                 id: comparison && !local ? `origin/${name}` : name,
-                label: local ? name : `origin/${name}`,
+                label: local || comparison ? name : `origin/${name}`,
                 group,
             });
         }

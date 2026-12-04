@@ -416,7 +416,8 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         expect(read).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' });
         expect(popover()?.textContent).not.toContain('Current branch');
         expect(search()).not.toBeNull();
-        expect(document.activeElement).toBe(search());
+        // The list is drawn while the branches are read, so the search field takes focus after its 50 ms, as in every picker.
+        await vi.waitFor(() => expect(document.activeElement).toBe(search()));
         expect(rows().map(candidate => candidate.dataset.key)).toEqual([
             'main',
             'dev',
