@@ -38,6 +38,7 @@ Why this shape: models behave best on the tool shape they were trained on, and t
 - One agent tab per chat; popups are denied and reported to the script; downloads are cancelled and reported; file uploads are not offered.
 - The manual is sent once per run (turn), not once per chat, because a provider may compact the context between turns.
 - A JPEG for the chat of at most 1280 px on the long side, quality 70.
+- Local files: the user can already open a `file:` page in the browser (address bar, Files tree menu; commit `322f1ed90`, `browserUserUrl` in `apps/desktop/src/main/browser.ts`). The agent's `goto` stays web-only (`browserUrl`), so an agent cannot open a file on its own; it can drive a file page the user opened. If real agents need to open their own mockups (`.briefback/**/lab/*.html`), add an explicit, per-chat approved path rule in Stage 9 rather than loosening `goto`.
 
 ## Tasks
 
