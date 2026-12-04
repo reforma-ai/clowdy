@@ -53,6 +53,12 @@ it('shows the full address on focus and selects it when requested by the keyboar
         await act(async () => root.render(<BrowserTab />));
         const input = container.querySelector<HTMLInputElement>('input[aria-label="Address or search"]')!;
         expect(input.value).toBe('example.com/path');
+        await act(async () => input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+        expect(document.activeElement).toBe(input);
+        expect(input.value).toBe('https://example.com/path');
+        expect(input.selectionStart).toBe(0);
+        expect(input.selectionEnd).toBe(input.value.length);
+        await act(async () => input.blur());
         await act(async () => focusAddress());
         expect(input.value).toBe('https://example.com/path');
         expect(input.selectionStart).toBe(0);

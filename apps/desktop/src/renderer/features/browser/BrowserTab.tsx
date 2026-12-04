@@ -177,7 +177,16 @@ export default function BrowserTab() {
                     placeholder="Search or enter address"
                     value={editing ? value : value.replace(/^https?:\/\//i, '')}
                     onChange={setValue}
-                    onFocus={() => setEditing(true)}
+                    onMouseDown={event => {
+                        if (event.button === 0 && document.activeElement !== addressInput.current) {
+                            event.preventDefault();
+                            addressInput.current?.focus();
+                        }
+                    }}
+                    onFocus={() => {
+                        selectAddressOnFocus.current = true;
+                        setEditing(true);
+                    }}
                     onBlur={() => setEditing(false)}
                     onSubmit={() => {
                         const url = browserAddress(value);
