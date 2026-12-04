@@ -10,6 +10,11 @@
     color: var(--color-text);
 }
 
+/* Two 1px borders complete the 4px visible gap between the surfaces. */
+.shell:has(:global([data-side-rail-compact])) {
+    --plate-gap: var(--spacing-2);
+}
+
 /* Everything but the rail, which is as tall as the window: the title band across the top and the body under it. */
 .window {
     display: flex;
