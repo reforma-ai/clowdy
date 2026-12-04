@@ -1,4 +1,4 @@
-import { Tooltip } from '@clowdy/components/Tooltip';
+import { Button } from '@clowdy/components/Button';
 import { Plus } from '@clowdy/icons/14';
 import { useLayoutEffect, useRef, useState } from 'react';
 
@@ -103,24 +103,28 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                         );
                     }
                     return (
-                        <Tooltip key={project.id} content={project.name} placement="top">
-                            <button
-                                type="button"
-                                className={styles.item}
-                                aria-label={label}
-                                aria-current={project.id === root.selectedProjectId ? 'page' : undefined}
-                                onClick={() => root.selectProject(project.id)}
-                            >
-                                <ProjectIcon project={project} />
-                                <span className={styles.activity}>
-                                    <ActivityIndicator
-                                        working={!!activity?.working}
-                                        unread={!!activity?.unread}
-                                        attention={!!activity?.attention}
-                                    />
-                                </span>
-                            </button>
-                        </Tooltip>
+                        <Button
+                            key={project.id}
+                            className={styles.item}
+                            variant="filling"
+                            size="xs"
+                            iconOnly
+                            isPressed={project.id === root.selectedProjectId}
+                            aria-label={label}
+                            aria-current={project.id === root.selectedProjectId ? 'page' : undefined}
+                            tooltip={project.name}
+                            tooltipPlacement="top"
+                            onPress={() => root.selectProject(project.id)}
+                        >
+                            <ProjectIcon project={project} />
+                            <span className={styles.activity}>
+                                <ActivityIndicator
+                                    working={!!activity?.working}
+                                    unread={!!activity?.unread}
+                                    attention={!!activity?.attention}
+                                />
+                            </span>
+                        </Button>
                     );
                 })}
                 {vertical && (

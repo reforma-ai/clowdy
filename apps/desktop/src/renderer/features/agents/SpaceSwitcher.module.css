@@ -22,11 +22,6 @@
     border-top: 1px solid var(--color-surface-border);
 }
 
-.tabs .item {
-    width: 24px;
-    height: 24px;
-}
-
 .rail {
     --rail-item-width: calc(100% - 2 * var(--plate-inset));
     --rail-label-size: calc(var(--spacing-10) - 1px);
@@ -60,52 +55,11 @@
 }
 
 .item {
-    position: relative;
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-md);
-    background: transparent;
-    color: var(--color-secondary-content);
-    cursor: pointer;
-    transition: background-color 150ms ease-out;
-}
-
-.item > :first-child {
-    transition: transform 200ms ease-out;
+    --clowdy-button-transform-pressed: none;
 }
 
 .activity {
     position: absolute;
     top: calc(50% - 10px);
     right: calc(50% - 12px);
-}
-
-.item:hover,
-.item[aria-current] {
-    background: var(--color-secondary-muted);
-}
-
-.item:hover[aria-current] {
-    background: light-dark(var(--color-dark-a20), var(--color-light-a30));
-}
-
-.item:hover > :first-child {
-    transform: scale(1.08);
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .item,
-    .item > :first-child {
-        transition: none;
-    }
-}
-
-.item:focus-visible {
-    outline: 2px solid var(--color-primary);
-    outline-offset: -2px;
 }
