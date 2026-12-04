@@ -115,6 +115,14 @@ describe('the desktop messages', () => {
         expect(browserDesktopMessageSchema.safeParse(hello)).toEqual({ success: true, data: hello });
     });
 
+    it('read a hello that a newer desktop gave a field this contract does not have', () => {
+        const hello = { type: 'hello', version: BROWSER_CONTRACT_VERSION + 1, actions: ['open'], build: '9' };
+        expect(browserDesktopMessageSchema.safeParse(hello)).toEqual({
+            success: true,
+            data: { type: 'hello', version: BROWSER_CONTRACT_VERSION + 1, actions: ['open'] },
+        });
+    });
+
     it('answer an action with an error of at most 2048 characters', () => {
         const answer = { type: 'result', leaseId: 'l', actionId: 'a', error: 'x'.repeat(2048) };
         expect(browserDesktopMessageSchema.safeParse(answer).success).toBe(true);

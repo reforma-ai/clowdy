@@ -169,7 +169,7 @@ const image = z
     .strict();
 export type BrowserImage = z.infer<typeof image>;
 
-/** What every action answers with: where the tab is now, and what the action produced. */
+/** What every action answers with: where the tab is now, and what the action produced. The desktop clips `url` and `title` to these limits: a longer one fails the action. */
 export const browserResultSchema = z
     .object({
         url: z.string().max(MAX_BROWSER_URL_CHARS),
@@ -203,16 +203,14 @@ export const browserRequestSchema = z
 export type BrowserActionRequest = z.infer<typeof browserRequestSchema>;
 
 /**
- * The desktop's first message. `actions` are the names it answers, as text: a newer desktop may list one this daemon has never heard of, and that
- * must reach the broker as an old version, not close the connection.
+ * The desktop's first message. `actions` are the names it answers, as text: a newer desktop may list one this daemon has never heard of, or add a field
+ * to its hello, and that must reach the broker as another version, not close the connection. So this is the one message that is not strict.
  */
-export const browserHelloSchema = z
-    .object({
-        type: z.literal('hello'),
-        version: z.number().int().min(0),
-        actions: z.array(z.string().min(1).max(64)).max(64),
-    })
-    .strict();
+export const browserHelloSchema = z.object({
+    type: z.literal('hello'),
+    version: z.number().int().min(0),
+    actions: z.array(z.string().min(1).max(64)).max(64),
+});
 export type BrowserHello = z.infer<typeof browserHelloSchema>;
 
 /** The answer to the action `actionId`: a result, or an error that is one sentence a model can act on. The broker checks the result's shape, so a bad one fails that action only. */
