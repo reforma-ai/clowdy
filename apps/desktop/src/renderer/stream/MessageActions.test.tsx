@@ -169,14 +169,14 @@ describe('MessageActions', () => {
             expect(container.querySelector('time')).not.toBeNull();
         });
 
-        it("sits before Copy, with the time first on the person's side and last on an agent's, so the tab order is the reading order", async () => {
+        it("sits after Copy, with the time first on the person's side and last on an agent's, so the tab order is the reading order", async () => {
             await act(async () =>
                 root.render(
                     <MessageActions text="Hello" at={at} align="end" actions={{ show: 'hover', onReply: vi.fn() }} />
                 )
             );
 
-            expect(order()).toEqual(['time', 'Reply', 'Copy message']);
+            expect(order()).toEqual(['time', 'Copy message', 'Reply']);
 
             await act(async () =>
                 root.render(
@@ -184,7 +184,7 @@ describe('MessageActions', () => {
                 )
             );
 
-            expect(order()).toEqual(['Reply', 'Copy message', 'time']);
+            expect(order()).toEqual(['Copy message', 'Reply', 'time']);
         });
 
         it('keeps the message root marked for the selection toolbar, with the row inside it', async () => {
@@ -339,12 +339,12 @@ describe('MessageActions', () => {
                         text="Done."
                         at={at}
                         align="start"
-                        actions={{ show: 'hover', onReply: vi.fn(), onFork: vi.fn() }}
+                        actions={{ show: 'hover', onReply: vi.fn(), onSideChat: vi.fn(), onFork: vi.fn() }}
                     />
                 )
             );
 
-            expect(order()).toEqual(['Reply', 'Copy message', 'Fork', 'time']);
+            expect(order()).toEqual(['Copy message', 'Reply', 'Reply in side chat', 'Fork', 'time']);
         });
 
         it('spins and opens no menu while its fork is being made', async () => {
@@ -444,7 +444,7 @@ describe('MessageActions', () => {
                 )
             );
 
-            expect(order()).toEqual(['time', 'Reply', 'Edit message', 'Copy message']);
+            expect(order()).toEqual(['time', 'Copy message', 'Reply', 'Edit message']);
         });
 
         it('stays for a message of files alone, which can be given words: only Copy and Reply have nothing to work on', async () => {
