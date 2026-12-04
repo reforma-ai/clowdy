@@ -46,6 +46,12 @@ export function BrowserWelcome({
                     <li>Some sites may still ask you to sign in</li>
                 </ul>
                 <div className={styles.actions}>
+                    <Button variant="filled" color="contrast" size="sm" onPress={onImport} autoFocus>
+                        Import browser data
+                    </Button>
+                    <Button variant="filled" color="secondary" size="sm" onPress={onLater}>
+                        Not now
+                    </Button>
                     <Button
                         variant="filling"
                         color="secondary"
@@ -57,12 +63,6 @@ export function BrowserWelcome({
                         }}
                     >
                         Don’t ask again
-                    </Button>
-                    <Button variant="filled" color="secondary" size="sm" onPress={onLater}>
-                        Not now
-                    </Button>
-                    <Button variant="filled" color="primary" size="sm" onPress={onImport} autoFocus>
-                        Import browser data
                     </Button>
                 </div>
             </div>
