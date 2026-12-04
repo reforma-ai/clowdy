@@ -1265,9 +1265,9 @@ export function Composer({
 
                             <div className={styles.end}>
                                 {/* The model and the context belong to the chat, not to a message that is sent again: an edit frame has neither. */}
-                                {!editMode && !simplified && (
+                                {!editMode && (
                                     <>
-                                        {!hideContextRing && <ContextRing chat={chat} run={run} />}
+                                        {!simplified && !hideContextRing && <ContextRing chat={chat} run={run} />}
 
                                         {model.noProvider ? (
                                             <Unavailable label="Model" hint={NO_PROVIDER_HINT}>
