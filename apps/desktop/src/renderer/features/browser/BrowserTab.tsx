@@ -5,7 +5,7 @@ import { toast } from '@clowdy/components/Toast';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Close, Plus, Refresh } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { browserAddress, externalBrowserUrl } from '../../../shared/browser';
+import { browserAddress, canOpenExternally } from '../../../shared/browser';
 import { useRootStore } from '../../stores';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import styles from './BrowserTab.module.css';
@@ -205,7 +205,7 @@ export default function BrowserTab() {
                         iconOnly
                         aria-label="Open in external browser"
                         tooltip="Open in external browser"
-                        isDisabled={!selected || !externalBrowserUrl(selected.url)}
+                        isDisabled={!selected || !canOpenExternally(selected.url)}
                         onPress={() => {
                             if (selected)
                                 void bridge

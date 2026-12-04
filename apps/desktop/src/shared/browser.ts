@@ -85,6 +85,21 @@ export function isBrowsableFile(path: string): boolean {
     return BROWSABLE_FILE.test(path);
 }
 
+/**
+ * The address of a web page that is a file of this computer (`.html`, `.htm`, `.xhtml`), which the system can open in its browser. Not another file: the system opens
+ * what it finds, and a `file:` address of a program would run it.
+ */
+export function externalFileUrl(value: string): string | null {
+    const url = localFileUrl(value);
+
+    return url && isWebPage(decodeURIComponent(new URL(url).pathname)) ? url : null;
+}
+
+/** Whether the system browser can be given this tab: a web address, or a web page that is a file of this computer. */
+export function canOpenExternally(value: string): boolean {
+    return externalBrowserUrl(value) !== null || externalFileUrl(value) !== null;
+}
+
 /** Turn a typed address or search into a URL: a web address, or a file of this computer typed as `file://` or as its path. */
 export function browserAddress(value: string): string | null {
     const input = value.trim();

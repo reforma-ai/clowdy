@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { clipboard, desktopCapturer, dialog, Menu, shell, View, WebContentsView, webContents } from 'electron';
 
 import { IPC_CHANNELS } from '../shared/bridge';
-import { localFileUrl } from '../shared/browser';
+import { externalBrowserUrl, externalFileUrl, isWebPage, localFileUrl } from '../shared/browser';
 import { pickDisplaySource } from './browserCapture';
 import { isRemoteLoopback } from './browserControlPolicy';
 import { installBluetoothChooser, installBrowserDevices } from './browserDevices';
@@ -62,6 +63,41 @@ export function browserUrl(input: string): string | null {
  */
 export function browserUserUrl(input: string): string | null {
     return browserUrl(input) ?? localFileUrl(input);
+}
+
+/** What the system is asked to do to open a tab outside the app, so the choice can be tried without it. */
+export interface ExternalOpener {
+    openExternal: (url: string) => Promise<void>;
+    openPath: (path: string) => Promise<string>;
+    /** The real path of a regular file (a link followed to what it points at), or null when it is not one, or is gone. */
+    realFile: (path: string) => Promise<string | null>;
+}
+
+/**
+ * Opens the address of a tab outside the app: a web address in the system's browser, or a web page that is a file of this computer in the program the system has for
+ * `.html`, which is its browser. Anything else is refused, and so is a file whose real path (a link may point anywhere) is not a web page: the system opens what it
+ * finds, and would run a program.
+ */
+export async function openTabExternally(address: string, system: ExternalOpener): Promise<void> {
+    const web = externalBrowserUrl(address);
+
+    if (web) {
+        await system.openExternal(web);
+
+        return;
+    }
+
+    const file = externalFileUrl(address);
+
+    if (!file) throw new Error('Invalid external browser address');
+
+    const real = await system.realFile(fileURLToPath(file));
+
+    if (!real || !isWebPage(real)) throw new Error('This file is gone, or is not a web page');
+
+    const failure = await system.openPath(real);
+
+    if (failure) throw new Error(failure);
 }
 
 /** An address without its fragment, to tell whether two tabs show the same file. */

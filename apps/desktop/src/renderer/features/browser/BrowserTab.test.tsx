@@ -77,3 +77,39 @@ it('shows the full address on focus and selects it when requested by the keyboar
         container.remove();
     }
 });
+
+it('lets a web page that is a file go to the system browser, and no other file', async () => {
+    const tab = (url: string) => ({
+        selectedId: 'one',
+        tabs: [{ id: 'one', title: 'File', url, loading: false, canGoBack: false, canGoForward: false, error: null }],
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const external = () =>
+        container.querySelector<HTMLButtonElement>('button[aria-label="Open in external browser"]')!.disabled;
+
+    try {
+        for (const [url, disabled] of [
+            ['file:///Users/dev/lab/style-picker.html', false],
+            ['file:///Applications/Calculator.app', true],
+            ['file:///Users/dev/lab/data.json', true],
+        ] as const) {
+            Object.defineProperty(window, 'desktop', {
+                configurable: true,
+                value: {
+                    browser: {
+                        command: vi.fn().mockResolvedValue(tab(url)),
+                        onState: () => () => {},
+                        onFocusAddress: () => () => {},
+                    },
+                },
+            });
+            await act(async () => root.render(<BrowserTab key={url} />));
+            expect([url, external()]).toEqual([url, disabled]);
+        }
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});

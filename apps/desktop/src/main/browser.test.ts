@@ -2,13 +2,22 @@ import { describe, expect, it } from 'vitest';
 
 import {
     browserAddress,
+    canOpenExternally,
     externalBrowserUrl,
+    externalFileUrl,
     fileUrl,
     isBrowsableFile,
     isWebPage,
     localFileUrl,
 } from '../shared/browser';
-import { browserUrl, browserUserAgent, browserUserUrl, parseBrowserCommand } from './browser';
+import {
+    browserUrl,
+    browserUserAgent,
+    browserUserUrl,
+    type ExternalOpener,
+    openTabExternally,
+    parseBrowserCommand,
+} from './browser';
 
 describe('browser command boundary', () => {
     it('accepts web addresses and refuses privileged URLs and embedded credentials', () => {
@@ -173,5 +182,73 @@ describe('a file of this computer in the address bar', () => {
                 isBrowsableFile
             )
         ).toEqual([true, true, true, true, true, true, false, false, false, false]);
+    });
+});
+
+describe('opening a tab outside the app', () => {
+    const system = (real: string | null = '/Users/dev/app/page.html'): ExternalOpener & { calls: string[] } => {
+        const calls: string[] = [];
+
+        return {
+            calls,
+            openExternal: async url => void calls.push(`url ${url}`),
+            openPath: async path => {
+                calls.push(`path ${path}`);
+
+                return '';
+            },
+            realFile: async () => real,
+        };
+    };
+
+    it('gives a web page that is a file to the system, and no other file', () => {
+        expect(
+            [
+                'file:///Users/dev/app/page.html',
+                'file:///Users/dev/my%20app/Page.HTM#top',
+                'file:///Applications/Calculator.app',
+                'file:///Users/dev/app/script.sh',
+                'file:///Users/dev/app/page.html/',
+                'file://nas/share/page.html',
+                'https://example.com/',
+            ].map(canOpenExternally)
+        ).toEqual([true, true, false, false, false, false, true]);
+        expect(externalFileUrl('file:///Users/dev/my%20app/Page.HTM#top')).toBe(
+            'file:///Users/dev/my%20app/Page.HTM#top'
+        );
+    });
+
+    it('opens a web address in the browser of the system, and a page file by its real path', async () => {
+        const web = system();
+
+        await openTabExternally('https://example.com/a', web);
+        expect(web.calls).toEqual(['url https://example.com/a']);
+
+        const file = system('/Users/dev/app/my app/page.html');
+
+        await openTabExternally('file:///Users/dev/app/my%20app/page.html', file);
+        expect(file.calls).toEqual(['path /Users/dev/app/my app/page.html']);
+    });
+
+    it('refuses what is not a web page, a file that is gone, and a link that leads to something else', async () => {
+        const refused = async (address: string, opener: ExternalOpener & { calls: string[] }) => {
+            await expect(openTabExternally(address, opener)).rejects.toThrow();
+
+            return opener.calls;
+        };
+
+        expect(await refused('file:///Applications/Calculator.app', system())).toEqual([]);
+        expect(await refused('file:///Users/dev/app/page.html', system(null))).toEqual([]);
+        // A page.html that is a link to a program: its real path is not a web page.
+        expect(await refused('file:///Users/dev/app/page.html', system('/usr/local/bin/tool'))).toEqual([]);
+        expect(await refused('javascript:alert(1)', system())).toEqual([]);
+    });
+
+    it('reports the failure the system gives', async () => {
+        const failing = { ...system(), openPath: async () => 'No application knows how to open it' };
+
+        await expect(openTabExternally('file:///Users/dev/app/page.html', failing)).rejects.toThrow(
+            'No application knows how to open it'
+        );
     });
 });

@@ -1,4 +1,5 @@
 import { watch } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
 import { PROTOCOL_VERSION } from '@clowdy/protocol';
@@ -23,7 +24,7 @@ import {
 import { autoUpdater } from 'electron-updater';
 
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
-import { browserAddress, externalBrowserUrl } from '../shared/browser';
+import { browserAddress } from '../shared/browser';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
@@ -35,6 +36,7 @@ import {
     browserUserAgent,
     browserUserUrl,
     installBrowserPermissions,
+    openTabExternally,
     parseBrowserCommand,
 } from './browser';
 import { isChromiumImportSession, readChromiumStorage } from './browser-import/chromium-storage';
@@ -410,9 +412,19 @@ function start(): void {
                 throw new Error('Browser site data import is in progress');
             if (command.type === 'openExternal') {
                 const state = browser.state();
-                const url = externalBrowserUrl(state.tabs.find(tab => tab.id === command.id)?.url ?? '');
-                if (!url) throw new Error('Invalid external browser address');
-                await shell.openExternal(url);
+                await openTabExternally(state.tabs.find(tab => tab.id === command.id)?.url ?? '', {
+                    openExternal: url => shell.openExternal(url),
+                    openPath: file => shell.openPath(file),
+                    realFile: async file => {
+                        try {
+                            const real = await realpath(file);
+
+                            return (await stat(real)).isFile() ? real : null;
+                        } catch {
+                            return null;
+                        }
+                    },
+                });
                 return {
                     ...state,
                     sessionRestoreAvailable: browserSessionStore?.available && !browserSessionSaveFailed,
