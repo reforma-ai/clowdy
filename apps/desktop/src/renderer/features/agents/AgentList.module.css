@@ -1,11 +1,10 @@
 /*
- * The same inset as the header of the Tasks screen (`TasksHeader`): 12px from the top and the sides, and a row of the same height (its buttons, 30px), so the two titles stand
- * at one height. The list below has its own 8px, and the rows their own padding. A margin and not padding, so the heading's box is the column's text margins: the archive's
+ * The heading's 8px top inset matches the select's inset from the left edge. The list below supplies 8px before New chat. A margin and not padding, so the heading's box is the column's text margins: the archive's
  * list opens under it, as wide as it. The plates of the select and of the buttons reach out of the box, to stand 8px from the column's edges, in line with the rows' plates
  * (`SidebarHeading.module.css`).
  */
 .heading {
-    margin: var(--spacing-lg);
+    margin: var(--spacing-md) var(--spacing-lg) 0;
 }
 
 /* The plate around it is the sidebar's (`ProjectSidebar`), which holds the sliding lists and the dots under them. */

@@ -5,9 +5,9 @@
     flex-shrink: 0;
 }
 
-/* The sides are the column's 20px, the same edge as the messages and the composer. The top stays 12px, so the title stays level with the chat list. */
+/* The sides are the column's 20px, the same edge as the messages and the composer. The top matches the chat list heading. */
 .header {
-    padding: var(--spacing-lg) var(--spacing-xxl) var(--spacing-md);
+    padding: var(--spacing-md) var(--spacing-xxl) var(--spacing-md);
 }
 
 .line {
