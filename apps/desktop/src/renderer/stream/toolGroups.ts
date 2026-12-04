@@ -1,5 +1,4 @@
 import { capitalize, plural } from '@clowdy/lib';
-import { STOPPED_TOOL } from '@clowdy/protocol';
 
 import { classifyTool, describeTool } from './toolView';
 
@@ -52,11 +51,10 @@ export function toolGroupIcon(calls: readonly ToolBody[]): ToolIcon {
 
 /**
  * Summarizes finished calls by activity, in the order those activities first appear:
- * `Ran 18 commands, explored 3 files, 2 searches`. Counts distinct files and folders, with failures at the end.
+ * `Ran 18 commands, explored 3 files, 2 searches`. Counts distinct files and folders.
  */
 export function summarizeTools(calls: readonly ToolBody[]): string {
     const tallies = new Map<Clause, Tally>();
-    let failed = 0;
 
     for (const call of calls) {
         if (call.state === 'running') continue;
@@ -76,8 +74,6 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
         if (activity === 'read' || activity === 'edit') tally.files.add(unique(call, target));
         else if (activity === 'list') tally.folders.add(unique(call, target));
         else if (activity === 'search') tally.searches++;
-
-        if (call.state === 'error' && call.error !== STOPPED_TOOL) failed++;
     }
 
     const clauses = [...tallies].map(([clause, tally]) => {
@@ -99,8 +95,6 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
                 return `used ${plural(tally.calls, 'tool', 'tools')}`;
         }
     });
-
-    if (failed > 0) clauses.push(`${failed} failed`);
 
     return clauses.length ? capitalize(clauses.join(', ')) : 'Tools';
 }

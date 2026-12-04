@@ -114,24 +114,24 @@ describe('summarizeTools', () => {
         ).toBe('Tools');
     });
 
-    it('counts what failed at the end, and not what the person stopped', () => {
+    it('counts failed and stopped commands without a failure count', () => {
         expect(
             summarizeTools([
                 run(),
                 call('Bash', { command: 'false' }, { state: 'error', error: 'exit 1' }),
                 call('Bash', { command: 'sleep 9' }, { state: 'error', error: STOPPED_TOOL }),
             ])
-        ).toBe('Ran 3 commands, 1 failed');
+        ).toBe('Ran 3 commands');
     });
 
-    it('counts a failure of any kind of tool, with a reason or without', () => {
+    it('counts failed tools by activity without a failure count', () => {
         expect(
             summarizeTools([
                 call('Read', { file_path: 'a.ts' }, { state: 'error', error: 'missing' }),
                 call('create_task', {}, { state: 'error' }),
                 run(),
             ])
-        ).toBe('Explored 1 file, used 1 tool, ran 1 command, 2 failed');
+        ).toBe('Explored 1 file, used 1 tool, ran 1 command');
     });
 
     it('does not call a stopped call failed, even when every call was stopped', () => {
