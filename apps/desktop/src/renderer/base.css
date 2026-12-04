@@ -27,6 +27,10 @@ body {
     --titlebar-leading-height: 0px;
 }
 
+body:has([data-side-rail-compact]) {
+    --side-rail-width: var(--spacing-44);
+}
+
 /* ToastRegion is portalled to body, so it inherits these from the window rather than the shell. */
 body:has([data-side-rail-shown]) {
     --clowdy-toast-right: calc(var(--side-rail-width) + var(--spacing-6));

@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
+
+import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { railLabels } from '../sidePanel/railLabelsPreference';
 import { AppearancePage } from './AppearancePage';
 
 const theme = vi.hoisted(() => ({ current: 'system', set: vi.fn() }));
@@ -19,6 +22,7 @@ vi.mock('../../theme', () => ({
 
 let container: HTMLDivElement;
 let root: Root;
+const Settings = observer(AppearancePage);
 
 const card = (label: string) => container.querySelector<HTMLElement>(`[role="button"][aria-label="${label}"]`)!;
 
@@ -26,15 +30,17 @@ beforeEach(() => {
     localStorage.removeItem('clowdy:mascot-appearance');
     theme.current = 'system';
     theme.set.mockClear();
+    railLabels.setShown(true);
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    act(() => root.render(<AppearancePage />));
+    act(() => root.render(<Settings />));
 });
 
 afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    railLabels.setShown(true);
 });
 
 describe('AppearancePage', () => {
@@ -81,7 +87,7 @@ describe('AppearancePage', () => {
         expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
         act(() => root.unmount());
         root = createRoot(container);
-        act(() => root.render(<AppearancePage />));
+        act(() => root.render(<Settings />));
         expect(button('Star').getAttribute('aria-pressed')).toBe('true');
         expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
     });
@@ -124,5 +130,22 @@ describe('AppearancePage', () => {
         act(() => card('Dark').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
 
         expect(theme.set.mock.calls).toEqual([['light'], ['dark']]);
+    });
+
+    it('switches and remembers the side panel mode', () => {
+        expect(card('Normal').getAttribute('aria-pressed')).toBe('true');
+        act(() => card('Compact').click());
+        expect([
+            card('Compact').getAttribute('aria-pressed'),
+            localStorage.getItem('clowdy:side-panel-labels'),
+        ]).toEqual(['true', 'false']);
+        act(() => root.unmount());
+        root = createRoot(container);
+        act(() => root.render(<Settings />));
+        expect(card('Compact').getAttribute('aria-pressed')).toBe('true');
+        act(() => card('Normal').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+        expect([card('Normal').getAttribute('aria-pressed'), localStorage.getItem('clowdy:side-panel-labels')]).toEqual(
+            ['true', 'true']
+        );
     });
 });

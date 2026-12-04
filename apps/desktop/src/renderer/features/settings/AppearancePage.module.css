@@ -22,6 +22,76 @@
     transform: translateY(0);
 }
 
+/* Miniature of the side panel and its rail, with labels represented by short lines. */
+.modePreview {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+    background: var(--color-secondary-light);
+}
+
+.modeContent {
+    flex: 1;
+    margin: 6px 0 0 4px;
+    padding: 5px;
+    border-radius: 3px 0 0 0;
+    background: var(--color-surface);
+}
+
+.modeContent i {
+    display: block;
+    width: 85%;
+    height: 3px;
+    margin-bottom: 4px;
+    border-radius: 2px;
+    background: var(--color-secondary-border);
+}
+
+.modeContent i:first-child {
+    width: 60%;
+    background: var(--color-secondary-content);
+}
+
+.modeRail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    width: 14px;
+    padding-top: 5px;
+}
+
+.modeRail i {
+    width: 5px;
+    height: 5px;
+    border-radius: 2px;
+    background: var(--color-secondary-content);
+}
+
+.modeRail i::after {
+    display: block;
+    width: 9px;
+    height: 2px;
+    margin: 6px 0 0 -2px;
+    border-radius: 1px;
+    background: var(--color-secondary-border);
+    content: '';
+}
+
+.modePreview:not([data-compact]) .modeRail {
+    gap: 5px;
+}
+
+.modePreview[data-compact] .modeRail {
+    width: 10px;
+}
+
+.modePreview[data-compact] .modeRail i::after {
+    display: none;
+}
+
 /* System shows both: the halves slide apart a little on hover. */
 .system {
     position: relative;

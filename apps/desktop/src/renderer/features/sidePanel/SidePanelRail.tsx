@@ -52,7 +52,7 @@ export function SidePanelRail() {
     if (!railShown) return null;
 
     return (
-        <div className={styles.rail} data-mascot-chrome="">
+        <div className={styles.rail} data-mascot-chrome="" data-side-rail-compact={!railLabels.shown || undefined}>
             <CornerMascot />
             {available && (
                 <nav ref={tabs} className={styles.tabs} aria-label="Panel tabs">

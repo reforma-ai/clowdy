@@ -16,6 +16,7 @@ export const INFO_PANEL_MAX_WIDTH = 500;
 
 /** The rail at the window's right edge: `--side-rail-width` of `Shell.module.css`. */
 export const SIDE_RAIL_WIDTH = 56;
+export const COMPACT_SIDE_RAIL_WIDTH = 44;
 
 /** What the window's plate takes around the list and the chat: the room at its left edge, its own borders and the list's, and half the gap to the panel's plate. Measured in the window, not drawn from the stylesheet. */
 const PAGE_FRAME_WIDTH = 10;
@@ -35,6 +36,7 @@ export const TREE_PANEL_MIN_WIDTH = Math.max(FILE_MANAGER_MIN_WIDTH, CHANGES_MIN
  * itself is not narrower than the rail, the left part and `SIDE_PANEL_MIN_WIDTH`.
  */
 export const HALF_MIN_WINDOW_WIDTH = SIDE_RAIL_WIDTH + WINDOW_MIN_WIDTH + TREE_PANEL_MIN_WIDTH;
+export const COMPACT_HALF_MIN_WINDOW_WIDTH = COMPACT_SIDE_RAIL_WIDTH + WINDOW_MIN_WIDTH + TREE_PANEL_MIN_WIDTH;
 
 const STORAGE_KEY = 'clowdy:side-panel-width';
 const INFO_STORAGE_KEY = 'clowdy:info-panel-width';

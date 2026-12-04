@@ -7,6 +7,7 @@ import { useState } from 'react';
 
 import { getTheme, setTheme } from '../../theme';
 import { colors, setMascotAppearance, shapes, useMascotAppearance } from '../sidePanel/mascotAppearance';
+import { railLabels } from '../sidePanel/railLabelsPreference';
 import styles from './AppearancePage.module.css';
 import { PanelOrderSettings } from './PanelOrderSettings';
 import { ThemePreview } from './ThemePreview';
@@ -44,7 +45,7 @@ export function AppearancePage() {
     return (
         <SettingsLayout.Page description="How Clowdy looks on this computer">
             <SettingsLayout.Section title="Theme">
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
                     <SettingsLayout.Row title="Color theme" description="Choose your preferred color theme">
                         <Box direction="row" gap="lg" role="group" aria-label="Theme">
                             {THEME_CARDS.map(({ id, label }) => (
@@ -58,6 +59,38 @@ export function AppearancePage() {
                                         applyTheme(id);
                                     }}
                                 />
+                            ))}
+                        </Box>
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row title="Side panel mode" description="Choose how tabs appear in the side panel">
+                        <Box direction="row" gap="lg" role="group" aria-label="Side panel mode">
+                            {[
+                                { label: 'Normal', shown: true },
+                                { label: 'Compact', shown: false },
+                            ].map(({ label, shown }) => (
+                                <PreviewCard
+                                    key={label}
+                                    label={label}
+                                    isActive={railLabels.shown === shown}
+                                    onSelect={() => railLabels.setShown(shown)}
+                                >
+                                    <div
+                                        className={styles.modePreview}
+                                        aria-hidden="true"
+                                        data-compact={!shown || undefined}
+                                    >
+                                        <div className={styles.modeContent}>
+                                            <i />
+                                            <i />
+                                            <i />
+                                        </div>
+                                        <div className={styles.modeRail}>
+                                            <i />
+                                            <i />
+                                            <i />
+                                        </div>
+                                    </div>
+                                </PreviewCard>
                             ))}
                         </Box>
                     </SettingsLayout.Row>
@@ -133,6 +166,37 @@ function ThemeCard({
     onSelect: () => void;
 }) {
     return (
+        <PreviewCard label={label} isActive={isActive} onSelect={onSelect}>
+            <div className={cn(styles.preview, theme === 'system' && styles.system)}>
+                {theme === 'system' ? (
+                    <>
+                        <div className={styles.systemLight}>
+                            <ThemePreview theme="light" />
+                        </div>
+                        <div className={styles.systemDark}>
+                            <ThemePreview theme="dark" />
+                        </div>
+                    </>
+                ) : (
+                    <ThemePreview theme={theme} />
+                )}
+            </div>
+        </PreviewCard>
+    );
+}
+
+function PreviewCard({
+    label,
+    isActive,
+    onSelect,
+    children,
+}: {
+    label: string;
+    isActive: boolean;
+    onSelect: () => void;
+    children: React.ReactNode;
+}) {
+    return (
         <Box gap="md" align="start">
             <Card
                 variant="bordered"
@@ -153,20 +217,7 @@ function ThemeCard({
                     }
                 }}
             >
-                <div className={cn(styles.preview, theme === 'system' && styles.system)}>
-                    {theme === 'system' ? (
-                        <>
-                            <div className={styles.systemLight}>
-                                <ThemePreview theme="light" />
-                            </div>
-                            <div className={styles.systemDark}>
-                                <ThemePreview theme="dark" />
-                            </div>
-                        </>
-                    ) : (
-                        <ThemePreview theme={theme} />
-                    )}
-                </div>
+                {children}
             </Card>
             <Text variant="sm">{label}</Text>
         </Box>
