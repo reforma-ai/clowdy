@@ -187,8 +187,9 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
-    min-height: var(--spacing-30);
+    min-height: calc(var(--spacing-30) + 2 * var(--spacing-sm));
     padding: var(--spacing-sm);
+    padding-inline-start: var(--spacing-xxl);
 }
 
 .listTitle {
