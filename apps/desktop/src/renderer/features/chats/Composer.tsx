@@ -22,7 +22,6 @@ import {
 } from 'react';
 
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
-import { isPicture } from '../../shared/pictures';
 import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
 import { folderById } from '../agents/agentTree';
@@ -30,6 +29,7 @@ import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
 import { answerBoxOf } from './answerBoxes';
 import {
+    attachmentReferenceLabel,
     distinguishAttachmentLabels,
     restoreAttachmentReferences,
     sentAttachmentDoc,
@@ -960,17 +960,15 @@ export function Composer({
         const docAtDrop = input && JSON.stringify(input.getDoc());
         const epochAtDrop = keyEpoch.current;
         const dropPosition = inText ? input?.positionAtPoint(point) : undefined;
-        const insertReference = (copied: DraftFile, dropPoint?: { x: number; y: number }, position?: number) => {
+        const insertReference = (
+            copied: DraftFile,
+            filesKey: string,
+            dropPoint?: { x: number; y: number },
+            position?: number
+        ) => {
             const editor = field.current;
             if (!editor) return;
-            const kind = isPicture(copied.mediaType) ? 'Image' : 'Attachment';
-            const existing = docMentions(editor.getDoc()).filter(mention => mention.kind === 'attachment');
-            const same = existing.find(mention => mention.id === copied.key);
-            const numbers = existing.flatMap(mention => {
-                const match = new RegExp(`^${kind} (\\d+)$`).exec(mention.label);
-                return match ? [Number(match[1])] : [];
-            });
-            const label = same?.label ?? `${kind} ${Math.max(0, ...numbers) + 1}`;
+            const label = attachmentReferenceLabel(copied, filesOf(filesKey), docMentions(editor.getDoc()));
             editor.insertMentions(
                 [{ id: copied.key, label, kind: 'attachment', trigger: '', data: { title: copied.name } }],
                 dropPoint,
@@ -979,7 +977,7 @@ export function Composer({
         };
         if (source.key === key) {
             if (inText) {
-                insertReference(file, point);
+                insertReference(file, key, point);
                 return;
             }
             const target = element.closest<HTMLElement>('[data-composer-file]');
@@ -1035,6 +1033,7 @@ export function Composer({
                     // If the person edited while the copy was loading, use the current caret instead of stale coordinates.
                     insertReference(
                         copied,
+                        added.key,
                         undefined,
                         JSON.stringify(input?.getDoc()) === docAtDrop ? dropPosition : undefined
                     );

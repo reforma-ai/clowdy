@@ -2,6 +2,7 @@ import { docMentions } from '@clowdy/components/RichInput';
 import { describe, expect, it } from 'vitest';
 
 import {
+    attachmentReferenceLabel,
     distinguishAttachmentLabels,
     restoreAttachmentReferences,
     sentAttachmentDoc,
@@ -19,6 +20,23 @@ const files: DraftFile[] = [
 ];
 
 describe('attachment references', () => {
+    it('numbers references by attachment order even when inserted in reverse order', () => {
+        const secondLabel = attachmentReferenceLabel(files[1]!, files, []);
+        expect(secondLabel).toBe('Image 2');
+        const doc = restoreAttachmentReferences(docOfMessage('`attachment:key_first:Image 2`'), [
+            { ...first, id: 'key_first' },
+        ]);
+        expect(attachmentReferenceLabel(files[0]!, files, docMentions(doc))).toBe('Image 1');
+        expect(attachmentReferenceLabel(files[1]!, files, docMentions(doc))).toBe('Image 2');
+    });
+
+    it('keeps existing labels unique after attachments are reordered', () => {
+        const doc = restoreAttachmentReferences(docOfMessage('`attachment:key_first:Image 1`'), [
+            { ...first, id: 'key_first' },
+        ]);
+        expect(attachmentReferenceLabel(files[0]!, files, docMentions(doc))).toBe('Image 2');
+    });
+
     it('resolves the draft key rather than attachment order or duplicate name', () => {
         expect(
             sentAttachmentMessage(
