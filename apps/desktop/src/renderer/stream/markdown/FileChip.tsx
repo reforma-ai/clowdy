@@ -225,7 +225,8 @@ export function FileChip({ path, lines, className }: FileChipProps) {
 
         // Where the menu opens if there is nothing to open: at the pointer, or under the chip for a press from the keyboard or a screen reader (which have no
         // pointer). Read before waiting, since the chip may be gone after that.
-        const { left, top, bottom } = (event.target as Element).getBoundingClientRect();
+        const target = event.target as Element;
+        const { left, top, bottom } = target.getBoundingClientRect();
         const [x, y] =
             event.pointerType === 'keyboard' || event.pointerType === 'virtual'
                 ? [left, bottom]
@@ -233,7 +234,7 @@ export function FileChip({ path, lines, className }: FileChipProps) {
 
         // ⌘ on a Mac, Ctrl on Windows: the menu, as a right-click gives it, in place of opening the file.
         if (event.metaKey || event.ctrlKey) {
-            contextMenu.openAt(x, y);
+            contextMenu.openAt(x, y, target.ownerDocument);
 
             return;
         }
@@ -261,7 +262,7 @@ export function FileChip({ path, lines, className }: FileChipProps) {
         } catch {
             // The menu reports an unknown result instead of claiming the path is absent.
         }
-        contextMenu.openAt(x, y);
+        contextMenu.openAt(x, y, target.ownerDocument);
     };
 
     return (

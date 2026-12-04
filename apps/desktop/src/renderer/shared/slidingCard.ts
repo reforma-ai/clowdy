@@ -12,11 +12,12 @@ export function placeCard(
     side: 'left' | 'right',
     slide: boolean
 ) {
+    const view = frame.ownerDocument.defaultView ?? window;
     const frameBox = frame.getBoundingClientRect();
     const targetBox = target.getBoundingClientRect();
     const height = card.offsetHeight;
     let top = targetBox.top + targetBox.height / 2 - height / 2;
-    const max = window.innerHeight - CARD_GAP - height;
+    const max = view.innerHeight - CARD_GAP - height;
 
     top = Math.min(Math.max(top, CARD_GAP), Math.max(CARD_GAP, max));
 
@@ -26,9 +27,9 @@ export function placeCard(
 
     card.style.top = `${top}px`;
 
-    if (side === 'left') card.style.right = `${Math.max(CARD_GAP, window.innerWidth - frameBox.left + CARD_GAP)}px`;
+    if (side === 'left') card.style.right = `${Math.max(CARD_GAP, view.innerWidth - frameBox.left + CARD_GAP)}px`;
     else {
-        const edge = window.innerWidth - CARD_GAP - card.offsetWidth;
+        const edge = view.innerWidth - CARD_GAP - card.offsetWidth;
 
         card.style.left = `${Math.max(CARD_GAP, Math.min(frameBox.right + CARD_GAP, edge))}px`;
     }

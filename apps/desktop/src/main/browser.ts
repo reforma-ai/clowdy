@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { clipboard, desktopCapturer, dialog, Menu, shell, WebContentsView, webContents } from 'electron';
+import { clipboard, desktopCapturer, dialog, Menu, shell, View, WebContentsView, webContents } from 'electron';
 
 import { IPC_CHANNELS } from '../shared/bridge';
 import { pickDisplaySource } from './browserCapture';
@@ -14,6 +14,8 @@ import type { SavedBrowserSession } from './browserSessionStore';
 interface Tab {
     id: string;
     view: WebContentsView;
+    container: View;
+    mask: View;
     error: string | null;
     savedUrl?: string;
     savedTitle?: string;
@@ -59,6 +61,8 @@ export function browserUrl(input: string): string | null {
         return null;
     }
 }
+
+const BROWSER_RADIUS = 12;
 
 /** Native browser views belong to one app window and never receive its preload. */
 export class BrowserViews {
@@ -141,8 +145,13 @@ export class BrowserViews {
     #show(): void {
         for (const tab of this.#tabs) {
             const visible = tab.id === this.#selected && this.#bounds !== null && tab.error === null;
-            tab.view.setVisible(visible);
-            if (visible && this.#bounds) tab.view.setBounds(this.#bounds);
+            tab.container.setVisible(visible);
+            if (visible && this.#bounds) {
+                const { width, height } = this.#bounds;
+                tab.container.setBounds(this.#bounds);
+                tab.mask.setBounds({ x: 0, y: -BROWSER_RADIUS, width, height: height + BROWSER_RADIUS });
+                tab.view.setBounds({ x: 0, y: BROWSER_RADIUS, width, height });
+            }
         }
     }
 
@@ -163,12 +172,19 @@ export class BrowserViews {
                       },
                   }
         );
-        const tab: Tab = { id: randomUUID(), view, error: null };
+        const container = new View();
+        const mask = new View();
+        // A layer makes the rounded mask apply to the child WebContentsView. Its top
+        // extends above the page, leaving the page's top corners square.
+        mask.setBackgroundBlur(0);
+        mask.setBorderRadius(BROWSER_RADIUS);
+        container.addChildView(mask);
+        mask.addChildView(view);
+        const tab: Tab = { id: randomUUID(), view, container, mask, error: null };
         const contents = view.webContents;
         this.#tabs.push(tab);
-        view.setVisible(false);
-        view.setBorderRadius(12);
-        this.#window.contentView.addChildView(view);
+        container.setVisible(false);
+        this.#window.contentView.addChildView(container);
         if (activate || this.#selected === null) this.#selected = tab.id;
         this.#secure(contents);
         contents.once('destroyed', () => {
@@ -186,7 +202,7 @@ export class BrowserViews {
             if (selected) this.#selected = this.#tabs[Math.min(index, this.#tabs.length - 1)]?.id ?? null;
             if (unexpectedLease) this.onTakeover?.(unexpectedLease);
             if (!this.#window.isDestroyed()) {
-                this.#window.contentView.removeChildView(view);
+                this.#window.contentView.removeChildView(container);
                 if (tab.interrupted && !this.#closingAll) {
                     const replacement = this.#create(undefined, false);
                     replacement.savedUrl = tab.savedUrl;
@@ -285,6 +301,10 @@ export class BrowserViews {
                 event.preventDefault();
         });
         contents.on('will-attach-webview', event => event.preventDefault());
+        contents.on('before-mouse-event', (_event, input) => {
+            if (input.type === 'mouseDown' && !this.#window.isDestroyed())
+                this.#window.webContents.send(IPC_CHANNELS.browserPagePointer);
+        });
         contents.on('before-input-event', (event, input) => {
             if (this.#sendingInput) return;
             // A modifier held before this tab gained focus can be released into it without a keydown.

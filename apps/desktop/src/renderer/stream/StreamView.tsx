@@ -281,7 +281,8 @@ export const StreamView = observer(function StreamView({
         if (editedId !== undefined) return;
 
         // A focus that is somewhere else (the box at the bottom, typed in while a message went) is not taken back.
-        if (was === undefined || (document.activeElement && document.activeElement !== document.body)) return;
+        const document = scroller.current?.ownerDocument;
+        if (was === undefined || (document?.activeElement && document.activeElement !== document.body)) return;
 
         [...(scroller.current?.querySelectorAll<HTMLElement>('[data-turn]') ?? [])]
             .find(row => row.dataset.turn === was)

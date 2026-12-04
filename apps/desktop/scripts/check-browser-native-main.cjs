@@ -26,16 +26,21 @@ app.whenReady()
         await new Promise(resolve => setTimeout(resolve, 300));
         const second = browser.execute({ type: 'new', url: `http://127.0.0.1:${address.port}/` }).selectedId;
         await new Promise(resolve => setTimeout(resolve, 300));
-        const [firstView, secondView] = window.contentView.children;
-        assert.equal(firstView.getVisible(), false);
-        assert.equal(secondView.getVisible(), true);
+        const [firstContainer, secondContainer] = window.contentView.children;
+        const firstView = firstContainer.children[0].children[0];
+        const secondView = secondContainer.children[0].children[0];
+        assert.equal(firstContainer.getVisible(), false);
+        assert.equal(secondContainer.getVisible(), true);
         browser.execute({ type: 'select', id: first });
-        assert.equal(firstView.getVisible(), true);
-        assert.equal(secondView.getVisible(), false);
+        assert.equal(firstContainer.getVisible(), true);
+        assert.equal(secondContainer.getVisible(), false);
         browser.execute({ type: 'bounds', bounds: null });
-        assert.equal(firstView.getVisible(), false);
+        assert.equal(firstContainer.getVisible(), false);
         browser.execute({ type: 'bounds', bounds: { x: 20, y: 30, width: 250, height: 200 } });
-        assert.deepEqual(firstView.getBounds(), { x: 20, y: 30, width: 250, height: 200 });
+        assert.deepEqual(firstContainer.getBounds(), { x: 20, y: 30, width: 250, height: 200 });
+        assert.deepEqual(firstContainer.children[0].getBounds(), { x: 0, y: -12, width: 250, height: 212 });
+        assert.deepEqual(firstView.getBounds(), { x: 0, y: 12, width: 250, height: 200 });
+        assert.deepEqual(await firstView.webContents.executeJavaScript('[innerWidth, innerHeight]'), [250, 200]);
         const contents = firstView.webContents;
         await contents.executeJavaScript(
             "window.onbeforeunload = event => { event.preventDefault(); event.returnValue = ''; }; document.body.click()",
