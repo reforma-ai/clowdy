@@ -37,6 +37,7 @@ import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { chatListPreferences } from './chatListPreferences';
 import { openNewChat } from './openNewChat';
 import { Screen } from './Screen';
+import { spaceSwitcher } from './spaceSwitcherPreference';
 import { starCardPreferences } from './starCardState';
 import { chatWorktreeKey, worktreeKey } from './worktreeCards';
 
@@ -4113,8 +4114,19 @@ describe('worktree cards', () => {
             await draw();
         });
         afterEach(() => {
+            spaceSwitcher.setMode('selector');
             vi.unstubAllGlobals();
             vi.restoreAllMocks();
+        });
+
+        it.each(['selector', 'tabs', 'rail'] as const)('switches spaces by gesture in %s mode', async mode => {
+            await draw(() => {
+                spaceSwitcher.setMode(mode);
+                store.selectProject(FIXTURE_PROJECT_ID);
+            });
+            await act(async () => gesture(Array(7).fill(10), 100));
+            await settle();
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
         });
 
         it.each([
