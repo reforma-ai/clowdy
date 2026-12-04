@@ -13,6 +13,34 @@
     box-shadow: var(--shadow-float);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+    .window {
+        transform-origin: bottom right;
+        transition:
+            opacity 160ms ease-in,
+            transform 160ms cubic-bezier(0.4, 0, 1, 1);
+    }
+
+    .window:not([data-closing]) {
+        transition:
+            opacity 220ms ease-out,
+            transform 220ms cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    .window[data-closing] {
+        opacity: 0;
+        transform: translateY(12px) scale(0.98);
+        pointer-events: none;
+    }
+
+    @starting-style {
+        .window:not([data-closing]) {
+            opacity: 0;
+            transform: translateY(12px) scale(0.98);
+        }
+    }
+}
+
 .top,
 .left,
 .corner {

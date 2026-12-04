@@ -13,6 +13,7 @@ vi.mock('./SideChatsView', () => ({ SideChatsView: () => <div>Side chat content<
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 it('dismisses with Escape and outside clicks without closing its tabs', async () => {
+    const motion = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
     const store = new RootStore(new FixtureTransport());
     await store.load();
     const side = sideChatsOf(store.selectedProjectId!);
@@ -58,7 +59,14 @@ it('dismisses with Escape and outside clicks without closing its tabs', async ()
     await act(async () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
     expect(side.visible).toBe(false);
     expect(side.tabs).toContain('c-1');
+    expect(container.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    await act(async () => side.toggle());
+    await act(async () => new Promise(resolve => setTimeout(resolve, 200)));
+    expect(side.visible).toBe(true);
+    expect(container.querySelector('[aria-hidden="true"]')).toBeNull();
+    expect(container.textContent).toContain('Side chat content');
     act(() => root.unmount());
     container.remove();
     store.dispose();
+    motion.mockRestore();
 });

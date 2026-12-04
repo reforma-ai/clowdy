@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
 import styles from './FloatingSideChats.module.css';
@@ -13,9 +13,19 @@ export function FloatingSideChats() {
     const root = useRootStore();
     const drag = useRef<{ edge: Edge; x: number; y: number; width: number; height: number } | null>(null);
     const windowRef = useRef<HTMLDivElement>(null);
+    const [retainedProject, setRetainedProject] = useState<string | null>(null);
     const projectId = root.selectedProjectId;
     const store = projectId ? sideChatsOf(projectId) : undefined;
     const open = root.showsProjectScreen && !!store && !store.docked && store.visible;
+    useEffect(() => {
+        if (open && projectId) {
+            setRetainedProject(projectId);
+            return;
+        }
+        if (!retainedProject) return;
+        const timer = window.setTimeout(() => setRetainedProject(null), 160);
+        return () => window.clearTimeout(timer);
+    }, [open, projectId, retainedProject]);
     useEffect(() => {
         if (!open || !store) return;
         const onPointerDown = (event: globalThis.PointerEvent) => {
@@ -52,7 +62,10 @@ export function FloatingSideChats() {
             document.removeEventListener('keydown', onKeyDown, true);
         };
     }, [open, store]);
-    if (!open || !store || !projectId) return null;
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const closing =
+        !open && !reducedMotion && root.showsProjectScreen && !store?.docked && retainedProject === projectId;
+    if ((!open && !closing) || !store || !projectId) return null;
     const ui = root.ui.forProject(projectId);
     const start = (edge: Edge) => (event: PointerEvent<HTMLDivElement>) => {
         event.preventDefault();
@@ -78,7 +91,14 @@ export function FloatingSideChats() {
         drag.current = null;
     };
     return (
-        <div ref={windowRef} className={styles.window} style={{ width: store.width, height: store.height }}>
+        <div
+            ref={windowRef}
+            className={styles.window}
+            data-closing={closing || undefined}
+            aria-hidden={closing || undefined}
+            inert={closing}
+            style={{ width: store.width, height: store.height }}
+        >
             <SideChatsView
                 docked={false}
                 onDock={() => {
