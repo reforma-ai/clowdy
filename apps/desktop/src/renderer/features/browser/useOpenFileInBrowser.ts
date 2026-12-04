@@ -1,0 +1,29 @@
+import { toast } from '@clowdy/components/Toast';
+
+import { fileUrl } from '../../../shared/browser';
+import { useProjectUi } from '../../stores';
+import { useRemoteMode } from '../remote/useRemoteMode';
+
+/**
+ * What a menu of a file calls to show it in a tab of the Browser: opens the side panel's Browser tab and sends the file's `file:` address, given where the file is on the disk.
+ * The browser is this computer's, and so are the files it opens, so there is nothing where the daemon is remote (its paths are not on this computer) and where the window has no
+ * browser (a page outside the desktop app). The menu then has no Open in Browser.
+ */
+export function useOpenFileInBrowser(): ((path: string) => void) | undefined {
+    const ui = useProjectUi();
+    const { remote } = useRemoteMode();
+    const browser = window.desktop?.browser;
+
+    if (remote || !browser) return undefined;
+
+    return path => {
+        const url = fileUrl(path);
+
+        if (!url) return;
+
+        ui.openSidePanelTab('browser');
+        void browser
+            .command({ type: 'new', url })
+            .catch(() => toast.error({ message: 'Couldn’t open the file in the browser' }));
+    };
+}

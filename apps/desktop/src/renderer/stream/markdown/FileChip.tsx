@@ -6,6 +6,7 @@ import { Popover, PopoverScroll, useContextMenu } from '@clowdy/components/Popov
 import { Show } from '@clowdy/components/Show';
 import { useEffect, useState } from 'react';
 
+import { useOpenFileInBrowser } from '../../features/browser/useOpenFileInBrowser';
 import { openInFiles } from '../../features/files/openInFiles';
 import {
     AbsentMenu,
@@ -166,10 +167,12 @@ function MatchesMenu({ target, found, onClose }: { target: OpenTarget; found: st
 /** Actions for an existing path outside the current tree. */
 function OutsideMenu({ path, kind, onClose }: { path: string; kind: OpenTarget['kind']; onClose: () => void }) {
     const apps = useOpenApps();
+    const openInBrowser = useOpenFileInBrowser();
     const actions = openActions({
         target: { path, relative: '', kind },
         programs: chosenPrograms(apps),
         effects: openEffects,
+        inBrowser: openInBrowser && (() => openInBrowser(path)),
     });
     const run = (key: string) => {
         onClose();
@@ -179,6 +182,7 @@ function OutsideMenu({ path, kind, onClose }: { path: string; kind: OpenTarget['
     return (
         <PopoverScroll>
             <Menu aria-label="File actions" size="sm" onAction={key => run(String(key))}>
+                <For each={actions.filter(action => action.group === 'inside')}>{actionItem}</For>
                 <For each={actions.filter(action => action.group === 'copy')}>{actionItem}</For>
                 <OpenInSubmenu actions={actions.filter(action => action.group === 'outside')} onAction={run} />
             </Menu>

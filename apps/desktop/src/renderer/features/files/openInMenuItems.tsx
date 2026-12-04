@@ -1,6 +1,5 @@
 import { Copy, Follow } from '@clowdy/icons/14';
 
-import { isBrowsableFile } from '../../../shared/browser';
 import {
     actionIcon,
     type FolderGit,
@@ -26,7 +25,7 @@ export interface OpenInMenuInput {
     effects?: OpenEffects;
     /** Starts a shell of the Terminal tab in a folder of the tree, given its path inside the folder the tree shows; without it the row menu has no such item. */
     inTerminal?: (relative: string) => void;
-    /** Shows a file in a page of the Browser tab, given where it is on the disk; without it, and for a file the browser would only save, the row menu has no such item. */
+    /** Shows a file in a page of the Browser tab, given where it is on the disk; without it the row menu has no such item (nor for a file the browser would only save). */
     inBrowser?: (path: string) => void;
 }
 
@@ -64,7 +63,7 @@ export function openInMenuItems({
                 git,
                 effects,
                 inTerminal: inTerminal && (() => inTerminal(entry.path)),
-                inBrowser: inBrowser && isBrowsableFile(entry.path) ? () => inBrowser(target.path) : undefined,
+                inBrowser: inBrowser && (() => inBrowser(target.path)),
             })
                 .filter(action => action.group === group)
                 .map(action => ({

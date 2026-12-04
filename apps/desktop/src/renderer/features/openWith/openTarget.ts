@@ -1,3 +1,4 @@
+import { isBrowsableFile } from '../../../shared/browser';
 import { remoteLink } from '../settings/projects/projectView';
 
 import type { ChatWorkspace, ProjectFolder, ProjectId } from '@clowdy/protocol';
@@ -81,7 +82,7 @@ export interface OpenActionsInput {
     inFiles?: () => void;
     /** Starts a shell of the built-in Terminal tab in the target (a folder only); without it there is no such item. */
     inTerminal?: () => void;
-    /** Shows the target in a page of the built-in Browser tab (a file only); without it there is no such item. */
+    /** Shows the target in a page of the built-in Browser tab (a file the browser shows as it is: `isBrowsableFile`); without it there is no such item. */
     inBrowser?: () => void;
     effects: OpenEffects;
 }
@@ -211,7 +212,7 @@ export function openActions({
 
     if (inFiles) add('inside', 'files', 'Open in Files', inFiles);
 
-    if (inBrowser && kind === 'file') add('inside', 'browser', 'Open in Browser', inBrowser);
+    if (inBrowser && kind === 'file' && isBrowsableFile(path)) add('inside', 'browser', 'Open in Browser', inBrowser);
 
     if (inTerminal && kind === 'directory') add('inside', 'terminal', 'Open in Terminal', inTerminal);
 
