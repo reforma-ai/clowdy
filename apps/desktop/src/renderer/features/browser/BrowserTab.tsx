@@ -3,7 +3,7 @@ import { Input } from '@clowdy/components/Input';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
 import { ArrowLeft, ArrowRight, Close, Plus, Refresh } from '@clowdy/icons/14';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress } from '../../../shared/browser';
 import { useRootStore } from '../../stores';
@@ -27,6 +27,7 @@ export default function BrowserTab() {
     const [editing, setEditing] = useState(false);
     const host = useRef<HTMLDivElement>(null);
     const addressInput = useRef<HTMLInputElement>(null);
+    const selectAddressOnFocus = useRef(false);
     const warnedAboutRestore = useRef(false);
     const initialTabPending = useRef(true);
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
@@ -47,8 +48,13 @@ export default function BrowserTab() {
             }
         });
         const offFocus = bridge.onFocusAddress(() => {
-            addressInput.current?.focus();
-            addressInput.current?.select();
+            const input = addressInput.current;
+            if (!input) return;
+            if (document.activeElement === input) input.select();
+            else {
+                selectAddressOnFocus.current = true;
+                input.focus();
+            }
         });
         void bridge.command({ type: 'state' }).then(next => {
             if (!active) return;
@@ -75,6 +81,12 @@ export default function BrowserTab() {
     useEffect(() => {
         if (!ui.settingsOpen && welcomeOpen && !shouldOfferBrowserImport()) setWelcomeOpen(false);
     }, [ui.settingsOpen, welcomeOpen]);
+    useLayoutEffect(() => {
+        if (editing && selectAddressOnFocus.current) {
+            selectAddressOnFocus.current = false;
+            addressInput.current?.select();
+        }
+    }, [editing]);
     useEffect(() => {
         if (!editing) setValue(selected?.url === 'about:blank' ? '' : (selected?.url ?? ''));
     }, [selected?.url, editing]);
@@ -157,11 +169,13 @@ export default function BrowserTab() {
                 </Button>
                 <Input
                     type="text"
+                    variant="transparent"
                     size="sm"
+                    className={styles.address}
                     aria-label="Address or search"
                     inputRef={addressInput}
                     placeholder="Search or enter address"
-                    value={value}
+                    value={editing ? value : value.replace(/^https?:\/\//i, '')}
                     onChange={setValue}
                     onFocus={() => setEditing(true)}
                     onBlur={() => setEditing(false)}
@@ -169,7 +183,7 @@ export default function BrowserTab() {
                         const url = browserAddress(value);
                         if (url) {
                             send({ type: 'navigate', url });
-                            setEditing(false);
+                            addressInput.current?.blur();
                         } else if (value.trim()) toast.error({ message: 'Enter a valid address' });
                     }}
                 />

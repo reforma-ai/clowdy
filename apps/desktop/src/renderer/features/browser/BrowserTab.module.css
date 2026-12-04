@@ -37,3 +37,13 @@
     height: 14px;
     object-fit: contain;
 }
+
+.address {
+    --clowdy-input-border-hover: transparent;
+    --clowdy-input-border-focus: transparent;
+}
+
+.address:hover,
+.address:focus-within {
+    --clowdy-input-bg: var(--color-secondary);
+}

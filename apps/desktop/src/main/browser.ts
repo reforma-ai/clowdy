@@ -193,8 +193,8 @@ export class BrowserViews {
             this.#show();
             this.#emit();
         });
-        contents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
-            if (mainFrame && !inPlace) {
+        contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
+            if (mainFrame && !inPlace && url !== contents.getURL()) {
                 tab.faviconRequest?.abort();
                 tab.faviconRequest = undefined;
                 tab.favicon = undefined;
@@ -207,8 +207,10 @@ export class BrowserViews {
             tab.faviconRequest = request;
             void loadBrowserFavicon(this.#session, urls, request.signal).then(favicon => {
                 if (request.signal.aborted || tab.faviconRequest !== request) return;
-                tab.favicon = favicon;
-                this.#emit();
+                if (favicon) {
+                    tab.favicon = favicon;
+                    this.#emit();
+                }
             });
         });
         contents.on('did-navigate', () => {

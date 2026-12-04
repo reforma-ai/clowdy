@@ -14,7 +14,17 @@ app.whenReady()
         const requests = [];
         const server = http.createServer((request, response) => {
             requests.push(request.url);
-            response.end('<title>Fixture</title><p>Test page</p>');
+            if (request.url === '/favicon.png') {
+                response.setHeader('Content-Type', 'image/png');
+                response.end(
+                    Buffer.from(
+                        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2QAAAABJRU5ErkJggg==',
+                        'base64'
+                    )
+                );
+            } else {
+                response.end('<title>Fixture</title><link rel="icon" href="/favicon.png"><p>Test page</p>');
+            }
         });
         await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
         const address = server.address();
@@ -42,6 +52,16 @@ app.whenReady()
         assert.deepEqual(firstView.getBounds(), { x: 0, y: 12, width: 250, height: 200 });
         assert.deepEqual(await firstView.webContents.executeJavaScript('[innerWidth, innerHeight]'), [250, 200]);
         const contents = firstView.webContents;
+        const deadline = Date.now() + 5000;
+        while (!browser.state().tabs.find(tab => tab.id === first)?.favicon && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        const icon = browser.state().tabs.find(tab => tab.id === first)?.favicon;
+        assert(icon?.startsWith('data:image/png;base64,'));
+        const loaded = new Promise(resolve => contents.once('did-stop-loading', resolve));
+        browser.execute({ type: 'reload' });
+        await loaded;
+        assert.equal(browser.state().tabs.find(tab => tab.id === first)?.favicon, icon);
         await contents.executeJavaScript(
             "window.onbeforeunload = event => { event.preventDefault(); event.returnValue = ''; }; document.body.click()",
             true
