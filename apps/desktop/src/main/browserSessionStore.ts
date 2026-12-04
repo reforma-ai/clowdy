@@ -4,7 +4,7 @@ import path from 'node:path';
 
 /** Only encrypted, restorable web addresses and titles are kept across launches. */
 export interface SavedBrowserSession {
-    tabs: Array<{ url: string; title: string }>;
+    tabs: Array<{ url: string; title: string; interrupted?: boolean }>;
     selected: number;
 }
 
@@ -33,7 +33,7 @@ export function parseSavedBrowserSession(value: unknown): SavedBrowserSession | 
     let selected = -1;
     for (const [index, candidate] of record.tabs.entries()) {
         if (!candidate || typeof candidate !== 'object') continue;
-        const { url, title } = candidate as Record<string, unknown>;
+        const { url, title, interrupted } = candidate as Record<string, unknown>;
         if (typeof url !== 'string' || url.length > 8192 || typeof title !== 'string') continue;
         const parsed = URL.parse(url);
         const safe =
@@ -45,7 +45,7 @@ export function parseSavedBrowserSession(value: unknown): SavedBrowserSession | 
                 !parsed.password);
         if (!safe) continue;
         if (index === record.selected) selected = tabs.length;
-        tabs.push({ url, title: title.slice(0, 512) });
+        tabs.push({ url, title: title.slice(0, 512), ...(interrupted === true && { interrupted: true }) });
     }
     return { tabs, selected: tabs.length === 0 ? -1 : selected < 0 ? 0 : selected };
 }

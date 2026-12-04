@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MAX_ATTACHMENTS_PER_MESSAGE } from '@clowdy/protocol';
 
 import { errorMessage } from '../../errors';
-import { deferredAnswer, resultFiles } from '../tool-result';
+import { deferredAnswer, resultDelivery, resultFiles, resultImage, resultIsCurrent } from '../tool-result';
 import { promptImages } from './prompt-images';
 
 import type { McpServerStdio } from '@agentclientprotocol/sdk/unstable';
@@ -24,6 +25,7 @@ interface Registration {
     signal: AbortSignal;
     imageCapable: boolean;
     deferred: Map<string, { result: unknown; expires: number; timer: ReturnType<typeof setTimeout> }>;
+    stop(): void;
 }
 
 const DEFERRED_TTL_MS = 5 * 60 * 1000;
@@ -36,6 +38,27 @@ function resultText(result: unknown): string {
     }
 
     return typeof result === 'string' ? result : JSON.stringify(result);
+}
+
+/** Keep the prompt's aggregate limits when a result carries both a capture and uploaded files. */
+async function resultContent(text: string, result: unknown, capable: boolean) {
+    const blocks = await promptImages(text, resultFiles(result), capable);
+    const image = resultImage(result);
+    if (!capable || !image || Buffer.byteLength(JSON.stringify(text)) > 4 * 1024 * 1024) return blocks;
+
+    const content = [blocks[0], { type: 'image' as const, ...image }];
+    let count = 1;
+    let total = Buffer.byteLength(image.data, 'base64');
+    for (let i = 1; i + 1 < blocks.length; i += 2) {
+        const attachment = blocks[i + 1];
+        if (attachment.type !== 'image') continue;
+        const size = Buffer.byteLength(attachment.data, 'base64');
+        if (count >= MAX_ATTACHMENTS_PER_MESSAGE || total + size > 8 * 1024 * 1024) continue;
+        content.push(blocks[i], attachment);
+        total += size;
+        count++;
+    }
+    return content;
 }
 
 /** Where the `clowdy` command of one session reaches its tools: the listener and the session's credential, which the agent process gets in its environment. */
@@ -51,7 +74,7 @@ export interface BridgeAccess {
     /** Absent when the session has no shell command. */
     cli?: CliAccess;
     setImageCapability(supported: boolean): void;
-    /** Keep a question result in memory for a single MCP exchange; no image bytes are stored. */
+    /** Keep a bounded question result in memory for a single MCP exchange. */
     deferResult(result: unknown): string | undefined;
     dispose(): void;
 }
@@ -76,6 +99,7 @@ const cliEntry = ({ name, description, inputSchema, cli }: ToolDefinition) => ({
 export class ToolBridge {
     private server?: ReturnType<typeof Bun.serve>;
     private registrations = new Map<string, Registration>();
+    private deliveries = new Map<string, Map<string, (() => void) | null>>();
 
     /** Gives `tools` to one session. `signal` ends every call still running for it. */
     register(tools: ToolDefinition[], signal: AbortSignal, elicitation = false): BridgeAccess {
@@ -88,6 +112,7 @@ export class ToolBridge {
             signal: AbortSignal.any([signal, ended.signal]),
             imageCapable: false,
             deferred: new Map(),
+            stop: () => ended.abort(),
         };
         const clearDeferred = () => {
             for (const item of registration.deferred.values()) clearTimeout(item.timer);
@@ -103,7 +128,12 @@ export class ToolBridge {
             },
             deferResult: result => {
                 const registration = this.registrations.get(token);
-                if (!registration?.imageCapable || resultFiles(result).length === 0 || registration.signal.aborted)
+                if (
+                    !registration?.imageCapable ||
+                    (!resultFiles(result).length && !resultImage(result)) ||
+                    registration.signal.aborted ||
+                    !resultIsCurrent(result)
+                )
                     return undefined;
                 const now = Date.now();
                 for (const [id, item] of registration.deferred) {
@@ -137,6 +167,11 @@ export class ToolBridge {
                 ended.abort();
                 clearDeferred();
                 this.registrations.delete(token);
+                const tickets = this.deliveries.get(token);
+                if (tickets) {
+                    for (const [ticket, release] of tickets) if (!release) tickets.delete(ticket);
+                    if (!tickets.size) this.deliveries.delete(token);
+                }
             },
         };
     }
@@ -165,13 +200,33 @@ export class ToolBridge {
 
     private async handle(request: Request): Promise<Response> {
         const token = /^Bearer (.+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
+        const { pathname } = new URL(request.url);
+        if (pathname === '/delivery-ack' && request.method === 'POST' && token) {
+            const body = (await request.json().catch(() => undefined)) as { ticket?: unknown } | undefined;
+            const tickets = this.deliveries.get(token);
+            const ticket = typeof body?.ticket === 'string' ? body.ticket : '';
+            if (!/^[0-9a-f-]{36}$/.test(ticket)) return new Response('invalid delivery', { status: 400 });
+            const release = tickets?.get(ticket);
+            if (release) {
+                tickets?.delete(ticket);
+                if (!tickets?.size) this.deliveries.delete(token);
+                release();
+            } else if (this.registrations.has(token)) {
+                const entries = tickets ?? new Map<string, (() => void) | null>();
+                if (!entries.has(ticket) && entries.size >= 256) {
+                    this.registrations.get(token)?.stop();
+                    return new Response(null, { status: 204 });
+                }
+                entries.set(ticket, null);
+                this.deliveries.set(token, entries);
+            }
+            return new Response(null, { status: 204 });
+        }
         const registration = token ? this.registrations.get(token) : undefined;
 
         if (!registration) {
             return new Response('unauthorized', { status: 401 });
         }
-
-        const { pathname } = new URL(request.url);
 
         // The MCP server lists the model's tools, the CLI its commands; a call runs either.
         if (pathname === '/tools' && request.method === 'GET') {
@@ -196,8 +251,9 @@ export class ToolBridge {
                 return new Response('question result unavailable', { status: 404 });
             }
             const text = resultText(deferred.result);
-            const content = await promptImages(text, resultFiles(deferred.result), registration.imageCapable);
+            const content = await resultContent(text, deferred.result, registration.imageCapable);
             if (registration.signal.aborted || request.signal.aborted) return new Response(null, { status: 499 });
+            if (!resultIsCurrent(deferred.result)) return new Response('browser control was revoked', { status: 409 });
             return Response.json({ content });
         }
 
@@ -206,12 +262,17 @@ export class ToolBridge {
         }
 
         const body = (await request.json().catch(() => undefined)) as
-            | { name?: unknown; arguments?: unknown }
+            | { name?: unknown; arguments?: unknown; deliveryId?: unknown }
             | null
             | undefined;
 
         if (typeof body?.name !== 'string') {
             return new Response('a call needs a JSON body with the name of a tool', { status: 400 });
+        }
+
+        if (typeof body.deliveryId === 'string' && token && this.deliveries.get(token)?.has(body.deliveryId)) {
+            this.deliveries.get(token)?.delete(body.deliveryId);
+            return Response.json({ isError: true, text: 'Browser result was cancelled' });
         }
 
         const tool = registration.tools.get(body.name);
@@ -227,9 +288,44 @@ export class ToolBridge {
             );
 
             const text = resultText(result);
-            const blocks = await promptImages(text, resultFiles(result), registration.imageCapable);
+            const blocks = await resultContent(text, result, registration.imageCapable);
             if (registration.signal.aborted || request.signal.aborted) return new Response(null, { status: 499 });
-            return Response.json({ isError: false, text, ...(blocks.length > 1 && { content: blocks }) });
+            if (!resultIsCurrent(result)) throw new Error('Browser control was revoked');
+            const acquire = resultDelivery(result);
+            const deliveryId =
+                typeof body.deliveryId === 'string' && /^[0-9a-f-]{36}$/.test(body.deliveryId)
+                    ? body.deliveryId
+                    : undefined;
+            if (acquire && !deliveryId) throw new Error('Browser result requires a delivery ID');
+            if (deliveryId && token && this.deliveries.get(token)?.has(deliveryId)) {
+                this.deliveries.get(token)?.delete(deliveryId);
+                throw new Error('Browser result was cancelled');
+            }
+            const release = acquire?.();
+            if (acquire && !release) throw new Error('Browser control was revoked');
+            let ticket: string | undefined;
+            if (release && token) {
+                ticket = deliveryId;
+                const tickets = this.deliveries.get(token) ?? new Map<string, (() => void) | null>();
+                if (tickets.size >= 256) {
+                    release();
+                    throw new Error('Too many browser deliveries');
+                }
+                tickets.set(ticket!, release);
+                this.deliveries.set(token, tickets);
+            }
+            try {
+                return Response.json({
+                    isError: false,
+                    text,
+                    ...(blocks.length > 1 && { content: blocks }),
+                    ...(ticket && { deliveryTicket: ticket }),
+                });
+            } catch (error) {
+                if (ticket && token) this.deliveries.get(token)?.delete(ticket);
+                release?.();
+                throw error;
+            }
         } catch (error) {
             return Response.json({ isError: true, text: errorMessage(error) });
         }

@@ -1,0 +1,43 @@
+# Direct control of the embedded browser
+
+Snapshot: 2026-12-04, source review of `aaed1971c`. No user profiles, real agents or remote hosts were accessed.
+
+## Remote isolation follow-up
+
+Remote browser control is currently refused before a page opens. A tab-level URL check cannot contain remote pages: a SharedWorker request can lack a `webContentsId`, and a public hostname can resolve to the desktop's loopback address. Both bypasses were reproduced with synthetic local servers.
+
+An SSH-only design could use a separate browser partition configured before loading pages with an authenticated SSH SOCKS forward, a fixed SOCKS-only proxy, and Chromium's `<-loopback>` bypass override. An isolated Electron 45 probe sent literal loopback, a loopback DNS alias, and a SharedWorker request to a synthetic SOCKS server instead of the desktop loopback server; losing the proxy failed closed in that probe. The same probe showed that default WebRTC sent UDP directly, while `disable_non_proxied_udp` prevented those packets. These observations do not establish full protocol containment or verify an SSH host.
+
+Shipping this route requires managing the SSH forward and isolated session through takeover, worker lifetime, disconnect and restart; testing DNS, redirects, proxy failure, WebRTC and other non-proxied transports; and securing the local SOCKS listener. Chromium's SOCKS5 client does not authenticate to the proxy: a plain `ssh -D` listener could expose remote destinations to other local processes, and a replacement listener could receive traffic after disconnect. The separate partition does not automatically receive imported cookies or site storage. The direct transport currently forwards HTTP and WebSocket traffic to the daemon, so it needs an authenticated stream forwarding design and a privacy assessment before it can support this route. Keep remote actions refused until those boundaries and session semantics are implemented and verified.
+
+## Relay death during takeover
+
+The result-delivery barrier keeps a tab locked until the MCP relay confirms that it wrote or suppressed each result. If the relay dies while a write is in progress, that confirmation may never arrive. A real-process regression kills the relay with a result partly written to an unread pipe; stopping the run and reconnecting do not release the tab.
+
+The current provider lifecycle cannot safely infer that delivery has ended. A macOS probe found that the provider's process and stdio closure completed before a detached consumer received buffered data, even when descendant watching started before the provider spawned it. Safe recovery needs a supervised boundary that proves all relevant writers and consumers have stopped and accounts for bytes already buffered. A relay PID check, provider-parent exit, disconnect, or timeout alone cannot establish that. Windows process and pipe behavior was not tested.
+
+An independent review also found that the barrier is insufficient when the relay remains alive: the stdout write callback can fire while the result is still unread in the provider's pipe. A real relay probe observed takeover release before reading that buffered result. The result is a pre-takeover snapshot, but its late delivery violates the requested no-stale-result rule. The current control implementation must not ship until a provider-consumption acknowledgement or another verified delivery fence closes this gap.
+
+## Existing boundaries
+
+`apps/daemon/src/runs/tools.ts` builds `ToolDefinition[]` per run; the captured `Run` supplies `chatId` and `runId`. `tool-kit.ts` validates arguments with Zod and passes an `AbortSignal`. In `engine/acp/bridge.ts`, `ToolBridge.register` gives each agent session an unguessable token and an MCP stdio server (`mcp-stdio.ts`); the bridge listener and CLI run on the daemon host. The provider may use the MCP server even when other Clowdy features are exposed through CLI. Never accept a caller-supplied run or chat identity as authority.
+
+The embedded browser is in Electron main, not the daemon: `apps/desktop/src/main/index.ts` maintains a map of `BrowserViews` by window and an isolated `persist:clowdy-browser` Electron session; `browser.ts` owns sandboxed `WebContentsView` tabs, validates navigation, and tracks selection, popups and beforeunload. Existing `desktop:browser-command` IPC accepts only the trusted renderer's main frame; it does not expose a daemon endpoint, page capture, computer input or run attribution. `BrowserLinks.tsx` opens a clicked app link in the currently selected project, so it is not a safe way to infer which run owns an agent action.
+
+The active daemon is local or a remote connection (`index.ts` `getDaemon`, `remote.source`, `remote.address`); Electron can reach a remote daemon through the existing desktop-initiated SSH or direct tunnel. The daemon does not have a callback route to the desktop. `http/server.ts` currently upgrades only terminals, with origin and subprotocol-token validation in `http/terminals.ts`; `remote/directProxy.test.ts` covers forwarding WebSockets over the direct proxy.
+
+## A feasible transport
+
+Add a typed authenticated desktop-initiated connection to the active daemon, and a daemon-owned broker that ties every command to the `Run` captured in `toolsFor`. Route agent MCP browser tools through the broker and send bounded, versioned action requests to the connected Electron main process. Scope each lease to its daemon, chat, run, window and browser tab; never expose arbitrary `webContents` IDs or an unrestricted CDP endpoint. Electron must acknowledge the mapped page and report its current URL, not silently act on whatever tab happens to be selected. Make switching daemons, window destruction, import-session gate contention, timeouts, disconnect, cancellation and stale replies explicit failure cases. One controlling lease per tab should serialize actions; takeover must revoke the lease and fail or cancel pending actions before user input resumes. A renderer status/control surface can open the correct panel and expose takeover, but site pages never receive its IPC bridge.
+
+For page observation, bound screenshot dimensions, MIME and byte size. Electron `capturePage` and debugger Input/DOM commands need a real Electron probe: verify hidden/covered views, viewport resizing, zoom, device scale, nested frames, popups and keyboard/mouse coordinate mapping. Commands should be typed primitives with validated values, not a publicly reachable general CDP endpoint. The imported cookies belong to the existing persistent browser session, so an agent controlling that session can act as the signed-in user; ownership and takeover need to be visible. Remote `localhost` refers to the daemon host, but Electron navigates from the desktop host; reject it with a clear explanation unless an explicit port-forward mechanism is established. Never silently navigate to the wrong host.
+
+## Images and attribution
+
+`engine/acp/bridge.ts` executes an MCP tool with name, arguments and abort signal; it does not receive the provider's ACP `toolCallId`. `withResultFiles` (`engine/tool-result.ts`) and `promptImages` (`engine/acp/prompt-images.ts`) return validated bounded local image files to image-capable models. The file must exist on the daemon host, including for a remote run, and its cleanup must not race the model's read.
+
+History is a separate concern: `engine/acp/mapper*.ts` emits `EngineEvent` tool updates from provider ACP messages, and `runs/writer.ts` writes images only when those updates include image data, validating and storing them through `db/toolImages.ts`. A provider is not guaranteed to echo MCP result images in its ACP updates, and bridge execution has no provider call ID. Therefore returning an image to a model does not prove that the screenshot was persisted or linked to the right action. Use an explicit daemon-generated per-action identity and durable run-attributed event, or introduce reliable bridge/provider call correlation; never match concurrent calls by URL or timing. Verify provider behavior and replay after reload. The existing `BrowserSitePreview` recognizes only explicit browser-navigation tool names and available tool-result images; it is not a browser-control implementation.
+
+## Limits
+
+These are implementation options from source reading, not working behavior. The research did not prototype the protocol, check provider tool-image echo, test live login sessions, screenshots of native views, browser permissions, remote routing, takeover, Windows, or packaged builds. Existing authenticated bearer transport must not turn a remote host or a webpage into an unrestricted desktop controller.

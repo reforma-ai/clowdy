@@ -64,6 +64,12 @@ const desktop: DesktopBridge = {
             ipcRenderer.on(IPC_CHANNELS.browserOpenLink, handler);
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserOpenLink, handler);
         },
+        onControlRequested: listener => {
+            const handler = (_event: unknown, chatId: string) => listener(chatId);
+            ipcRenderer.on(IPC_CHANNELS.browserControlRequested, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserControlRequested, handler);
+        },
+        setActiveChat: chatId => ipcRenderer.invoke(IPC_CHANNELS.browserActiveChat, chatId),
         setOpenLinksInternally: enabled => ipcRenderer.invoke(IPC_CHANNELS.browserLinkPreference, enabled),
     },
     titlePointer: () => ipcRenderer.invoke(IPC_CHANNELS.titlePointer),
