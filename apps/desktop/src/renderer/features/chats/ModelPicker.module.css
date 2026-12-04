@@ -194,16 +194,20 @@
 .listTitle {
     @ruleset typography-heading-6;
     color: var(--color-text);
+    white-space: nowrap;
 }
 
 /* The marks of the providers, at the far end of the head row: one tab each, the selected one on a plate. */
+.stripScroll {
+    margin-inline-start: auto;
+    min-width: 0;
+}
+
 .strip {
     display: flex;
     align-items: center;
     gap: var(--spacing-xs);
-    margin-inline-start: auto;
-    min-width: 0;
-    overflow-x: auto;
+    width: max-content;
 }
 
 .tab {

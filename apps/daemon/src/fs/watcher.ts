@@ -1,12 +1,12 @@
-import { watch } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { CUTOFF_NAMES, isAddressable, TRANSIENT_NAME, underCutoff } from './paths';
+import { watchTree } from './tree-watch';
 import { describe, walkTree } from './walk';
 
-import type { FSWatcher } from 'node:fs';
 import type { FsChange, FsKind, FsWatchEvent } from '@clowdy/protocol';
+import type { TreeWatch } from './tree-watch';
 
 /** Events of one burst are merged: a change is told this long after the first event of the burst. */
 export const WATCH_DEBOUNCE_MS = 100;
@@ -28,6 +28,8 @@ export interface WatchOptions {
     maxBurst?: number;
     /** More entries than this and the watcher tells what it finds without knowing what was there before. */
     maxKnown?: number;
+    /** Watch the folders one by one instead of with a recursive watch of the platform: the default on Linux. */
+    pruned?: boolean;
 }
 
 /** One client of a watch. `end` is called when the watch is over (the daemon stops). */
@@ -43,8 +45,8 @@ interface Known {
 }
 
 /**
- * Watches one folder, once, however many clients listen: a recursive `fs.watch` (changes under `.git` and `node_modules` are dropped as
- * they come), the debounce of a burst, and what the folder held, so that a path that appears is `created`, one that changes `changed` (only
+ * Watches one folder, once, however many clients listen: a watch of the whole tree that never reports `.git` and `node_modules` (`tree-watch.ts`: the
+ * platform drops them, or on Linux they are not watched at all), the debounce of a burst, and what the folder held, so that a path that appears is `created`, one that changes `changed` (only
  * when its version did), one that vanishes `deleted`. The platform's own event names are no help: a file saved over an existing one, and one
  * made new, both arrive as `rename`. The daemon's own writes are told like anyone's, with their version, which is how a client knows its own
  * save when it hears it.
@@ -58,7 +60,7 @@ export class FolderWatch {
     private timer?: ReturnType<typeof setTimeout>;
     private restartTimer?: ReturnType<typeof setTimeout>;
     private restartDelay = RESTART_MS;
-    private watcher?: FSWatcher;
+    private tree?: TreeWatch;
     /** The folder's state read, and the batches told so far. Changes wait for the first. */
     private ready: Promise<void> = Promise.resolve();
     private working: Promise<void> = Promise.resolve();
@@ -91,8 +93,8 @@ export class FolderWatch {
         this.closed = true;
         clearTimeout(this.timer);
         clearTimeout(this.restartTimer);
-        this.watcher?.close();
-        this.watcher = undefined;
+        this.tree?.close();
+        this.tree = undefined;
 
         for (const subscriber of [...this.subscribers]) {
             subscriber.end();
@@ -102,11 +104,14 @@ export class FolderWatch {
     }
 
     private attach(): void {
-        this.watcher = watch(this.root, { recursive: true }, (_event, filename) => this.hear(filename));
-        this.watcher.on('error', () => this.lost());
+        this.tree = watchTree(
+            this.root,
+            { hear: path => this.hear(path), lost: () => this.lost() },
+            { pruned: this.options.pruned }
+        );
     }
 
-    private hear(filename: string | Buffer | null): void {
+    private hear(filename: string | null): void {
         const path = filename === null ? '' : String(filename).replaceAll('\\', '/');
 
         if (path === '') {
@@ -156,6 +161,9 @@ export class FolderWatch {
     /** Reads what the folder holds now, as the state later changes are compared with. */
     private async read(): Promise<void> {
         const known = new Map<string, Known>();
+
+        // Folders are watched before they are read, so that nothing made in between is missed.
+        await this.tree?.ready;
 
         try {
             const { items, truncated } = await walkTree({
@@ -348,13 +356,18 @@ export class FolderWatch {
 
     /** The platform stopped the watch: start it again after a pause, and tell the clients to list again once it runs. */
     private lost(): void {
-        this.watcher?.close();
-        this.watcher = undefined;
+        this.tree?.close();
+        this.tree = undefined;
 
         if (this.closed || this.restartTimer) {
             return;
         }
 
+        // Each start is a longer wait than the last until one is whole: folder by folder, running out of inotify watches shows after the watch is made,
+        // while the folders are found, and retried every second for ever it would crawl the tree and send a resync each time.
+        const delay = this.restartDelay;
+
+        this.restartDelay = Math.min(delay * 2, MAX_RESTART_MS);
         this.restartTimer = setTimeout(() => {
             this.restartTimer = undefined;
 
@@ -364,12 +377,18 @@ export class FolderWatch {
 
             try {
                 this.attach();
-                this.restartDelay = RESTART_MS;
                 this.resync();
+
+                const tree = this.tree;
+
+                void tree?.ready.then(() => {
+                    if (this.tree === tree) {
+                        this.restartDelay = RESTART_MS;
+                    }
+                });
             } catch {
-                this.restartDelay = Math.min(this.restartDelay * 2, MAX_RESTART_MS);
                 this.lost();
             }
-        }, this.restartDelay);
+        }, delay);
     }
 }
