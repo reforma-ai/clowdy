@@ -42,7 +42,7 @@ export function Shell() {
     );
 
     return (
-        <div className={styles.shell}>
+        <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
             <div className={styles.window}>
                 <TitleBand />
                 <RemoteBanner />

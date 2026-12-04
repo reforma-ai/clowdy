@@ -1,12 +1,9 @@
 .shell {
-    /* The plates float on the window's chrome, as Reforma's do: this far from the window's left edge and bottom, and this far from each other. */
-    --plate-inset: var(--spacing-6);
+    /* The plates float on the window's chrome, with a gap between them. */
     --plate-gap: var(--spacing-4);
     --plate-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
     /* The title band across the top: its height is the one the window's chrome reports (`TITLE_BAR_HEIGHT` and the traffic lights' place in `src/main/security.ts`). */
     --title-band-height: var(--spacing-44);
-    /* The rail at the window's right edge (`SidePanelRail`), which the title band stops short of. */
-    --side-rail-width: 56px;
 
     display: flex;
     height: 100vh;

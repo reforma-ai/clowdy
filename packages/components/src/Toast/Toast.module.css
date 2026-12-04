@@ -9,8 +9,9 @@
 
     .region {
         position: fixed;
-        bottom: var(--spacing-12);
-        right: var(--spacing-12);
+        /* A host can place the region inside its own window chrome. */
+        bottom: var(--clowdy-toast-bottom, var(--spacing-12));
+        right: var(--clowdy-toast-right, var(--spacing-12));
         z-index: var(--z-toast);
         display: flex;
         flex-direction: column-reverse;
@@ -35,8 +36,8 @@
         touch-action: pan-y;
         overscroll-behavior-x: contain;
         width: max-content;
-        min-width: min(240px, calc(100vw - var(--spacing-24)));
-        max-width: min(400px, calc(100vw - var(--spacing-24)));
+        min-width: min(240px, var(--clowdy-toast-max-width, calc(100vw - var(--spacing-24))));
+        max-width: min(400px, var(--clowdy-toast-max-width, calc(100vw - var(--spacing-24))));
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto auto;
         align-items: center;
