@@ -58,6 +58,8 @@ export interface PickerPopoverProps extends Omit<PickerListProps, 'onPick'> {
     anchor: Element | null;
     /** Where the popover opens against its anchor; below it, at its start, when the caller does not say (below the window's top when there is no anchor). */
     placement?: PopoverProps['placement'];
+    /** Width of the popover, including the option to match its anchor. */
+    width?: PopoverProps['width'];
     /** The person chose an option. The popover closes right after. */
     onPick: (id: string) => void;
     /** The popover closed: after a pick, `Esc`, or a press outside. The owner stops rendering it. */
@@ -227,6 +229,7 @@ export function PickerPopover({
     footer,
     content,
     placement,
+    width,
     onPick,
     onClose,
 }: PickerPopoverProps) {
@@ -253,6 +256,7 @@ export function PickerPopover({
                     if (!isOpen) onClose();
                 }}
                 placement={placement ?? (anchor ? 'bottom start' : 'bottom')}
+                width={width}
                 className={styles.popover}
                 data-picker-popover=""
             >
