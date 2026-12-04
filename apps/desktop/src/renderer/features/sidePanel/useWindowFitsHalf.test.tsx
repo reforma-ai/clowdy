@@ -5,7 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { COMPACT_HALF_MIN_WINDOW_WIDTH, HALF_MIN_WINDOW_WIDTH } from './panelWidth';
+import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
+import {
+    COMPACT_HALF_MIN_WINDOW_WIDTH,
+    COMPACT_SIDE_RAIL_WIDTH,
+    HALF_MIN_WINDOW_WIDTH,
+    SIDE_RAIL_WIDTH,
+} from './panelWidth';
 import { railLabels } from './railLabelsPreference';
 import { useWindowFitsHalf } from './useWindowFitsHalf';
 
@@ -52,6 +58,7 @@ let store: RootStore;
 
 beforeEach(() => {
     railLabels.setShown(true);
+    spaceSwitcher.setMode('selector');
     store = new RootStore(new FixtureTransport());
     container = document.createElement('div');
     document.body.append(container);
@@ -63,6 +70,7 @@ afterEach(() => {
     container.remove();
     store.dispose();
     railLabels.setShown(true);
+    spaceSwitcher.setMode('selector');
     vi.unstubAllGlobals();
 });
 
@@ -84,6 +92,8 @@ describe('useWindowFitsHalf', () => {
         expect(window.queries).toEqual([
             `(min-width: ${HALF_MIN_WINDOW_WIDTH}px)`,
             `(min-width: ${COMPACT_HALF_MIN_WINDOW_WIDTH}px)`,
+            `(min-width: ${HALF_MIN_WINDOW_WIDTH + SIDE_RAIL_WIDTH}px)`,
+            `(min-width: ${COMPACT_HALF_MIN_WINDOW_WIDTH + COMPACT_SIDE_RAIL_WIDTH}px)`,
         ]);
         expect(store.ui.windowFitsHalf).toBe(false);
     });
@@ -118,6 +128,14 @@ describe('useWindowFitsHalf', () => {
         act(() => railLabels.setShown(false));
         expect(store.ui.windowFitsHalf).toBe(true);
         act(() => railLabels.setShown(true));
+        expect(store.ui.windowFitsHalf).toBe(false);
+    });
+
+    it('accounts for the left rail when deciding whether the panel fits', () => {
+        fakeWindow(HALF_MIN_WINDOW_WIDTH);
+        mount();
+        expect(store.ui.windowFitsHalf).toBe(true);
+        act(() => spaceSwitcher.setMode('rail'));
         expect(store.ui.windowFitsHalf).toBe(false);
     });
 });

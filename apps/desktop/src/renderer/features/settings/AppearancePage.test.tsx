@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import { AppearancePage } from './AppearancePage';
 
@@ -31,6 +32,7 @@ beforeEach(() => {
     theme.current = 'system';
     theme.set.mockClear();
     railLabels.setShown(true);
+    spaceSwitcher.setMode('selector');
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -41,9 +43,21 @@ afterEach(() => {
     act(() => root.unmount());
     container.remove();
     railLabels.setShown(true);
+    spaceSwitcher.setMode('selector');
 });
 
 describe('AppearancePage', () => {
+    it('switches and remembers the space switcher layout', () => {
+        expect(card('Default').getAttribute('aria-pressed')).toBe('true');
+        act(() => card('Top tabs').click());
+        expect([
+            spaceSwitcher.mode,
+            card('Top tabs').getAttribute('aria-pressed'),
+            localStorage.getItem('clowdy:space-switcher-mode'),
+        ]).toEqual(['tabs', 'true', '"tabs"']);
+        act(() => card('Side rail').click());
+        expect([spaceSwitcher.mode, card('Side rail').getAttribute('aria-pressed')]).toEqual(['rail', 'true']);
+    });
     it('defaults to star and maps the removed cloud to flower', () => {
         const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
         expect(button('Star').getAttribute('aria-pressed')).toBe('true');

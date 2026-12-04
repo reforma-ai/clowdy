@@ -6,6 +6,7 @@ import { cn } from '@clowdy/lib';
 import { useState } from 'react';
 
 import { getTheme, setTheme } from '../../theme';
+import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
 import { colors, setMascotAppearance, shapes, useMascotAppearance } from '../sidePanel/mascotAppearance';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import styles from './AppearancePage.module.css';
@@ -59,6 +60,48 @@ export function AppearancePage() {
                                         applyTheme(id);
                                     }}
                                 />
+                            ))}
+                        </Box>
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row title="Space switcher" description="Choose how to switch spaces">
+                        <Box direction="row" gap="lg" role="group" aria-label="Space switcher">
+                            {(
+                                [
+                                    { mode: 'selector', label: 'Default' },
+                                    { mode: 'tabs', label: 'Top tabs' },
+                                    { mode: 'rail', label: 'Side rail' },
+                                ] as const
+                            ).map(({ mode, label }) => (
+                                <PreviewCard
+                                    key={mode}
+                                    label={label}
+                                    isActive={spaceSwitcher.mode === mode}
+                                    onSelect={() => spaceSwitcher.setMode(mode)}
+                                >
+                                    <div className={styles.spacePreview} data-mode={mode} aria-hidden="true">
+                                        <div className={styles.spaceRail}>
+                                            <i />
+                                            <i />
+                                            <i />
+                                        </div>
+                                        <div className={styles.spaceSidebar}>
+                                            <div className={styles.spaceHeader}>
+                                                <i />
+                                                <i />
+                                                <i />
+                                            </div>
+                                            <b />
+                                            <b />
+                                            <b />
+                                            <div className={styles.spaceDots}>•••</div>
+                                        </div>
+                                        <div className={styles.spacePage}>
+                                            <i />
+                                            <i />
+                                            <i />
+                                        </div>
+                                    </div>
+                                </PreviewCard>
                             ))}
                         </Box>
                     </SettingsLayout.Row>

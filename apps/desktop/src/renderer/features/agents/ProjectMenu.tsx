@@ -61,6 +61,11 @@ export function ProjectMenu() {
                             onAction={() => root.ui.openProjectSettings(project.id)}
                         />
                         <MenuItem
+                            id="manage-spaces"
+                            text="Manage spaces…"
+                            onAction={() => root.ui.openProjectSettings()}
+                        />
+                        <MenuItem
                             id="archive"
                             text="Archived chats"
                             icon={<Archive />}

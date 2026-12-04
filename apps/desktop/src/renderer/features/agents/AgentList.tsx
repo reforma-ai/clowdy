@@ -84,8 +84,10 @@ import { chatListPreferences } from './chatListPreferences';
 import { openNewChat } from './openNewChat';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
+import { SpaceSwitcher } from './SpaceSwitcher';
 import { StarCard } from './StarCard';
 import { SubagentMenu } from './SubagentMenu';
+import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useChatListOrder } from './useChatListOrder';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
@@ -1055,7 +1057,18 @@ export function AgentList({
 
     return (
         <div className={styles.list}>
-            <SidebarHeading title={<ProjectSelect />} className={styles.heading}>
+            <SidebarHeading
+                title={
+                    spaceSwitcher.mode === 'selector' ? (
+                        <ProjectSelect />
+                    ) : spaceSwitcher.mode === 'tabs' ? (
+                        <SpaceSwitcher />
+                    ) : (
+                        project.project.name
+                    )
+                }
+                className={styles.heading}
+            >
                 <ProjectMenu />
             </SidebarHeading>
 
