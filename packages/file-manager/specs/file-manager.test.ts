@@ -419,6 +419,80 @@ describe('FileManager', () => {
         expect(document?.state?.doc.toString()).toBe('two\n');
     });
 
+    it('retries a failed resync and retains dirty edits while discovering missed changes', async () => {
+        const fs = new MemoryFileSystem({ 'a.ts': 'one\n' });
+        const { provider, drop } = lossy(fs);
+        const status: string[] = [];
+        provider.reportResyncStatus = state => status.push(state);
+        const manager = new FileManager({ provider });
+        await manager.start();
+        const document = await manager.open('a.ts');
+        document?.dispatch({ changes: { from: 0, insert: '// ' } });
+        drop(true);
+        await fs.write('a.ts', 'changed\n');
+        await fs.write('new.ts', 'new\n');
+        drop(false);
+        vi.spyOn(provider, 'list').mockRejectedValueOnce(new FileSystemError('Unavailable', 'offline'));
+        vi.spyOn(provider, 'read').mockRejectedValueOnce(new FileSystemError('Unavailable', 'offline'));
+        vi.useFakeTimers();
+        try {
+            fs.resync();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(status).toEqual(['pending']);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(status).toEqual(['pending', 'complete']);
+            expect({
+                text: document?.state?.doc.toString(),
+                dirty: document?.dirty,
+                conflict: document?.conflict,
+                file: manager.tree.get('new.ts')?.path,
+            }).toEqual({
+                text: '// one\n',
+                dirty: true,
+                conflict: true,
+                file: 'new.ts',
+            });
+        } finally {
+            manager.dispose();
+            expect(status.at(-1)).toBe('stopped');
+            vi.useRealTimers();
+        }
+    });
+
+    it('resyncs a document when reading a watch update fails', async () => {
+        const fs = new MemoryFileSystem({ 'a.ts': 'one\n' });
+        const { provider } = lossy(fs);
+        const manager = new FileManager({ provider });
+        await manager.start();
+        const document = await manager.open('a.ts');
+        vi.spyOn(provider, 'read').mockRejectedValueOnce(new FileSystemError('Unavailable', 'offline'));
+
+        await fs.write('a.ts', 'two\n');
+        await flush();
+        await flush();
+
+        expect(document?.state?.doc.toString()).toBe('two\n');
+        manager.dispose();
+    });
+
+    it('closes a deleted binary document during resync', async () => {
+        const fs = new MemoryFileSystem();
+        await fs.write('a.bin', new Blob([new Uint8Array([0xff])]));
+        const { provider, drop } = lossy(fs);
+        const manager = new FileManager({ provider });
+        await manager.start();
+        const document = await manager.open('a.bin');
+        expect(document?.status).toBe('binary');
+        drop(true);
+        await fs.delete(['a.bin']);
+        drop(false);
+        fs.resync();
+        await flush();
+        await flush();
+        expect(manager.tabs.get('a.bin')).toBeUndefined();
+        manager.dispose();
+    });
+
     it('should close a clean tab and mark a dirty one when a resync finds their files deleted', async () => {
         const fs = new MemoryFileSystem({ 'a.ts': 'a\n', 'b.ts': 'b\n' });
         const { provider, drop } = lossy(fs);

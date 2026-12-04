@@ -1,6 +1,6 @@
 import { FileSystemError } from '@clowdy/file-manager/provider';
 import { FS_VERSION_HEADER } from '@clowdy/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { HttpFileSystem } from './httpFileSystem';
 
@@ -256,144 +256,175 @@ describe('HttpFileSystem failures', () => {
     });
 });
 
+class FakeWatchSocket {
+    static instances: FakeWatchSocket[] = [];
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    closed = false;
+
+    constructor(
+        readonly url: string,
+        readonly protocols: string[]
+    ) {
+        FakeWatchSocket.instances.push(this);
+    }
+
+    open() {
+        this.onopen?.();
+    }
+    sendFrame(data: string) {
+        this.onmessage?.({ data });
+    }
+    close() {
+        this.closed = true;
+        this.onclose?.();
+    }
+}
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
 describe('HttpFileSystem watch', () => {
-    const stream = (...frames: string[]) =>
-        new Response(
-            new ReadableStream({
-                start(controller) {
-                    for (const frame of frames) controller.enqueue(new TextEncoder().encode(frame));
-
-                    controller.close();
-                },
-            }),
-            { headers: { 'content-type': 'text/event-stream' } }
-        );
-
-    it('starts every stream with a resync, as changes may have gone by before it opened, and hands over what the stream says', async () => {
+    it('falls back to the shell stream when the socket is refused and closes it on cancellation', async () => {
+        FakeWatchSocket.instances = [];
         const events: WatchEvent[] = [];
-        const { calls, files } = system(
-            stream('data: {"type":"changes","changes":[{"type":"deleted","path":"a.txt"}]}\n\n'),
-            stream('data: {"type":"changes","changes":[{"type":"changed","path":"b.txt"}]}\n\n'),
-            () => new Response(null, { status: 500 })
+        const open = vi.fn(async () => undefined);
+        const close = vi.fn(async () => undefined);
+        const request = vi.fn(async () => ({ status: 200, version: null, body: new TextEncoder().encode('[]') }));
+        let reads = 0;
+        const read = vi.fn(() =>
+            ++reads === 1
+                ? Promise.resolve('data: {"type":"changes","changes":[{"type":"deleted","path":"a.txt"}]}\n\n')
+                : new Promise<string | null>(() => undefined)
         );
-        const done = new Promise<void>(resolve => {
-            const stop = files.watch(event => {
-                events.push(event);
-
-                if (events.length === 4) {
-                    stop();
-                    resolve();
-                }
+        vi.stubGlobal('window', { desktop: { legacyWatch: { open, read, close, request } } });
+        try {
+            const files = new HttpFileSystem({
+                target: () => TARGET,
+                fetch,
+                route: ROUTE,
+                folderId: 'fld 1',
+                workspaceId: 'wks 1',
+                WebSocket: FakeWatchSocket as unknown as typeof WebSocket,
             });
-        });
-
-        await done;
-
-        expect(events).toEqual([
-            { type: 'resync' },
-            { type: 'changes', changes: [{ type: 'deleted', path: 'a.txt' }] },
-            { type: 'resync' },
-            { type: 'changes', changes: [{ type: 'changed', path: 'b.txt' }] },
-        ]);
-        expect(calls[0]!.url).toBe(`${TARGET.base}${ROUTE}/watch?folderId=fld+1`);
-        expect(calls[0]!.headers).toMatchObject({ accept: 'text/event-stream', authorization: 'Bearer t' });
-    });
-    it('skips a frame that is not an event and follows the same stream on', async () => {
-        const events: WatchEvent[] = [];
-        const { calls, files } = system(
-            stream(
-                'data: not json\n\n',
-                'data: null\n\n',
-                'data: {"type":"nothing"}\n\n',
-                'data: {"type":"changes"}\n\n',
-                'data: {"type":"changes","changes":[{"type":"deleted","path":"a.txt"}]}\n\n'
-            )
-        );
-        const done = new Promise<void>(resolve => {
-            const stop = files.watch(event => {
-                events.push(event);
-
-                if (event.type === 'changes') {
-                    stop();
-                    resolve();
-                }
+            const stop = files.watch(event => events.push(event));
+            FakeWatchSocket.instances[0]!.close();
+            await tick();
+            await tick();
+            expect(await files.list()).toEqual([]);
+            stop();
+            await tick();
+            expect(open).toHaveBeenCalledWith({
+                id: expect.any(String),
+                route: `${ROUTE}/watch`,
+                folderId: 'fld 1',
+                workspaceId: 'wks 1',
             });
-        });
-
-        await done;
-
-        expect(events).toEqual([
-            { type: 'resync' },
-            { type: 'changes', changes: [{ type: 'deleted', path: 'a.txt' }] },
-        ]);
-        expect(calls).toHaveLength(1);
-    });
-
-    it('closes the stream it leaves when a listener throws, and starts again with a resync', async () => {
-        let cancelled = 0;
-        const open = () =>
-            new Response(
-                new ReadableStream({
-                    start(controller) {
-                        controller.enqueue(new TextEncoder().encode('data: {"type":"changes","changes":[]}\n\n'));
-                    },
-                    cancel() {
-                        cancelled += 1;
-                    },
-                })
+            expect(events).toEqual([
+                { type: 'resync' },
+                { type: 'changes', changes: [{ type: 'deleted', path: 'a.txt' }] },
+            ]);
+            expect(close).toHaveBeenCalledWith(expect.any(String));
+            expect(request).toHaveBeenCalledWith(
+                expect.objectContaining({ route: `${ROUTE}/list` }),
+                expect.any(Function)
             );
-        const events: string[] = [];
-        const { calls, files } = system(open, open);
-        const done = new Promise<void>(resolve => {
-            const stop = files.watch(event => {
-                events.push(event.type);
-
-                if (events.length === 2) throw new Error('A listener that fails');
-
-                if (events.length === 4) {
-                    stop();
-                    resolve();
-                }
-            });
-        });
-
-        await done;
-
-        expect(events.slice(0, 4)).toEqual(['resync', 'changes', 'resync', 'changes']);
-        expect(cancelled).toBeGreaterThanOrEqual(1);
-        expect(calls.length).toBeGreaterThanOrEqual(2);
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 
-    it('stops following a folder that the daemon does not have, instead of asking again for as long as the app runs', async () => {
-        const answers = [() => refused(404, 'not_found', 'There is no such folder')];
-        const calls: string[] = [];
+    it('resyncs after reconnect, delivers updates and closes when cancelled', async () => {
+        FakeWatchSocket.instances = [];
+        const events: WatchEvent[] = [];
         const files = new HttpFileSystem({
             target: () => TARGET,
-            fetch: (async (input: RequestInfo | URL) => {
-                calls.push(String(input));
+            fetch,
+            route: ROUTE,
+            folderId: 'fld 1',
+            workspaceId: 'wks 1',
+            WebSocket: FakeWatchSocket as unknown as typeof WebSocket,
+            sleep: () => Promise.resolve(),
+        });
+        const stop = files.watch(event => events.push(event));
+        const first = FakeWatchSocket.instances[0]!;
+        first.open();
+        await tick();
+        first.sendFrame('data: {"type":"changes","changes":[{"type":"deleted","path":"a.txt"}]}\n\n');
+        await tick();
+        first.close();
+        await tick();
+        const second = FakeWatchSocket.instances[1]!;
+        second.open();
+        await tick();
+        stop();
+        await tick();
+        expect({ url: first.url, protocols: first.protocols, events, closed: second.closed }).toEqual({
+            url: `ws://127.0.0.1:4310${ROUTE}/watch-socket?folderId=fld+1&workspaceId=wks+1`,
+            protocols: ['clowdy.fs-watch.v1', 'clowdy.token.dA'],
+            events: [
+                { type: 'resync' },
+                { type: 'changes', changes: [{ type: 'deleted', path: 'a.txt' }] },
+                { type: 'resync' },
+            ],
+            closed: true,
+        });
+    });
 
-                return answers.shift()?.() ?? new Response(null, { status: 500 });
-            }) as typeof fetch,
+    it('reports a refused watch and clears its status on cancellation', async () => {
+        FakeWatchSocket.instances = [];
+        const statuses: string[] = [];
+        const files = new HttpFileSystem({
+            target: () => TARGET,
+            fetch,
             route: ROUTE,
             folderId: 'gone',
-            sleep: () => new Promise(resolve => setTimeout(resolve, 1)),
+            WebSocket: FakeWatchSocket as unknown as typeof WebSocket,
+            sleep: () => new Promise(() => undefined),
+            watchStatus: (_id, status) => statuses.push(status),
         });
         const stop = files.watch(() => undefined);
-
-        await new Promise(resolve => setTimeout(resolve, 30));
+        FakeWatchSocket.instances[0]!.close();
+        await tick();
         stop();
+        expect(statuses).toEqual(['unavailable', 'stopped']);
+    });
 
-        expect(calls).toHaveLength(1);
+    it('does not report recovery until a reconnect remains open', async () => {
+        vi.useFakeTimers();
+        try {
+            FakeWatchSocket.instances = [];
+            const statuses: string[] = [];
+            const files = new HttpFileSystem({
+                target: () => TARGET,
+                fetch,
+                route: ROUTE,
+                folderId: 'f',
+                WebSocket: FakeWatchSocket as unknown as typeof WebSocket,
+                sleep: () => Promise.resolve(),
+                watchStatus: (_id, status) => statuses.push(status),
+            });
+            const stop = files.watch(() => undefined);
+            FakeWatchSocket.instances[0]!.close();
+            await vi.advanceTimersByTimeAsync(0);
+            FakeWatchSocket.instances[1]!.open();
+            await vi.advanceTimersByTimeAsync(1000);
+            FakeWatchSocket.instances[1]!.close();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(statuses).toEqual(['unavailable', 'unavailable']);
+            FakeWatchSocket.instances[2]!.open();
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(statuses).toEqual(['unavailable', 'unavailable', 'connected']);
+            stop();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 
 describe('HttpFileSystem over a worktree', () => {
     const ok = () => json({ ok: true });
-    const stream = () =>
-        new Response(new ReadableStream({ start: controller => controller.close() }), {
-            headers: { 'content-type': 'text/event-stream' },
-        });
-
     it('names the worktree beside the folder in the address of a read, a write and the lists', async () => {
         const { calls, files } = systemOf(
             'wks 1',
@@ -438,20 +469,6 @@ describe('HttpFileSystem over a worktree', () => {
             [`${ROUTE}/delete`, 'wks_1', 'fld 1'],
             [`${ROUTE}/search`, 'wks_1', 'fld 1'],
         ]);
-    });
-
-    it('watches the worktree, not the folder', async () => {
-        const { calls, files } = systemOf('wks_1', stream());
-        const done = new Promise<void>(resolve => {
-            const stop = files.watch(() => {
-                stop();
-                resolve();
-            });
-        });
-
-        await done;
-
-        expect(calls[0]!.url).toBe(`${TARGET.base}${ROUTE}/watch?folderId=fld+1&workspaceId=wks_1`);
     });
 
     it("sends no workspace for the folder's own checkout", async () => {

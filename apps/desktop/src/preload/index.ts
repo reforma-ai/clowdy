@@ -45,6 +45,22 @@ const remote: RemoteBridge = {
 };
 
 const desktop: DesktopBridge = {
+    legacyWatch: {
+        open: input => ipcRenderer.invoke(IPC_CHANNELS.legacyWatchOpen, input),
+        read: id => ipcRenderer.invoke(IPC_CHANNELS.legacyWatchRead, id),
+        close: id => ipcRenderer.invoke(IPC_CHANNELS.legacyWatchClose, id),
+        request: async (input, onProgress) => {
+            const handler = (_event: unknown, id: unknown) => {
+                if (id === input.id) onProgress?.();
+            };
+            ipcRenderer.on(IPC_CHANNELS.legacyWatchProgress, handler);
+            try {
+                return await ipcRenderer.invoke(IPC_CHANNELS.legacyWatchRequest, input);
+            } finally {
+                ipcRenderer.removeListener(IPC_CHANNELS.legacyWatchProgress, handler);
+            }
+        },
+    },
     askOverlay: {
         setBounds: bounds => ipcRenderer.invoke(IPC_CHANNELS.askOverlayBounds, bounds),
         cursorPosition: () => ipcRenderer.sendSync(IPC_CHANNELS.askOverlayCursor),

@@ -80,6 +80,8 @@ export interface FileSystemProvider {
     delete(paths: readonly string[]): Promise<void>;
     /** Subscribes to changes under the root; returns the unsubscribe. */
     watch?(listener: (event: WatchEvent) => void): () => void;
+    /** Reports whether a watch resync is still pending, completed, or abandoned on disposal. */
+    reportResyncStatus?(status: 'pending' | 'complete' | 'stopped'): void;
 }
 
 export type FileSystemErrorCode = 'NotFound' | 'Exists' | 'Conflict' | 'NoPermission' | 'Unavailable';

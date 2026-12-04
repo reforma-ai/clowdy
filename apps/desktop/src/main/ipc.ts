@@ -16,6 +16,7 @@ import {
     type UpdateStatus,
 } from '../shared/bridge';
 import { REMOTE_CHANNELS } from '../shared/remote';
+import { LegacyReads, LegacyWatches } from './legacyWatch';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
 
@@ -104,6 +105,27 @@ export function registerIpc(
         remote,
     }: IpcActions
 ): void {
+    const legacyWatches = new LegacyWatches(getDaemon);
+    const legacyReads = new LegacyReads(getDaemon);
+    ipcMain.handle(IPC_CHANNELS.legacyWatchRequest, (event, input: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return legacyReads.request(event.sender, input, id => {
+            if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.legacyWatchProgress, id);
+        });
+    });
+    ipcMain.handle(IPC_CHANNELS.legacyWatchOpen, (event, input: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return legacyWatches.open(event.sender, input);
+    });
+    ipcMain.handle(IPC_CHANNELS.legacyWatchRead, (event, id: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return legacyWatches.read(event.sender, id);
+    });
+    ipcMain.handle(IPC_CHANNELS.legacyWatchClose, (event, id: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        legacyWatches.close(event.sender, id);
+        legacyReads.close(event.sender, id);
+    });
     ipcMain.on(IPC_CHANNELS.nativeScrollAvailable, event => {
         event.returnValue = isTrustedSender(event, trustedOrigin) && nativeScrollAvailable(event.sender.id);
     });

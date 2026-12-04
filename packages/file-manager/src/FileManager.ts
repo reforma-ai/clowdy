@@ -73,6 +73,10 @@ export class FileManager {
     #listing: Promise<void> = Promise.resolve();
     #disposed = false;
     #filterGeneration = 0;
+    #resyncRunning = false;
+    #resyncRequested = false;
+    #resyncTimer: ReturnType<typeof setTimeout> | undefined;
+    #resyncDelay = 2000;
 
     constructor({ provider, saveParticipants = [], notify, exclude, hidden, search, clipboard }: FileManagerOptions) {
         this.provider = provider;
@@ -132,6 +136,8 @@ export class FileManager {
 
     dispose(): void {
         this.#disposed = true;
+        clearTimeout(this.#resyncTimer);
+        this.provider.reportResyncStatus?.('stopped');
         this.#unwatch?.();
         this.#unwatch = null;
         this.search.dispose();
@@ -492,7 +498,9 @@ export class FileManager {
         }
 
         if (event.type === 'resync') {
-            void this.refresh();
+            this.provider.reportResyncStatus?.('pending');
+            this.#resyncRequested = true;
+            if (!this.#resyncRunning && !this.#resyncTimer) void this.#resync();
 
             return;
         }
@@ -504,7 +512,7 @@ export class FileManager {
                 const document = this.tabs.get(change.path);
 
                 if (document) {
-                    this.#closeIfGone(document, document.handleChange(change.version));
+                    this.#watchDocumentChange(document, change.version);
                 }
 
                 continue;
@@ -517,13 +525,49 @@ export class FileManager {
                 }
 
                 // Below the listed folders the tree can't tell; the re-read closes it when it is gone.
-                this.#closeIfGone(
-                    document,
-                    this.tree.covers(document.path) ? document.handleDelete() : document.handleChange()
-                );
+                if (this.tree.covers(document.path)) this.#closeIfGone(document, document.handleDelete());
+                else this.#watchDocumentChange(document);
             }
         }
     };
+
+    /** A missed document read needs a full resync even if the watch itself stayed connected. */
+    #watchDocumentChange(document: TextDocument, version?: string): void {
+        void document.handleChange(version, true).then(
+            gone => {
+                if (gone && this.tabs.get(document.path) === document) this.close(document.path);
+            },
+            () => this.#onWatch({ type: 'resync' })
+        );
+    }
+
+    /** Coalesce reconnects and retry failed snapshots without accumulating refreshes. */
+    async #resync(): Promise<void> {
+        if (this.#disposed || this.#resyncRunning) return;
+        this.#resyncRunning = true;
+        this.#resyncRequested = false;
+        const listing = this.tree.refresh();
+        this.#listing = listing.catch(() => undefined);
+        const documents = this.tabs.documents.map(async document => {
+            const gone = await document.handleChange(undefined, true);
+            if (gone && this.tabs.get(document.path) === document) this.close(document.path);
+        });
+        const results = await Promise.allSettled([listing, ...documents]);
+        this.#resyncRunning = false;
+        if (this.#disposed) return;
+        if (results.some(result => result.status === 'rejected')) {
+            this.#resyncRequested = true;
+            this.#resyncTimer = setTimeout(() => {
+                this.#resyncTimer = undefined;
+                void this.#resync();
+            }, this.#resyncDelay);
+            this.#resyncDelay = Math.min(this.#resyncDelay * 2, 10_000);
+        } else {
+            this.#resyncDelay = 2000;
+            if (this.#resyncRequested) void this.#resync();
+            else this.provider.reportResyncStatus?.('complete');
+        }
+    }
 
     /** Closes a document's tab once it reports its file gone with a clean buffer. */
     #closeIfGone(document: TextDocument, gone: Promise<boolean>): void {
