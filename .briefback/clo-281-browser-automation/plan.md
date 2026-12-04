@@ -1,0 +1,383 @@
+# Codex-style agent browser control
+
+> Keep this plan current during implementation.
+> Check off tasks as their outcomes are completed.
+> Check a stage only after done-when, verification, review, and commit
+> (or staging per project rules).
+> Record scope changes before leaving the stage.
+> Record landed commits and their checks under the stage they implement.
+
+**Goal:** Agents drive Clowdy's embedded browser the way Codex drives its in-app browser: one JavaScript tool over numbered accessibility text with diffs, a visible agent cursor, a page the user can click in at the same time without taking control, and a collapsed "Used the browser" timeline with a title per call.
+
+**Approach:** The daemon runs the model's script in a QuickJS sandbox that shares its engine with workflows. The script's `tab` methods become broker actions to the desktop, where Electron's main process reads the page through CDP (accessibility tree, stable refs, diffs) and acts by ref. The lease stops destroying the page: the user's input, Stop and handoff become states of the lease, and the chat shows one titled row per call with the screenshot kept out of the model's context.
+
+Why this shape: models behave best on the tool shape they were trained on, and the owner's Codex session shows it ([research/codex-reference.md](research/codex-reference.md)). Public sources do not confirm the training claim ([research/landscape-agent-browsers.md](research/landscape-agent-browsers.md)), so Stage 11 measures it on real agents before the old tools' removal is final.
+
+**Decisions**
+
+- One MCP tool `browser` with `{ title, code }` replaces the eight `browser_*` tools. The owner chose the Codex shape over discrete tools plus a batch call, to avoid one model round trip per step. Revisit if Stage 11 shows a provider that cannot use it.
+- The script runs in the daemon, never in the desktop or the page. The sandbox has no files, shell, network, `eval` or dynamic code, and reaches the page only through broker actions. This reuses the workflow sandbox engine ([research/workflow-sandbox-reuse.md](research/workflow-sandbox-reuse.md)).
+- Observation is Chromium's accessibility tree through CDP, one numbered line per node, a full tree on the first call and a `~`/`+`/removed diff afterwards, visible part of the page by default. A ref is derived from `backendDOMNodeId`, never reused while the tab lives, and carries a navigation generation. Shapes and measurements: [research/electron-ax-actions.md](research/electron-ax-actions.md).
+- Actions target a ref (`click`, `typeText`, `pressKey`, `setValue`, `selectOption`, `scroll`) with `x, y` as a fallback. Lookup is our own `find({ role, name, text })` over the stored tree, not `playwright-core`. A script that acts and does not observe afterwards gets the diff appended, so a forgotten `getAXState()` costs no extra round trip.
+- The model receives text only. After every acting call the desktop captures a JPEG that goes to the chat row and history, not to the model; the model asks for an image with `tab.screenshot()`. The agent cursor is hidden in the model's image and shown in the chat's.
+- Every call carries a required `title` in the user's language. The chat draws one row per call, owned by the daemon, and groups consecutive browser calls as "Used the browser".
+- The user's input never revokes control or closes the page. Stop pauses the agent (soft), the agent hands off with `tab.requestUserTakeover(reason)`, and when a run ends the page stays as an ordinary tab that the chat's next run re-attaches to. This replaces the close-the-page takeover that `CLO-546` built, for local control. The CDP debugger stays attached for the lease so the viewport and the cursor survive.
+- The agent cursor is an in-page overlay in an isolated world (closed shadow root, `popover="manual"`), moved before each dispatch. If a page's ability to detect it becomes a requirement, switch to a transparent child window like the Ask overlay (`apps/desktop/src/main/askOverlay.ts`).
+- Site access is per origin and per chat, asked the first time. A Settings option, default "Ask once per site", can be switched to "Allow all sites". The user chose this.
+- The action contract lives once in `packages/protocol`, with a handshake. The shell (Electron main) ships only with a shell release while the daemon ships by OTA, so a new daemon meets an old main process: the tool must say "update Clowdy" instead of failing on an unknown action.
+- The browser manual is delivered in the first result of a run, not in every prompt. The tool description stays two lines.
+- Pages need the pane visible, as today. Background (hidden) operation is not part of this plan: hidden navigation failed unexplained in research.
+
+**Unconfirmed choices** (made by the orchestrator, not asked: change them before work starts)
+
+- A fresh sandbox engine per call, no variables kept between calls. Codex keeps a persistent REPL; Stage 11 checks whether real agents rely on it, and the engine layer from Stage 1 supports adding it.
+- No question for `localhost` and loopback addresses or for origins that appear in the user's own messages of the chat. No question at all when the chat is in autopilot mode (it never asks the user).
+- Grants live in daemon memory per chat and are lost when the daemon restarts.
+- One agent tab per chat; popups are denied and reported to the script; downloads are cancelled and reported; file uploads are not offered.
+- The manual is sent once per run (turn), not once per chat, because a provider may compact the context between turns.
+- A JPEG for the chat of at most 1280 px on the long side, quality 70.
+
+## Tasks
+
+Umbrella `CLO-551` (inside `CLO-281`). Each stage is a task inside it with its completion criteria; dependencies match the stages.
+
+| Stage | Task |
+| --- | --- |
+| 1 Shared JavaScript sandbox engine | `CLO-552` |
+| 2 Action contract and version handshake | `CLO-553` |
+| 3 Shared control | `CLO-554` |
+| 4 Numbered accessibility text with diffs | `CLO-555` |
+| 5 Element actions | `CLO-556` |
+| 6 The `browser` JavaScript tool | `CLO-557` |
+| 7 Chat timeline | `CLO-558` |
+| 8 Agent cursor and live status | `CLO-559` |
+| 9 Site approvals and Settings | `CLO-560` |
+| 10 Page events | `CLO-561` |
+| 11 Cutover, docs and real-agent checks | `CLO-562` |
+
+Order that avoids edit conflicts: stages 1 and 2 are independent and can start together. Stages 3, 4, 5, 8 and 10 all edit `apps/desktop/src/main/browser.ts`, so they run one at a time in that order, never together. Stage 1 can run beside any of them.
+
+## Contract (shared by every stage)
+
+Stage 2 turns this into types and validators in `packages/protocol`. Until then it is the reference.
+
+**Tool.** `browser({ title: string 1..120, code: string up to 32 KiB })`. The result is one text block (the returned value, then `log()` lines, then the appended diff when needed), clipped at 24,000 characters with a notice. Image blocks appear only for `tab.screenshot()`.
+
+**Sandbox globals.** `tab` and `log(message)`. `tab` methods and their desktop actions:
+
+| `tab` method | Desktop action | Returns |
+| --- | --- | --- |
+| `getAXState({ mode?: 'viewport' \| 'full' \| 'interactive', full?: boolean })` | `observe` | header, numbered lines, focus footer, or a diff |
+| `find({ role?, name?, text?, max? })` | `find` | matching lines |
+| `click(ref \| { x, y })`, `typeText(ref \| null, text)`, `pressKey(ref \| null, key)`, `setValue(ref, value)`, `selectOption(ref, option)`, `scroll(ref \| [x, y], direction, pages?)` | `click`, `type`, `key`, `setValue`, `select`, `scroll` | a short outcome line |
+| `goto(url)`, `back()`, `forward()`, `reload()` | `navigate` | a short outcome line |
+| `screenshot({ clip?, fullPage? })` | `screenshot` | an image block |
+| `wait(ms)` up to 10,000 | none, a daemon timer | nothing |
+| `logs({ levels?, limit? })` | `logs` | buffered console, exception and failed-request lines |
+| `dialog.accept(text?)`, `dialog.dismiss()` | `dialog` | nothing |
+| `requestUserTakeover(reason, message?)` with `authentication`, `captcha`, `user_requested`, `other` | `handoff` | ends the call; the turn should end |
+
+**Result fields from the desktop** (every action): `url`, `title`, `generation`, optional `text`, optional `image` for the model, optional `uiImage` (the out-of-band capture), optional `userActiveMs`, optional `notices` (a dialog opened, a popup was denied, a download was cancelled, console errors waiting).
+
+**Lease states:** `active`, `paused`, `handed_off`, `ended`. Only a crashed page or an unsendable input release destroys the page.
+
+**Limits per call:** 200 desktop actions, 45 s wall time (below Codex's 60 s default MCP timeout), one pending action per lease, 30 s per action. A timed-out action fails that action and ends the lease softly.
+
+**Model-facing errors** (one sentence each, no stack): `Ref 12 is stale: the page changed. Read the page again.`, `Ref 12 does not exist. Read the page again.`, `Ref 12 is covered by 31 button "Cookie banner". Close or scroll it away first.`, `Ref 12 is outside the visible area and could not be scrolled into view.`, `Ref 12 is disabled.`, `Ref 12 is not visible.`, `The browser tab is not visible. Ask the user to bring it back.`, `The user paused the browser. Ask in chat before continuing.`, `Browser control was revoked`, `Update Clowdy to use the browser`.
+
+## Boundaries with other work
+
+- `CLO-544` (remote isolation, branch `kachurun/isolate-remote-browser-networking`) owns the carrier, proxy and partition for remote environments. This plan does not touch them. `isRemoteLoopback` and the refusal for remote environments in `apps/desktop/src/main/browserControl.ts` stay as they are, so remote actions stay disabled until `CLO-544` proves containment. The sandbox runs in the daemon and uses the same lease WebSocket, so remote control follows once `CLO-544` lands. Both streams edit `browserControl.ts`, `broker.ts` and `browser.ts`: merge the other side before each stage that touches them.
+- `CLO-544` assumes that a takeover destroys the page and that results already captured may arrive later. Stage 3 changes the first assumption for local control. Tell the `CLO-544` owner before Stage 3 starts. The second assumption stays true: the `actionId` and epoch fences still drop late results.
+- `CLO-546` (local takeover) is merged into `next` and its real-app validation is still open. Stage 3 replaces its takeover semantics; keep its checks that still apply (revoked actions do not repeat, frozen results keep their run attribution).
+- `CLO-542` (annotation toolbar) is blocked and unrelated. It will want the agent cursor and the control states from Stage 3 and Stage 8.
+
+## Check rules for every stage
+
+- The owner asked for no tests that steal focus or draw on the screen, and for no restart of the running app. Run real-Electron checks only in an isolated profile, with `app.setActivationPolicy('accessory')`, a window shown with `showInactive()`, opacity 0, off-screen and ignoring the mouse (a `show: false` window drops input and rendering), and `process.on('uncaughtException')` and `unhandledRejection` handlers that print and exit. A probe once opened Electron's native error dialog on the owner's screen because a fixture server threw `EISDIR`: fixture servers must return 404 for anything that is not a regular file. Anything that needs a visible focused window waits for the owner.
+- Tests in `apps/daemon` run with `clowdy with-lock tests -- bun test <file> --timeout 20000`; Vitest packages with `clowdy with-lock tests -- bunx vitest run <file>`. Do not run the full suite (`AGENTS.md`).
+- UI text follows `AGENTS.md`: no trailing period on a phrase or single sentence, no decorative middle dots, list rows from `@clowdy/components/List`, progress in toasts with `toast.progress`.
+- Record the tested revision, the command, the result and what was not checked on the stage's task.
+
+## Out of scope
+
+- Remote environments (`CLO-544`), annotations (`CLO-542`), WebMCP, `playwright-core`.
+- Hidden or background operation, several tabs per chat, viewport emulation, file upload, clipboard and content export. Each is a later follow-up once this plan lands.
+- Importing the user's real browser profile for the agent beyond what the embedded browser already offers.
+
+## Stage 1 — Shared JavaScript sandbox engine
+
+**Depends on:** None.
+
+**This stage:** The browser REPL needs the workflow sandbox's engine (WebAssembly memory wall, interrupt hardening, error mapping, JSON bridge, host-call launcher) but not its scheduler or replay rules. Move the generic part into its own module and make workflows import it, with no change in behavior. This is a refactor of code another feature owns, so it is its own stage judged only by the existing workflow tests.
+
+- [ ] Complete
+  - [ ] Engine, limits, interrupt hardening, error explanation, value bridge and host-call launcher live in a module that does not import the workflow scheduler
+  - [ ] The workflow sandbox imports them and keeps the scheduler, `phase`, `budget`, `workflow()`, determinism rules
+  - [ ] `apps/daemon/AGENTS.md` describes the new module
+
+**Files**
+
+- `apps/daemon/src/workflows/sandbox.ts` — `createEngine`, `hardenInterrupt`, `narrow`, `SANDBOX_LIMITS`, `sandboxStats`, `Execution` (`defineHost`, `launch`, `thrown`, `explain`), `RUNTIME_SOURCE` value-bridge helpers: move the generic parts out, keep the workflow parts
+- `apps/daemon/src/sandbox/engine.ts` — create: the browser REPL must not import `workflows/` and its scheduler
+- `apps/daemon/AGENTS.md` — the `src/workflows/sandbox.ts` table row and a row for the new module
+
+**Done when:** The workflow sandbox and service tests pass unchanged with the engine in the shared module.
+**Verify:** In `apps/daemon`: `clowdy with-lock tests -- bun test test/workflows-sandbox.test.ts test/workflow-service.test.ts test/workflows-e2e.test.ts --timeout 20000`, then `bun run lint` and `bun run typecheck` compared with the typecheck errors of a clean checkout (earlier checks recorded pre-existing daemon typecheck errors on `CLO-546`).
+**Commits:** None yet.
+
+## Stage 2 — One action contract and a version handshake
+
+**Depends on:** None.
+
+**This stage:** `BrowserAction` is declared three times (`broker.ts`, the validator `request()` in `browserControl.ts`, `NativeBrowserAction` in `browser.ts`), and every new action must be added in all three. Put the actions, results, error codes and lease states of the Contract section once in `packages/protocol`, validate with it on both sides, and add a hello message from the desktop that carries a contract version and supported actions. A daemon that meets a desktop without the hello or with an older version makes the `browser` tool answer `Update Clowdy to use the browser`. Actions the desktop does not implement yet answer `unsupported`.
+
+- [ ] Complete
+  - [ ] Shared types and validators in `packages/protocol`, used by the broker, `browserControl.ts` and `browser.ts`
+  - [ ] Hello and version check at connect; an old or silent desktop gets the update message from the tool
+  - [ ] Existing eight tools keep working against the new contract until Stage 6 replaces them
+
+**Files**
+
+- `packages/protocol/src/browser.ts` — create: the contract belongs to neither `api.ts` (HTTP routes) nor the daemon, and both the daemon and the desktop main import it; export from `packages/protocol/src/index.ts`
+- `apps/daemon/src/browser/broker.ts` — `BrowserAction`, `BrowserRequest`, `BrowserMessage`, `reply` validation, hello handling
+- `apps/desktop/src/main/browserControl.ts` — `request()` validator, the connect handshake, `unsupported` answers
+- `apps/desktop/src/main/browser.ts` — `NativeBrowserAction`: use the shared type
+- `apps/daemon/src/http/server.ts` — `/v1/browser/control`: pass the hello to the broker
+- `apps/daemon/src/browser/broker.test.ts`, `apps/daemon/test/browser-control.test.ts`, `apps/desktop/src/main/browserControl.test.ts` — handshake and old-desktop cases
+
+**Done when:** A desktop connection without a hello makes the browser tool return `Update Clowdy to use the browser`, and a current one works with the three declarations replaced by one.
+**Verify:** `clowdy with-lock tests -- bun test src/browser/broker.test.ts test/browser-control.test.ts --timeout 20000` in `apps/daemon`; `clowdy with-lock tests -- bunx vitest run src/main/browserControl.test.ts` in `apps/desktop`; `bun run typecheck` in `packages/protocol` and `apps/desktop`.
+**Commits:** None yet.
+
+## Stage 3 — Shared control: the user and the agent in one page
+
+**Depends on:** Stage 2.
+
+**This stage:** Stop closing the page when the user touches it. Real input on a leased tab becomes a "user is active" signal. Stop pauses the agent without teardown, handoff is an agent action, and a run's end leaves the page open as an ordinary tab. A per-lease epoch makes results written before a pause or end unusable. The CDP debugger stays attached for the lease, and an agent press and release are sent together with the release in a `finally`. This changes the destroy-on-takeover rules of `CLO-546` for local control: tell the `CLO-544` owner first. Remote control stays refused.
+
+- [ ] Complete
+  - [ ] User clicks, keys, scrolls and toolbar navigation on a leased tab no longer revoke or close it; `userActiveMs` appears in results
+  - [ ] Stop pauses the lease (pending action ends with "paused by the user"); Resume is a user action; both show in the pane
+  - [ ] `handoff` action moves the lease to `handed_off` with a banner and a Done control; ending the run leaves the page open and the next run re-attaches
+  - [ ] Action timeout, run end and disconnect end the lease softly; only a crashed page or an unsendable release destroys the page
+  - [ ] Late or stale results are dropped by `actionId` and epoch
+  - [ ] Pane text: the control banner no longer says that taking over closes the page
+
+**Files**
+
+- `apps/desktop/src/main/browser.ts` — `#takeoverContents`, `revokeControl`, `releaseControl`, `#dispatchInput` (`#sendingInput`), `before-input-event` and `before-mouse-event` handlers, `execute` (navigation blocks on a controlled tab), `contents.once('destroyed')`: guard becomes a classifier, epoch, pause, handoff, soft end
+- `apps/desktop/src/main/browserControl.ts` — lease set, `takingOver` map, release handshake: states and epoch
+- `apps/daemon/src/browser/broker.ts` — `takeover`, `#revoke`, `closeRun`, `valid`, timeouts: lease states, soft end, per-action timeout
+- `apps/daemon/src/daemon.ts` — the store subscription that calls `browser.closeRun(runId)`: end softly
+- `apps/desktop/src/shared/browser.ts` — `BrowserTabState.control`: phase and the pending title
+- `apps/desktop/src/renderer/features/browser/BrowserTab.tsx` — banner, Stop, Resume, Done, the interrupted notice
+- Tests: `apps/daemon/src/browser/broker.test.ts`, `apps/daemon/test/browser-control.test.ts`, `apps/desktop/src/main/browser.test.ts`, `apps/desktop/src/main/browserControl.test.ts`, `apps/desktop/scripts/check-browser-agent-main.cjs`, `apps/daemon/test/browser-electron.test.ts` (rework the takeover and mousedown-fence cases for pause)
+
+**Done when:** In an isolated Electron check a user click lands in the page while an agent action runs, nothing closes, Stop pauses with no stray mouseup, and a finished run leaves the page open.
+**Verify:** Focused daemon and desktop tests above, then the isolated Electron check under the check rules (invisible window), recording the tested revision.
+**Commits:** None yet.
+
+## Stage 4 — Page observation: numbered accessibility text with diffs
+
+**Depends on:** Stage 2.
+
+**This stage:** Give the desktop an `observe` action that returns the Codex-like text: header, one numbered line per node, focus footer, and diffs against the previous tree of the tab. The formatting, ref assignment, folding, viewport filter and diff are a pure function over CDP JSON so they can be tested on recorded fixtures without Electron. Frames are stitched: same-origin through `frameId`, out-of-process through `Target.getTargets` then `attachToTarget`, with the session in the ref key. Geometry and clickable hints come from `DOMSnapshot` (device pixels divided by the pixel ratio). `queryAXTree` timed out in research: do not use it.
+
+- [ ] Complete
+  - [ ] `observe` modes `viewport` (default, with a "showing N of M lines" footer), `full`, `interactive` (never folded)
+  - [ ] Refs stable through hide and show and through remove and reinsert of the same node; a clone gets a new ref; refs carry a generation that moves on every main-frame document change and renderer loss
+  - [ ] Diff lines `~`, `+ (after N)`, `- removed a-b`; `No changes` when empty; baseline reset on navigation, on `full: true` and on a stale ref
+  - [ ] Role-less clickable elements appear as `clickable` lines
+  - [ ] Size on five pages is recorded and no default view exceeds the measured `innerText` cost by more than the research table shows
+
+**Files**
+
+- `apps/desktop/src/main/browserSnapshot.ts` — create: pure tree-to-text, refs and diff, plus the CDP calls; `browser.ts` is already 1,175 lines of view lifecycle, and this part needs unit tests with no Electron
+- `apps/desktop/src/main/browser.ts` — `controlAction`: add `observe` and `find` cases that call it, keep the debugger attach rules (`#dispatchInput`) in one place
+- `apps/desktop/src/main/browserSnapshot.test.ts` — create, with recorded CDP fixtures beside it
+- `.briefback/clo-281-browser-automation/research/electron-ax-actions.md` — record measured sizes next to the research numbers
+
+**Done when:** `observe` on the fixture page returns the documented shape, the menu-open diff is a handful of lines, a reload makes the old ref stale, and the unit suite passes.
+**Verify:** `clowdy with-lock tests -- bunx vitest run src/main/browserSnapshot.test.ts src/main/browser.test.ts` in `apps/desktop`, then an isolated hidden-window Electron run on the fixture and on read-only public pages under the check rules.
+**Commits:** None yet.
+
+## Stage 5 — Element actions
+
+**Depends on:** Stage 3, Stage 4.
+
+**This stage:** Act by ref. Resolve the ref, scroll it into view, check occlusion with `DOM.getNodeForLocation`, then click through the existing `#dispatchInput` path. Type with focus plus `Input.insertText`, set values and options with `callFunctionOn` for native `<select>`, and keep coordinates as the fallback for canvas and custom widgets. Element-level calls that do not generate input events need their own guard against a concurrent user. Failures use the exact model-facing errors of the Contract.
+
+- [ ] Complete
+  - [ ] `click`, `type`, `key`, `setValue`, `select`, `scroll` by ref, and `click` by `x, y`
+  - [ ] Stale, missing, covered, off-screen, disabled and hidden refs fail with the contract's sentences, naming the blocking ref when it is in the tree
+  - [ ] Works on a checkbox, switch, native `<select>`, shadow DOM, a same-origin iframe, an out-of-process iframe and a React-controlled input in a fixture
+  - [ ] Navigation (`goto`, back, forward, reload) returns the new URL, title and generation
+
+**Files**
+
+- `apps/desktop/src/main/browser.ts` — `controlAction` (click, type, key, scroll, navigate), `#dispatchInput`, `check`/`checkVisible`
+- `apps/desktop/src/main/browserSnapshot.ts` — ref resolution and `find`
+- `apps/desktop/scripts/check-browser-agent-main.cjs`, `apps/daemon/test/browser-electron.test.ts` — extend the fixture page and cases
+- `apps/desktop/src/main/browser.test.ts`, `browserSnapshot.test.ts` — error-message and resolution cases
+
+**Done when:** An isolated Electron check drives the fixture form entirely by ref and every failure case returns its exact sentence.
+**Verify:** Focused desktop tests, then the isolated Electron check under the check rules.
+**Commits:** None yet.
+
+## Stage 6 — The `browser` tool: a JavaScript REPL
+
+**Depends on:** Stage 1, Stage 5.
+
+**This stage:** Replace the eight discrete tools with one `browser` tool whose script runs in the shared sandbox. Each `tab` method becomes a broker action; a script's actions run in order under the per-call limits. The result is text only, with the diff appended when the script acted and did not observe. The manual (the `tab` API, rules for refs and diffs, the confirmation policy for passwords, payments and irreversible actions) is returned with the first call of a run. Errors are written for a model in the middle of a task.
+
+- [ ] Complete
+  - [ ] `browser({ title, code })` with the Contract's globals, limits and result shape; the eight old tools are gone
+  - [ ] A script that spins, allocates without bound or calls too many actions is stopped without freezing the daemon, and the lease survives
+  - [ ] Cancellation and Stop reject the script's pending action and end it
+  - [ ] First call of a run returns the manual; later calls do not
+  - [ ] An image reaches the model only from `tab.screenshot()`; every other result is text
+  - [ ] The delivery fence (`withResultGuard`, `withResultDelivery`) still wraps the result
+
+**Files**
+
+- `apps/daemon/src/runs/browser-tools.ts` — `browserTools`: one tool, schema with `title` and `code`, wiring to the REPL
+- `apps/daemon/src/browser/repl.ts` — create: host functions over the broker, limits, result assembly and manual; it is neither the broker (transport and leases) nor the tool definition (schema and wrapper)
+- `apps/daemon/src/browser/broker.ts` — action timeout fails the action; the call's wall clock
+- `apps/daemon/src/engine/tool-result.ts` — `withResultImage` only for `screenshot`
+- `apps/daemon/src/engine/acp/mcp-stdio.ts`, `apps/daemon/src/engine/acp/bridge.ts` — check that text-only results and the delivery guard still pass (no change expected)
+- `apps/daemon/src/runs/tools.ts` — registration
+- Tests: `apps/daemon/test/browser-repl.test.ts` (create, fake desktop connection), `apps/daemon/test/browser-control.test.ts`, `apps/daemon/test/acp-bridge.test.ts`
+
+**Done when:** A scripted engine run executes a script that opens a page, clicks by ref and returns the diff, a runaway script is stopped, and the model never receives an image it did not request.
+**Verify:** `clowdy with-lock tests -- bun test test/browser-repl.test.ts test/browser-control.test.ts test/acp-bridge.test.ts --timeout 20000` in `apps/daemon`.
+**Commits:** None yet.
+
+## Stage 7 — Chat timeline: titles, one row per call, "Used the browser", thumbnails
+
+**Depends on:** Stage 6.
+
+**This stage:** One browser call is one row, owned by the daemon: a `running` row when the call starts, the final row with the title, the output summary and the screenshot when it ends. The mapper drops the provider's own row for `browser`. The renderer shows the title as the row label, lets browser rows join a collapsed group headed "Used the browser", and keeps the first-navigation card. Screenshots now arrive as JPEG for every acting call, so the history accepts them and thumbnails come from the same image.
+
+- [ ] Complete
+  - [ ] A browser call shows once, live as `running` then settled, labelled with its title
+  - [ ] Consecutive browser calls fold into "Used the browser", also in a finished turn, with thumbnails on hover
+  - [ ] The history accepts JPEG captures within the existing size caps
+
+**Files**
+
+- `apps/daemon/src/runs/browser-history.ts` — `recordBrowserAction`: running and final rows with title and images
+- `apps/daemon/src/browser/broker.ts` — `reply`: accept `image/jpeg`, call the recorder at start and end
+- `apps/daemon/src/engine/acp/mapper-core.ts` — `ToolLedger.apply`: drop provider rows named `browser`
+- `apps/daemon/src/db/toolImages.ts` — verify JPEG and the per-item caps
+- `apps/desktop/src/renderer/stream/toolView.ts` — `describeTool`: browser branch reading `input.title`
+- `apps/desktop/src/renderer/stream/turns.ts` — `isRunItem`, `needsAttention`: let browser rows join groups and the finished-turn fold
+- `apps/desktop/src/renderer/stream/toolGroups.ts` — `summarizeTools`: "Used the browser"
+- `apps/desktop/src/renderer/stream/ToolGroup.tsx`, `StreamRow.tsx`, `WorkingLine.tsx`, `BrowserSitePreview.tsx` — group, navigation card and live label
+- Tests: `apps/desktop/src/renderer/stream/BrowserVisuals.test.tsx`, `ToolImages.test.tsx`, `StreamView.test.tsx`, `apps/daemon/test/browser-history.test.ts`, `apps/daemon/test/acp-mapper.test.ts`
+
+**Done when:** A scripted run of five browser calls renders one collapsed "Used the browser" group of five titled rows with screenshots, and no duplicate rows.
+**Verify:** `clowdy with-lock tests -- bunx vitest run src/renderer/stream` in `apps/desktop` and `clowdy with-lock tests -- bun test test/browser-history.test.ts test/acp-mapper.test.ts --timeout 20000` in `apps/daemon`.
+**Commits:** None yet.
+
+## Stage 8 — Agent cursor and live status
+
+**Depends on:** Stage 3, Stage 5.
+
+**This stage:** Show the agent working. Inject the cursor overlay into the page's isolated world, move it before each dispatch (120 to 250 ms scaled by distance), re-promote it above page dialogs, dim it on pause and remove it at lease end. Hide it for the model's screenshot and keep it for the chat's. The pane shows the current call's title and the Stop control.
+
+- [ ] Complete
+  - [ ] The cursor follows the agent's clicks, survives navigation and disappears with the lease
+  - [ ] The model's screenshot has no cursor, the chat's does
+  - [ ] The pane shows `Agent is working` with the call's title, and Paused and Handed off states from Stage 3
+
+**Files**
+
+- `apps/desktop/src/main/browserCursor.ts` — create: the injected script and its controller; `browser.ts` is already too large and the script is plain page code with its own tests
+- `apps/desktop/src/main/browser.ts` — `controlAction`: move cursor before dispatch, toggle for captures, cleanup in `revokeControl`/`releaseControl`
+- `apps/desktop/src/shared/browser.ts`, `apps/desktop/src/renderer/features/browser/BrowserTab.tsx` — title and phase in the banner
+- Tests: `apps/desktop/src/main/browserCursor.test.ts` (create), the isolated Electron check
+
+**Done when:** In an isolated Electron check the cursor pixel appears in the chat capture and not in the model capture, and the overlay is gone after the lease ends.
+**Verify:** `clowdy with-lock tests -- bunx vitest run src/main/browserCursor.test.ts src/main/browser.test.ts` in `apps/desktop`, then the isolated Electron check.
+**Commits:** None yet.
+
+## Stage 9 — Site approvals and the Settings option
+
+**Depends on:** Stage 6.
+
+**This stage:** Gate the agent's access per origin. The REPL host checks the origin before `goto` and again after every action or observation lands on an origin that has not been approved, holding the result until the user decides. The question reuses the run's approval card with a site wording and three answers: allow for this chat, allow once, deny. Settings → Browser gets a row, "Ask once per site" by default or "Allow all sites". Local addresses and origins the user wrote in the chat are allowed without a question, and autopilot chats never ask (see Unconfirmed choices).
+
+- [ ] Complete
+  - [ ] First `goto` to an unapproved origin parks the run with a site card; the answer is remembered for the chat
+  - [ ] A click that lands on another origin is held until that origin is approved
+  - [ ] The Settings row switches the behavior and is read by the daemon at call time
+  - [ ] Denied calls return a one-sentence error the model can act on
+
+**Files**
+
+- `apps/daemon/src/browser/repl.ts` — origin check before `goto` and after results
+- `apps/daemon/src/runs/service.ts` — `askApproval` caller with a custom key, a chat-scoped grant map next to `grants`
+- `packages/protocol/src/domain.ts` — the approval `subject`: a site kind with the origin
+- `apps/desktop/src/renderer/stream/ApprovalCard.tsx` — site wording and the three answers
+- `apps/daemon/src/power.ts`, `packages/protocol/src/power.ts` — the pattern for a daemon-owned setting; add the browser setting beside the closest equivalent, and `apps/desktop/src/renderer/features/browser/BrowserSettings.tsx` for the row (compare `features/settings/SleepSettings.tsx`)
+- Tests: `apps/daemon/test/browser-repl.test.ts`, `apps/desktop/src/renderer/stream/ApprovalCard.test.tsx`, `BrowserSettings` test
+
+**Done when:** A scripted run that opens an unapproved site asks once, remembers the answer for the chat, and with "Allow all sites" never asks.
+**Verify:** Focused daemon and desktop tests above.
+**Commits:** None yet.
+
+## Stage 10 — Page events the agent must hear about
+
+**Depends on:** Stage 5.
+
+**This stage:** JS dialogs block the page's main thread, so every action races a dialog event and the script is told. The current `beforeunload` handler (`showMessageBoxSync`) and the download save dialog would freeze the app on a leased tab: handle them through the lease. Popups are denied and reported, downloads are cancelled and reported, console and failed requests are buffered and read with `tab.logs()`, with a one-line notice in results when errors are waiting.
+
+- [ ] Complete
+  - [ ] `alert` and `confirm` surface in `notices` and `tab.dialog`, and the script can accept or dismiss them; `prompt` is reported as unsupported
+  - [ ] `beforeunload` and downloads never open a blocking native dialog on a leased tab
+  - [ ] Popups and downloads are denied with a notice to the script
+  - [ ] `tab.logs()` returns buffered console, exception and failed-request lines, and results mention waiting errors
+
+**Files**
+
+- `apps/desktop/src/main/browser.ts` — `setWindowOpenHandler`, `will-prevent-unload`, `will-download`, dialog events, console and request buffers
+- `apps/desktop/src/shared/browser.ts` — notices on the result
+- Tests: `apps/desktop/src/main/browser.test.ts`, the isolated Electron check with a dialog fixture
+
+**Done when:** In an isolated Electron check a page that opens `confirm()` and then `window.open` does not freeze the app, and the script sees both events.
+**Verify:** Focused desktop tests, then the isolated Electron check.
+**Commits:** None yet.
+
+## Stage 11 — Cutover, documentation and real-agent checks
+
+**Depends on:** Stage 7, Stage 8, Stage 9, Stage 10.
+
+**This stage:** Prove it with real agents and leave the code and docs consistent. Remove desktop paths that nothing uses (old `inspect`, coordinate-only `click` if unused), document the broker, the contract and the pane wiring in the two `AGENTS.md` files, and run scripted tasks through at least Claude Code and Codex: open a site, use a menu and a toggle, fill a form on a local fixture, hand off at a login page, with the user able to click in the same page. Count tokens per task. Check whether agents rely on variables between calls and whether the manual is read.
+
+- [ ] Complete
+  - [ ] Dead browser code removed; `apps/daemon/AGENTS.md` and `apps/desktop/AGENTS.md` have browser sections
+  - [ ] A recorded real-agent check for Claude Code and Codex, with token counts per task and a result for each scenario
+  - [ ] Findings on variable persistence, manual re-delivery and provider differences recorded; follow-up tasks created for each decision they change
+
+**Files**
+
+- `apps/desktop/src/main/browser.ts`, `browserControl.ts` — remove unused paths
+- `apps/daemon/AGENTS.md`, `apps/desktop/AGENTS.md` — new browser sections
+- `.briefback/clo-281-browser-automation/checks/` — create: the check record, a different kind of artifact from research and plan
+
+**Done when:** A recorded run shows Claude Code and Codex finishing the scenarios through the `browser` tool, with token counts, and the docs match the code.
+**Verify:** The scripted scenarios, run with the owner's go-ahead because they need a visible app; plus `bun run lint` and `bun run typecheck` in the changed packages.
+**Commits:** None yet.
+
+## Risks
+
+- One row per call (Stage 7) rests on dropping the provider's row; the bridge has no provider call id. If a provider's row is needed for approvals or the working line, keep it and make the daemon row the compact thumbnail row instead; decide with the first real run.
+- Hidden-window navigation failed unexplained in research, which blocks any background mode; it is why the pane stays visible in this plan.
+- The fixtures in research came from one macOS display and one run each; Windows is untested.
+- Token claims for the Codex design rest on the owner's log, not on a measurement of ours: Stage 4 records sizes, Stage 11 measures agents.
+- Providers that ignore MCP servers (Pi) get no browser, as today.
+
+## Research
+
+[index](research/index.md): [Codex reference](research/codex-reference.md), [Clowdy seams](research/clowdy-seams.md), [shared control and cursor](research/electron-shared-control.md), [accessibility and actions](research/electron-ax-actions.md), [landscape](research/landscape-agent-browsers.md), [workflow sandbox reuse](research/workflow-sandbox-reuse.md), earlier [direct control](research/direct-control.md).
