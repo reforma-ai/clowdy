@@ -79,26 +79,41 @@ export function AppearancePage() {
                                     onSelect={() => spaceSwitcher.setMode(mode)}
                                 >
                                     <div className={styles.spacePreview} data-mode={mode} aria-hidden="true">
-                                        <div className={styles.spaceRail}>
-                                            <i />
-                                            <i />
-                                            <i />
-                                        </div>
-                                        <div className={styles.spaceSidebar}>
-                                            <div className={styles.spaceHeader}>
-                                                <i />
-                                                <i />
-                                                <i />
+                                        {mode === 'rail' && (
+                                            <div className={styles.spaceRail}>
+                                                <i>A</i>
+                                                <i>B</i>
+                                                <i>C</i>
                                             </div>
-                                            <b />
-                                            <b />
-                                            <b />
-                                            <div className={styles.spaceDots}>•••</div>
-                                        </div>
-                                        <div className={styles.spacePage}>
-                                            <i />
-                                            <i />
-                                            <i />
+                                        )}
+                                        <div className={styles.spaceSidebar}>
+                                            {mode === 'selector' ? (
+                                                <div className={styles.spaceSelector}>
+                                                    <i>A</i>
+                                                    <span />
+                                                    <b />
+                                                </div>
+                                            ) : mode === 'tabs' ? (
+                                                <div className={styles.spaceTabs}>
+                                                    <i>A</i>
+                                                    <i>B</i>
+                                                    <i>C</i>
+                                                </div>
+                                            ) : (
+                                                <div className={styles.spaceTitle} />
+                                            )}
+                                            <div className={styles.spaceLines}>
+                                                <b />
+                                                <b />
+                                                <b />
+                                            </div>
+                                            {mode === 'selector' && (
+                                                <div className={styles.spaceDots}>
+                                                    <i />
+                                                    <i />
+                                                    <i />
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
                                 </PreviewCard>
