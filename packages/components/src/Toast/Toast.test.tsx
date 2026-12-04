@@ -7,6 +7,36 @@ import { ToastRegion, toast } from './Toast';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+it('shows a progress description only when it differs from the title', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<ToastRegion />));
+    let description = 'Creating pull request';
+    let progress!: ReturnType<typeof toast.progress>;
+    await act(async () => {
+        progress = toast.progress({
+            title: 'Creating pull request',
+            total: 1,
+            initialValue: null,
+            format: () => description,
+        });
+    });
+    expect(document.body.textContent?.match(/Creating pull request/g)).toHaveLength(1);
+    expect(document.body.querySelector('[role="progressbar"]')).not.toBeNull();
+    description = 'Syncing changes';
+    await act(async () => progress.update(null));
+    expect(document.body.textContent).toContain('Syncing changes');
+    description = 'Creating pull request';
+    await act(async () => progress.update(null));
+    expect(document.body.textContent?.match(/Creating pull request/g)).toHaveLength(1);
+    await act(async () => {
+        progress.close();
+        root.unmount();
+    });
+    element.remove();
+});
+
 it('opens a pressable toast and keeps its close button independent', async () => {
     const element = document.createElement('div');
     document.body.append(element);

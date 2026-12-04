@@ -47,11 +47,10 @@ interface ToastProgress {
 
 function ToastProgressContent({ progress, title }: { progress: ToastProgress; title?: string }) {
     const { value } = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
+    const description = progress.format ? progress.format(value) : `${value} of ${progress.total} processed`;
     return (
         <>
-            <Text slot="description">
-                {progress.format ? progress.format(value) : `${value} of ${progress.total} processed`}
-            </Text>
+            {description !== title && <Text slot="description">{description}</Text>}
             <ProgressBar
                 className={styles.progress}
                 aria-label={title ?? 'Progress'}
