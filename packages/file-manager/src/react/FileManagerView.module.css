@@ -34,6 +34,18 @@
     margin-inline-end: 0;
 }
 
+/* Match the spacing and edge inset of the panel header when the tree is hidden. */
+.closedActions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    margin-inline-end: var(--spacing-6);
+}
+
+.closedActions .toggle {
+    margin-inline-end: 0;
+}
+
 /* The filter is the header's title: it takes the room the toggle leaves. Its icon is 13px from the edge, as in the filter field of Reforma's tree (the header's own side
    padding and the input's). */
 .filter[data-size][data-variant] {
