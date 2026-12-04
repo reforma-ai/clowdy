@@ -4,8 +4,10 @@ import { MAIN_MIN_WIDTH, SIDEBAR_MIN_WIDTH } from '../../shared/sidebarWidth';
 import { type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 import { CHANGES_MIN_WIDTH } from '../changes/layout';
 
+import type { SidePanelTab } from '../../stores/UiStore';
+
 /**
- * How narrow the side panel can be dragged, in pixels, and the width it opens at until the person drags it. Shared tabs have no widest: the panel can take all that the
+ * How narrow the side panel can be dragged, in pixels, and the width it opens at until the person drags it. Tabs other than Info have no widest: the panel can take all that the
  * left part of the window does not need (`SidePanelLayout` keeps that part at its least), so a wide window can give it as much as the person wants. A tab with a tree beside
  * a view needs more than this (`TREE_PANEL_MIN_WIDTH`).
  */
@@ -40,14 +42,17 @@ export const COMPACT_HALF_MIN_WINDOW_WIDTH = COMPACT_SIDE_RAIL_WIDTH + WINDOW_MI
 
 const STORAGE_KEY = 'clowdy:side-panel-width';
 const INFO_STORAGE_KEY = 'clowdy:info-panel-width';
-export type PanelWidthKind = 'info' | 'shared';
+export type PanelWidthKind = SidePanelTab | 'shared';
+
+const storageKey = (kind: PanelWidthKind) =>
+    kind === 'info' ? INFO_STORAGE_KEY : kind === 'shared' ? STORAGE_KEY : `${STORAGE_KEY}:${kind}`;
 
 const clamp = (width: number, kind: PanelWidthKind) =>
     Math.min(kind === 'info' ? INFO_PANEL_MAX_WIDTH : Infinity, Math.max(SIDE_PANEL_MIN_WIDTH, width));
 
-/** The width the person left the panel at, one for the whole window, or the default. A window too narrow for it gives the panel less, and the width is kept for a wider one. */
+/** The width the person left each tab at, shared across projects, or the default. A window too narrow for it gives the panel less, and the width is kept for a wider one. */
 export function readSidePanelWidth(storage: KeyValueStorage | undefined, kind: PanelWidthKind = 'shared'): number {
-    const stored = readStored(storage, kind === 'info' ? INFO_STORAGE_KEY : STORAGE_KEY);
+    const stored = readStored(storage, storageKey(kind));
 
     return typeof stored === 'number' && Number.isFinite(stored)
         ? clamp(Math.round(stored), kind)
@@ -61,5 +66,5 @@ export function writeSidePanelWidth(
     width: number,
     kind: PanelWidthKind = 'shared'
 ): void {
-    writeStored(storage, kind === 'info' ? INFO_STORAGE_KEY : STORAGE_KEY, clamp(Math.round(width), kind));
+    writeStored(storage, storageKey(kind), clamp(Math.round(width), kind));
 }
