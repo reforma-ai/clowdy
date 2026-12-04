@@ -124,16 +124,13 @@ function refreshAppMenu(focused = BrowserWindow.getFocusedWindow()): void {
 
 function saveBrowserState(browser: BrowserViews): void {
     if (browser.closingAll || !browserSessionStore) return;
-    const state = browser.state();
-    // A leased tab cannot be restored as an interactive user tab before its outstanding agent delivery is fenced.
-    const tabs = state.tabs.filter(tab => !tab.control);
+    const { tabs, selectedId } = browser.state();
     browserSessionStore.schedule({
         tabs: tabs.map(tab => ({
             url: browserUrl(tab.url) && !tab.url.startsWith('blob:') ? tab.url : 'about:blank',
             title: tab.title,
-            ...(tab.interrupted && { interrupted: true }),
         })),
-        selected: tabs.findIndex(tab => tab.id === state.selectedId),
+        selected: tabs.findIndex(tab => tab.id === selectedId),
     });
 }
 
@@ -349,7 +346,6 @@ function start(): void {
             if (!window) throw new Error('Browser window unavailable');
             if (typeof chatId === 'string') browserActiveChats.set(window.id, chatId);
             else browserActiveChats.delete(window.id);
-            browsers.get(window.id)?.revokeOtherChats(typeof chatId === 'string' ? chatId : null);
         });
         ipcMain.handle(IPC_CHANNELS.browserCommand, async (event, input: unknown) => {
             if (
@@ -548,48 +544,7 @@ function start(): void {
             return undefined;
         });
         const context = currentContext(runtime);
-        const browserControl = new BrowserControl(
-            async (request, isRemote, valid) => {
-                if (isRemote) throw new Error('Browser control is unavailable for remote environments');
-                const window = BrowserWindow.getAllWindows().find(
-                    candidate =>
-                        !candidate.isDestroyed() &&
-                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
-                        browserActiveChats.get(candidate.id) === request.chatId
-                );
-                if (!window) throw new Error('Browser window is unavailable');
-                window.webContents.send(IPC_CHANNELS.browserControlRequested, request.chatId);
-                // The renderer opens the panel and initializes its native view and bounds.
-                const deadline = Date.now() + 10_000;
-                let browser = browsers.get(window.id);
-                while (
-                    (!browser || !browser.controlVisible) &&
-                    Date.now() < deadline &&
-                    valid() &&
-                    !window.isDestroyed()
-                ) {
-                    await new Promise(resolve => setTimeout(resolve, 50));
-                    browser = browsers.get(window.id);
-                }
-                if (!valid() || browserActiveChats.get(window.id) !== request.chatId)
-                    throw new Error('Browser control was revoked');
-                if (!browser?.controlVisible || browserSessionGate?.busy) throw new Error('Browser is unavailable');
-                browser.onTakeover = leaseId => browserControl.takeover(leaseId);
-                return browser.controlAction(
-                    request.leaseId,
-                    request.chatId,
-                    request.action,
-                    isRemote,
-                    () => valid() && browserActiveChats.get(window.id) === request.chatId
-                );
-            },
-            (leaseId, disconnected) => {
-                for (const browser of browsers.values()) browser.revokeControl(leaseId, disconnected);
-            },
-            leaseId => {
-                for (const browser of browsers.values()) browser.releaseControl(leaseId);
-            }
-        );
+        const browserControl = new BrowserControl();
         let controlRefresh = false;
         const refreshControl = async () => {
             if (controlRefresh) return;

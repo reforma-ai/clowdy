@@ -121,24 +121,6 @@ export default function BrowserTab() {
                 ))}
             </TabStrip>
             <div className={styles.toolbar}>
-                {selected?.control && (
-                    <>
-                        <span>
-                            {selected.control.disconnected
-                                ? 'Browser connection lost; this tab remains locked'
-                                : selected.control.takingOver
-                                  ? 'Waiting for browser control'
-                                  : 'Agent is controlling this tab. Taking over closes the page and may lose unsaved changes and history'}
-                        </span>
-                        <Button
-                            size="sm"
-                            isDisabled={selected.control.takingOver}
-                            onPress={() => send({ type: 'takeover', id: selected.id })}
-                        >
-                            {selected.control.takingOver ? 'Taking over' : 'Take over'}
-                        </Button>
-                    </>
-                )}
                 <Button
                     variant="filling"
                     color="secondary"
@@ -200,15 +182,7 @@ export default function BrowserTab() {
                         setWelcomeOpen(false);
                     }}
                 />
-                {selected?.interrupted ? (
-                    <div className={styles.message}>
-                        <p>Control ended and the page was closed. Unsaved changes and history may be lost</p>
-                        <p>{selected.url}</p>
-                        <Button onPress={() => send({ type: 'navigate', url: selected.url })}>Reopen page</Button>
-                    </div>
-                ) : (
-                    selected?.error && <div className={styles.message}>Couldn't load this page</div>
-                )}
+                {selected?.error && <div className={styles.message}>Couldn't load this page</div>}
             </div>
         </div>
     );
