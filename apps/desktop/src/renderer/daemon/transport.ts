@@ -90,6 +90,12 @@ export type StreamTarget = { runId: RunId } | { chatId: ChatId };
  */
 export type FeedStatus = 'connected' | 'reconnecting' | 'resync';
 
+/** Safe, aggregate diagnostics; never includes request paths, bodies, credentials or file names. */
+export interface CommunicationStatus {
+    requests: readonly { kind: 'message' | 'attachment' | 'git' | 'files' | 'other'; method: string }[];
+    unavailableWatches: number;
+}
+
 /** One folder of a project as the file manager uses it: a file system, and the search through its contents when the daemon has one (the file manager reads the files one by one without). */
 export interface ProjectFileSystem extends FileSystemProvider {
     search?: SearchService;
@@ -110,6 +116,8 @@ export interface ResolvedPath {
 
 /** The only way the UI talks to a daemon. */
 export interface Transport {
+    /** Optional diagnostics for a live HTTP connection. */
+    subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;
     getProjectSnapshot: (projectId: ProjectId) => Promise<ProjectSnapshot>;
     /**

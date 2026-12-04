@@ -290,14 +290,19 @@ export class TextDocument {
      * @internal A change on disk; `version` is undefined when the provider did not report one.
      * Resolves `true` when the file turned out to be gone and the buffer was clean, so the tab can close.
      */
-    handleChange(version?: string): Promise<boolean> {
+    handleChange(version?: string, retryOnUnavailable = false): Promise<boolean> {
         return this.#enqueue(async () => {
             if (this.#disposed || (version !== undefined && version === this.#version)) {
                 return false;
             }
 
             if (this.status !== 'text') {
-                await this.#load();
+                try {
+                    await this.#load(retryOnUnavailable);
+                } catch (error) {
+                    if (FileSystemError.is(error, 'NotFound')) return this.#gone();
+                    throw error;
+                }
 
                 return false;
             }
@@ -314,7 +319,9 @@ export class TextDocument {
                 content = await this.#manager.provider.read(this.path);
             } catch (error) {
                 // Gone with no delete event, e.g. one a resync makes up for. Other failures wait for the next change.
-                return FileSystemError.is(error, 'NotFound') && this.#gone();
+                if (FileSystemError.is(error, 'NotFound')) return this.#gone();
+                if (retryOnUnavailable) throw error;
+                return false;
             }
 
             // Same version: the echo of a save.
@@ -350,7 +357,7 @@ export class TextDocument {
         return run;
     }
 
-    async #load(): Promise<void> {
+    async #load(retryOnUnavailable = false): Promise<void> {
         const size = this.#manager.tree.get(this.path)?.size;
 
         if (size !== undefined && size > sizeLimit(this.path)) {
@@ -372,6 +379,7 @@ export class TextDocument {
                 this.status = 'error';
                 this.error = messageOf(error);
             });
+            if (retryOnUnavailable) throw error;
         }
     }
 

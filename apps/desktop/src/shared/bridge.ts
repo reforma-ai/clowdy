@@ -32,6 +32,11 @@ export const IPC_CHANNELS = {
     getDaemon: 'desktop:get-daemon',
     /** Main to renderer: the daemon was replaced and listens elsewhere now. */
     daemonChanged: 'desktop:daemon-changed',
+    legacyWatchOpen: 'desktop:legacy-watch-open',
+    legacyWatchRead: 'desktop:legacy-watch-read',
+    legacyWatchClose: 'desktop:legacy-watch-close',
+    legacyWatchRequest: 'desktop:legacy-watch-request',
+    legacyWatchProgress: 'desktop:legacy-watch-progress',
     ready: 'desktop:ready',
     restartToUpdate: 'desktop:restart-to-update',
     /** Renderer to main: what is known about updates right now. */
@@ -199,6 +204,22 @@ export interface NotificationTarget {
  * business logic lives behind the daemon's contract, not behind Electron IPC.
  */
 export interface DesktopBridge {
+    /** A pull-based legacy file watch in the main process, isolated from Chromium's HTTP connection pool. */
+    legacyWatch?: {
+        open: (input: { id: string; route: string; folderId: string; workspaceId?: string }) => Promise<void>;
+        read: (id: string) => Promise<string | null>;
+        close: (id: string) => Promise<void>;
+        request: (
+            input: {
+                id: string;
+                route: string;
+                folderId: string;
+                workspaceId?: string;
+                query: Record<string, string>;
+            },
+            onProgress?: () => void
+        ) => Promise<{ status: number; version: string | null; body: Uint8Array }>;
+    };
     askOverlay?: {
         setBounds: (bounds: import('./browser').BrowserBounds | null) => Promise<void>;
         cursorPosition?: () => { x: number; y: number; zoom: number } | null;

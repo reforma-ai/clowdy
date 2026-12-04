@@ -5,6 +5,7 @@ import { readSse } from './sse';
 import { TerminalSocket } from './terminalStream';
 import {
     type CommandInput,
+    type CommunicationStatus,
     type FeedStatus,
     type GitCloneProgress,
     type PageQuery,
@@ -100,6 +101,8 @@ export const RECONNECT_MAX_MS = 10_000;
 export const FEED_IDLE_MS = 30_000;
 const COMMAND_ATTEMPTS = 3;
 const COMMAND_RETRY_MS = 500;
+/** A slow response may still complete: this timer only informs, it never aborts or retries it. */
+export const COMMUNICATION_DELAY_MS = 10_000;
 
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -143,6 +146,41 @@ async function refusal(response: Response, route: string): Promise<TransportErro
     return new TransportError(reason ?? `The daemon answered ${response.status} for ${route}`, response.status, hint);
 }
 
+/** Track only pending reads. A slow consumer is not a stalled connection. */
+export function monitorBody(response: Response, begin: () => void, end: () => void): Response {
+    const source = response.body;
+    if (!source) return response;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const body = new ReadableStream<Uint8Array>(
+        {
+            async pull(controller) {
+                try {
+                    reader ??= source.getReader();
+                    begin();
+                    const chunk = await reader.read();
+                    if (chunk.done || chunk.value.byteLength > 0) end();
+                    if (chunk.done) controller.close();
+                    else controller.enqueue(chunk.value);
+                } catch (error) {
+                    end();
+                    controller.error(error);
+                }
+            },
+            async cancel(reason) {
+                end();
+                if (reader) await reader.cancel(reason);
+                else await source.cancel(reason);
+            },
+        },
+        { highWaterMark: 0 }
+    );
+    return new Response(body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+    });
+}
+
 /** The daemon's HTTP + SSE API, as described by `@clowdy/protocol`. */
 export class HttpTransport implements Transport {
     #base: string;
@@ -150,6 +188,11 @@ export class HttpTransport implements Transport {
     #headers: Record<string, string>;
     readonly #fetch: typeof fetch;
     readonly #sleep: (ms: number) => Promise<void>;
+    readonly #bodyTrackers = new WeakMap<Response, { begin: () => void; end: () => void }>();
+    readonly #communicationListeners = new Set<(status: CommunicationStatus) => void>();
+    readonly #slowRequests = new Map<symbol, CommunicationStatus['requests'][number]>();
+    readonly #unavailableWatches = new Set<symbol>();
+    readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
 
     constructor({
         url,
@@ -162,8 +205,128 @@ export class HttpTransport implements Transport {
         this.#headers = headersFor(token);
         // A daemon can redirect to another loopback listener. Never forward its bearer there,
         // including for uploads, event streams and the file system transport.
-        this.#fetch = (input, init) => fetchImpl(input, { ...init, redirect: 'error' });
+        this.#fetch = (input, init) => {
+            const url = new URL(String(input));
+            const accept = new Headers(init?.headers).get('accept');
+            const method = init?.method ?? 'GET';
+            // Event feeds and watches are expected to stay open. Their connection status has its own indicator.
+            if (method === 'GET' && accept === 'text/event-stream') {
+                return fetchImpl(input, { ...init, redirect: 'error' });
+            }
+            const kind = url.pathname.includes('/git')
+                ? 'git'
+                : url.pathname.includes('/attachments')
+                  ? 'attachment'
+                  : url.pathname === ROUTES.commands || url.pathname.includes('/messages')
+                    ? 'message'
+                    : url.pathname.includes('/fs/')
+                      ? 'files'
+                      : 'other';
+            const tracker = this.#tracker({ kind, method });
+            tracker.begin();
+            return (async () => {
+                try {
+                    const response = await fetchImpl(input, { ...init, redirect: 'error' });
+                    tracker.end();
+                    this.#bodyTrackers.set(response, tracker);
+                    return response;
+                } catch (error) {
+                    tracker.end();
+                    throw error;
+                }
+            })();
+        };
         this.#sleep = sleep;
+    }
+
+    /** The original response remains native; only the body consumption is observed. */
+    #body(response: Response): Response {
+        const tracker = this.#bodyTrackers.get(response);
+        return tracker ? monitorBody(response, tracker.begin, tracker.end) : response;
+    }
+
+    #tracker(request: CommunicationStatus['requests'][number]): { begin: () => void; end: () => void } {
+        const id = Symbol();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        return {
+            begin: () => {
+                if (timer !== undefined) return;
+                timer = setTimeout(() => {
+                    this.#slowRequests.set(id, request);
+                    this.#publishCommunication();
+                }, COMMUNICATION_DELAY_MS);
+            },
+            end: () => {
+                clearTimeout(timer);
+                timer = undefined;
+                if (this.#slowRequests.delete(id)) this.#publishCommunication();
+            },
+        };
+    }
+
+    #observeRequest<T>(
+        request: CommunicationStatus['requests'][number],
+        run: (progress: () => void) => Promise<T>
+    ): Promise<T> {
+        const tracker = this.#tracker(request);
+        tracker.begin();
+        let active = true;
+        let result: Promise<T>;
+        try {
+            // Register IPC reads before a synchronous disposal can cancel them.
+            result = Promise.resolve(
+                run(() => {
+                    if (!active) return;
+                    tracker.end();
+                    tracker.begin();
+                })
+            );
+        } catch (error) {
+            result = Promise.reject(error);
+        }
+        return result.finally(() => {
+            active = false;
+            tracker.end();
+        });
+    }
+
+    subscribeCommunication(listener: (status: CommunicationStatus) => void): () => void {
+        this.#communicationListeners.add(listener);
+        listener(this.#communicationStatus());
+        return () => this.#communicationListeners.delete(listener);
+    }
+
+    #communicationStatus(): CommunicationStatus {
+        return { requests: [...this.#slowRequests.values()], unavailableWatches: this.#unavailableWatches.size };
+    }
+
+    #publishCommunication(): void {
+        const status = this.#communicationStatus();
+        for (const listener of this.#communicationListeners) {
+            try {
+                listener(status);
+            } catch (error) {
+                console.error('Could not update communication status', error);
+            }
+        }
+    }
+
+    #watchStatus(id: symbol, status: 'connected' | 'unavailable' | 'stopped'): void {
+        if (status === 'unavailable') {
+            if (this.#watchTimers.has(id) || this.#unavailableWatches.has(id)) return;
+            this.#watchTimers.set(
+                id,
+                setTimeout(() => {
+                    this.#watchTimers.delete(id);
+                    this.#unavailableWatches.add(id);
+                    this.#publishCommunication();
+                }, COMMUNICATION_DELAY_MS)
+            );
+            return;
+        }
+        clearTimeout(this.#watchTimers.get(id));
+        this.#watchTimers.delete(id);
+        if (this.#unavailableWatches.delete(id)) this.#publishCommunication();
     }
 
     /**
@@ -234,16 +397,16 @@ export class HttpTransport implements Transport {
             body: JSON.stringify({ ...place, scope, path, revision } satisfies GitViewedSet),
         });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return (await response.json()) as GitViewedMark;
+        return (await this.#body(response).json()) as GitViewedMark;
     }
 
     async clearGitViewed(projectId: ProjectId, place: PlaceRef, scope: GitScope, path: string): Promise<void> {
         const route = `${ROUTES.projectGitViewed(projectId)}?${placeQuery(place, { scope, path })}`;
         const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
     }
 
     commitGit(
@@ -306,7 +469,7 @@ export class HttpTransport implements Transport {
             signal,
         });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
         if (response.body) {
             for await (const frame of readSse(response.body)) {
@@ -337,7 +500,7 @@ export class HttpTransport implements Transport {
             body: JSON.stringify({ ...place, ...target } satisfies GitSyncRequest),
         });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
         if (response.body) {
             for await (const frame of readSse(response.body)) {
@@ -518,6 +681,9 @@ export class HttpTransport implements Transport {
             folderId,
             ...(workspaceId !== undefined && { workspaceId }),
             sleep: this.#sleep,
+            watchStatus: (id, status) => this.#watchStatus(id, status),
+            observeRead: run => this.#observeRequest({ kind: 'files', method: 'GET' }, run),
+            observeResponse: response => this.#body(response),
         });
     }
 
@@ -529,27 +695,27 @@ export class HttpTransport implements Transport {
             body: file,
         });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return (await response.json()) as Attachment;
+        return (await this.#body(response).json()) as Attachment;
     }
 
     async getAttachment(projectId: ProjectId, attachmentId: string): Promise<Blob> {
         const route = ROUTES.projectAttachment(projectId, attachmentId);
         const response = await this.#fetch(this.#base + route, { headers: this.#headers });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return await response.blob();
+        return await this.#body(response).blob();
     }
 
     async getToolImage(runId: RunId, itemId: string, imageId: string): Promise<Blob> {
         const route = ROUTES.toolImage(runId, itemId, imageId);
         const response = await this.#fetch(this.#base + route, { headers: this.#headers });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return await response.blob();
+        return await this.#body(response).blob();
     }
 
     async getProjectIcon(projectId: ProjectId): Promise<Blob | undefined> {
@@ -559,16 +725,16 @@ export class HttpTransport implements Transport {
         // The daemon's answer for a folder without an icon, and for the personal space.
         if (response.status === 404) return undefined;
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return await response.blob();
+        return await this.#body(response).blob();
     }
 
     async deleteAttachment(projectId: ProjectId, attachmentId: string): Promise<void> {
         const route = ROUTES.projectAttachment(projectId, attachmentId);
         const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
     }
 
     getSkills(projectId?: ProjectId): Promise<SkillCatalog> {
@@ -633,9 +799,9 @@ export class HttpTransport implements Transport {
             body: JSON.stringify(request),
         });
 
-        if (!response.ok) throw await refusal(response, ROUTES.terminals);
+        if (!response.ok) throw await refusal(this.#body(response), ROUTES.terminals);
 
-        return (await response.json()) as TerminalInfo;
+        return (await this.#body(response).json()) as TerminalInfo;
     }
 
     async createSignInTerminal(agentId: string, size: { cols: number; rows: number }): Promise<TerminalInfo> {
@@ -646,9 +812,9 @@ export class HttpTransport implements Transport {
             body: JSON.stringify(size),
         });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return (await response.json()) as TerminalInfo;
+        return (await this.#body(response).json()) as TerminalInfo;
     }
 
     async closeTerminal(terminalId: TerminalId): Promise<void> {
@@ -656,7 +822,7 @@ export class HttpTransport implements Transport {
         const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
 
         // Closed from elsewhere already: the wish is met.
-        if (!response.ok && response.status !== 404) throw await refusal(response, route);
+        if (!response.ok && response.status !== 404) throw await refusal(this.#body(response), route);
     }
 
     openTerminal(terminalId: TerminalId, handlers: TerminalStreamHandlers): TerminalStream {
@@ -671,7 +837,9 @@ export class HttpTransport implements Transport {
                     const response = await this.#fetch(this.#base + ROUTES.terminals, { headers: this.#headers });
 
                     return response.ok
-                        ? ((await response.json()) as TerminalInfo[]).some(terminal => terminal.id === terminalId)
+                        ? ((await this.#body(response).json()) as TerminalInfo[]).some(
+                              terminal => terminal.id === terminalId
+                          )
                         : undefined;
                 } catch {
                     return undefined;
@@ -694,7 +862,9 @@ export class HttpTransport implements Transport {
                     headers: { ...this.#headers, 'content-type': 'application/json' },
                     body,
                 });
-                const result: unknown = await response.json().catch(() => undefined);
+                const result: unknown = await this.#body(response)
+                    .json()
+                    .catch(() => undefined);
 
                 // The daemon refused the command (400, 404, 409 ...) with a result; that is an answer, not a failure.
                 if (isCommandResult(result)) return result;
@@ -724,9 +894,9 @@ export class HttpTransport implements Transport {
     async #read<T>(route: string, signal?: AbortSignal): Promise<T> {
         const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return (await response.json()) as T;
+        return (await this.#body(response).json()) as T;
     }
 
     /** A write the daemon makes for a person (a commit, a fetch, a pull, a push) or a run it makes for one (a message), as JSON. Sent once, never retried: the daemon's reason is the error. */
@@ -738,9 +908,9 @@ export class HttpTransport implements Transport {
             signal,
         });
 
-        if (!response.ok) throw await refusal(response, route);
+        if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return (await response.json()) as T;
+        return (await this.#body(response).json()) as T;
     }
 
     async #get<T>(route: string, headers: Record<string, string> = this.#headers, signal?: AbortSignal): Promise<T> {
@@ -749,7 +919,7 @@ export class HttpTransport implements Transport {
         if (!response.ok)
             throw new TransportError(`The daemon answered ${response.status} for ${route}`, response.status);
 
-        return (await response.json()) as T;
+        return (await this.#body(response).json()) as T;
     }
 
     async #follow(
