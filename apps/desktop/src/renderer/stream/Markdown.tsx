@@ -7,8 +7,8 @@ import { useCopyMessageSelection } from './markdown/ClipboardChip';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
 import './markdown/markdown.css';
 
-/** Phrase-sized blur: no per-word stagger, so a chunk of text lands as one piece. */
-const STREAM_BLUR = { animation: 'blurIn', duration: 180, stagger: 0 } as const satisfies AnimateOptions;
+/** Let each arriving character fade in, with a short cascade across larger chunks. */
+const STREAM_FADE = { animation: 'fadeIn', sep: 'char', duration: 700, stagger: 12 } as const satisfies AnimateOptions;
 
 export interface MarkdownProps {
     text: string;
@@ -32,7 +32,7 @@ export function Markdown({ text, streaming = false, fromPerson = false }: Markdo
                 rehypePlugins={fromPerson ? PERSON_REHYPE_PLUGINS : STREAMDOWN_OPTIONS.rehypePlugins}
                 disallowedElements={[]}
                 mode={streaming ? 'streaming' : 'static'}
-                animated={streaming ? STREAM_BLUR : false}
+                animated={streaming ? STREAM_FADE : false}
                 isAnimating={streaming}
             >
                 {text}
