@@ -93,6 +93,7 @@ export function FloatingSideChats() {
     return (
         <div
             ref={windowRef}
+            data-browser-overlay
             className={styles.window}
             data-closing={closing || undefined}
             aria-hidden={closing || undefined}
@@ -111,7 +112,7 @@ export function FloatingSideChats() {
             <div
                 className={styles.top}
                 role="separator"
-                aria-label="Resize side chats vertically"
+                aria-label="Resize Ask vertically"
                 aria-orientation="horizontal"
                 aria-valuenow={store.height}
                 aria-valuemin={360}
@@ -133,7 +134,7 @@ export function FloatingSideChats() {
             <div
                 className={styles.left}
                 role="separator"
-                aria-label="Resize side chats horizontally"
+                aria-label="Resize Ask horizontally"
                 aria-orientation="vertical"
                 aria-valuenow={store.width}
                 aria-valuemin={360}

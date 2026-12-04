@@ -161,7 +161,7 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
                     }}
                 >
                     <NewChat />
-                    Ask in side chat
+                    Open in Ask
                 </Button>
             )}
         </div>,

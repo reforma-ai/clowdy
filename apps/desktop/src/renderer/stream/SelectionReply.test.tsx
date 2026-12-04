@@ -126,7 +126,7 @@ describe('SelectionReply', () => {
             await paint();
 
             const button = [...toolbar()!.querySelectorAll('button')].find(item =>
-                item.textContent?.includes('Ask in side chat')
+                item.textContent?.includes('Open in Ask')
             )!;
             await act(async () => button.click());
             expect(open).toHaveBeenCalledExactlyOnceWith('message-1', 'message');

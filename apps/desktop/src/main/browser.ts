@@ -141,6 +141,7 @@ export class BrowserViews {
         const contents = view.webContents;
         this.#tabs.push(tab);
         view.setVisible(false);
+        view.setBorderRadius(12);
         this.#window.contentView.addChildView(view);
         if (activate || this.#selected === null) this.#selected = tab.id;
         this.#secure(contents);

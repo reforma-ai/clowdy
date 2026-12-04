@@ -85,7 +85,7 @@ async function createSideChat(
             ...(source?.mode && { mode: source?.mode }),
         });
         if (!result.ok) {
-            toast.error({ message: result.error.message || "Couldn't open side chat" });
+            toast.error({ message: result.error.message || "Couldn't open chat" });
             return;
         }
         const { chat } = result.data as { chat: Chat };

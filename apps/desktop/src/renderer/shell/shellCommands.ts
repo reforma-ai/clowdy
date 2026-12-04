@@ -96,7 +96,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
         },
         {
             id: SIDE_CHATS_COMMAND,
-            title: 'Toggle side chats',
+            title: 'Toggle Ask',
             group: 'Agents',
             keys: SIDE_CHATS_KEYS,
             inInputs: true,

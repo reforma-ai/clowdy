@@ -54,10 +54,10 @@ export function SideChatsView({
     return (
         <div className={styles.view}>
             <TabStrip
-                aria-label="Side chats"
+                aria-label="Ask"
                 afterTabs={
                     <div className={styles.afterTabs}>
-                        {store.pending > 0 && <Spinner size="xs" aria-label="Opening side chat" />}
+                        {store.pending > 0 && <Spinner size="xs" aria-label="Opening chat" />}
                         <MenuTrigger>
                             <Button
                                 className={styles.add}
@@ -65,8 +65,8 @@ export function SideChatsView({
                                 color="secondary"
                                 size="sm"
                                 iconOnly
-                                aria-label="New or reopen side chat"
-                                tooltip="New or reopen side chat"
+                                aria-label="New or reopen chat"
+                                tooltip="New or reopen chat"
                                 tooltipPlacement="bottom"
                             >
                                 <Plus />
@@ -74,7 +74,7 @@ export function SideChatsView({
                             <Popover placement="bottom start" spacing="xs" width={240}>
                                 <PopoverScroll maxHeight={360}>
                                     <Menu
-                                        aria-label="Closed side chats"
+                                        aria-label="Closed chats"
                                         size="sm"
                                         onAction={key => {
                                             if (key === 'new') {
@@ -85,7 +85,7 @@ export function SideChatsView({
                                             if (item && item.archivedAt === undefined) store.add(item.id);
                                         }}
                                     >
-                                        <MenuItem id="new" text="New side chat" icon={<Plus />} />
+                                        <MenuItem id="new" text="New chat" icon={<Plus />} />
                                         {closed.map(item => (
                                             <MenuItem key={item.id} id={item.id} text={item.title} icon={<Message />} />
                                         ))}
@@ -102,8 +102,8 @@ export function SideChatsView({
                             color="secondary"
                             size="sm"
                             iconOnly
-                            aria-label={docked ? 'Undock side chats' : 'Dock side chats'}
-                            tooltip={docked ? 'Undock side chats' : 'Dock side chats'}
+                            aria-label={docked ? 'Undock Ask' : 'Dock Ask'}
+                            tooltip={docked ? 'Undock Ask' : 'Dock Ask'}
                             onPress={onDock}
                         >
                             {docked ? <Undock /> : <Dock />}
@@ -113,8 +113,8 @@ export function SideChatsView({
                             color="secondary"
                             size="sm"
                             iconOnly
-                            aria-label="Close side chats"
-                            tooltip="Close side chats"
+                            aria-label="Close Ask"
+                            tooltip="Close Ask"
                             onPress={onClose}
                         >
                             <Close />
@@ -124,7 +124,7 @@ export function SideChatsView({
             >
                 {store.tabs.map(id => {
                     const tab = project.chats.get(id);
-                    const label = tab?.title ?? 'Side chat';
+                    const label = tab?.title ?? 'Chat';
                     return (
                         <Tab
                             key={id}
@@ -145,9 +145,9 @@ export function SideChatsView({
             ) : store.selected ? (
                 <PanelEmptyState title="Chat unavailable" description="Close this tab to remove it from the list" />
             ) : closed.length > 0 ? (
-                <PanelEmptyState title="No open side chats" description="Use + to create or reopen a chat" />
+                <PanelEmptyState title="No open chats" description="Use + to create or reopen a chat" />
             ) : (
-                <PanelEmptyState title="No side chats" description="Use + to start a new chat" />
+                <PanelEmptyState title="No chats yet" description="Use + to start a new chat" />
             )}
         </div>
     );

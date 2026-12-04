@@ -84,6 +84,30 @@ describe('browser view bounds', () => {
         stop();
     });
 
+    it('keeps the page visible beside floating Ask and restores its width on close', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(100, 100, 600, 400);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const overlay = document.createElement('div');
+        overlay.setAttribute('data-browser-overlay', '');
+        overlay.getBoundingClientRect = () => rect(500, 300, 300, 300);
+        document.body.append(overlay);
+        await Promise.resolve();
+        flushFrame();
+        overlay.remove();
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([
+            { x: 100, y: 100, width: 600, height: 400 },
+            { x: 100, y: 100, width: 396, height: 400 },
+            { x: 100, y: 100, width: 600, height: 400 },
+        ]);
+        stop();
+    });
+
     it('updates for resizing and leaves no repeating animation frame while idle', () => {
         const host = document.createElement('div');
         let width = 300;

@@ -66,10 +66,10 @@ it('reopens a closed conversation and omits one that no longer exists', async ()
     );
     expect(container.textContent).toContain('Chat unavailable');
 
-    await press(container.querySelector<HTMLElement>('[aria-label="New or reopen side chat"]')!);
-    const menu = document.querySelector('[aria-label="Closed side chats"]')!;
+    await press(container.querySelector<HTMLElement>('[aria-label="New or reopen chat"]')!);
+    const menu = document.querySelector('[aria-label="Closed chats"]')!;
     const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    expect(items.map(item => item.textContent)).toEqual(['New side chat', 'Simplify booking']);
+    expect(items.map(item => item.textContent)).toEqual(['New chat', 'Simplify booking']);
     await press(items[1]);
     act(() => side.close('missing'));
 
@@ -96,7 +96,7 @@ it('shows a pending creation while retaining the current conversation', async ()
         )
     );
 
-    expect(container.querySelector('[role="status"][aria-label="Opening side chat"]')).not.toBeNull();
+    expect(container.querySelector('[role="status"][aria-label="Opening chat"]')).not.toBeNull();
     expect(container.textContent).toContain('Simplify booking');
     act(() => side.finish());
 });
@@ -124,7 +124,7 @@ it('opens a blank conversation when there are no tabs', async () => {
     expect(root.selectedProject?.chats.get(side.selected!)?.parentChatId).toBeUndefined();
 });
 
-it('waits for the current worktree before creating the first side chat', async () => {
+it('waits for the current worktree before creating the first chat', async () => {
     const project = root.selectedProject!;
     const source = project.chats.get('c-1')!;
     const workspace = withFixtureWorkspace(createFixtureData()).chats.find(
