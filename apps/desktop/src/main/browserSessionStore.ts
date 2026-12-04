@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-/** Only encrypted, restorable web addresses and titles are kept across launches. */
+import { localFileUrl } from '../shared/browser';
+
+/** Only encrypted, restorable web addresses (and files of this computer) and titles are kept across launches. */
 export interface SavedBrowserSession {
     tabs: Array<{ url: string; title: string; interrupted?: boolean }>;
     selected: number;
@@ -38,6 +40,7 @@ export function parseSavedBrowserSession(value: unknown): SavedBrowserSession | 
         const parsed = URL.parse(url);
         const safe =
             url === 'about:blank' ||
+            localFileUrl(url) !== null ||
             (parsed &&
                 (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
                 parsed.hostname &&

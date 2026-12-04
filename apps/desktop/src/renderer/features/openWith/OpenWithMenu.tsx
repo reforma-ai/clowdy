@@ -3,10 +3,11 @@ import { Menu, MenuHeader, MenuItem, MenuSection, MenuSeparator, SubmenuTrigger 
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import { ChevronRight } from '@clowdy/icons/8';
-import { Close, Copy, Folder, Follow, NewChat, Search, Settings, Terminal } from '@clowdy/icons/14';
+import { Close, Copy, Folder, Follow, Globe, NewChat, Search, Settings, Terminal } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { useOpenFileInBrowser } from '../browser/useOpenFileInBrowser';
 import { openInFiles } from '../files/openInFiles';
 import { localOnlyHint } from '../remote/remoteView';
 import { useRemoteMode } from '../remote/useRemoteMode';
@@ -56,6 +57,8 @@ export const actionIcon = (action: OpenAction): ReactNode => {
     switch (action.id) {
         case 'files':
             return <Folder aria-hidden="true" />;
+        case 'browser':
+            return <Globe aria-hidden="true" />;
         case 'terminal':
             return <Terminal aria-hidden="true" />;
         case 'repository':
@@ -157,7 +160,7 @@ export function ExtraMenuSection({ extra }: { extra: readonly OpenMenuExtra[] })
 }
 
 /**
- * The menu of a file or a folder of the project, to go inside a `Popover`. At the top what the app does itself: Open in Files and Open in Terminal (a folder, when
+ * The menu of a file or a folder of the project, to go inside a `Popover`. At the top what the app does itself: Open in Files, Open in Browser (a web page, a picture or a PDF, on this computer) and Open in Terminal (a folder, when
  * the window shows the target's place: its folder, or the worktree of the open chat), and the copies of the path. After a separator, `Open in…`, a submenu of what leaves the app: the editor, the file manager,
  * the terminal program, GitHub. One list of items for every place the menu comes from (`openActions`). `Folder settings…` is the last item, under a separator
  * (`onManageWorktrees`), which is not an action on a path and so is not in `openActions`.
@@ -179,6 +182,7 @@ export function OpenWithMenu({
     const project = useProjectState();
     const ui = useProjectUi();
     const apps = useOpenApps();
+    const openInBrowser = useOpenFileInBrowser();
     // The Files tab shows the place the window works in (the folder, or the open chat's worktree), so a path in another folder of the project cannot be shown there, nor
     // can one in another worktree of it, nor one in a worktree that is not made yet.
     const place = placeOf(target);
@@ -199,6 +203,7 @@ export function OpenWithMenu({
                         opened => !opened && toast.error({ message: 'Couldn’t open this path' })
                     )
               : undefined,
+        inBrowser: openInBrowser && (() => openInBrowser(target.path)),
         inTerminal: onOpenPlace
             ? () => onOpenPlace('terminal')
             : isHere

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { browserAddress, externalBrowserUrl } from '../shared/browser';
-import { browserUrl, browserUserAgent, parseBrowserCommand } from './browser';
+import {
+    browserAddress,
+    externalBrowserUrl,
+    fileUrl,
+    isBrowsableFile,
+    isWebPage,
+    localFileUrl,
+} from '../shared/browser';
+import { browserUrl, browserUserAgent, browserUserUrl, parseBrowserCommand } from './browser';
 
 describe('browser command boundary', () => {
     it('accepts web addresses and refuses privileged URLs and embedded credentials', () => {
@@ -22,6 +29,37 @@ describe('browser command boundary', () => {
             null,
             null,
         ]);
+    });
+
+    it('keeps a file of this computer for the person to open, and out of every page, link and agent', () => {
+        // Pages, links and popups are held to `browserUrl`; only the app window's own commands use `browserUserUrl`.
+        expect(browserUrl('file:///Users/dev/page.html')).toBeNull();
+        expect(
+            [
+                'file:///Users/dev/my%20page.html',
+                'file://localhost/Users/dev/page.html',
+                'file://nas/share/page.html',
+                'file://user:secret@/Users/dev/page.html',
+                'https://example.com/',
+                'javascript:alert(1)',
+            ].map(browserUserUrl)
+        ).toEqual([
+            'file:///Users/dev/my%20page.html',
+            'file:///Users/dev/page.html',
+            null,
+            null,
+            'https://example.com/',
+            null,
+        ]);
+        expect(parseBrowserCommand({ type: 'new', url: 'file:///Users/dev/page.html' }, 1000, 800)).toEqual({
+            type: 'new',
+            url: 'file:///Users/dev/page.html',
+        });
+        expect(parseBrowserCommand({ type: 'navigate', url: 'file:///Users/dev/page.html' }, 1000, 800)).toEqual({
+            type: 'navigate',
+            url: 'file:///Users/dev/page.html',
+        });
+        expect(() => parseBrowserCommand({ type: 'navigate', url: 'file://nas/share/page.html' }, 1000, 800)).toThrow();
     });
 
     it('refuses a view outside its owning window', () => {
@@ -85,4 +123,55 @@ it('turns addresses and searches into valid web URLs and rejects malformed or cr
         null,
         null,
     ]);
+});
+
+describe('a file of this computer in the address bar', () => {
+    it('opens a typed file address or an absolute path, and turns a path into an address that keeps its name', () => {
+        expect([
+            browserAddress('file:///Users/dev/app/index.html'),
+            browserAddress('  /Users/dev/my app/#1 ?.html '),
+            browserAddress('C:\\Users\\dev\\page.html'),
+            browserAddress('c:/Users/dev/page.html'),
+        ]).toEqual([
+            'file:///Users/dev/app/index.html',
+            'file:///Users/dev/my%20app/%231%20%3F.html',
+            'file:///C:/Users/dev/page.html',
+            'file:///C:/Users/dev/page.html',
+        ]);
+    });
+
+    it('refuses a file on another machine, which opening would reach out to', () => {
+        expect([
+            browserAddress('file://nas/share/page.html'),
+            browserAddress('//nas/share/page.html'),
+            browserAddress('\\\\nas\\share\\page.html'),
+            fileUrl('relative/page.html'),
+            localFileUrl('https://example.com/'),
+        ]).toEqual([null, null, null, null, null]);
+    });
+
+    it('is not an address for the system browser, which would run what it finds', () => {
+        expect(externalBrowserUrl('file:///Applications/Calculator.app')).toBeNull();
+    });
+
+    it('tells a web page, which the Files tab shows only as source, from the pictures and PDFs it previews', () => {
+        expect(['a.html', 'b.HTM', 'c.xhtml', 'd.svg', 'e.pdf', 'f.png', 'g.md', 'html'].map(isWebPage)).toEqual([
+            true,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+        ]);
+    });
+
+    it('offers what the browser shows as it is, and not what it would save', () => {
+        expect(
+            ['a.html', 'b.HTM', 'c.svg', 'd.pdf', 'e.PNG', 'f.webp', 'g.ts', 'h.md', 'i.zip', 'html'].map(
+                isBrowsableFile
+            )
+        ).toEqual([true, true, true, true, true, true, false, false, false, false]);
+    });
 });

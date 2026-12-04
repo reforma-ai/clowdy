@@ -44,11 +44,56 @@ export function externalBrowserUrl(value: string): string | null {
         : null;
 }
 
-/** Turn a typed address or search into a web URL. */
+/**
+ * The address of a file on this computer: `file:` with no host, or the host `localhost` (which the URL parser drops). A host names another machine, and opening
+ * one reaches out to it (Windows signs in with the user's credentials), so it is refused, as are credentials in the address.
+ */
+export function localFileUrl(value: string): string | null {
+    const url = URL.parse(value.trim());
+    return url && url.protocol === 'file:' && url.hostname === '' && !url.username && !url.password ? url.href : null;
+}
+
+/** An absolute path on this computer, as the system writes it: `/home/me/a.html`, `C:\Users\me\a.html`. A network path (`//host/share`, `\\host\share`) is not one. */
+const ABSOLUTE_PATH = /^(?:\/(?!\/)|[a-z]:[\\/])/i;
+
+/** The `file:` address of an absolute path on this computer, or null for anything that is not one. */
+export function fileUrl(path: string): string | null {
+    if (!ABSOLUTE_PATH.test(path) || path.length > 8192) return null;
+    const drive = /^[a-z]:/i.test(path);
+    const segments = (drive ? path.replace(/\\/g, '/') : path).split('/');
+    // A drive letter keeps its colon; every other part is written the way an address needs it, so `#`, `?` and `%` in a name stay in the name.
+    const encoded = segments.map((segment, index) =>
+        drive && index === 0 ? segment.toUpperCase() : encodeURIComponent(segment)
+    );
+
+    return localFileUrl(`file://${drive ? '/' : ''}${encoded.join('/')}`);
+}
+
+/** What a page of the browser can show without a program of its own: web pages, pictures and the PDF viewer. The row menu of a file offers Open in Browser for these. */
+const BROWSABLE_FILE = /\.(?:html?|xhtml|svg|pdf|png|jpe?g|gif|webp|avif|ico|bmp)$/i;
+
+/** A page that has only its source to show in the Files tab, and its page to show in the browser: the files a press on a chip offers both of. */
+const WEB_PAGE = /\.(?:html?|xhtml)$/i;
+
+/** Whether this file is a web page, which the Files tab shows as source and the browser as a page. */
+export function isWebPage(path: string): boolean {
+    return WEB_PAGE.test(path);
+}
+
+/** Whether the browser shows this file as it is, rather than saving it. */
+export function isBrowsableFile(path: string): boolean {
+    return BROWSABLE_FILE.test(path);
+}
+
+/** Turn a typed address or search into a URL: a web address, or a file of this computer typed as `file://` or as its path. */
 export function browserAddress(value: string): string | null {
     const input = value.trim();
     if (!input || input.length > 8192) return null;
     if (input === 'about:blank') return input;
+    if (/^file:/i.test(input)) return localFileUrl(input);
+    if (ABSOLUTE_PATH.test(input)) return fileUrl(input);
+    // A network path names another machine, which opening would reach out to: neither a file nor a search.
+    if (/^(?:\\\\|\/\/)/.test(input)) return null;
     let candidate: string;
     if (/^https?:\/\//i.test(input) || /^blob:/i.test(input)) candidate = input;
     else if (

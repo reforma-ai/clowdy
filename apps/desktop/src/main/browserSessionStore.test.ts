@@ -69,12 +69,23 @@ describe('browser session restoration', () => {
                 version: 1,
                 selected: 2,
                 tabs: [
-                    { url: 'file:///etc/passwd', title: 'File' },
+                    { url: 'file://nas/share/page.html', title: 'Network file' },
+                    { url: 'javascript:alert(1)', title: 'Script' },
                     { url: 'https://user:password@example.com/', title: 'Credentials' },
                     { url: 'https://example.com/', title: 'Valid' },
                 ],
             })
         ).toEqual({ tabs: [{ url: 'https://example.com/', title: 'Valid' }], selected: 0 });
+    });
+
+    it('keeps a file of this computer, which the person opened in the browser', () => {
+        expect(
+            parseSavedBrowserSession({
+                version: 1,
+                selected: 0,
+                tabs: [{ url: 'file:///Users/dev/app/page.html', title: 'Page' }],
+            })
+        ).toEqual({ tabs: [{ url: 'file:///Users/dev/app/page.html', title: 'Page' }], selected: 0 });
     });
 
     it('preserves an existing snapshot when the encryption key is unavailable or cannot decrypt it', async () => {

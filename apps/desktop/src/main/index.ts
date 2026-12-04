@@ -29,7 +29,14 @@ import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
 import { type BootWindow, showBootWindow } from './bootWindow';
-import { BrowserViews, browserUrl, browserUserAgent, installBrowserPermissions, parseBrowserCommand } from './browser';
+import {
+    BrowserViews,
+    browserUrl,
+    browserUserAgent,
+    browserUserUrl,
+    installBrowserPermissions,
+    parseBrowserCommand,
+} from './browser';
 import { isChromiumImportSession, readChromiumStorage } from './browser-import/chromium-storage';
 import { configureSnapshotDirectory } from './browser-import/cookie-database';
 import { importFirefoxStorage, writeSiteStorage } from './browser-import/firefox-storage-writer';
@@ -128,7 +135,7 @@ function saveBrowserState(browser: BrowserViews): void {
     const { tabs, selectedId } = browser.state();
     browserSessionStore.schedule({
         tabs: tabs.map(tab => ({
-            url: browserUrl(tab.url) && !tab.url.startsWith('blob:') ? tab.url : 'about:blank',
+            url: browserUserUrl(tab.url) && !tab.url.startsWith('blob:') ? tab.url : 'about:blank',
             title: tab.title,
         })),
         selected: tabs.findIndex(tab => tab.id === selectedId),
