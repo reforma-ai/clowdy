@@ -41,6 +41,7 @@ import { attachBrowserRendererLifecycle } from './browserRendererLifecycle';
 import { BrowserSessionStore } from './browserSessionStore';
 import { bundleRuntime, installBun, installedRipgrep, installedRtk, pruneBunCopies, updatesDir } from './bundle';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
+import { attachContextMenu } from './contextMenu';
 import {
     attachDaemon,
     currentContext,
@@ -991,6 +992,7 @@ function openWindow(): BrowserWindow {
         )
     );
 
+    attachContextMenu(window);
     attachAskOverlay(window);
     let approved = false;
     let closing = false;
