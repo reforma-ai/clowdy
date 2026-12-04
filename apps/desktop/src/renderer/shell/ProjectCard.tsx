@@ -1,3 +1,4 @@
+import { PathText } from '@clowdy/components/PathText';
 import { Text } from '@clowdy/components/Text';
 import { Folder } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -73,7 +74,7 @@ export function useProjectRow(isOpen: boolean): HTMLElement | null {
 }
 
 /**
- * The card beside the menu, level with the row the pointer or the keyboard is on: the project's name and the keys that open it, and every folder it has in full, the
+ * The card beside the menu, level with the row the pointer or the keyboard is on: the project's name and the keys that open it, and its folders, the
  * main one first (the row itself has the name and nothing else). One card for the whole menu, as the rail of messages has: it stays when the row changes and slides
  * to it.
  */
@@ -126,7 +127,7 @@ export function ProjectCard({
                             <Folder />
                         </span>
                         <Text variant="sm" color="secondary" className={styles.path}>
-                            {tildePath(folder.path, homeFolder.path)}
+                            <PathText path={tildePath(folder.path, homeFolder.path)} emphasizeName={false} />
                         </Text>
                     </li>
                 ))}
