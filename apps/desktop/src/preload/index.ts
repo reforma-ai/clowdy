@@ -45,6 +45,10 @@ const remote: RemoteBridge = {
 };
 
 const desktop: DesktopBridge = {
+    askOverlay: {
+        setBounds: bounds => ipcRenderer.invoke(IPC_CHANNELS.askOverlayBounds, bounds),
+        cursorPosition: () => ipcRenderer.sendSync(IPC_CHANNELS.askOverlayCursor),
+    },
     browser: {
         command: command => ipcRenderer.invoke(IPC_CHANNELS.browserCommand, command),
         importSources: () => ipcRenderer.invoke(IPC_CHANNELS.browserImportSources),
@@ -53,6 +57,11 @@ const desktop: DesktopBridge = {
             const handler = (_event: unknown, state: Parameters<typeof listener>[0]) => listener(state);
             ipcRenderer.on(IPC_CHANNELS.browserState, handler);
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserState, handler);
+        },
+        onPagePointer: listener => {
+            const handler = () => listener();
+            ipcRenderer.on(IPC_CHANNELS.browserPagePointer, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserPagePointer, handler);
         },
         onFocusAddress: listener => {
             const handler = () => listener();

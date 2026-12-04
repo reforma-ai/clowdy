@@ -4,6 +4,15 @@ const { app, BrowserWindow, nativeImage, session } = require('electron');
 
 const dir = process.env.CLOWDY_BROWSER_CHECK_DIR;
 if (!dir) throw new Error('Missing isolated browser check directory');
+
+function pageContents(view) {
+    if (view.webContents) return view.webContents;
+    for (const child of view.children) {
+        const contents = pageContents(child);
+        if (contents) return contents;
+    }
+    return undefined;
+}
 app.setPath('userData', path.join(dir, 'profile'));
 app.on('window-all-closed', () => undefined);
 
@@ -58,7 +67,7 @@ app.whenReady()
                     if (!width || !height) throw new Error('Capture is empty');
                     const offset = (Math.floor(height * 0.75) * width + Math.floor(width * 0.75)) * 4;
                     const pixel = [...image.toBitmap().subarray(offset, offset + 4)];
-                    const contents = window.contentView.children[0].webContents;
+                    const contents = pageContents(window.contentView);
                     const visibility = contents.mainFrame.visibilityState;
                     const pageVisibility = await contents.executeJavaScript('document.visibilityState');
                     fs.writeFileSync(
@@ -78,10 +87,10 @@ app.whenReady()
                     cover.show();
                     cover.focus();
                     for (let attempt = 0; attempt < 40; attempt++) {
-                        if (window.contentView.children[0].webContents.mainFrame.visibilityState === 'hidden') break;
+                        if (pageContents(window.contentView).mainFrame.visibilityState === 'hidden') break;
                         await new Promise(resolve => setTimeout(resolve, 50));
                     }
-                    const coveredContents = window.contentView.children[0].webContents;
+                    const coveredContents = pageContents(window.contentView);
                     fs.writeFileSync(
                         path.join(dir, 'covered'),
                         JSON.stringify({
@@ -98,12 +107,12 @@ app.whenReady()
                     app.focus({ steal: true });
                     window.focus();
                     for (let attempt = 0; attempt < 40; attempt++) {
-                        if (window.contentView.children[0].webContents.mainFrame.visibilityState === 'visible') break;
+                        if (pageContents(window.contentView).mainFrame.visibilityState === 'visible') break;
                         await new Promise(resolve => setTimeout(resolve, 50));
                     }
                     fs.writeFileSync(
                         path.join(dir, 'uncovered'),
-                        window.contentView.children[0].webContents.mainFrame.visibilityState
+                        pageContents(window.contentView).mainFrame.visibilityState
                     );
                 }
                 if (line === 'takeover') {
@@ -113,7 +122,7 @@ app.whenReady()
                 }
                 if (line === 'takeover-and-check') {
                     const id = browser.state().selectedId;
-                    const old = window.contentView.children.find(view => view.webContents)?.webContents;
+                    const old = pageContents(window.contentView);
                     if (id) browser.execute({ type: 'takeover', id });
                     for (let attempt = 0; attempt < 100 && !old.isDestroyed(); attempt++)
                         await new Promise(resolve => setTimeout(resolve, 20));
@@ -131,7 +140,7 @@ app.whenReady()
                     line === 'crash-and-check' ||
                     line === 'watch-destruction'
                 ) {
-                    const old = window.contentView.children.find(view => view.webContents)?.webContents;
+                    const old = pageContents(window.contentView);
                     if (line === 'disconnect-and-check') controller.close();
                     else if (line === 'crash-and-check') old.forcefullyCrashRenderer();
                     else if (line === 'destroy-and-check') old.close();
@@ -169,7 +178,7 @@ app.whenReady()
                     fs.writeFileSync(path.join(dir, 'restored.json'), JSON.stringify(browser.state()));
                 }
                 if (line === 'process-before' || line === 'process-after') {
-                    const contents = window.contentView.children.find(view => view.webContents)?.webContents;
+                    const contents = pageContents(window.contentView);
                     fs.writeFileSync(path.join(dir, line), String(contents.mainFrame.processId));
                 }
                 if (line === 'hide') {

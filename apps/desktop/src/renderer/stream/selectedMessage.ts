@@ -31,7 +31,7 @@ export function sameSelection(a: SelectedText | null, b: SelectedText | null): b
 }
 
 const messageAround = (node: Node): HTMLElement | null =>
-    (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(MESSAGE) ?? null;
+    (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest<HTMLElement>(MESSAGE) ?? null;
 
 /**
  * The message of `scope` a range lies inside. A range may start or end just outside it with nothing but line breaks between its words and that
@@ -61,7 +61,7 @@ function messageHolding(range: Range, scope: Element): HTMLElement | null {
 
 /** The selection of the page when it is words inside one message of `scope`, else null: nothing selected, a collapsed caret, words of two messages, or words of anything but a message (the message box, an input). */
 export function readSelection(scope: Element | null): SelectedText | null {
-    const selection = window.getSelection();
+    const selection = scope?.ownerDocument.getSelection();
 
     if (!scope || !selection || selection.isCollapsed || selection.rangeCount === 0) return null;
 
@@ -131,7 +131,7 @@ export function visibleBounds(element: Element): Bounds {
     return {
         left: Math.max(0, rect.left),
         top: Math.max(0, rect.top),
-        right: Math.min(window.innerWidth, rect.right),
-        bottom: Math.min(window.innerHeight, rect.bottom),
+        right: Math.min(element.ownerDocument.defaultView?.innerWidth ?? 0, rect.right),
+        bottom: Math.min(element.ownerDocument.defaultView?.innerHeight ?? 0, rect.bottom),
     };
 }

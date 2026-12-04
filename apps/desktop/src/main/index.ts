@@ -27,6 +27,7 @@ import { browserAddress } from '../shared/browser';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
+import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
 import { type BootWindow, showBootWindow } from './bootWindow';
 import { BrowserViews, browserUrl, browserUserAgent, installBrowserPermissions, parseBrowserCommand } from './browser';
 import { isChromiumImportSession, readChromiumStorage } from './browser-import/chromium-storage';
@@ -36,6 +37,7 @@ import { BrowserImportService } from './browser-import/service';
 import { BrowserSessionGate } from './browser-import/session-gate';
 import { BrowserControl } from './browserControl';
 import { popupAction } from './browserPopup';
+import { attachBrowserRendererLifecycle } from './browserRendererLifecycle';
 import { BrowserSessionStore } from './browserSessionStore';
 import { bundleRuntime, installBun, installedRipgrep, installedRtk, pruneBunCopies, updatesDir } from './bundle';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
@@ -61,7 +63,7 @@ import {
     sourcesChangedSince,
 } from './daemonKeeper';
 import { registerIpc } from './ipc';
-import { createAppMenu } from './menu';
+import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { attachNativeScroll } from './nativeScroll';
 import { createOpenWith, systemOpenWithDeps } from './openWith';
 import { createOta, type Ota, type RunningBundle } from './ota';
@@ -83,6 +85,7 @@ import {
     windowsBuild,
 } from './security';
 import { createUpdater } from './updater';
+import { zoomBounds } from './zoomBounds';
 
 const OTA_CHECK_INTERVAL_MS = 60 * 60_000;
 /** How long the app waits at launch for the remote environment it was left on, before it asks what to do. */
@@ -109,6 +112,15 @@ const browserActiveChats = new Map<number, string>();
 const browserInitializations = new Map<number, Promise<BrowserViews>>();
 let browserSessionStore: BrowserSessionStore | undefined;
 let browserSessionSaveFailed = false;
+let menuOptions: AppMenuOptions = {};
+
+/** Native View roles must target the owning app window while the Ask child has focus. */
+function refreshAppMenu(focused = BrowserWindow.getFocusedWindow()): void {
+    const owner = focused && askOverlayOwner(focused);
+    Menu.setApplicationMenu(
+        createAppMenu({ ...menuOptions, viewOwner: focused && owner && owner !== focused ? owner : undefined })
+    );
+}
 
 function saveBrowserState(browser: BrowserViews): void {
     if (browser.closingAll || !browserSessionStore) return;
@@ -164,6 +176,11 @@ if (app.isPackaged && hasLaunchSwitches(process.argv.slice(1))) {
 
 function start(): void {
     protocol.registerSchemesAsPrivileged([appScheme]);
+    registerAskOverlayIpc(ipcMain);
+    app.on('browser-window-focus', (_event, focused) => refreshAppMenu(focused));
+    // A browser popup is a BaseWindow and need not emit browser-window-focus.
+    // Restore ordinary roles after focus has settled, including on app blur.
+    app.on('browser-window-blur', () => setImmediate(() => refreshAppMenu()));
     // The ID the installer gives its shortcuts (`appId`), so Windows groups the window and notifications under them.
     if (process.platform === 'win32') app.setAppUserModelId('app.clowdy.desktop');
 
@@ -181,10 +198,15 @@ function start(): void {
             browserSessionGate?.observe(contents);
             return;
         }
-        lockNavigation(contents, trustedOrigin, url => {
-            if (internalLinks && !contents.isDestroyed()) contents.send(IPC_CHANNELS.browserOpenLink, url);
-            else void shell.openExternal(url);
-        });
+        lockNavigation(
+            contents,
+            trustedOrigin,
+            url => {
+                if (internalLinks && !contents.isDestroyed()) contents.send(IPC_CHANNELS.browserOpenLink, url);
+                else void shell.openExternal(url);
+            },
+            (url, frameName) => allowAskOverlay(contents, url, frameName)
+        );
     });
 
     // On macOS the app outlives its window, so a second launch may find none.
@@ -339,7 +361,10 @@ function start(): void {
             const window = BrowserWindow.fromWebContents(event.sender);
             if (!window || !browserSession) throw new Error('Browser window unavailable');
             const [width, height] = window.getContentSize();
-            const command = parseBrowserCommand(input, width, height);
+            const zoom = window.webContents.getZoomFactor();
+            const command = parseBrowserCommand(input, Math.ceil(width / zoom), Math.ceil(height / zoom));
+            if (command.type === 'bounds' && command.bounds)
+                command.bounds = zoomBounds(command.bounds, zoom, width, height);
             if (storageGate.busy && command.type !== 'state' && command.type !== 'bounds')
                 throw new Error('Browser site data import is in progress');
             let initialization = browserInitializations.get(window.id);
@@ -367,10 +392,7 @@ function start(): void {
                         browserInitializations.delete(window.id);
                         browserActiveChats.delete(window.id);
                     });
-                    window.webContents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => {
-                        if (mainFrame) browser.hide();
-                    });
-                    window.webContents.on('render-process-gone', () => browser.hide());
+                    attachBrowserRendererLifecycle(window.webContents, browser);
                     return browser;
                 })();
                 browserInitializations.set(window.id, initialization);
@@ -386,7 +408,7 @@ function start(): void {
                 sessionRestoreAvailable: browserSessionStore?.available && !browserSessionSaveFailed,
             };
         });
-        Menu.setApplicationMenu(createAppMenu());
+        refreshAppMenu();
 
         const release = releaseConfig(app.isPackaged, process.env);
         // The environments of remote hosts and the tunnel to the one in use. Made first: a relaunch ends its `ssh` too.
@@ -714,7 +736,9 @@ function start(): void {
 async function showSheet(options: MessageBoxOptions): Promise<number> {
     const window =
         BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find(candidate => candidate.isVisible());
-    const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+    const { response } = window
+        ? await dialog.showMessageBox(askOverlayOwner(window), options)
+        : await dialog.showMessageBox(options);
 
     return response;
 }
@@ -810,16 +834,8 @@ function startUpdates(release: ReleaseConfig, ota: Ota, bundle: RunningBundle): 
             );
     }
 
-    Menu.setApplicationMenu(
-        createAppMenu({
-            checkForUpdates: item => {
-                item.enabled = false;
-                void checkForUpdates().finally(() => {
-                    item.enabled = true;
-                });
-            },
-        })
-    );
+    menuOptions = { updateCheck: createUpdateMenuState(checkForUpdates, refreshAppMenu) };
+    refreshAppMenu();
     void updates?.start();
     void checkBundles();
     setInterval(() => void checkBundles(), OTA_CHECK_INTERVAL_MS);
@@ -1019,6 +1035,7 @@ function openWindow(): BrowserWindow {
         )
     );
 
+    attachAskOverlay(window);
     let approved = false;
     let closing = false;
     const cancelApprovedClose = () => {
