@@ -64,7 +64,7 @@ export function ChatPage() {
     return (
         <SettingsLayout.Page description="Choose how chats look and behave">
             <SettingsLayout.Section title="Messages">
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
                     <SharedAgentSwitch
                         id="promptSuggestions"
                         title="Suggest next messages"
@@ -161,7 +161,7 @@ export function ChatPage() {
             </SettingsLayout.Section>
 
             <SettingsLayout.Section title="Above the composer">
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
                     {SUMMARY_BLOCKS.map(block => (
                         <SettingsLayout.Row
                             key={block}
@@ -186,7 +186,7 @@ export function ChatPage() {
             </SettingsLayout.Section>
 
             <SettingsLayout.Section title="Agents list">
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
                     {CHAT_LIST_OPTIONS.map(option => (
                         <SettingsLayout.Row key={option.id} title={option.title} description={option.description}>
                             <Switch size="sm" isSelected={option.isOn()} onChange={on => option.set(on)} />
