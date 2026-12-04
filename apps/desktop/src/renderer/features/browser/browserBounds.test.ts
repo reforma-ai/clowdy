@@ -1,0 +1,106 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { watchBrowserBounds } from './browserBounds';
+
+import type { BrowserBounds } from '../../../shared/browser';
+
+let callbacks: Map<number, FrameRequestCallback>;
+let frameId: number;
+let resize: (() => void) | undefined;
+
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+    return {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        width,
+        height,
+        toJSON: () => ({}),
+    } as DOMRect;
+}
+
+function flushFrame(): void {
+    const pending = [...callbacks.values()];
+    callbacks.clear();
+    for (const callback of pending) callback(0);
+}
+
+beforeEach(() => {
+    callbacks = new Map();
+    frameId = 0;
+    resize = undefined;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+        const id = ++frameId;
+        callbacks.set(id, callback);
+        return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => callbacks.delete(id));
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            constructor(callback: () => void) {
+                resize = callback;
+            }
+            observe() {}
+            disconnect() {}
+        }
+    );
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+});
+
+afterEach(() => {
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
+});
+
+describe('browser view bounds', () => {
+    it('hides the native page for an app overlay and restores it after the overlay closes', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const overlay = document.createElement('div');
+        overlay.setAttribute('data-modal-overlay', '');
+        overlay.getBoundingClientRect = () => rect(0, 0, 1000, 800);
+        document.body.append(overlay);
+        await Promise.resolve();
+        flushFrame();
+        overlay.remove();
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([
+            { x: 400, y: 100, width: 300, height: 400 },
+            null,
+            { x: 400, y: 100, width: 300, height: 400 },
+        ]);
+        stop();
+    });
+
+    it('updates for resizing and leaves no repeating animation frame while idle', () => {
+        const host = document.createElement('div');
+        let width = 300;
+        host.getBoundingClientRect = () => rect(400, 100, width, 400);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        expect(callbacks.size).toBe(0);
+        width = 250;
+        resize?.();
+        flushFrame();
+        expect(states).toEqual([
+            { x: 400, y: 100, width: 300, height: 400 },
+            { x: 400, y: 100, width: 250, height: 400 },
+        ]);
+        expect(callbacks.size).toBe(0);
+        stop();
+    });
+});

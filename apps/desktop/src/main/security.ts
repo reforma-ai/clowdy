@@ -122,13 +122,16 @@ export function isTrustedUrl(url: string | undefined, trustedOrigin: string): bo
     return url !== undefined && originOf(url) === trustedOrigin;
 }
 
-/** The window stays on the trusted origin; `https:` links leave for the system browser. */
+/** The app window stays on the trusted origin; web links are handed to the configured browser. */
 function navigationDecision(url: string, trustedOrigin: string): 'allow' | 'external' | 'deny' {
     if (isTrustedUrl(url, trustedOrigin)) return 'allow';
 
     const external = URL.parse(url);
 
-    return external?.protocol === 'https:' && external.hostname && !external.username && !external.password
+    return (external?.protocol === 'https:' || external?.protocol === 'http:') &&
+        external.hostname &&
+        !external.username &&
+        !external.password
         ? 'external'
         : 'deny';
 }

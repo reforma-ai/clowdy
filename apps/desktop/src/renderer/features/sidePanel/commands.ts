@@ -28,6 +28,7 @@ export const SIDE_PANEL_TAB_LABELS: Record<SidePanelTab, string> = {
     docs: 'Docs',
     terminal: 'Terminal',
     tasks: 'Tasks',
+    browser: 'Browser',
     changes: 'Changes',
     sideChats: 'Side chats',
 };

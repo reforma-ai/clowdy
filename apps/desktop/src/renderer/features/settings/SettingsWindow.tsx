@@ -1,9 +1,10 @@
 import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/SettingsLayout';
-import { Book, Cloud, Folder, Info, Message, Page, PaintBucket, RobotMessage, Version } from '@clowdy/icons/14';
+import { Book, Cloud, Folder, Globe, Info, Message, Page, PaintBucket, RobotMessage, Version } from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
 import { type SettingsPage, useRootStore } from '../../stores';
+import { BrowserSettings } from '../browser/BrowserSettings';
 import { AddEnvironmentButton, EnvironmentsPage } from '../remote/EnvironmentsPage';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
@@ -42,6 +43,7 @@ const PAGES: readonly PageView[] = [
         render: () => <NotificationsSettings />,
     },
     { id: 'files', label: 'Files', group: 'General', icon: <Page />, render: () => <FilesPage /> },
+    { id: 'browser', label: 'Browser', group: 'General', icon: <Globe />, render: () => <BrowserSettings /> },
     {
         id: 'source-control',
         label: 'Source Control',

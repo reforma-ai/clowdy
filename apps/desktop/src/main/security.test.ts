@@ -20,7 +20,7 @@ describe('hasLaunchSwitches', () => {
     });
 });
 
-test('external opening accepts only credential-free HTTPS links', () => {
+test('external opening refuses dangerous or credential-bearing links', () => {
     let handler: ((details: { url: string }) => unknown) | undefined;
     const open = vi.fn();
     const contents = {
@@ -35,4 +35,21 @@ test('external opening accepts only credential-free HTTPS links', () => {
     expect(open).not.toHaveBeenCalled();
     handler?.({ url: 'https://example.com/pull/1' });
     expect(open).toHaveBeenCalledExactlyOnceWith('https://example.com/pull/1');
+});
+
+test('web links can open a local development server', () => {
+    let handler: ((details: { url: string }) => unknown) | undefined;
+    const open = vi.fn();
+    lockNavigation(
+        {
+            on: vi.fn(),
+            setWindowOpenHandler: (value: typeof handler) => {
+                handler = value;
+            },
+        } as never,
+        'app://clowdy',
+        open
+    );
+    handler?.({ url: 'http://localhost:3000/' });
+    expect(open).toHaveBeenCalledExactlyOnceWith('http://localhost:3000/');
 });

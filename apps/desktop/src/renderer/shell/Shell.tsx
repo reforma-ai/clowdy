@@ -4,6 +4,7 @@ import { cn } from '@clowdy/lib';
 import { useEffect } from 'react';
 
 import { Screen as AgentsScreen } from '../features/agents';
+import { BrowserLinks } from '../features/browser/BrowserLinks';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { RemoteBanner } from '../features/remote';
 import { SettingsDialog } from '../features/settings';
@@ -62,6 +63,7 @@ export function Shell() {
                 </div>
             </div>
             <SidePanelRail />
+            <BrowserLinks />
             <FloatingSideChats />
             <SyncBanner />
             <ChordHud />

@@ -25,6 +25,7 @@ export const SETTINGS_PAGES = [
     'chat',
     'notifications',
     'files',
+    'browser',
     'source-control',
     'shortcuts',
     'projects',
@@ -39,7 +40,16 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 export type TasksView = 'board' | 'list';
 
 /** The tabs of the side panel's header, in the order they appear there. */
-export const SIDE_PANEL_TABS = ['info', 'files', 'changes', 'docs', 'terminal', 'tasks', 'sideChats'] as const;
+export const SIDE_PANEL_TABS = [
+    'info',
+    'files',
+    'changes',
+    'docs',
+    'terminal',
+    'tasks',
+    'browser',
+    'sideChats',
+] as const;
 
 export type SidePanelTab = (typeof SIDE_PANEL_TABS)[number];
 

@@ -20,6 +20,34 @@ Clowdy ships the ripgrep binary (`rg`) next to Bun: <https://github.com/BurntSus
 
 Clowdy ships the Apache-2.0 edition of RTK: <https://github.com/rtk-ai/rtk>. Its license ships with the binary as `rtk-LICENSE`.
 
+## BB browser cookie import
+
+The browser cookie import includes code adapted from [BB](https://github.com/get-bb/bb), Copyright (c) 2026 Michael Yong, under the MIT license:
+
+```text
+MIT License
+
+Copyright (c) 2026 Michael Yong
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Onest
 
 The interface font is Onest, <https://github.com/googlefonts/onest>, under the SIL Open Font License 1.1. The copyright notice and the license follow.
@@ -156,7 +184,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-303 packages from the production dependencies of the desktop app and the daemon, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+304 packages from the production dependencies of the desktop app and the daemon, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -435,6 +463,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `scheduler` | 0.28.0 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | https://github.com/react/react |
 | `semver` | 7.7.4 | ISC | Copyright (c) Isaac Z. Schlueter and Contributors | https://github.com/npm/node-semver |
 | `shiki` | 4.6.0 | MIT | Copyright (c) 2021 Pine Wu<br>Copyright (c) 2023 Anthony Fu \<https://github.com/antfu\> | https://github.com/shikijs/shiki |
+| `snappyjs` | 0.7.0 | MIT | Copyright (c) 2016 Zhipeng Jia | https://github.com/zhipeng-jia/snappyjs |
 | `space-separated-tokens` | 2.0.2 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/space-separated-tokens |
 | `streamdown` | 2.7.1 | Apache-2.0 | Copyright 2023 Vercel, Inc. | https://github.com/vercel/streamdown |
 | `stringify-entities` | 4.0.4 | MIT | Copyright (c) 2015 Titus Wormer \<mailto:tituswormer@gmail.com\> | https://github.com/wooorm/stringify-entities |

@@ -1,4 +1,4 @@
-import { Checkbox, Commit, Merge, Message, Terminal } from '@clowdy/icons/14';
+import { Checkbox, Commit, Globe, Merge, Message, Terminal } from '@clowdy/icons/14';
 import { File, Folder, Info, Settings } from '@clowdy/icons/16';
 import { useRef } from 'react';
 
@@ -27,6 +27,7 @@ const TABS = {
     docs: { icon: File, size: 16 },
     terminal: { icon: Terminal, size: 14 },
     tasks: { icon: Checkbox, size: 14 },
+    browser: { icon: Globe, size: 14 },
     sideChats: { icon: Message, size: 14 },
 } satisfies Record<SidePanelTab, { icon: typeof Folder; size: number }>;
 

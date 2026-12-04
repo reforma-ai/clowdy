@@ -19,7 +19,7 @@ afterEach(() => panelOrder.reset());
 
 describe('panel order', () => {
     it('uses rail order by default and repairs old, incomplete and duplicate entries', () => {
-        expect(new PanelOrder().order).toEqual(['info', 'files', 'changes', 'docs', 'terminal', 'tasks']);
+        expect(new PanelOrder().order).toEqual(['info', 'files', 'changes', 'docs', 'terminal', 'tasks', 'browser']);
         expect(new PanelOrder(memory('["tasks","tasks","files"]')).order).toEqual([
             'info',
             'tasks',
@@ -27,6 +27,7 @@ describe('panel order', () => {
             'changes',
             'docs',
             'terminal',
+            'browser',
         ]);
         expect(new PanelOrder(memory('not json')).order).toEqual([
             'info',
@@ -35,6 +36,7 @@ describe('panel order', () => {
             'docs',
             'terminal',
             'tasks',
+            'browser',
         ]);
     });
     it('persists the order and resets it', () => {

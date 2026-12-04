@@ -71,6 +71,7 @@ describe('Settings', () => {
             'Chat',
             'Notifications',
             'Files',
+            'Browser',
             'Source Control',
             'Shortcuts',
             'Spaces',

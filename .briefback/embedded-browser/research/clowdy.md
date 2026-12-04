@@ -1,0 +1,11 @@
+# Clowdy browser integration points
+
+`apps/desktop/src/renderer/features/sidePanel/SidePanel.tsx` renders the active panel; `SidePanelRail.tsx` maps the rail to tab identifiers, and `panelOrder.ts` normalizes persisted ordering and appends new identifiers. `src/renderer/stores/UiStore.ts` defines `SIDE_PANEL_TABS` and project-specific visibility, selected tab and expanded width. `SidePanel` unmounts inactive features, so browser page lifetime must not depend solely on that React component's lifetime. Test the narrow window, hidden panel, project changes, resizing and expanded view.
+
+The application window is sandboxed with context isolation and no Node integration or webview tag (`src/main/security.ts`). In `src/main/index.ts`, the global `web-contents-created` listener calls `lockNavigation` for every contents. That lock allows the app origin, sends credential-free HTTPS links to the system browser at most once per second, denies other navigation and all webview attachment. It currently applies equally to any future guest contents. `restrictPermissions` denies everything other than the trusted top frame's clipboard write. These policies must not be removed globally to make websites work.
+
+`src/main/ipc.ts` verifies sender frames, and the bridge is declared in `src/shared/bridge.ts` and exposed by preload. Browser management needs the same frame validation and tab/window ownership checks; a site must never inherit the app preload or control the host. Browser pages should use their own session so their permissions and cookies don't affect the app window. Local development pages require HTTP as well as HTTPS, while dangerous schemes and external-protocol handling need explicit policy.
+
+Links enter via ordinary anchors and `window.open`; examples include `src/renderer/stream/markdown/components/Link.tsx`, `src/renderer/features/terminal/TerminalView.ts`, and task links in `DetailPanel.tsx`. Main intercepts these centrally in `lockNavigation`. OAuth, settings and explicit external actions may need different handling from general links. A renderer-local preference alone cannot automatically affect a main-process interception without a synchronized bridge.
+
+No runtime browser test was performed. Agent integration paths were outside this pass; see `.briefback/clo-281-browser-automation/research/index.md`.

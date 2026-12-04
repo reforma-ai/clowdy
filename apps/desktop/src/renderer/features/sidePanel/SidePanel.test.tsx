@@ -602,7 +602,7 @@ describe('the side panel of the window', () => {
             button => button.textContent
         );
 
-        expect(names).toEqual(['Info', 'Files', 'Changes', 'Docs', 'Terminal', 'Tasks']);
+        expect(names).toEqual(['Info', 'Files', 'Changes', 'Docs', 'Terminal', 'Tasks', 'Browser']);
 
         await press(tab('Terminal')!);
         await settle();
@@ -698,6 +698,7 @@ describe('the rail of the side panel', () => {
             'Docs',
             'Terminal',
             'Tasks',
+            'Browser',
         ]);
         expect(rail()!.querySelector('[aria-current]')).toBeNull();
 
@@ -770,6 +771,7 @@ describe('the rail of the side panel', () => {
             'Docs',
             'Terminal',
             'Tasks',
+            'Browser',
             'Side chats',
             'Settings',
         ]);
@@ -1070,6 +1072,7 @@ describe('the labels of the rail', () => {
             'Docs',
             'Terminal',
             'Tasks',
+            'Browser',
             'Side chats',
             'Settings',
         ]);
