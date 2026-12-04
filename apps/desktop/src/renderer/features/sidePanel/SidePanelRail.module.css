@@ -1,12 +1,21 @@
 /* The mascot takes the title band's height above the tabs. */
 .rail {
+    --rail-item-width: calc(100% - 2 * var(--plate-inset));
     display: flex;
     flex-shrink: 0;
     flex-direction: column;
     gap: var(--spacing-lg);
     width: var(--side-rail-width);
     padding-top: var(--titlebar-trailing-height);
-    padding-bottom: calc(var(--spacing-lg) + var(--spacing-xs));
+    padding-bottom: var(--plate-inset);
+}
+
+.rail > button {
+    align-self: center;
+}
+
+.rail[data-side-rail-compact] {
+    --rail-glyph-size: var(--spacing-30);
 }
 
 /* The tabs take the available height above Settings. */
@@ -14,7 +23,9 @@
     display: flex;
     flex: 1;
     flex-direction: column;
+    align-items: center;
     gap: var(--spacing-lg);
+    width: 100%;
     min-height: 0;
 }
 
